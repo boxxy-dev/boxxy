@@ -533,15 +533,39 @@ impl super::TerminalWidget {
             };
 
             let selection_range = state.selection_range;
-            self.draw_kitty_images(
-                snapshot,
+            self.prune_kitty_textures(state);
+            let below_bg_quads = super::kitty::resolve_layer_quads(
                 state,
-                true,
+                super::kitty::KittyLayer::BelowCellBg,
                 display_offset,
-                char_width,
                 char_height,
-                padding,
             );
+            self.draw_kitty_quads(snapshot, state, &below_bg_quads, char_width, char_height);
+
+            let below_text_quads = super::kitty::resolve_layer_quads(
+                state,
+                super::kitty::KittyLayer::BelowText,
+                display_offset,
+                char_height,
+            );
+            let below_text_has_custom_bg = below_text_quads.iter().any(|quad| {
+                if let Some((r0, r1, c0, c1)) =
+                    super::kitty::quad_viewport_cell_bounds(quad, state, char_width, char_height)
+                {
+                    (r0..r1).any(|r| {
+                        let row_slice = &state.cells[r * state.columns..(r + 1) * state.columns];
+                        row_slice[c0..c1].iter().any(|c| {
+                            c.bg != crate::engine::ansi::Color::Named(NamedColor::Background)
+                                || c.flags.contains(Flags::INVERSE)
+                        })
+                    })
+                } else {
+                    false
+                }
+            });
+            if !below_text_has_custom_bg {
+                self.draw_kitty_quads(snapshot, state, &below_text_quads, char_width, char_height);
+            }
             let hovered_uri = self.hovered_hyperlink.borrow().clone();
 
             let visible_matches = self.visible_search_matches.borrow();
@@ -559,8 +583,8 @@ impl super::TerminalWidget {
                 let mut sh = FxHasher::new();
                 sh.mix(1);
                 for m in visible_matches.iter() {
-                    let is_active = selection_range
-                        .is_some_and(|r| r.start == m.start && r.end == m.end);
+                    let is_active =
+                        selection_range.is_some_and(|r| r.start == m.start && r.end == m.end);
                     (
                         m.start.line.0,
                         m.start.column.0,
@@ -989,19 +1013,16 @@ impl super::TerminalWidget {
                                     apply_pango_style(&layout, current_flags);
                                     layout.set_text(&line_str);
                                     let (_, logical) = layout.extents();
-                                    let aw =
-                                        (logical.width() as f32 / gtk4::pango::SCALE as f32)
-                                            .max(0.1);
-                                    let ah =
-                                        (logical.height() as f32 / gtk4::pango::SCALE as f32)
-                                            .max(0.1);
+                                    let aw = (logical.width() as f32 / gtk4::pango::SCALE as f32)
+                                        .max(0.1);
+                                    let ah = (logical.height() as f32 / gtk4::pango::SCALE as f32)
+                                        .max(0.1);
                                     let sx = char_width / aw;
                                     let sy = char_height / ah;
                                     if !current_flags.contains(Flags::HIDDEN) {
                                         row_snap.save();
-                                        row_snap.translate(&gtk4::graphene::Point::new(
-                                            start_col, 0.0,
-                                        ));
+                                        row_snap
+                                            .translate(&gtk4::graphene::Point::new(start_col, 0.0));
                                         if (sx - 1.0).abs() > 0.02 || (sy - 1.0).abs() > 0.02 {
                                             row_snap.scale(sx, sy);
                                         }
@@ -1083,6 +1104,98 @@ impl super::TerminalWidget {
 
             if let Some(ref node) = grid_node {
                 snapshot.append_node(node);
+            }
+
+            if below_text_has_custom_bg {
+                self.draw_kitty_quads(snapshot, state, &below_text_quads, char_width, char_height);
+                for quad in &below_text_quads {
+                    if let Some((r0, r1, c0, c1)) = super::kitty::quad_viewport_cell_bounds(
+                        quad,
+                        state,
+                        char_width,
+                        char_height,
+                    ) {
+                        for r in r0..r1 {
+                            let row_slice =
+                                &state.cells[r * state.columns..(r + 1) * state.columns];
+                            for (col, cell) in row_slice.iter().enumerate().take(c1).skip(c0) {
+                                if cell.flags.intersects(
+                                    Flags::HIDDEN
+                                        | Flags::WIDE_CHAR_SPACER
+                                        | Flags::LEADING_WIDE_CHAR_SPACER,
+                                ) || cell.c == ' '
+                                    || cell.c == '\0'
+                                    || cell.c == super::kitty::KITTY_UNICODE_PLACEHOLDER
+                                {
+                                    continue;
+                                }
+                                let mut glyph = String::with_capacity(8);
+                                glyph.push(cell.c);
+                                if let Some(zw) = cell.zerowidth() {
+                                    for &c in zw {
+                                        glyph.push(c);
+                                    }
+                                }
+                                let fg = if cell.flags.contains(Flags::INVERSE) {
+                                    match cell.bg {
+                                        crate::engine::ansi::Color::Named(
+                                            NamedColor::Background,
+                                        ) => bg_color,
+                                        crate::engine::ansi::Color::Named(n) => {
+                                            lookup_palette_color(
+                                                n as usize,
+                                                custom_colors,
+                                                &palette,
+                                            )
+                                            .unwrap_or(bg_color)
+                                        }
+                                        crate::engine::ansi::Color::Spec(rgb) => rgb_to_rgba(rgb),
+                                        crate::engine::ansi::Color::Indexed(idx) => {
+                                            lookup_palette_color(
+                                                idx as usize,
+                                                custom_colors,
+                                                &palette,
+                                            )
+                                            .unwrap_or(bg_color)
+                                        }
+                                    }
+                                } else {
+                                    match cell.fg {
+                                        crate::engine::ansi::Color::Named(n)
+                                            if (n as usize) < 256 =>
+                                        {
+                                            lookup_palette_color(
+                                                n as usize,
+                                                custom_colors,
+                                                &palette,
+                                            )
+                                            .unwrap_or(fg_color_default)
+                                        }
+                                        crate::engine::ansi::Color::Spec(rgb) => rgb_to_rgba(rgb),
+                                        crate::engine::ansi::Color::Indexed(idx) => {
+                                            lookup_palette_color(
+                                                idx as usize,
+                                                custom_colors,
+                                                &palette,
+                                            )
+                                            .unwrap_or(fg_color_default)
+                                        }
+                                        _ => fg_color_default,
+                                    }
+                                };
+                                apply_pango_style(&layout, cell.flags & STYLE_FLAGS);
+                                layout.set_text(&glyph);
+                                snapshot.save();
+                                snapshot.translate(&gtk4::graphene::Point::new(
+                                    col as f32 * char_width,
+                                    r as f32 * char_height + offset_y,
+                                ));
+                                snapshot.append_layout(&layout, &fg);
+                                snapshot.restore();
+                            }
+                        }
+                    }
+                }
             }
 
             // 3. Dynamic overlays (Selection & Hover Underlines — never invalidate grid/row caches).
@@ -1281,11 +1394,7 @@ impl super::TerminalWidget {
                         || effective_shape == crate::engine::ansi::CursorShape::HollowBlock
                     {
                         let rounded = gtk4::gsk::RoundedRect::from_rect(cursor_rect, 0.0);
-                        snapshot.append_border(
-                            &rounded,
-                            &[1.5, 1.5, 1.5, 1.5],
-                            &[cc, cc, cc, cc],
-                        );
+                        snapshot.append_border(&rounded, &[1.5, 1.5, 1.5, 1.5], &[cc, cc, cc, cc]);
                     } else {
                         snapshot.append_color(&cc, &cursor_rect);
                         // Redraw the character under a solid focused Block cursor in reverse video
@@ -1362,16 +1471,14 @@ impl super::TerminalWidget {
                     }
                 }
             }
-            snapshot.restore();
-            self.draw_kitty_images(
-                snapshot,
+            let above_text_quads = super::kitty::resolve_layer_quads(
                 state,
-                false,
+                super::kitty::KittyLayer::AboveText,
                 display_offset,
-                char_width,
                 char_height,
-                padding,
             );
+            self.draw_kitty_quads(snapshot, state, &above_text_quads, char_width, char_height);
+            snapshot.restore();
         }
     }
 }

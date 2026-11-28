@@ -376,9 +376,9 @@ mod tests {
         h.feed(b"\x1b]7;file://localhost/var/tmp/my%20workspace/caf%C3%A9%20100%25\x07");
         let events = h.take_events();
         assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, Event::CwdChanged(p) if p == "/var/tmp/my workspace/café 100%")),
+            events.iter().any(
+                |e| matches!(e, Event::CwdChanged(p) if p == "/var/tmp/my workspace/café 100%")
+            ),
             "expected decoded CwdChanged event, got {events:?}"
         );
     }
@@ -456,19 +456,31 @@ mod tests {
         // Dotted (4:4), Dashed (4:5), Double (4:2) each produce distinct flags and hashes
         h.feed(b"\r\x1b[4:4mplain\x1b[0m");
         let state_dotted = h.render_state();
-        assert!(state_dotted.cells[0].flags.contains(Flags::DOTTED_UNDERLINE));
+        assert!(
+            state_dotted.cells[0]
+                .flags
+                .contains(Flags::DOTTED_UNDERLINE)
+        );
         let dotted_hash = hash_row(&state_dotted.cells[0..20]);
         assert_ne!(curl_hash, dotted_hash);
 
         h.feed(b"\r\x1b[4:5mplain\x1b[0m");
         let state_dashed = h.render_state();
-        assert!(state_dashed.cells[0].flags.contains(Flags::DASHED_UNDERLINE));
+        assert!(
+            state_dashed.cells[0]
+                .flags
+                .contains(Flags::DASHED_UNDERLINE)
+        );
         let dashed_hash = hash_row(&state_dashed.cells[0..20]);
         assert_ne!(dotted_hash, dashed_hash);
 
         h.feed(b"\r\x1b[4:2mplain\x1b[0m");
         let state_double = h.render_state();
-        assert!(state_double.cells[0].flags.contains(Flags::DOUBLE_UNDERLINE));
+        assert!(
+            state_double.cells[0]
+                .flags
+                .contains(Flags::DOUBLE_UNDERLINE)
+        );
         let double_hash = hash_row(&state_double.cells[0..20]);
         assert_ne!(dashed_hash, double_hash);
     }
@@ -532,25 +544,40 @@ mod tests {
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;1m"]);
 
         h.feed(b"\x1b[>4m\x1b[?4m");
-        assert!(!h.mode().intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2)
+        );
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;0m"]);
 
         // Vim's `t_TE = \x1b[>4;m` and xterm's `\x1b[>m` / `DECSTR` (`\x1b[!p`) also reset modifyOtherKeys
         h.feed(b"\x1b[>4;2m\x1b[>4;m\x1b[?4m");
-        assert!(!h.mode().intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2)
+        );
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;0m"]);
 
         h.feed(b"\x1b[>4;2m\x1b[>m\x1b[?4m");
-        assert!(!h.mode().intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2)
+        );
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;0m"]);
 
         h.feed(b"\x1b[>4;2m\x1b[!p\x1b[?4m");
-        assert!(!h.mode().intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2)
+        );
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;0m"]);
 
         // Exiting the alternate screen (`?1049l`) clears stuck modifyOtherKeys from a crashed TUI
         h.feed(b"\x1b[?1049h\x1b[>4;2m\x1b[?1049l\x1b[?4m");
-        assert!(!h.mode().intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2)
+        );
         assert_eq!(h.take_pty_writes(), vec!["\x1b[>4;0m"]);
     }
 
@@ -568,7 +595,11 @@ mod tests {
         // 1. Emoji ZWJ sequence: 👨‍👩‍👧‍👦 (7 codepoints) must occupy exactly 2 columns (0..2)
         h.feed("👨‍👩‍👧‍👦!".as_bytes());
         assert_eq!(h.term.grid().cursor.point, Point::new(Line(0), Column(3)));
-        assert!(h.term.grid()[Line(0)][Column(0)].flags.contains(Flags::WIDE_CHAR));
+        assert!(
+            h.term.grid()[Line(0)][Column(0)]
+                .flags
+                .contains(Flags::WIDE_CHAR)
+        );
         assert!(
             h.term.grid()[Line(0)][Column(1)]
                 .flags
@@ -587,8 +618,16 @@ mod tests {
         // 3. VS16 (\u{FE0F}): ❤️ (\u{2764}\u{FE0F}) and ⚠️ (\u{26A0}\u{FE0F}) widen from 1 col to 2 cols
         h.feed("\r\n❤️⚠️x".as_bytes());
         assert_eq!(h.term.grid().cursor.point, Point::new(Line(2), Column(5)));
-        assert!(h.term.grid()[Line(2)][Column(0)].flags.contains(Flags::WIDE_CHAR));
-        assert!(h.term.grid()[Line(2)][Column(2)].flags.contains(Flags::WIDE_CHAR));
+        assert!(
+            h.term.grid()[Line(2)][Column(0)]
+                .flags
+                .contains(Flags::WIDE_CHAR)
+        );
+        assert!(
+            h.term.grid()[Line(2)][Column(2)]
+                .flags
+                .contains(Flags::WIDE_CHAR)
+        );
         assert_eq!(h.term.grid()[Line(2)][Column(4)].c, 'x');
         assert_eq!(h.row_text_trimmed(2), "❤️⚠️x");
 
@@ -596,9 +635,15 @@ mod tests {
         h.feed("\r\n🇺🇸🇯🇵end".as_bytes());
         assert_eq!(h.term.grid().cursor.point, Point::new(Line(3), Column(7)));
         assert_eq!(h.term.grid()[Line(3)][Column(0)].c, '🇺');
-        assert_eq!(h.term.grid()[Line(3)][Column(0)].zerowidth(), Some(&['🇸'][..]));
+        assert_eq!(
+            h.term.grid()[Line(3)][Column(0)].zerowidth(),
+            Some(&['🇸'][..])
+        );
         assert_eq!(h.term.grid()[Line(3)][Column(2)].c, '🇯');
-        assert_eq!(h.term.grid()[Line(3)][Column(2)].zerowidth(), Some(&['🇵'][..]));
+        assert_eq!(
+            h.term.grid()[Line(3)][Column(2)].zerowidth(),
+            Some(&['🇵'][..])
+        );
         assert_eq!(h.term.grid()[Line(3)][Column(4)].c, 'e');
         assert_eq!(h.row_text_trimmed(3), "🇺🇸🇯🇵end");
 
@@ -617,8 +662,8 @@ mod tests {
             Some(Point::new(Line(3), Column(0))..=Point::new(Line(3), Column(1)))
         );
 
-        let mut zwj_search = crate::engine::term::search::RegexSearch::new("👨‍👩‍👧‍👦", false)
-            .expect("compile zwj regex");
+        let mut zwj_search =
+            crate::engine::term::search::RegexSearch::new("👨‍👩‍👧‍👦", false).expect("compile zwj regex");
         let zwj_match = h.term.search_next(
             &mut zwj_search,
             Point::new(Line(0), Column(0)),
@@ -832,9 +877,15 @@ mod tests {
 
         // 3. Reset state clears stuck mouse reporting (?1003h) and alt screen (?1049h)
         h.feed(b"\x1b[?1049h\x1b[?1003h");
-        assert!(h.mode().contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION));
+        assert!(
+            h.mode()
+                .contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION)
+        );
         h.term.reset_state();
-        assert!(!h.mode().intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+        );
     }
 
     #[test]
@@ -855,7 +906,10 @@ mod tests {
             });
             assert_eq!(
                 stored,
-                Some((crate::engine::term::ClipboardType::Clipboard, clip_text.clone())),
+                Some((
+                    crate::engine::term::ClipboardType::Clipboard,
+                    clip_text.clone()
+                )),
                 "OSC 52 mismatch at chunk_size={chunk_size}"
             );
         }
@@ -984,10 +1038,7 @@ mod tests {
         //    and DECRQM (`?2033$p`) reports mode state.
         h.feed(b"\x1b[?2033h\x1b[?2033$p");
         assert!(h.mode().contains(TermMode::VISIBILITY_REPORTS));
-        assert_eq!(
-            h.take_pty_writes(),
-            vec!["\x1b[?999;2n", "\x1b[?2033;1$y"]
-        );
+        assert_eq!(h.take_pty_writes(), vec!["\x1b[?999;2n", "\x1b[?2033;1$y"]);
 
         h.feed(b"\x1b[?2033l\x1b[?2033$p");
         assert!(!h.mode().contains(TermMode::VISIBILITY_REPORTS));
@@ -1003,27 +1054,33 @@ mod tests {
 
         // 1. DECXCPR (CSI ? 6 n) and CSI 19 t (report screen size in chars)
         h.feed(b"\x1b[3;7H\x1b[?6n\x1b[19t");
-        assert_eq!(
-            h.take_pty_writes(),
-            vec!["\x1b[?3;7;1R", "\x1b[9;6;20t"]
-        );
+        assert_eq!(h.take_pty_writes(), vec!["\x1b[?3;7;1R", "\x1b[9;6;20t"]);
 
         // 2. DECBKM (Private Mode 67): enable, query via DECRQM, disable
         h.feed(b"\x1b[?67h\x1b[?67$p\x1b[?67l\x1b[?67$p");
-        assert_eq!(
-            h.take_pty_writes(),
-            vec!["\x1b[?67;1$y", "\x1b[?67;2$y"]
-        );
+        assert_eq!(h.take_pty_writes(), vec!["\x1b[?67;1$y", "\x1b[?67;2$y"]);
 
         // 3. DECSTR (CSI ! p): resets modes (INSERT, ORIGIN, APP_CURSOR, SHOW_CURSOR, LINE_WRAP),
         //    scroll margins, and SGR template attributes without clearing screen text!
         h.feed(b"\x1b[1;1HKeptText\x1b[2;4r\x1b[?6h\x1b[4h\x1b[?1h\x1b[?25l\x1b[?7l\x1b[1;31m");
-        assert!(h.mode().contains(TermMode::ORIGIN | TermMode::INSERT | TermMode::APP_CURSOR));
-        assert!(!h.mode().contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP));
+        assert!(
+            h.mode()
+                .contains(TermMode::ORIGIN | TermMode::INSERT | TermMode::APP_CURSOR)
+        );
+        assert!(
+            !h.mode()
+                .contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP)
+        );
 
         h.feed(b"\x1b[!p");
-        assert!(!h.mode().intersects(TermMode::ORIGIN | TermMode::INSERT | TermMode::APP_CURSOR));
-        assert!(h.mode().contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP));
+        assert!(
+            !h.mode()
+                .intersects(TermMode::ORIGIN | TermMode::INSERT | TermMode::APP_CURSOR)
+        );
+        assert!(
+            h.mode()
+                .contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP)
+        );
         assert_eq!(h.term.grid().cursor.template.flags, Flags::empty());
         assert_eq!(
             h.term.grid().cursor.template.fg,
@@ -1148,7 +1205,13 @@ mod tests {
         assert!(h.take_pty_writes().is_empty());
         assert_eq!(h.term.grid().cursor.point, Point::new(Line(2), Column(5)));
 
-        let uid1 = h.term.kitty_graphics.images.get(&1018484).unwrap().unique_id;
+        let uid1 = h
+            .term
+            .kitty_graphics
+            .images
+            .get(&1018484)
+            .unwrap()
+            .unique_id;
 
         // 2. Emit a 3x2 grid of `\u{10EEEE}` placeholder cells with 24-bit fg `rgb(15, 138, 116)`
         //    and row/column diacritics (`\u{0305}\u{0305}`), then clear screen (`CSI 2 J`) and
@@ -1165,7 +1228,13 @@ mod tests {
 
         // Replacing the same `image_id` (1018484) bumps `unique_id` so the GPU texture cache invalidates
         h.feed(b"\x1b_Gq=2,a=T,C=1,U=1,f=24,s=1,v=1,i=1018484;////\x1b\\");
-        let uid2 = h.term.kitty_graphics.images.get(&1018484).unwrap().unique_id;
+        let uid2 = h
+            .term
+            .kitty_graphics
+            .images
+            .get(&1018484)
+            .unwrap()
+            .unique_id;
         assert_ne!(uid1, uid2);
     }
 
@@ -1327,6 +1396,88 @@ mod tests {
         assert!(
             Arc::ptr_eq(&arc_first, &arc_second),
             "expected scrollback selection Arc<str> to be reused across in-place viewport updates"
+        );
+    }
+
+    #[test]
+    fn kitty_cell_sliced_placements_coalesce_and_support_partial_modal_deletion() {
+        use super::super::imp::kitty::{KittyLayer, resolve_layer_quads};
+        use base64::Engine;
+
+        let mut h = HeadlessTerminal::new(40, 10);
+        let raw_rgb = vec![96u8; 40 * 40 * 3];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_rgb);
+
+        // 1. Transmit a 40x40 RGB buffer (`a=t`) and place a 4x2 cell grid (`p=1..=8`)
+        //    at 1-based row 3..=4, col 11..=14 (`0-based` row 2..=3, col 10..=13).
+        let mut seq = format!("\x1b_Gq=2,a=t,i=100,f=24,s=40,v=40;{b64}\x1b\\");
+        let mut pid = 1u32;
+        for r in 0..2u32 {
+            for c in 0..4u32 {
+                let row_1b = 3 + r;
+                let col_1b = 11 + c;
+                let sx = c * 10;
+                let sy = r * 20;
+                seq.push_str(&format!(
+                    "\x1b[{row_1b};{col_1b}H\x1b_Gq=2,a=p,i=100,p={pid},x={sx},y={sy},w=10,h=20,c=1,r=1,z=-1,C=1\x1b\\"
+                ));
+                pid += 1;
+            }
+        }
+        h.feed(seq.as_bytes());
+        assert!(h.take_pty_writes().is_empty());
+
+        let state = h.render_state();
+        assert_eq!(state.kitty_placements.len(), 8);
+
+        let quads = resolve_layer_quads(&state, KittyLayer::BelowText, 0, 20.0);
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].row, 2);
+        assert_eq!(quads[0].col, 10);
+        assert_eq!(quads[0].cols, Some(4));
+        assert_eq!(quads[0].rows, Some(2));
+        assert_eq!(
+            (
+                quads[0].src_x,
+                quads[0].src_y,
+                quads[0].src_width,
+                quads[0].src_height
+            ),
+            (0, 0, 40, 40)
+        );
+
+        // 2. Delete placements `p=7` and `p=8` (bottom-right 2 cells overlapped by a TUI popup).
+        h.feed(b"\x1b_Gq=2,a=d,d=i,i=100,p=7\x1b\\\x1b_Gq=2,a=d,d=i,i=100,p=8\x1b\\");
+        let state_after = h.render_state();
+        assert_eq!(state_after.kitty_placements.len(), 6);
+
+        let partial_quads = resolve_layer_quads(&state_after, KittyLayer::BelowText, 0, 20.0);
+        assert_eq!(partial_quads.len(), 2);
+        assert_eq!(
+            (
+                partial_quads[0].row,
+                partial_quads[0].col,
+                partial_quads[0].cols,
+                partial_quads[0].rows,
+                partial_quads[0].src_x,
+                partial_quads[0].src_y,
+                partial_quads[0].src_width,
+                partial_quads[0].src_height,
+            ),
+            (2, 10, Some(4), Some(1), 0, 0, 40, 20)
+        );
+        assert_eq!(
+            (
+                partial_quads[1].row,
+                partial_quads[1].col,
+                partial_quads[1].cols,
+                partial_quads[1].rows,
+                partial_quads[1].src_x,
+                partial_quads[1].src_y,
+                partial_quads[1].src_width,
+                partial_quads[1].src_height,
+            ),
+            (3, 10, Some(2), Some(1), 0, 20, 20, 20)
         );
     }
 }

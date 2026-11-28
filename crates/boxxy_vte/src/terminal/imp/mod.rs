@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 mod dnd;
 mod gestures;
-mod kitty;
+pub(crate) mod kitty;
 mod painter;
 
 // ─── Regex match rule ────────────────────────────────────────────────────────
@@ -98,8 +98,13 @@ pub struct TerminalWidget {
     pub last_mouse_cell: Cell<Option<(usize, usize)>>,
     pub drag_start_pos: Cell<Option<(f64, f64)>>,
     pub selection_dragged: Cell<bool>,
-    pub last_selection_point:
-        Cell<Option<(usize, crate::engine::index::Column, crate::engine::index::Side)>>,
+    pub last_selection_point: Cell<
+        Option<(
+            usize,
+            crate::engine::index::Column,
+            crate::engine::index::Side,
+        )>,
+    >,
     pub autoscroll_source_id: RefCell<Option<glib::SourceId>>,
     pub hovered_hyperlink: RefCell<Option<String>>,
     pub hovered_regex_match: Cell<Option<(usize, usize, usize)>>, // (row, start_col, end_col)
@@ -371,7 +376,10 @@ impl TerminalWidget {
         (self.fractional_scale(widget) * 1000.0).round() as u32
     }
 
-    pub(crate) fn get_or_create_layout(&self, widget: &super::TerminalWidget) -> gtk4::pango::Layout {
+    pub(crate) fn get_or_create_layout(
+        &self,
+        widget: &super::TerminalWidget,
+    ) -> gtk4::pango::Layout {
         let scale_milli = self.scale_milli(widget);
         if self.cached_scale_milli.get() != scale_milli {
             self.cached_scale_milli.set(scale_milli);
@@ -601,10 +609,10 @@ impl TerminalWidget {
                             let resp = formatter(crate::engine::event::WindowSize {
                                 num_cols: cols,
                                 num_lines: lines,
-                                cell_width: cs.0 as u16,
-                                cell_height: cs.1 as u16,
-                                pixel_width: inner_w.round() as u16,
-                                pixel_height: inner_h.round() as u16,
+                                cell_width: cs.0.round().max(1.0) as u16,
+                                cell_height: cs.1.round().max(1.0) as u16,
+                                pixel_width: (cols as f64 * cs.0).round().max(1.0) as u16,
+                                pixel_height: (lines as f64 * cs.1).round().max(1.0) as u16,
                             });
                             if let Some(backend) = widget.imp().backend.borrow().as_ref() {
                                 backend.write_to_pty(resp.into_bytes());
@@ -650,8 +658,10 @@ impl TerminalWidget {
             let pad = self.padding.get() as f64;
             let cols = ((w as f64 - 2.0 * pad) / cs.0).floor().max(1.0) as usize;
             let lines = ((h as f64 - 2.0 * pad) / cs.1).floor().max(1.0) as usize;
+            let grid_px_w = (cols as f64 * cs.0).round().max(1.0) as i32;
+            let grid_px_h = (lines as f64 * cs.1).round().max(1.0) as i32;
             if let Some(b) = self.backend.borrow().as_ref() {
-                b.resize(cols, lines, cs.0, cs.1, w, h);
+                b.resize(cols, lines, cs.0, cs.1, grid_px_w, grid_px_h);
             }
         }
         self.setup_event_loop(receiver);
@@ -788,8 +798,10 @@ impl WidgetImpl for TerminalWidget {
         if cs.0 > 0.0 && cs.1 > 0.0 {
             let cols = ((width as f64 - 2.0 * pad) / cs.0).floor().max(1.0) as usize;
             let lines = ((height as f64 - 2.0 * pad) / cs.1).floor().max(1.0) as usize;
+            let grid_px_w = (cols as f64 * cs.0).round().max(1.0) as i32;
+            let grid_px_h = (lines as f64 * cs.1).round().max(1.0) as i32;
             if let Some(b) = self.backend.borrow().as_ref() {
-                b.resize(cols, lines, cs.0, cs.1, width, height);
+                b.resize(cols, lines, cs.0, cs.1, grid_px_w, grid_px_h);
             }
         }
         self.obj().update_scroll_adjustment();
@@ -829,7 +841,8 @@ impl WidgetImpl for TerminalWidget {
                     widget.imp().sync_visibility(&widget);
                 }
             });
-            self.surface_state_handler.replace(Some((surface, state_id)));
+            self.surface_state_handler
+                .replace(Some((surface, state_id)));
         }
         let im = self.im_context.borrow();
         im.set_client_widget(Some(&*self.obj()));
