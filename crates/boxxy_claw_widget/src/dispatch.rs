@@ -837,7 +837,6 @@ pub fn spawn_dispatch(
                 | ClawEngineEvent::InjectKeystrokes { .. }
                 | ClawEngineEvent::TaskCompleted { .. }
                 | ClawEngineEvent::LongTaskCompleted { .. }
-                | ClawEngineEvent::PushGlobalNotification { .. }
                 | ClawEngineEvent::DelegatedTaskReply { .. } => {}
                 ClawEngineEvent::ToolResult {
                     tool_name,

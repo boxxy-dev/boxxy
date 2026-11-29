@@ -1,10 +1,11 @@
 //! Host-level desktop notifications.
 //!
-//! The daemon emits these when a background AI task completes while the UI is
-//! detached (Ghost Mode), so the user still hears about it. We talk to
-//! `org.freedesktop.Notifications` directly via zbus rather than pulling in
-//! `notify-rust` — we already depend on zbus, and the surface we need is one
-//! method call.
+//! The daemon emits these when a background AI task or reminder completes so the
+//! user hears about it across all Linux desktops (COSMIC, KDE, Sway, GNOME),
+//! including in Ghost Mode. Talks to `org.freedesktop.Notifications` directly via
+//! `zbus`, passing the character's resolved `AVATAR.png` alongside the XDG
+//! `"desktop-entry"` hint so desktop shells display the character's portrait while
+//! still grouping the alert under Boxxy Terminal.
 
 use std::collections::HashMap;
 use zbus::{Connection, Variant};
@@ -36,9 +37,26 @@ trait FreedesktopNotifications {
     ) -> zbus::Result<u32>;
 }
 
+async fn resolve_character_icon_path(character_id: Option<&str>) -> Option<String> {
+    let cid = character_id?.trim();
+    if cid.is_empty() || boxxy_claw_protocol::characters::is_incognito_character(cid) {
+        return None;
+    }
+    let avatar_path = {
+        let catalog = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
+        let info = catalog.iter().find(|c| c.config.id == cid)?;
+        boxxy_claw_protocol::character_loader::resolve_character_avatar_path(info)?
+    };
+    if tokio::fs::try_exists(&avatar_path).await.unwrap_or(false) {
+        Some(avatar_path.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
 /// Fire-and-forget desktop notification. Errors are logged, never raised —
 /// the notification daemon might simply not be running (e.g. headless CI).
-pub async fn send(conn: &Connection, title: &str, message: &str) {
+pub async fn send(conn: &Connection, title: &str, message: &str, character_id: Option<&str>) {
     let proxy = match FreedesktopNotificationsProxy::new(conn).await {
         Ok(p) => p,
         Err(e) => {
@@ -47,15 +65,24 @@ pub async fn send(conn: &Connection, title: &str, message: &str) {
         }
     };
 
+    let custom_avatar = resolve_character_icon_path(character_id).await;
+    let app_icon = custom_avatar.as_deref().unwrap_or(APP_ICON);
+
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::with_capacity(2);
+    hints.insert("desktop-entry", Variant::from(APP_ICON));
+    if let Some(ref avatar_path) = custom_avatar {
+        hints.insert("image-path", Variant::from(avatar_path.as_str()));
+    }
+
     if let Err(e) = proxy
         .notify(
             APP_NAME,
             0,
-            APP_ICON,
+            app_icon,
             title,
             message,
             Vec::new(),
-            HashMap::new(),
+            hints,
             EXPIRE_TIMEOUT_MS,
         )
         .await

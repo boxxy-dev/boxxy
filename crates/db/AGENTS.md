@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS migration (
   - Creates an atomic WAL-consistent rolling backup (`boxxy.db.bak.tmp` renamed over `boxxy.db.bak`) via `VACUUM INTO` before applying pending steps on file-backed databases, preserving the untouched pre-migration snapshot.
   - Executes each unapplied `Migration` (`MigrationUp::Sql` or `MigrationUp::Custom`) inside its own `BEGIN IMMEDIATE` transaction, re-checking `SELECT id FROM migration WHERE id = ?` under the lock so concurrent callers never double-apply.
   - When `foreign_keys: false` is set on a `Migration` (for SQLite's 12-step table-rebuild pattern), the runner disables `PRAGMA foreign_keys` outside the transaction, verifies `PRAGMA foreign_key_check` before `COMMIT`, and always restores `PRAGMA foreign_keys = ON` afterward.
-- **Legacy `< v15` Bootstrap**: Ancient pre-v15 preview databases without a `migration` table are backed up to `boxxy.db.bak` and bootstrapped cleanly to `schema_latest.sql`.
+- **Legacy `< v15` Bootstrap**: Ancient pre-v15 preview databases without a `migration` table are backed up to `boxxy.db.bak`, bootstrapped cleanly to `schema_latest.sql`, and recorded once via `take_legacy_reset_backup_path()` so `boxxy-agent` can queue a startup `DaemonNotification` pointing to the `.bak` file.
 
 ### Workflow for Adding a Schema Change
 1. Update `crates/db/migrations/schema_latest.sql`.

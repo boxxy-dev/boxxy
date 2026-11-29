@@ -17,6 +17,15 @@ use tokio::sync::{Mutex, OnceCell, RwLock};
 const WATCH_SKILLS_DIR: u64 = 1;
 const WATCH_SKILLS_PARENT: u64 = 2;
 
+static SKILL_WATCH_LIMIT_EXHAUSTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Returns `true` once if the OS `inotify` / file-descriptor limit stopped skill hot-reloading.
+#[must_use]
+pub fn take_skill_watch_limit_exhausted() -> bool {
+    SKILL_WATCH_LIMIT_EXHAUSTED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkillWatchAction {
     Ignore,
@@ -161,6 +170,7 @@ fn classify_skill_event(skills_dir: &Path, res: &notify::Result<Event>) -> Skill
                 SkillWatchAction::Reload { ensure_watch: true }
             }
             ErrorKind::MaxFilesWatch => {
+                SKILL_WATCH_LIMIT_EXHAUSTED.store(true, std::sync::atomic::Ordering::Release);
                 warn!(
                     "SkillRegistry watcher hit OS file watch limit ({err}). \
                      Consider increasing 'fs.inotify.max_user_watches'."
@@ -174,6 +184,7 @@ fn classify_skill_event(skills_dir: &Path, res: &notify::Result<Event>) -> Skill
             #[cfg(unix)]
             ErrorKind::Io(io_err) if io_err.raw_os_error() == Some(24) => {
                 // OS error 24 = EMFILE (`fs.inotify.max_user_instances` or open FD limit)
+                SKILL_WATCH_LIMIT_EXHAUSTED.store(true, std::sync::atomic::Ordering::Release);
                 warn!(
                     "SkillRegistry watcher exhausted file descriptors ({err}). \
                      Check 'fs.inotify.max_user_instances'."

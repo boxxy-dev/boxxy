@@ -425,10 +425,6 @@ pub enum ClawEngineEvent {
         duration_secs: u64,
         message: String,
     },
-    PushGlobalNotification {
-        title: String,
-        message: String,
-    },
     /// Live reasoning/text progress for an ephemeral `/btw` side question.
     BtwProgress {
         request_id: Uuid,
@@ -512,7 +508,6 @@ impl ClawEngineEvent {
             | Self::VibeStatusChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
-            | Self::PushGlobalNotification { .. }
             | Self::QueueUpdated { .. }
             | Self::QueuedPromptRecalled { .. }
             | Self::UsageUpdated { .. } => None,
@@ -562,7 +557,6 @@ impl ClawEngineEvent {
             | Self::VibeStatusChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
-            | Self::PushGlobalNotification { .. }
             | Self::QueueUpdated { .. }
             | Self::QueuedPromptRecalled { .. }
             | Self::UsageUpdated { .. } => None,

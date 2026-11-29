@@ -21,6 +21,15 @@ const DEFAULT_DEBOUNCE_TIMEOUT: Duration = Duration::from_millis(500);
 const WATCH_CHARACTERS_DIR: u64 = 1;
 const WATCH_CHARACTERS_PARENT: u64 = 2;
 
+static CHARACTER_WATCH_LIMIT_EXHAUSTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Returns `true` once if the OS `inotify` / file-descriptor limit stopped character hot-reloading.
+#[must_use]
+pub fn take_character_watch_limit_exhausted() -> bool {
+    CHARACTER_WATCH_LIMIT_EXHAUSTED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
 type DirSnapshot = BTreeMap<PathBuf, (u64, SystemTime)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +153,7 @@ fn handle_watcher_error(err: &notify::Error) -> BatchAction {
             }
         }
         ErrorKind::MaxFilesWatch => {
+            CHARACTER_WATCH_LIMIT_EXHAUSTED.store(true, std::sync::atomic::Ordering::Release);
             warn!(
                 "Character watcher reached OS file watch limit ({err}). \
                  Consider increasing 'fs.inotify.max_user_watches'."
@@ -157,6 +167,7 @@ fn handle_watcher_error(err: &notify::Error) -> BatchAction {
             }
         }
         ErrorKind::Io(io_err) if io_err.raw_os_error() == Some(libc::EMFILE) => {
+            CHARACTER_WATCH_LIMIT_EXHAUSTED.store(true, std::sync::atomic::Ordering::Release);
             warn!(
                 "Character watcher exhausted file descriptors ({err}). \
                  Check 'fs.inotify.max_user_instances' or open file limits."

@@ -474,6 +474,41 @@ impl AgentConnection {
             });
         }
 
+        // 2e. Daemon System & Health Notification Supervisor
+        {
+            let conn = conn.clone();
+            let proxy = agent_proxy.clone();
+            tokio::spawn(async move {
+                loop {
+                    if conn.is_closed() {
+                        break;
+                    }
+                    if let Ok(mut stream) = proxy.receive_daemon_notification().await {
+                        while let Some(msg) = stream.next().await {
+                            if let Ok(args) = msg.args()
+                                && let Ok(notif) = serde_json::from_str::<
+                                    boxxy_claw_protocol::DaemonNotification,
+                                >(
+                                    &args.notification_json
+                                )
+                            {
+                                let _ = crate::TERMINAL_EVENT_BUS.send(crate::TerminalEvent {
+                                    id: String::new(),
+                                    kind: crate::TerminalEventKind::DaemonNotification(Box::new(
+                                        notif,
+                                    )),
+                                });
+                            }
+                        }
+                    }
+                    if conn.is_closed() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            });
+        }
+
         // 3. Claw Session Event Multiplexer
         {
             let conn = conn.clone();
@@ -1090,6 +1125,20 @@ impl AgentManager {
             .take_pending_character_spawns()
             .await
             .context("Agent take_pending_character_spawns failed")
+    }
+
+    pub async fn take_pending_notifications(
+        &self,
+    ) -> Result<Vec<boxxy_claw_protocol::DaemonNotification>> {
+        let raw = self
+            .agent_proxy
+            .take_pending_notifications()
+            .await
+            .context("Agent take_pending_notifications failed")?;
+        Ok(raw
+            .into_iter()
+            .filter_map(|json| serde_json::from_str(&json).ok())
+            .collect())
     }
 
     /// Queries the daemon's Maintenance interface for `(dream_status_label, is_on_battery)`.

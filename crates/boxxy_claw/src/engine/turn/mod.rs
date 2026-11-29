@@ -166,9 +166,10 @@ pub fn spawn_turn(
     let session_ctx_clone = _session_ctx.to_string();
 
     tokio::spawn(async move {
-        let (speaker, host_agent_name, _host_character_id, is_incognito, is_headless) = {
+        let (speaker, host_agent_name, _host_character_id, is_incognito, is_headless, is_autonomous_wake) = {
             let mut state_lock = state.lock().await;
             state_lock.last_turn_paused_queue = false;
+            let autonomous_wake = std::mem::take(&mut state_lock.autonomous_wake_in_flight);
             let raw_host_name = if state_lock.agent_name.is_empty() {
                 agent_name.clone()
             } else {
@@ -194,7 +195,7 @@ pub fn spawn_turn(
             };
             let host_name = host_speaker.display_name.clone();
             let spk = state_lock.active_speaker.clone().unwrap_or(host_speaker);
-            (spk, host_name, host_cid, state_lock.incognito, is_headless)
+            (spk, host_name, host_cid, state_lock.incognito, is_headless, autonomous_wake)
         };
         let agent_name = speaker.display_name.clone();
         let character_id = speaker.character_id.clone();
@@ -790,7 +791,10 @@ pub fn spawn_turn(
                     let _ = tx_ui.send(tool_event).await;
                 }
 
-                if duration.as_secs() >= 7 {
+                if !is_headless
+                    && !response.contains("[SILENT_ACK]")
+                    && (duration.as_secs() >= 7 || is_autonomous_wake)
+                {
                     let summary = summarize_long_task_completion(&response);
 
                     let _ = tx_ui
@@ -1093,14 +1097,13 @@ pub fn spawn_turn(
                     })
                     .await;
 
-                if duration.as_secs() >= 7 {
+                if !is_headless && (duration.as_secs() >= 7 || is_autonomous_wake) {
                     let _ = tx_ui
                         .send(ClawEngineEvent::LongTaskCompleted {
                             agent_name: agent_name.clone(),
                             character_id: character_id.clone(),
                             duration_secs: duration.as_secs(),
-                            message: "Agent turn ended with an error after a long duration."
-                                .to_string(),
+                            message: "Agent turn ended with an error.".to_string(),
                         })
                         .await;
                 }

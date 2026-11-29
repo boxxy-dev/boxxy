@@ -734,3 +734,51 @@ async fn numeric_float_ttl_and_unknown_server_capabilities_preserve_typed_tool_c
 
     server_task.await.unwrap();
 }
+
+#[tokio::test]
+async fn permanent_failures_reports_config_and_auth_faults_but_ignores_offline_transient_servers() {
+    use crate::config::McpTransport;
+    use crate::manager::breaker::{
+        CircuitBreakerState, PERMANENT_CONFIG_COOLDOWN, TRANSIENT_COOLDOWN,
+    };
+
+    let manager = McpClientManager::new();
+    let mut http_cfg = sample_stdio_config("local-dev", "echo");
+    http_cfg.transport = McpTransport::Http {
+        url: "http://127.0.0.1:19999/mcp".to_string(),
+        headers: Default::default(),
+        streamable: true,
+    };
+    let perm_cfg = sample_stdio_config("bad-auth", "nonexistent_mcp_binary_xyz");
+
+    manager
+        .update_configs(vec![http_cfg, perm_cfg])
+        .await;
+
+    manager.failed_servers.write().await.insert(
+        "local-dev".to_string(),
+        CircuitBreakerState {
+            tripped_at: std::time::Instant::now(),
+            cooldown: TRANSIENT_COOLDOWN,
+            last_error: "Connection refused".to_string(),
+        },
+    );
+    manager.failed_servers.write().await.insert(
+        "bad-auth".to_string(),
+        CircuitBreakerState {
+            tripped_at: std::time::Instant::now(),
+            cooldown: PERMANENT_CONFIG_COOLDOWN,
+            last_error: "401 Unauthorized".to_string(),
+        },
+    );
+
+    let faults = manager.permanent_failures().await;
+    assert_eq!(
+        faults,
+        vec![("bad-auth".to_string(), "401 Unauthorized".to_string())]
+    );
+
+    // Disabling / removing the server clears its fault immediately.
+    manager.update_configs(Vec::new()).await;
+    assert!(manager.permanent_failures().await.is_empty());
+}

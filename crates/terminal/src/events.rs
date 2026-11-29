@@ -43,6 +43,7 @@ pub enum TerminalEventKind {
     ForegroundProcessChanged(String),
     AltScreenChanged(bool),
     Notification(String),
+    DaemonNotification(Box<boxxy_claw_protocol::DaemonNotification>),
     RestoreDetached(u32, String),
     DetachedSessionsChanged(Vec<crate::DetachedSessionInfo>),
     SpawnCharacter(String, String),

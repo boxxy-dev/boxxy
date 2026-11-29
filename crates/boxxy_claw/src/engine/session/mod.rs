@@ -141,6 +141,10 @@ pub struct SessionState {
     /// Set to `true` when the latest completed turn ended with an error or a blocking command
     /// proposal so queued follow-up prompts pause instead of auto-executing over broken/unapproved state.
     pub last_turn_paused_queue: bool,
+    /// Set to `true` immediately before spawning an autonomous background wake turn
+    /// (`subscribe_to_pane`, `await_tasks`, or scheduled `Query`/`Command` task) so even fast
+    /// `< 7s` turns trigger background/OS task-completion alerts when the user is away.
+    pub autonomous_wake_in_flight: bool,
 }
 
 impl SessionState {
@@ -285,6 +289,7 @@ impl SessionState {
         self.sleep_commands.clear();
         self.awaiting_tasks.clear();
         self.last_turn_paused_queue = false;
+        self.autonomous_wake_in_flight = false;
         self.in_flight_snapshot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -430,6 +435,7 @@ impl ClawSession {
                 current_turn_user_images: Vec::new(),
                 in_flight_snapshot: Arc::new(std::sync::Mutex::new(InFlightSnapshot::default())),
                 last_turn_paused_queue: false,
+                autonomous_wake_in_flight: false,
             })),
         };
 

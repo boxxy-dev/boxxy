@@ -2,7 +2,7 @@
 //! `LockTable` contention (`acquire_lock` / `release_lock`), cross-pane `delegate_task`,
 //! and `EventBus` `subscribe_to_pane(event_type="output_match")` autonomous wake-up.
 
-use boxxy_claw_protocol::AgentStatus;
+use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent};
 use scenario_runner::{MockStep, TestWorkspace};
 use serde_json::json;
 use serial_test::serial;
@@ -131,6 +131,15 @@ async fn swarm_lock_contention_delegation_and_output_subscription_workflow() {
         "non-matching terminal output must not wake subscribed sleeping agent"
     );
 
+    // Normal `< 7s` interactive user turn must NOT emit `LongTaskCompleted`.
+    assert!(
+        !leader
+            .all_events()
+            .iter()
+            .any(|e| matches!(e, ClawEngineEvent::LongTaskCompleted { .. })),
+        "fast interactive user turns (< 7s) must not emit LongTaskCompleted"
+    );
+
     // Matching output (`BENCH_DONE_42`) on `pane-2` wakes Leader via EventBus `OutputMatch`!
     worker
         .set_terminal_snapshot("$ cargo bench\nBENCH_DONE_42\n")
@@ -145,6 +154,17 @@ async fn swarm_lock_contention_delegation_and_output_subscription_workflow() {
         .wait_for_status(&AgentStatus::Waiting, TIMEOUT)
         .await
         .expect("leader returned to Waiting");
+
+    // Fast `< 7s` autonomous background wake (`subscribe_to_pane`) MUST emit `LongTaskCompleted`
+    // so background tabs and OS desktop notifications alert the user with a 1-click "View" jump!
+    assert!(
+        leader.all_events().iter().any(|e| matches!(
+            e,
+            ClawEngineEvent::LongTaskCompleted { message, .. }
+                if message.contains("BENCH_DONE_42")
+        )),
+        "autonomous background wake must emit LongTaskCompleted even when turn duration < 7s"
+    );
 
     leader.shutdown().await;
     worker.shutdown().await;

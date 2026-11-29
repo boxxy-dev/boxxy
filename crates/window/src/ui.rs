@@ -274,6 +274,7 @@ impl AppWindow {
                 let tx_idle = tx_dialog_focus.clone();
                 gtk::glib::idle_add_local_once(move || {
                     let _ = tx_idle.send_blocking(AppInput::FocusActiveTerminal);
+                    let _ = tx_idle.send_blocking(AppInput::FlushDeferredNotifications);
                     let _ = tx_idle.send_blocking(AppInput::CheckPendingBroadcast);
                 });
             }
@@ -432,6 +433,7 @@ impl AppWindow {
             active_update_notification: None,
             active_broadcast_toast: None,
             open_news_dialog: None,
+            pending_daemon_notifications: std::collections::VecDeque::new(),
             last_notified_broken_default: None,
             initial_launch: Some(crate::init::TabLaunchSpec {
                 working_dir: init.working_dir,
@@ -681,6 +683,14 @@ impl AppWindow {
                             .await;
                     } else if first_boot {
                         let _ = tx_startup.send(AppInput::ShowWelcomeDialog).await;
+                    }
+                }
+
+                if let Ok(pending_notifs) = agent.take_pending_notifications().await {
+                    for notif in pending_notifs {
+                        let _ = tx_startup
+                            .send(AppInput::PresentDaemonNotification(Box::new(notif)))
+                            .await;
                     }
                 }
 

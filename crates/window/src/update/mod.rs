@@ -322,6 +322,12 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         AppInput::ModelSelection => {
             claw::open_model_selection(&inner, None);
         }
+        AppInput::ModelSelectionFor(character_id) => {
+            claw::open_model_selection(&inner, character_id);
+        }
+        AppInput::FocusPaneById(pane_id) => {
+            notifications::focus_pane_by_id(&mut inner, &pane_id);
+        }
         AppInput::CloseRequested => {
             window_state::handle_close_request(inner_ref, &mut inner);
         }
@@ -346,6 +352,12 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         }
         AppInput::PushGlobalNotification(ready) => {
             notifications::push_global_notification(&mut inner, *ready);
+        }
+        AppInput::PresentDaemonNotification(notif) => {
+            notifications::present_daemon_notification(&mut inner, *notif);
+        }
+        AppInput::FlushDeferredNotifications => {
+            notifications::flush_deferred_daemon_notifications(&mut inner);
         }
         AppInput::DismissNotification(id) => {
             notifications::dismiss_notification(&mut inner, &id);

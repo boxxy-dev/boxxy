@@ -19,8 +19,58 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
 
-use super::lifecycle::GhostMode;
-use super::power::PowerMonitor;
+use boxxy_claw_protocol::{
+    DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
+};
+use zbus::Connection;
+
+const DREAM_CONFIG_FAULT_KEY: &str = "dreaming:config-fault";
+
+/// Classifies non-transient credential, authorization, or missing-model failures in the
+/// Dream Cycle while ignoring transient network blips, rate limits (`429`), and JSON parse retries.
+fn classify_permanent_dream_error(err_msg: &str) -> Option<String> {
+    let lower = err_msg.to_ascii_lowercase();
+    if lower.contains("429")
+        || lower.contains("rate limit")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("json parse")
+        || lower.contains("connection reset")
+    {
+        return None;
+    }
+
+    if lower.contains("401")
+        || lower.contains("unauthorized")
+        || lower.contains("invalid api key")
+        || lower.contains("api key not valid")
+        || lower.contains("invalid_api_key")
+        || lower.contains("authentication")
+        || lower.contains("missing api key")
+    {
+        return Some(
+            "Authentication failed for the configured Dreams model. Check your API key or model selection."
+                .to_string(),
+        );
+    }
+    if lower.contains("403") || lower.contains("permission_denied") || lower.contains("forbidden") {
+        return Some(
+            "Access denied (403) for the configured Dreams model. Check permissions or select another model."
+                .to_string(),
+        );
+    }
+    if lower.contains("model_not_found")
+        || lower.contains("model not found")
+        || lower.contains("does not exist")
+        || lower.contains("no model configured")
+    {
+        return Some(
+            "The configured Dreams model is unavailable. Select a valid Dreams model."
+                .to_string(),
+        );
+    }
+    None
+}
 
 /// One of these snapshots what the daemon is currently doing with its
 /// spare cycles. `MaintenanceSubsystem` just formats this into a string.
@@ -84,15 +134,14 @@ impl DreamStatusCell {
 ///   3. Waits for ghost mode + AC + setting-enabled (checked each
 ///      minute) before running a cycle. After each cycle, sleeps 15
 ///      minutes before considering another one.
-pub fn spawn_with_status(
-    power: PowerMonitor,
-    ghost: GhostMode,
-    status: DreamStatusCell,
-    db: boxxy_db::Db,
-    api_keys: Arc<RwLock<std::collections::HashMap<String, String>>>,
-    ollama_url: Arc<RwLock<String>>,
-) {
-    let status_task = status;
+pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) {
+    let power = core.power.clone();
+    let ghost = core.ghost.clone();
+    let status_task = core.dream_status.clone();
+    let db = core.db.clone();
+    let api_keys = core.state.api_keys.clone();
+    let ollama_url = core.state.ollama_url.clone();
+    let notifications = core.notifications.clone();
     let handle = tokio::runtime::Handle::current();
 
     // Run the dreaming loop on a dedicated OS thread niced down to
@@ -126,6 +175,7 @@ pub fn spawn_with_status(
 
                     let settings = boxxy_preferences::Settings::load();
                     if !settings.enable_auto_dreaming {
+                        notifications.clear_fault(DREAM_CONFIG_FAULT_KEY);
                         status_task.set(DreamStatus::Disabled).await;
                         continue;
                     }
@@ -146,6 +196,7 @@ pub fn spawn_with_status(
                     match run_one_cycle(&db, &settings, &ipc_keys, &ipc_ollama).await {
                         Ok(()) => {
                             consecutive_failures = 0;
+                            notifications.clear_fault(DREAM_CONFIG_FAULT_KEY);
                             status_task.set(DreamStatus::Idle).await;
                             // Don't re-run immediately; give the kernel/LLM budget a
                             // break even if nothing else changes.
@@ -154,12 +205,30 @@ pub fn spawn_with_status(
                         Err(e) => {
                             consecutive_failures = consecutive_failures.saturating_add(1);
                             let backoff_secs = (60u64 << consecutive_failures.min(4)).min(15 * 60);
+                            let err_str = format!("{e:#}");
                             log::warn!(
-                                "dreaming: cycle failed (attempt {}, backing off {}s): {:?}",
+                                "dreaming: cycle failed (attempt {}, backing off {}s): {}",
                                 consecutive_failures,
                                 backoff_secs,
-                                e
+                                err_str
                             );
+                            if let Some(summary) = classify_permanent_dream_error(&err_str) {
+                                let notif = DaemonNotification::new(
+                                    DREAM_CONFIG_FAULT_KEY,
+                                    DaemonNotificationLevel::Warning,
+                                    "Dreams Model Error",
+                                    summary,
+                                )
+                                .with_action(
+                                    "Select Models",
+                                    DaemonNotificationTarget::OpenModelSelection {
+                                        character_id: None,
+                                    },
+                                );
+                                notifications
+                                    .notify_fault(Some(&conn), ghost.is_ghost(), notif)
+                                    .await;
+                            }
                             status_task.set(DreamStatus::Idle).await;
                             tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                         }
@@ -206,5 +275,15 @@ mod tests {
         assert_eq!(cell.get().await, DreamStatus::Idle);
         cell.set(DreamStatus::Running).await;
         assert_eq!(cell.get().await, DreamStatus::Running);
+    }
+
+    #[test]
+    fn classify_permanent_dream_error_distinguishes_auth_from_transient_errors() {
+        assert!(classify_permanent_dream_error("HTTP 401 Unauthorized: invalid_api_key").is_some());
+        assert!(classify_permanent_dream_error("403 Forbidden: permission_denied").is_some());
+        assert!(classify_permanent_dream_error("Error: model_not_found").is_some());
+        assert!(classify_permanent_dream_error("HTTP 429 rate limit exceeded").is_none());
+        assert!(classify_permanent_dream_error("request timed out after 30s").is_none());
+        assert!(classify_permanent_dream_error("Dream Cycle JSON parse error: EOF").is_none());
     }
 }

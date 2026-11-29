@@ -192,12 +192,26 @@ impl AgentInterface {
 
         let mcp_servers = settings.mcp_servers.clone();
         let conn_clone = conn.clone();
+        let notifs_clone = self.core.notifications.clone();
+        let ghost_clone = self.core.ghost.clone();
         tokio::spawn(async move {
             let statuses = boxxy_claw::sync_and_probe_mcp_servers(mcp_servers).await;
+            crate::daemon::notifications::sync_mcp_fault_notifications(
+                &notifs_clone,
+                Some(&conn_clone),
+                ghost_clone.is_ghost(),
+            )
+            .await;
             boxxy_claw_protocol::characters::update_mcp_status_cache(statuses.clone());
             emit_mcp_status_changed(&conn_clone, &statuses).await;
         });
     }
+
+    #[zbus(signal)]
+    async fn daemon_notification(
+        emitter: &SignalEmitter<'_>,
+        notification_json: String,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn mcp_status_changed(
@@ -775,6 +789,15 @@ impl AgentInterface {
             .collect()
     }
 
+    async fn take_pending_notifications(&self) -> Vec<String> {
+        self.core
+            .notifications
+            .take_pending()
+            .into_iter()
+            .filter_map(|n| serde_json::to_string(&n).ok())
+            .collect()
+    }
+
     async fn terminate_detached_session(
         &self,
         #[zbus(connection)] conn: &zbus::Connection,
@@ -825,19 +848,24 @@ async fn maybe_send_desktop_notification(
     let raw_first = agent_name.split_whitespace().next().unwrap_or(agent_name);
     let first_name = crate::pty::prettify_character_name(raw_first);
     match event {
-        ClawEngineEvent::PushGlobalNotification { title, message } => {
-            notifier::send(conn, title, message).await;
-        }
-        ClawEngineEvent::TaskCompleted { message, .. } => {
+        ClawEngineEvent::TaskCompleted {
+            character_id,
+            message,
+            ..
+        } => {
             let title = format!("{first_name} sends a reminder");
             let body = message
                 .clone()
                 .unwrap_or_else(|| format!("{first_name} has finished a timer."));
-            notifier::send(conn, &title, &body).await;
+            notifier::send(conn, &title, &body, Some(character_id)).await;
         }
-        ClawEngineEvent::LongTaskCompleted { message, .. } => {
+        ClawEngineEvent::LongTaskCompleted {
+            character_id,
+            message,
+            ..
+        } => {
             let title = format!("{first_name} completed a task");
-            notifier::send(conn, &title, message).await;
+            notifier::send(conn, &title, message, Some(character_id)).await;
         }
         _ => {}
     }

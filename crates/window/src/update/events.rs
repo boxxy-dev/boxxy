@@ -228,6 +228,11 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                         .send_blocking(AppInput::ShowToast(ToastRequest::ephemeral(message)));
                 }
             }
+            TerminalEventKind::DaemonNotification(notif) => {
+                if is_primary_restore_window(&inner.window) {
+                    super::notifications::present_daemon_notification(inner, *notif);
+                }
+            }
             TerminalEventKind::RestoreDetached(pid, cwd) => {
                 if !is_primary_restore_window(&inner.window) {
                     return;
@@ -557,6 +562,7 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                     let attr = resolve_character_attribution(&character_id, &agent_name);
                     let display_message = message
                         .unwrap_or_else(|| format!("{} has finished a timer.", attr.first_name));
+                    let focus_pane_id = (!is_tab_selected(inner, pos)).then(|| p_id.clone());
 
                     super::notifications::push_global_notification(
                         inner,
@@ -574,8 +580,10 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                             details: Vec::new(),
                             suppress_toast: false,
                             character_name: Some(attr.first_name),
+                            character_verb: Some("reminds".to_string()),
                             character_color: attr.color,
                             avatar_path: attr.avatar_path,
+                            focus_pane_id,
                         },
                     );
                 }
@@ -590,6 +598,7 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                         crate::sound::play_task_completion_sound();
                     }
 
+                    let is_visible_tab = is_tab_selected(inner, pos);
                     let attr = resolve_character_attribution(&character_id, &agent_name);
                     super::notifications::push_global_notification(
                         inner,
@@ -605,33 +614,15 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                                 is_primary: false,
                             }],
                             details: Vec::new(),
-                            // Redundant because the agent's message is already in the Claw overlay
-                            suppress_toast: true,
-                            character_name: None,
-                            character_color: None,
-                            avatar_path: None,
-                        },
-                    );
-                }
-                ClawEngineEvent::PushGlobalNotification { title, message } => {
-                    super::notifications::push_global_notification(
-                        inner,
-                        Notification {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            level: NotificationLevel::Info,
-                            title,
-                            message,
-                            icon_name: "boxxyclaw-symbolic".to_string(),
-                            actions: vec![NotificationAction {
-                                label: "Dismiss".to_string(),
-                                action_name: "win.dismiss-notification".to_string(),
-                                is_primary: false,
-                            }],
-                            details: Vec::new(),
-                            suppress_toast: false,
-                            character_name: None,
-                            character_color: None,
-                            avatar_path: None,
+                            // Suppress redundant toast only when the user is already viewing this tab;
+                            // for background tabs, surface a rich character toast with a 1-click "View" jump.
+                            suppress_toast: is_visible_tab,
+                            character_name: (!is_visible_tab).then_some(attr.first_name),
+                            character_verb: (!is_visible_tab)
+                                .then(|| "finished a task".to_string()),
+                            character_color: attr.color,
+                            avatar_path: attr.avatar_path,
+                            focus_pane_id: (!is_visible_tab).then_some(p_id),
                         },
                     );
                 }
@@ -661,7 +652,8 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
         }
         TerminalEventKind::RestoreDetached(_, _)
         | TerminalEventKind::SpawnCharacter(_, _)
-        | TerminalEventKind::DetachedSessionsChanged(_) => {}
+        | TerminalEventKind::DetachedSessionsChanged(_)
+        | TerminalEventKind::DaemonNotification(_) => {}
     }
 }
 

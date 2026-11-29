@@ -32,9 +32,13 @@ pub struct Notification {
     #[serde(default)]
     pub character_name: Option<String>,
     #[serde(default)]
+    pub character_verb: Option<String>,
+    #[serde(default)]
     pub character_color: Option<String>,
     #[serde(default)]
     pub avatar_path: Option<String>,
+    #[serde(default)]
+    pub focus_pane_id: Option<String>,
 }
 
 impl Notification {
@@ -80,8 +84,10 @@ impl Notification {
             details,
             suppress_toast: false,
             character_name: None,
+            character_verb: None,
             character_color: None,
             avatar_path: None,
+            focus_pane_id: None,
         }
     }
 
@@ -107,8 +113,10 @@ impl Notification {
             details: vec![("Version".to_string(), version.to_string())],
             suppress_toast: false,
             character_name: None,
+            character_verb: None,
             character_color: None,
             avatar_path: None,
+            focus_pane_id: None,
         }
     }
 
@@ -127,8 +135,10 @@ impl Notification {
             details: Vec::new(),
             suppress_toast: false,
             character_name: None,
+            character_verb: None,
             character_color: None,
             avatar_path: None,
+            focus_pane_id: None,
         }
     }
 }

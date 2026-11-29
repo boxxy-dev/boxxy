@@ -751,6 +751,25 @@ impl McpClientManager {
         .await
     }
 
+    /// Returns `[(server_name, last_error)]` sorted alphabetically for any currently enabled
+    /// MCP server that tripped a permanent configuration or authorization circuit-breaker fault
+    /// (excluding offline loopback servers and transient network timeouts).
+    pub async fn permanent_failures(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = {
+            let configs = self.configs.read().await;
+            let failed = self.failed_servers.read().await;
+            failed
+                .iter()
+                .filter(|(name, state)| {
+                    state.cooldown == PERMANENT_CONFIG_COOLDOWN && configs.contains_key(*name)
+                })
+                .map(|(name, state)| (name.clone(), state.last_error.clone()))
+                .collect()
+        };
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     /// Builds `rig::tool::DynamicTool` instances for all enabled MCP servers concurrently
     /// while preserving deterministic `(server_name, tool)` ordering for LLM prompt prefix caching.
     ///

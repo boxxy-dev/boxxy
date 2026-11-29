@@ -13,6 +13,23 @@ pub mod models;
 pub mod store;
 
 static DB: OnceCell<Db> = OnceCell::const_new();
+static LEGACY_RESET_BACKUP: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Takes the backup file path (`<db_path>.bak`) if a legacy pre-v15 SQLite database
+/// was backed up and reset during startup, returning `Some` at most once per process.
+#[must_use]
+pub fn take_legacy_reset_backup_path() -> Option<PathBuf> {
+    LEGACY_RESET_BACKUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+pub(crate) fn record_legacy_reset_backup(bak_path: PathBuf) {
+    *LEGACY_RESET_BACKUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bak_path);
+}
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 5;
 

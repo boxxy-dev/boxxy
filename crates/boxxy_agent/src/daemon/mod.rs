@@ -1,10 +1,14 @@
 pub mod dreaming;
 pub mod lifecycle;
+pub mod notifications;
 pub mod power;
 pub mod priority;
 pub mod singleton;
 
 use anyhow::Result;
+use boxxy_claw_protocol::{
+    DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
+};
 use log::info;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -27,6 +31,8 @@ pub struct DaemonCore {
     /// What the maintenance subsystem is doing right now, readable via
     /// `MaintenanceSubsystem::get_maintenance_status()`.
     pub dream_status: dreaming::DreamStatusCell,
+    /// Bounded, edge-triggered daemon notification hub (`boxxy-agent` → `boxxy-window`).
+    pub notifications: notifications::NotificationHub,
     pub db: boxxy_db::Db,
 }
 
@@ -53,6 +59,25 @@ impl DaemonCore {
         let (power_tx, power) = power::channel();
         let ghost = lifecycle::start(client_rx);
         let dream_status = dreaming::DreamStatusCell::default();
+        let notifications = notifications::NotificationHub::new();
+
+        if let Some(bak_path) = boxxy_db::take_legacy_reset_backup_path() {
+            let bak_name = bak_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("boxxy.db.bak");
+            let _ = notifications.record_fault(
+                true,
+                DaemonNotification::new(
+                    "db:legacy-reset",
+                    DaemonNotificationLevel::Warning,
+                    "Database Upgraded",
+                    format!("Legacy database was reset cleanly. Backup saved as {bak_name}."),
+                )
+                .with_persistent(true)
+                .with_action("Open Folder", DaemonNotificationTarget::OpenClawDataFolder),
+            );
+        }
 
         let core = Arc::new(Self {
             state,
@@ -60,6 +85,7 @@ impl DaemonCore {
             power: power.clone(),
             ghost: ghost.clone(),
             dream_status: dream_status.clone(),
+            notifications: notifications.clone(),
             db: db.clone(),
         });
 
@@ -105,20 +131,14 @@ impl DaemonCore {
         // Dream cycle: niceness-19, battery-gated, ghost-gated,
         // setting-gated. Owns its own status cell; we hand it ours so
         // `MaintenanceSubsystem::get_maintenance_status()` reads the same state.
-        dreaming::spawn_with_status(
-            power.clone(),
-            ghost.clone(),
-            dream_status.clone(),
-            db.clone(),
-            core.state.api_keys.clone(),
-            core.state.ollama_url.clone(),
-        );
+        dreaming::spawn_with_status(&core, conn.clone());
 
         // MCP background health monitor: warms up configured MCP servers at startup,
         // periodically checks local/active MCP server liveness while any UI window is attached,
         // and pushes `McpStatusChanged` over D-Bus whenever a server connects or disconnects.
         let conn_for_mcp = conn.clone();
         let ghost_for_mcp = ghost.clone();
+        let notifs_for_mcp = notifications.clone();
         tokio::spawn(async move {
             let mut last_statuses: Option<Vec<(String, bool)>> = None;
             loop {
@@ -130,6 +150,12 @@ impl DaemonCore {
                 if has_enabled && (!ghost_for_mcp.is_ghost() || last_statuses.is_none()) {
                     let statuses =
                         boxxy_claw::sync_and_probe_mcp_servers(settings.mcp_servers.clone()).await;
+                    notifications::sync_mcp_fault_notifications(
+                        &notifs_for_mcp,
+                        Some(&conn_for_mcp),
+                        ghost_for_mcp.is_ghost(),
+                    )
+                    .await;
                     if last_statuses.as_ref() != Some(&statuses) {
                         last_statuses = Some(statuses.clone());
                         boxxy_claw_protocol::characters::update_mcp_status_cache(statuses.clone());
@@ -138,9 +164,30 @@ impl DaemonCore {
                 } else if !has_enabled && last_statuses.as_ref().is_none_or(|s| !s.is_empty()) {
                     let empty = Vec::new();
                     last_statuses = Some(empty.clone());
+                    notifs_for_mcp
+                        .retain_faults_with_prefix("mcp:fault:", &std::collections::HashSet::new());
                     boxxy_claw_protocol::characters::update_mcp_status_cache(empty.clone());
                     crate::ipc::emit_mcp_status_changed(&conn_for_mcp, &empty).await;
                 }
+
+                notifications::check_skill_watcher_limit_notification(
+                    &notifs_for_mcp,
+                    Some(&conn_for_mcp),
+                    ghost_for_mcp.is_ghost(),
+                )
+                .await;
+                if crate::character_watcher::take_character_watch_limit_exhausted() {
+                    let notif = DaemonNotification::new(
+                        "watcher:characters-limit",
+                        DaemonNotificationLevel::Warning,
+                        "Character Auto-Reload Paused",
+                        "Reached Linux file watch limit (fs.inotify.max_user_watches).",
+                    );
+                    notifs_for_mcp
+                        .notify_fault(Some(&conn_for_mcp), ghost_for_mcp.is_ghost(), notif)
+                        .await;
+                }
+
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }
         });
@@ -213,11 +260,15 @@ impl DaemonCore {
 
             let registry_for_reload = registry.clone();
             let workspace_for_reload = workspace.clone();
+            let notifs_for_reload = notifications.clone();
+            let conn_for_reload = conn.clone();
+            let ghost_for_reload = ghost.clone();
             tokio::spawn(async move {
                 while watcher_rx.recv().await.is_some() {
                     log::info!("Character catalog change detected, reloading...");
                     match registry_for_reload.reload_catalog().await {
                         Ok((changed_char_ids, migrated_holder_ids)) => {
+                            notifs_for_reload.clear_fault("character:reload");
                             let snapshot = registry_for_reload.snapshot().await;
                             // Sync live agent display names across hosted sessions (handles renames & migrations)
                             {
@@ -265,6 +316,23 @@ impl DaemonCore {
                         }
                         Err(e) => {
                             log::warn!("Character hot-reload aborted (parse error): {e}");
+                            let notif = DaemonNotification::new(
+                                "character:reload",
+                                DaemonNotificationLevel::Warning,
+                                "Character Reload Failed",
+                                e.to_string(),
+                            )
+                            .with_action(
+                                "Open Folder",
+                                DaemonNotificationTarget::OpenCharactersFolder,
+                            );
+                            notifs_for_reload
+                                .notify_fault(
+                                    Some(&conn_for_reload),
+                                    ghost_for_reload.is_ghost(),
+                                    notif,
+                                )
+                                .await;
                         }
                     }
                 }

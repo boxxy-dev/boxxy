@@ -190,6 +190,7 @@ mod pending_drain_tests {
                 crate::engine::session::InFlightSnapshot::default(),
             )),
             last_turn_paused_queue: false,
+            autonomous_wake_in_flight: false,
         }
     }
 

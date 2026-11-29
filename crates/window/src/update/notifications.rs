@@ -63,6 +63,14 @@ pub fn push_global_notification(inner: &mut AppWindowInner, ready: Notification)
     } else if let Some(rich_widget) = build_character_reminder_toast_widget(&ready) {
         toast.set_custom_title(Some(&rich_widget));
         toast.set_timeout(6);
+        if let Some(ref target_pane_id) = ready.focus_pane_id {
+            toast.set_button_label(Some("View"));
+            let tx_view = inner.tx.clone();
+            let pane_id = target_pane_id.clone();
+            toast.connect_button_clicked(move |_| {
+                let _ = tx_view.send_blocking(AppInput::FocusPaneById(pane_id.clone()));
+            });
+        }
     } else {
         toast.set_timeout(5);
     }
@@ -321,8 +329,9 @@ fn build_character_reminder_toast_widget(notif: &Notification) -> Option<gtk4::W
     }
     header_hbox.append(&name_lbl);
 
+    let verb = notif.character_verb.as_deref().unwrap_or("reminds");
     let verb_lbl = gtk4::Label::builder()
-        .label("reminds")
+        .label(verb)
         .css_classes(["caption", "dim-label"])
         .halign(gtk4::Align::Start)
         .valign(gtk4::Align::Center)
@@ -346,4 +355,214 @@ fn build_character_reminder_toast_widget(notif: &Notification) -> Option<gtk4::W
 
     root.append(&text_vbox);
     Some(root.upcast())
+}
+
+const MAX_DEFERRED_WINDOW_NOTIFICATIONS: usize = 16;
+
+pub fn present_daemon_notification(
+    inner: &mut AppWindowInner,
+    notif: boxxy_claw_protocol::DaemonNotification,
+) {
+    if inner.force_close.get() {
+        return;
+    }
+
+    // Defer presentation while a modal dialog (`Welcome`, `What's New`, `Preferences`) is open;
+    // `connect_visible_dialog_notify` dispatches `FlushDeferredNotifications` when it closes.
+    if inner.window.visible_dialog().is_some() {
+        if let Some(existing) = inner
+            .pending_daemon_notifications
+            .iter_mut()
+            .find(|n| n.dedup_key == notif.dedup_key)
+        {
+            *existing = notif;
+        } else {
+            if inner.pending_daemon_notifications.len() >= MAX_DEFERRED_WINDOW_NOTIFICATIONS {
+                inner.pending_daemon_notifications.pop_front();
+            }
+            inner.pending_daemon_notifications.push_back(notif);
+        }
+        return;
+    }
+
+    show_daemon_toast_now(inner, notif);
+}
+
+pub fn flush_deferred_daemon_notifications(inner: &mut AppWindowInner) {
+    if inner.force_close.get() || inner.window.visible_dialog().is_some() {
+        return;
+    }
+    while let Some(notif) = inner.pending_daemon_notifications.pop_front() {
+        show_daemon_toast_now(inner, notif);
+    }
+}
+
+fn show_daemon_toast_now(
+    inner: &mut AppWindowInner,
+    notif: boxxy_claw_protocol::DaemonNotification,
+) {
+    let toast = adw::Toast::new(&notif.message);
+    toast.set_use_markup(false);
+    toast.set_custom_title(Some(&build_daemon_notification_toast_widget(&notif)));
+    toast.set_timeout(if notif.persistent { 0 } else { 7 });
+
+    if let Some(action) = notif.action {
+        toast.set_button_label(Some(&action.label));
+        let tx = inner.tx.clone();
+        let win_weak = inner.window.downgrade();
+        let target = action.target;
+        toast.connect_button_clicked(move |_| {
+            dispatch_daemon_notification_target(&tx, &win_weak, &target);
+        });
+    }
+
+    inner.toast_overlay.add_toast(toast);
+}
+
+fn dispatch_daemon_notification_target(
+    tx: &async_channel::Sender<AppInput>,
+    win_weak: &gtk4::glib::WeakRef<adw::ApplicationWindow>,
+    target: &boxxy_claw_protocol::DaemonNotificationTarget,
+) {
+    use boxxy_claw_protocol::DaemonNotificationTarget;
+
+    match target {
+        DaemonNotificationTarget::OpenPreferencesPage(page) => {
+            let _ = tx.send_blocking(AppInput::OpenPreferencesPage(page.clone()));
+        }
+        DaemonNotificationTarget::OpenModelSelection { character_id } => {
+            let _ = tx.send_blocking(AppInput::ModelSelectionFor(character_id.clone()));
+        }
+        DaemonNotificationTarget::OpenCharactersFolder => {
+            let dir = boxxy_claw_protocol::character_loader::get_characters_dir()
+                .unwrap_or_else(|_| boxxy_sys_utils::get_config_dir().join("boxxyclaw/characters"));
+            open_directory_portal_safe(win_weak.clone(), dir);
+        }
+        DaemonNotificationTarget::OpenClawDataFolder => {
+            let dir = boxxy_sys_utils::get_config_dir().join("boxxyclaw");
+            open_directory_portal_safe(win_weak.clone(), dir);
+        }
+        DaemonNotificationTarget::FocusPane { pane_id } => {
+            let _ = tx.send_blocking(AppInput::FocusPaneById(pane_id.clone()));
+        }
+    }
+}
+
+fn open_directory_portal_safe(
+    win_weak: gtk4::glib::WeakRef<adw::ApplicationWindow>,
+    dir: std::path::PathBuf,
+) {
+    gtk4::glib::spawn_future_local(async move {
+        let dir_for_io = dir.clone();
+        let _ = boxxy_sys_utils::runtime()
+            .spawn(async move { tokio::fs::create_dir_all(&dir_for_io).await })
+            .await;
+
+        let Some(win) = win_weak.upgrade() else {
+            return;
+        };
+        let root_win = win.upcast::<gtk4::Window>();
+        let file = gtk4::gio::File::for_path(&dir);
+        let file_fallback = file.clone();
+        let root_fallback = root_win.downgrade();
+        let launcher = gtk4::FileLauncher::new(Some(&file));
+        launcher.launch(
+            Some(&root_win),
+            gtk4::gio::Cancellable::NONE,
+            move |res| {
+                if let Err(err) = res
+                    && !matches!(
+                        err.kind::<gtk4::DialogError>(),
+                        Some(gtk4::DialogError::Cancelled | gtk4::DialogError::Dismissed)
+                    )
+                {
+                    let uri_launcher = gtk4::UriLauncher::new(&file_fallback.uri());
+                    let parent = root_fallback.upgrade();
+                    uri_launcher.launch(parent.as_ref(), gtk4::gio::Cancellable::NONE, |_| {});
+                }
+            },
+        );
+    });
+}
+
+pub fn focus_pane_by_id(inner: &mut AppWindowInner, pane_id: &str) {
+    if pane_id.is_empty() {
+        return;
+    }
+    for tab in &inner.tabs {
+        if tab.controller.get_pane_ids().iter().any(|id| id == pane_id) {
+            inner.window.present();
+            let page = inner.tab_view.page(tab.controller.widget());
+            inner.tab_view.set_selected_page(&page);
+            let _ = tab.controller.focus_pane_by_id(pane_id);
+            return;
+        }
+    }
+
+    // If the target pane was detached into the background daemon, ask `boxxy-agent`
+    // to restore and focus it.
+    let target = pane_id.to_string();
+    gtk4::glib::spawn_future_local(async move {
+        let agent = boxxy_terminal::get_agent().await;
+        let _ = agent.request_focus_pane(target).await;
+    });
+}
+
+fn build_daemon_notification_toast_widget(
+    notif: &boxxy_claw_protocol::DaemonNotification,
+) -> gtk4::Widget {
+    use boxxy_claw_protocol::DaemonNotificationLevel;
+
+    let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    root.set_valign(gtk4::Align::Center);
+    root.set_margin_top(2);
+    root.set_margin_bottom(2);
+    root.set_margin_start(2);
+
+    let (icon_name, color_class) = match notif.level {
+        DaemonNotificationLevel::Info => ("dialog-information-symbolic", "accent"),
+        DaemonNotificationLevel::Warning => ("dialog-warning-symbolic", "warning"),
+        DaemonNotificationLevel::Error => ("dialog-error-symbolic", "error"),
+    };
+
+    let icon = gtk4::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes([color_class])
+        .valign(gtk4::Align::Center)
+        .build();
+    root.append(&icon);
+
+    let text_vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+    text_vbox.set_valign(gtk4::Align::Center);
+    text_vbox.set_hexpand(true);
+    text_vbox.set_vexpand(false);
+
+    if !notif.title.trim().is_empty() {
+        let title_lbl = gtk4::Label::builder()
+            .label(&notif.title)
+            .css_classes(["caption", "heading"])
+            .halign(gtk4::Align::Start)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(44)
+            .build();
+        text_vbox.append(&title_lbl);
+    }
+
+    let msg_lbl = gtk4::Label::builder()
+        .label(&notif.message)
+        .css_classes(["claw-toast-message"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(48)
+        .lines(2)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    text_vbox.append(&msg_lbl);
+
+    root.append(&text_vbox);
+    root.upcast()
 }

@@ -118,6 +118,8 @@ pub enum AppInput {
     SetClawActive(bool, Option<String>),
     SetClawActiveGlobal(bool),
     ModelSelection,
+    ModelSelectionFor(Option<String>),
+    FocusPaneById(String),
     ThemeSelected(Box<boxxy_themes::ParsedPaletteStatic>),
     CommandPalette,
     ReloadEngine,
@@ -156,6 +158,8 @@ pub enum AppInput {
         is_maximized: bool,
     },
     PushGlobalNotification(Box<Notification>),
+    PresentDaemonNotification(Box<boxxy_claw_protocol::DaemonNotification>),
+    FlushDeferredNotifications,
     ShowToast(ToastRequest),
     DismissNotification(String),
     StartUpdateDownload(String, String, String, Option<String>), // (url, date, new_commit, checksum_url)
@@ -214,6 +218,8 @@ pub struct AppWindowInner {
     pub active_update_notification: Option<Notification>,
     pub active_broadcast_toast: Option<crate::update::broadcast::ActiveBroadcastToast>,
     pub open_news_dialog: Option<crate::update::broadcast_dialog::BoxxyNewsDialogHandle>,
+    pub pending_daemon_notifications:
+        std::collections::VecDeque<boxxy_claw_protocol::DaemonNotification>,
     pub last_notified_broken_default: Option<String>,
     pub last_effective_keys: std::collections::HashMap<String, String>,
     pub initial_launch: Option<TabLaunchSpec>,

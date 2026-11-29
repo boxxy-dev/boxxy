@@ -61,6 +61,10 @@ pub trait Agent {
     /// no UI window was open.
     async fn take_pending_character_spawns(&self) -> zbus::Result<Vec<(String, String)>>;
 
+    /// Drains any `DaemonNotification` JSON payloads queued while no UI window was open
+    /// (at daemon startup or during Ghost Mode).
+    async fn take_pending_notifications(&self) -> zbus::Result<Vec<String>>;
+
     /// Terminates a detached background shell (`pid`, or `0` for all).
     async fn terminate_detached_session(&self, pid: u32) -> zbus::Result<()>;
 
@@ -136,4 +140,7 @@ pub trait Agent {
 
     #[zbus(signal)]
     async fn mcp_status_changed(&self, statuses_json: String) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn daemon_notification(&self, notification_json: String) -> zbus::Result<()>;
 }

@@ -12,3 +12,10 @@ pub async fn sync_and_probe_mcp_servers(
     manager.update_configs(servers).await;
     manager.get_server_statuses().await
 }
+
+/// Returns `[(server_name, error_message)]` for any enabled MCP server currently
+/// holding a permanent configuration or authorization fault.
+pub async fn permanent_mcp_failures() -> Vec<(String, String)> {
+    let manager = boxxy_mcp::manager::global_manager().await;
+    manager.permanent_failures().await
+}

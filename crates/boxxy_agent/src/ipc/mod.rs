@@ -579,6 +579,7 @@ mod tests {
             power: power_monitor,
             ghost,
             dream_status,
+            notifications: crate::daemon::notifications::NotificationHub::new(),
             db,
         });
         let claw_subsystem = ClawSubsystem::new(state);
@@ -586,6 +587,7 @@ mod tests {
             claw_subsystem,
         ))));
 
+        let core_for_test = core.clone();
         let (server_conn, client_conn) = futures_util::try_join!(
             Builder::unix_stream(p0)
                 .server(Guid::generate())
@@ -603,6 +605,7 @@ mod tests {
         )
         .expect("p2p connections should build");
 
+        let server_conn_for_signal = server_conn.clone();
         let _server_task = tokio::spawn(async move {
             let _keep = server_conn;
             std::future::pending::<()>().await;
@@ -647,6 +650,59 @@ mod tests {
             .await
             .expect("second drain");
         assert!(empty.is_empty());
+
+        // 3. Ghost-Mode notifications queue in NotificationHub and drain via TakePendingNotifications
+        let ghost_notif = boxxy_claw_protocol::DaemonNotification::new(
+            "dreaming:config-fault",
+            boxxy_claw_protocol::DaemonNotificationLevel::Warning,
+            "Dreams Model Error",
+            "Authentication failed (401).",
+        );
+        core_for_test
+            .notifications
+            .notify_fault(Some(&server_conn_for_signal), true, ghost_notif.clone())
+            .await;
+
+        let pending_notifs = agent_proxy
+            .take_pending_notifications()
+            .await
+            .expect("take_pending_notifications");
+        assert_eq!(pending_notifs.len(), 1);
+        let decoded_notif: boxxy_claw_protocol::DaemonNotification =
+            serde_json::from_str(&pending_notifs[0]).expect("decode notification");
+        assert_eq!(decoded_notif, ghost_notif);
+        assert!(
+            agent_proxy
+                .take_pending_notifications()
+                .await
+                .expect("second notif drain")
+                .is_empty()
+        );
+
+        // 4. Live attached notification streams immediately over `DaemonNotification` D-Bus signal
+        let mut notif_stream = agent_proxy
+            .receive_daemon_notification()
+            .await
+            .expect("subscribe daemon_notification");
+        let live_notif = boxxy_claw_protocol::DaemonNotification::new(
+            "character:reload",
+            boxxy_claw_protocol::DaemonNotificationLevel::Warning,
+            "Character Reload Failed",
+            "Invalid TOML syntax.",
+        );
+        core_for_test
+            .notifications
+            .notify_fault(Some(&server_conn_for_signal), false, live_notif.clone())
+            .await;
+
+        let sig = tokio::time::timeout(std::time::Duration::from_secs(3), notif_stream.next())
+            .await
+            .expect("timed out waiting for DaemonNotification signal")
+            .expect("signal stream ended");
+        let sig_args = sig.args().expect("signal args");
+        let received_live: boxxy_claw_protocol::DaemonNotification =
+            serde_json::from_str(&sig_args.notification_json).expect("decode live signal");
+        assert_eq!(received_live, live_notif);
     }
 
     #[tokio::test]
@@ -669,6 +725,7 @@ mod tests {
             power: power_monitor,
             ghost,
             dream_status,
+            notifications: crate::daemon::notifications::NotificationHub::new(),
             db,
         });
         let claw_subsystem = ClawSubsystem::new(state);

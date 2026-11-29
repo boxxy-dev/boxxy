@@ -5,6 +5,7 @@ pub mod characters;
 pub mod diff;
 pub mod environment;
 pub mod messages;
+pub mod notification;
 pub mod rows;
 pub mod skill_loader;
 pub mod slash;
@@ -20,6 +21,9 @@ pub use diff::{
 };
 pub use environment::{ClawEnvironment, ProcessSample, extract_last_command_from_snapshot};
 pub use messages::{ClawEngineEvent, ClawMessage, ImageAttachmentMeta, QueuedPromptSummary};
+pub use notification::{
+    DaemonNotification, DaemonNotificationAction, DaemonNotificationLevel, DaemonNotificationTarget,
+};
 pub use rows::PersistentClawRow;
 pub use slash::{SlashCommand, SlashSubmitEffect, classify_submit_effect};
 pub use status::{

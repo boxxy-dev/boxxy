@@ -186,6 +186,7 @@ impl ClawSession {
             }
 
             let live_cwd = self.resolve_live_cwd(ctx).await;
+            self.state.lock().await.autonomous_wake_in_flight = true;
             ctx.current_turn = Some(spawn_turn(
                 self.pane_id.clone(),
                 self.session_id.clone(),
@@ -259,6 +260,7 @@ impl ClawSession {
             }
 
             let live_cwd = self.resolve_live_cwd(ctx).await;
+            self.state.lock().await.autonomous_wake_in_flight = true;
             ctx.current_turn = Some(spawn_turn(
                 self.pane_id.clone(),
                 self.session_id.clone(),
@@ -317,6 +319,7 @@ impl ClawSession {
         })
         .await;
 
+        self.state.lock().await.autonomous_wake_in_flight = true;
         ctx.current_turn = Some(spawn_turn(
             self.pane_id.clone(),
             self.session_id.clone(),

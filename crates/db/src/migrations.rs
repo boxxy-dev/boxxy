@@ -247,7 +247,15 @@ async fn prepare_bootstrap_state(
             if let Some(path) = db_path {
                 create_pre_migration_backup(conn, path).await;
             }
-            reset_legacy_pre_v15_database(conn, migrations).await?;
+            let did_reset = reset_legacy_pre_v15_database(conn, migrations).await?;
+            if did_reset
+                && let Some(path) = db_path
+            {
+                let bak = backup_path_for(path);
+                if bak.exists() {
+                    crate::record_legacy_reset_backup(bak);
+                }
+            }
             Ok(BootstrapState::FreshBootstrapped)
         }
         Err(err) => {
@@ -285,15 +293,17 @@ async fn bootstrap_fresh_schema_in_tx(
 }
 
 /// Atomically drops all legacy `< v15` objects and bootstraps the current schema.
+/// Returns `Ok(true)` if this connection performed the reset, or `Ok(false)` if a
+/// concurrent caller already bootstrapped the `migration` journal.
 async fn reset_legacy_pre_v15_database(
     conn: &mut SqliteConnection,
     migrations: &[Migration],
-) -> Result<()> {
+) -> Result<bool> {
     sqlx::raw_sql("PRAGMA foreign_keys = OFF")
         .execute(&mut *conn)
         .await?;
 
-    let res: Result<()> = async {
+    let res: Result<bool> = async {
         sqlx::raw_sql("BEGIN IMMEDIATE").execute(&mut *conn).await?;
 
         // Re-check inside lock in case a concurrent process already reset and bootstrapped.
@@ -304,7 +314,7 @@ async fn reset_legacy_pre_v15_database(
         .await?;
         if has_journal.is_some() {
             sqlx::raw_sql("COMMIT").execute(&mut *conn).await?;
-            return Ok(());
+            return Ok(false);
         }
 
         log::warn!(
@@ -315,7 +325,7 @@ async fn reset_legacy_pre_v15_database(
         bootstrap_fresh_schema_in_tx(conn, migrations).await?;
 
         sqlx::raw_sql("COMMIT").execute(&mut *conn).await?;
-        Ok(())
+        Ok(true)
     }
     .await;
 
@@ -881,8 +891,15 @@ mod tests {
         .unwrap();
         legacy_pool.close().await;
 
+        let _ = crate::take_legacy_reset_backup_path();
         let reopened = Db::open_at(&db_path).await.unwrap();
-        assert!(backup_path_for(&db_path).exists());
+        let expected_bak = backup_path_for(&db_path);
+        assert!(expected_bak.exists());
+        assert_eq!(
+            crate::take_legacy_reset_backup_path().as_deref(),
+            Some(expected_bak.as_path())
+        );
+        assert_eq!(crate::take_legacy_reset_backup_path(), None);
 
         let obsolete: Option<(String,)> = sqlx::query_as(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'obsolete_preview_table'",
