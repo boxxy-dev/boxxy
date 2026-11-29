@@ -14,7 +14,7 @@ anyhow.workspace = true
 boxxy-agent = { path = "../boxxy_agent" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-keybindings.workspace = true
-boxxy-mcp = { workspace = true, default-features = false }
+boxxy-mcp.workspace = true
 boxxy-preferences = { path = "../preferences" }
 boxxy-sys-utils.workspace = true
 boxxy-themes.workspace = true
