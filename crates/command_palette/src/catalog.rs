@@ -391,6 +391,7 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
     items.push(cmd_for_id(&km, Id::SelectAll, None));
     items.push(cmd_for_id(&km, Id::CopyLastOutput, None));
     items.push(cmd_for_id(&km, Id::Search, Some("Search in Terminal")));
+    items.push(cmd_for_id(&km, Id::ToggleViMode, None));
     items.push(cmd_for_id(&km, Id::PrevPrompt, None));
     items.push(cmd_for_id(&km, Id::NextPrompt, None));
     items.push(cmd_for_id(&km, Id::OpenScrollback, None));

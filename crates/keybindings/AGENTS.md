@@ -6,9 +6,9 @@ Centralizes keyboard shortcut definitions, custom `keybindings.toml` persistence
 ## Architecture & Modules
 
 - **`src/action.rs` (`ShortcutId`, `ShortcutCategory`, `ActionScope`, `TerminalInputMode`):**
-  - Defines all 50 user-bindable actions across `General`, `Terminal`, `Split Panes`, and `Tabs` (including `Alt+1`..`Alt+0` tab switching and `Ctrl+Shift+B` for `Ask Side Question (/btw)`).
+  - Defines all 51 user-bindable actions across `General`, `Terminal`, `Split Panes`, and `Tabs` (including `Ctrl+Shift+Space` for `Toggle Vi Mode`, `Alt+1`..`Alt+0` tab switching, and `Ctrl+Shift+B` for `Ask Side Question (/btw)`).
   - Declares explicit `ActionScope` tiers (`GlobalWindow` -> `PaneOrOverlay` -> `TerminalFocused`) so terminal-specific shortcuts (`Copy`, `Paste`, `Select All`, `PrevPrompt`, `NextPrompt`) never hijack standard GTK text editing inside `MsgBar` or `Preferences` entries even when customized.
-  - Includes `TerminalInputMode` (`Normal`, `Search`, `ViNormal`, `ViVisual`) hooks prepared for Stage 2 Vi/Copy Mode.
+  - Uses `TerminalInputMode` (`Normal`, `Search`, `ViNormal`, `ViVisual`) in `controller.rs` so unmodified keys and Vi's single-Ctrl chords (`Ctrl+d/u/f/b/v/e/y/c`) pass cleanly to `TerminalWidget`'s `ViController` while `ToggleViMode` and global/pane shortcuts remain active.
 - **`src/defaults.rs` (`ACTION_SPECS`, `spec_for`):**
   - Canonical static catalog of titles, `win.*` action targets, default chords, search keywords, and automatic numpad/layout fallback aliases (`KP_Add`, `equal`, `KP_Subtract`, `KP_0`, `Ctrl+Insert`).
 - **`src/trigger.rs` (`Chord`):**

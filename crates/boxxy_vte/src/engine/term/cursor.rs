@@ -68,7 +68,7 @@ impl<T> Term<T> {
 
     /// Update the active selection to match the vi mode cursor position.
     #[inline]
-    pub(super) fn vi_mode_recompute_selection(&mut self) {
+    pub(crate) fn vi_mode_recompute_selection(&mut self) {
         // Require vi mode to be active.
         if !self.mode.contains(TermMode::VI) {
             return;

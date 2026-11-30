@@ -20,6 +20,7 @@ pub struct RenderState {
     pub total_lines: usize,
     pub display_offset: i32,
     pub cursor_point: Point,
+    pub vi_cursor_point: Point,
     pub cursor_style: Option<CursorStyle>,
     pub selection_range: Option<SelectionRange>,
     pub selection_text: Option<Arc<str>>,
@@ -70,6 +71,7 @@ impl RenderState {
             total_lines,
             display_offset,
             cursor_point: grid.cursor.point,
+            vi_cursor_point: term.vi_mode_cursor.point,
             cursor_style: term.cursor_style,
             selection_range,
             selection_text,
@@ -133,6 +135,7 @@ impl RenderState {
         self.total_lines = total_lines;
         self.display_offset = display_offset;
         self.cursor_point = term.grid().cursor.point;
+        self.vi_cursor_point = term.vi_mode_cursor.point;
         self.cursor_style = term.cursor_style;
         self.selection_range = term.selection.as_ref().and_then(|s| s.to_range(term));
         self.selection_text = if let Some(range) = self.selection_range {

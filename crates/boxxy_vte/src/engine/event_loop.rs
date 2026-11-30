@@ -18,6 +18,7 @@ use crate::engine::term::ClipboardType;
 use crate::engine::term::{RenderState, Term};
 use crate::engine::tty;
 use crate::engine::tty::{EventedPty, EventedReadWrite};
+use crate::engine::vi_actions::ViAction;
 use arc_swap::ArcSwap;
 use log::error;
 use tokio::io::unix::AsyncFd;
@@ -79,6 +80,10 @@ pub enum Msg {
     CopySelection(ClipboardType),
     CopyLastCommandOutput(ClipboardType),
     Search(String, Direction, bool, bool),
+    ViAction(ViAction),
+    ViExtractForClaw(tokio::sync::oneshot::Sender<Option<String>>),
+    ViOpenLink(tokio::sync::oneshot::Sender<Option<String>>),
+    ViSearchWord(Direction, tokio::sync::oneshot::Sender<Option<String>>),
     GetTextSnapshot(usize, usize, tokio::sync::oneshot::Sender<String>),
     DumpBuffer(bool, tokio::sync::oneshot::Sender<String>),
 }
@@ -406,8 +411,39 @@ where
                                             self.terminal.last_column(),
                                         )
                                     };
+                                    let is_vi = self
+                                        .terminal
+                                        .mode()
+                                        .contains(crate::engine::term::TermMode::VI);
                                     let mut at_unwrapped_end = false;
-                                    if let Some(ref sel) = self.terminal.selection
+                                    if is_vi {
+                                        let cur = self.terminal.vi_mode_cursor.point;
+                                        if direction == Direction::Right {
+                                            let last = Point::new(
+                                                self.terminal.bottommost_line(),
+                                                self.terminal.last_column(),
+                                            );
+                                            if cur >= last && !wrap_around {
+                                                at_unwrapped_end = true;
+                                            }
+                                            origin = cur.add(
+                                                &self.terminal,
+                                                crate::engine::index::Boundary::Grid,
+                                                1,
+                                            );
+                                        } else {
+                                            let first =
+                                                Point::new(self.terminal.topmost_line(), Column(0));
+                                            if cur <= first && !wrap_around {
+                                                at_unwrapped_end = true;
+                                            }
+                                            origin = cur.sub(
+                                                &self.terminal,
+                                                crate::engine::index::Boundary::Grid,
+                                                1,
+                                            );
+                                        }
+                                    } else if let Some(ref sel) = self.terminal.selection
                                         && let Some(range) = sel.to_range(&self.terminal)
                                     {
                                         if direction == Direction::Right {
@@ -454,14 +490,74 @@ where
                                     };
 
                                     if let Some(m) = match_opt {
-                                        self.terminal.selection = Some(Selection::new(SelectionType::Simple, *m.start(), Side::Left));
-                                        if let Some(ref mut sel) = self.terminal.selection {
-                                            sel.update(*m.end(), Side::Right);
+                                        if is_vi {
+                                            self.terminal.vi_jump_to_match(*m.start());
+                                        } else {
+                                            self.terminal.selection = Some(Selection::new(SelectionType::Simple, *m.start(), Side::Left));
+                                            if let Some(ref mut sel) = self.terminal.selection {
+                                                sel.update(*m.end(), Side::Right);
+                                            }
+                                            self.terminal.scroll_to_point(*m.start());
                                         }
-                                        self.terminal.scroll_to_point(*m.start());
                                         needs_render = true;
                                     }
                                 }
+                            },
+                            Ok(Msg::ViAction(action)) => {
+                                let outcome = self.terminal.vi_apply_action(action);
+                                if let Some(text) = outcome.clipboard_text {
+                                    self.event_proxy.send_event(Event::ClipboardStore(
+                                        ClipboardType::Clipboard,
+                                        text,
+                                    ));
+                                }
+                                if outcome.needs_render {
+                                    needs_render = true;
+                                }
+                            },
+                            Ok(Msg::ViExtractForClaw(sender)) => {
+                                let text = self.terminal.vi_extract_for_claw();
+                                let _ = sender.send(text);
+                            },
+                            Ok(Msg::ViOpenLink(sender)) => {
+                                let uri = self.terminal.vi_hyperlink_at_cursor();
+                                let _ = sender.send(uri);
+                            },
+                            Ok(Msg::ViSearchWord(direction, sender)) => {
+                                let word = self.terminal.vi_word_at_cursor();
+                                if let Some(ref w) = word {
+                                    let mut escaped = String::with_capacity(w.len() * 2 + 4);
+                                    escaped.push_str("\\b");
+                                    for c in w.chars() {
+                                        if "\\.*+?()|[]{}^$".contains(c) {
+                                            escaped.push('\\');
+                                        }
+                                        escaped.push(c);
+                                    }
+                                    escaped.push_str("\\b");
+                                    if let Ok(mut searcher) =
+                                        crate::engine::term::search::RegexSearch::new(&escaped, false)
+                                    {
+                                        let cur = self.terminal.vi_mode_cursor.point;
+                                        let origin = if direction == Direction::Right {
+                                            cur.add(&self.terminal, crate::engine::index::Boundary::Grid, 1)
+                                        } else {
+                                            cur.sub(&self.terminal, crate::engine::index::Boundary::Grid, 1)
+                                        };
+                                        if let Some(m) = self.terminal.search_next(
+                                            &mut searcher,
+                                            origin,
+                                            direction,
+                                            Side::Left,
+                                            None,
+                                        ) {
+                                            self.terminal.vi_jump_to_match(*m.start());
+                                            needs_render = true;
+                                        }
+                                        state.cached_search = Some((escaped, false, searcher));
+                                    }
+                                }
+                                let _ = sender.send(word);
                             },
                             Ok(Msg::GetTextSnapshot(max_lines, offset_lines, sender)) => {
                                 use crate::engine::grid::Dimensions;

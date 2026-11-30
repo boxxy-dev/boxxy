@@ -4,18 +4,22 @@ use gtk4 as gtk;
 use gtk4::prelude::*;
 use std::rc::Rc;
 
-pub(super) fn build_ui() -> (
-    gtk::Overlay,
-    TerminalWidget,
-    gtk::ScrolledWindow,
-    gtk::Revealer,
-    gtk::Label,
-    Rc<SearchBarComponent>,
-    gtk::ProgressBar,
-    gtk::DrawingArea,
-    gtk::Box,
-    gtk::Box,
-) {
+pub(super) struct PaneUiWidgets {
+    pub widget: gtk::Overlay,
+    pub terminal: TerminalWidget,
+    pub scrolled_window: gtk::ScrolledWindow,
+    pub size_revealer: gtk::Revealer,
+    pub size_label: gtk::Label,
+    pub vi_mode_revealer: gtk::Revealer,
+    pub vi_mode_label: gtk::Label,
+    pub search_bar: Rc<SearchBarComponent>,
+    pub progress_bar: gtk::ProgressBar,
+    pub drop_overlay: gtk::DrawingArea,
+    pub drag_lane: gtk::Box,
+    pub drag_handle: gtk::Box,
+}
+
+pub(super) fn build_ui() -> PaneUiWidgets {
     let widget = gtk::Overlay::new();
     widget.add_css_class("terminal-pane");
     widget.set_hexpand(true);
@@ -90,6 +94,21 @@ pub(super) fn build_ui() -> (
     size_revealer.set_can_target(false);
     widget.add_overlay(&size_revealer);
 
+    let vi_mode_label = gtk::Label::new(None);
+    vi_mode_label.add_css_class("vi-mode-osd");
+    vi_mode_label.set_can_target(false);
+
+    let vi_mode_revealer = gtk::Revealer::new();
+    vi_mode_revealer.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+    vi_mode_revealer.set_transition_duration(120);
+    vi_mode_revealer.set_child(Some(&vi_mode_label));
+    vi_mode_revealer.set_halign(gtk::Align::End);
+    vi_mode_revealer.set_valign(gtk::Align::End);
+    vi_mode_revealer.set_margin_end(14);
+    vi_mode_revealer.set_margin_bottom(10);
+    vi_mode_revealer.set_can_target(false);
+    widget.add_overlay(&vi_mode_revealer);
+
     let search_bar = SearchBarComponent::new();
     search_bar.set_terminal(&terminal);
     widget.add_overlay(search_bar.widget());
@@ -109,16 +128,18 @@ pub(super) fn build_ui() -> (
     // We add it to the overlay so it sits on top of the terminal
     widget.add_overlay(&progress_bar);
 
-    (
+    PaneUiWidgets {
         widget,
         terminal,
         scrolled_window,
         size_revealer,
         size_label,
-        search_bar_rc,
+        vi_mode_revealer,
+        vi_mode_label,
+        search_bar: search_bar_rc,
         progress_bar,
         drop_overlay,
         drag_lane,
         drag_handle,
-    )
+    }
 }

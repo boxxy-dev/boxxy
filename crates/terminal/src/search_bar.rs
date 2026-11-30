@@ -84,6 +84,10 @@ pub struct SearchBarComponent {
     use_regex: Rc<Cell<bool>>,
     whole_words: Rc<Cell<bool>>,
     match_case: Rc<Cell<bool>>,
+    /// When `Some(forward)`, the search bar was opened from Vi mode (`/` or `?`):
+    /// pressing `Enter` jumps in that direction, closes the bar without clearing
+    /// the query, and returns focus to the terminal so `n`/`N` keep navigating.
+    vi_search_forward: Rc<Cell<Option<bool>>>,
 }
 
 impl Default for SearchBarComponent {
@@ -177,6 +181,7 @@ impl SearchBarComponent {
             use_regex: Rc::new(Cell::new(false)),
             whole_words: Rc::new(Cell::new(false)),
             match_case: Rc::new(Cell::new(false)),
+            vi_search_forward: Rc::new(Cell::new(None)),
         };
 
         component.setup_signals(
@@ -200,6 +205,8 @@ impl SearchBarComponent {
     }
 
     pub fn reveal(&self) {
+        self.vi_search_forward.set(None);
+        self.entry.set_placeholder_text(Some("Search History"));
         let mut updated_entry = false;
         if let Some(term) = self.terminal.upgrade()
             && let Some(sel) = term.selected_text()
@@ -216,6 +223,20 @@ impl SearchBarComponent {
         self.revealer.set_reveal_child(true);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);
+    }
+
+    /// Reveal the search bar from Vi mode (`/` for forward, `?` for backward).
+    pub fn reveal_for_vi(&self, forward: bool) {
+        self.vi_search_forward.set(Some(forward));
+        self.entry.set_placeholder_text(Some(if forward {
+            "Search Forward (/)"
+        } else {
+            "Search Backward (?)"
+        }));
+        self.entry.set_text("");
+        self.revealer.set_can_target(true);
+        self.revealer.set_reveal_child(true);
+        self.entry.grab_focus();
     }
 
     fn apply_current_query(&self) {
@@ -281,10 +302,23 @@ impl SearchBarComponent {
             );
         });
 
-        // Enter key – search upward
+        // Enter key – search upward in normal mode, or jump in Vi direction and return to Vi mode
         let nav_activate = navigate.clone();
+        let vi_fwd = self.vi_search_forward.clone();
+        let rev_activate = self.revealer.clone();
+        let term_activate = self.terminal.clone();
         self.entry.connect_activate(move |_| {
-            nav_activate(true);
+            if let Some(forward) = vi_fwd.take() {
+                nav_activate(!forward);
+                rev_activate.set_can_target(false);
+                rev_activate.set_reveal_child(false);
+                if let Some(t) = term_activate.upgrade() {
+                    t.set_vi_search_forward(forward);
+                    t.grab_focus();
+                }
+            } else {
+                nav_activate(true);
+            }
         });
 
         // SearchEntry next/prev (Ctrl+G / Ctrl+Shift+G, swapped intentionally for terminal bottom-up order)

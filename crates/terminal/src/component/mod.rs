@@ -598,6 +598,29 @@ impl TerminalComponent {
         }
     }
 
+    pub fn toggle_vi_mode(&self) {
+        let inner = self.inner.borrow();
+        if let Some(pane_data) = inner.panes.get(&inner.active_pane_id) {
+            pane_data.controller.toggle_vi_mode();
+        }
+    }
+
+    pub fn active_pane_is_vi_mode(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner
+            .panes
+            .get(&inner.active_pane_id)
+            .is_some_and(|p| p.controller.is_vi_mode())
+    }
+
+    pub fn active_pane_is_vi_visual(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner
+            .panes
+            .get(&inner.active_pane_id)
+            .is_some_and(|p| p.controller.is_vi_visual())
+    }
+
     pub fn open_claw_msgbar(&self) {
         let inner = self.inner.borrow();
         if let Some(pane_data) = inner.panes.get(&inner.active_pane_id) {

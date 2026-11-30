@@ -1333,24 +1333,39 @@ impl super::TerminalWidget {
 
             // 4. Cursor overlay (respects DECTCEM `?25h`/`?25l`, DECSCUSR shape/blinking,
             //    OSC 12 cursor color, reverse-video character legibility under Block cursor,
-            //    and hollow outline when unfocused)
-            let effective_shape = state
-                .cursor_style
-                .map(|s| s.shape)
-                .unwrap_or_else(|| self.cursor_shape.get());
-            let effective_blinking = state
-                .cursor_style
-                .map(|s| s.blinking)
-                .unwrap_or_else(|| self.cursor_blinking.get());
+            //    and hollow outline when unfocused). In Vi mode, always render a solid
+            //    non-blinking Block cursor at `state.vi_cursor_point`.
+            let is_vi = state.mode.contains(crate::engine::term::TermMode::VI);
+            let effective_shape = if is_vi {
+                crate::engine::ansi::CursorShape::Block
+            } else {
+                state
+                    .cursor_style
+                    .map(|s| s.shape)
+                    .unwrap_or_else(|| self.cursor_shape.get())
+            };
+            let effective_blinking = if is_vi {
+                false
+            } else {
+                state
+                    .cursor_style
+                    .map(|s| s.blinking)
+                    .unwrap_or_else(|| self.cursor_blinking.get())
+            };
             let is_focused = self.obj().has_focus();
-            let cursor_shown = state
-                .mode
-                .contains(crate::engine::term::TermMode::SHOW_CURSOR)
+            let cursor_shown = (is_vi
+                || state
+                    .mode
+                    .contains(crate::engine::term::TermMode::SHOW_CURSOR))
                 && effective_shape != crate::engine::ansi::CursorShape::Hidden
                 && (!is_focused || !effective_blinking || self.cursor_visible.get());
 
             if cursor_shown {
-                let mut cp = state.cursor_point;
+                let mut cp = if is_vi {
+                    state.vi_cursor_point
+                } else {
+                    state.cursor_point
+                };
                 let cr = cp.line.0 + display_offset;
                 if cr >= 0 && cr < state.screen_lines as i32 {
                     let mut cell = state.cell(cp);

@@ -327,18 +327,20 @@ impl TerminalPaneComponent {
         });
         let id = init.id;
 
-        let (
+        let ui::PaneUiWidgets {
             widget,
             terminal,
             scrolled_window,
             size_revealer,
             size_label,
-            search_bar_rc,
+            vi_mode_revealer,
+            vi_mode_label,
+            search_bar: search_bar_rc,
             progress_bar,
             drop_overlay,
             drag_lane,
             drag_handle,
-        ) = ui::build_ui();
+        } = ui::build_ui();
 
         let (claw_event_tx, claw_rx_from_agent) = async_channel::unbounded();
         let (tx_to_agent, rx_from_ui) =
@@ -507,6 +509,61 @@ impl TerminalPaneComponent {
 
         inner.borrow_mut().claw_indicator = Some(claw_indicator.clone());
         inner.borrow_mut().claw_popover = Some(claw_popover.clone());
+
+        // Wire Vi/Copy Mode OSD pill, `/` & `?` search handoff, and `a` Ask-Claw bridge.
+        {
+            let rev = vi_mode_revealer.downgrade();
+            let lbl = vi_mode_label.downgrade();
+            terminal.on_vi_mode_changed(move |status| {
+                let (Some(rev), Some(lbl)) = (rev.upgrade(), lbl.upgrade()) else {
+                    return;
+                };
+                if status.active {
+                    lbl.set_label(&status.display_label());
+                    if status.visual.is_some() {
+                        lbl.add_css_class("vi-visual");
+                    } else {
+                        lbl.remove_css_class("vi-visual");
+                    }
+                    rev.set_reveal_child(true);
+                } else {
+                    rev.set_reveal_child(false);
+                }
+            });
+
+            let sb = Rc::downgrade(&search_bar_rc);
+            terminal.on_vi_search(move |forward| {
+                if let Some(sb) = sb.upgrade() {
+                    sb.reveal_for_vi(forward);
+                }
+            });
+
+            let term_weak_claw = terminal.downgrade();
+            let msg_bar_claw = msg_bar.clone();
+            let popover_claw = claw_popover.clone();
+            let status_claw = session_status.clone();
+            let pinned_claw = is_pinned.clone();
+            let web_claw = is_web_search.clone();
+            let vibe_claw = is_vibe.clone();
+            let agent_name_claw = agent_name.clone();
+            terminal.on_vi_ask_claw(move |text| {
+                if let Some(t) = term_weak_claw.upgrade() {
+                    t.set_focusable(false);
+                }
+                msg_bar_claw.update_ui(
+                    status_claw.borrow().clone(),
+                    pinned_claw.get(),
+                    web_claw.get(),
+                    vibe_claw.get(),
+                );
+                let aname = agent_name_claw.borrow().clone();
+                popover_claw.show_input_only(&aname);
+                let trimmed = text.trim_end();
+                if !trimmed.is_empty() {
+                    msg_bar_claw.set_text(&format!("```\n{trimmed}\n```\n"));
+                }
+            });
+        }
 
         {
             let cb_for_menu = callback.clone();
@@ -843,6 +900,18 @@ impl TerminalPaneComponent {
 
     pub fn scroll_to_next_prompt(&self) {
         self.inner.borrow().terminal.scroll_to_next_prompt();
+    }
+
+    pub fn toggle_vi_mode(&self) {
+        self.inner.borrow().terminal.toggle_vi_mode();
+    }
+
+    pub fn is_vi_mode(&self) -> bool {
+        self.inner.borrow().terminal.is_vi_mode()
+    }
+
+    pub fn is_vi_visual(&self) -> bool {
+        self.inner.borrow().terminal.is_vi_visual()
     }
 
     /// Reveals the Claw drawer (never hides it) and focuses the merged message input bar.

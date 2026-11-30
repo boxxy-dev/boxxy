@@ -17,7 +17,7 @@ pub struct ActionSpec {
     pub keywords: &'static [&'static str],
 }
 
-pub const ACTION_SPECS: [ActionSpec; 50] = [
+pub const ACTION_SPECS: [ActionSpec; 51] = [
     // ── General ──────────────────────────────────────────────────────────────
     ActionSpec {
         id: ShortcutId::NewWindow,
@@ -159,6 +159,16 @@ pub const ACTION_SPECS: [ActionSpec; 50] = [
         default_triggers: &["Ctrl+Shift+F"],
         implicit_aliases: &[],
         keywords: &["find", "regex", "scrollback"],
+    },
+    ActionSpec {
+        id: ShortcutId::ToggleViMode,
+        category: ShortcutCategory::Terminal,
+        scope: ActionScope::TerminalFocused,
+        title: "Toggle Vi Mode",
+        action_name: "win.toggle-vi-mode",
+        default_triggers: &["Ctrl+Shift+Space"],
+        implicit_aliases: &[],
+        keywords: &["vi", "vim", "copy mode", "scrollback", "visual", "navigate"],
     },
     ActionSpec {
         id: ShortcutId::PrevPrompt,

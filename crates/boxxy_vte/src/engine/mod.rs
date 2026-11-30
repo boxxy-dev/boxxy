@@ -12,6 +12,7 @@ pub mod kitty;
 pub mod selection;
 pub mod term;
 pub mod tty;
+pub mod vi_actions;
 pub mod vi_mode;
 pub mod vte;
 

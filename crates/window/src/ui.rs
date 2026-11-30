@@ -73,6 +73,25 @@ impl boxxy_keybindings::WindowShortcutHost for AppWindowShortcutHost {
         }
     }
 
+    fn terminal_input_mode(&self) -> boxxy_keybindings::TerminalInputMode {
+        let Some(rc) = self.inner_weak.upgrade() else {
+            return boxxy_keybindings::TerminalInputMode::Normal;
+        };
+        let Ok(inner) = rc.try_borrow() else {
+            return boxxy_keybindings::TerminalInputMode::Normal;
+        };
+        let Some(tab) = inner.active_tab() else {
+            return boxxy_keybindings::TerminalInputMode::Normal;
+        };
+        if tab.controller.active_pane_is_vi_visual() {
+            boxxy_keybindings::TerminalInputMode::ViVisual
+        } else if tab.controller.active_pane_is_vi_mode() {
+            boxxy_keybindings::TerminalInputMode::ViNormal
+        } else {
+            boxxy_keybindings::TerminalInputMode::Normal
+        }
+    }
+
     fn activate(
         &self,
         window: &adw::ApplicationWindow,

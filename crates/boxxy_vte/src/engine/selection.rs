@@ -161,6 +161,14 @@ impl Selection {
         self.region.end.point
     }
 
+    /// Swap the fixed anchor and active moving endpoint (Vi `o` command),
+    /// returning the new active cursor endpoint.
+    pub fn swap_anchor(&mut self) -> Point {
+        mem::swap(&mut self.region.start, &mut self.region.end);
+        self.include_all();
+        self.region.end.point
+    }
+
     /// Convert a semantic or line selection into a concrete `Simple` selection
     /// spanning its resolved grid range so `Shift + Arrow` can adjust it cell-by-cell.
     pub fn normalize_for_keyboard_adjust<T>(&mut self, term: &Term<T>) -> Option<Point> {

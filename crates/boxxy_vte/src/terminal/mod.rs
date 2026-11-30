@@ -2,6 +2,7 @@ pub mod backend;
 pub mod headless;
 mod imp;
 pub mod input;
+pub mod vi_controller;
 
 use crate::engine::index::{Column, Line, Point};
 use gtk4::glib;
@@ -9,6 +10,7 @@ use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 
 pub use crate::engine::ansi::CursorShape;
+pub use vi_controller::{ViModeStatus, ViVisualKind};
 
 glib::wrapper! {
     pub struct TerminalWidget(ObjectSubclass<imp::TerminalWidget>)
@@ -700,7 +702,9 @@ impl TerminalWidget {
         } else {
             let had_query = imp.search_query.replace(None).is_some();
             imp.search_literal.replace(None);
-            if let Some(backend) = imp.backend.borrow().as_ref() {
+            if !self.is_vi_mode()
+                && let Some(backend) = imp.backend.borrow().as_ref()
+            {
                 backend.clear_selection();
             }
             if had_query {
@@ -725,7 +729,9 @@ impl TerminalWidget {
             imp.search_query.replace(Some(escaped_regex.to_string()));
             imp.search_literal.replace(Some(literal.to_string()));
             imp.search_case_sensitive.set(case_sensitive);
-            if let Some(backend) = imp.backend.borrow().as_ref() {
+            if !self.is_vi_mode()
+                && let Some(backend) = imp.backend.borrow().as_ref()
+            {
                 backend.clear_selection();
             }
             self.queue_draw();
@@ -742,6 +748,193 @@ impl TerminalWidget {
 
     pub fn search_find_previous(&self) {
         self.imp().search(crate::engine::index::Direction::Left);
+    }
+
+    // ─── Vi / Copy Mode ──────────────────────────────────────────────────────
+
+    /// Returns `true` when Vi/Copy Mode is currently active on this terminal.
+    #[must_use]
+    pub fn is_vi_mode(&self) -> bool {
+        self.imp().vi_controller.borrow().is_active()
+    }
+
+    /// Returns `true` when Vi/Copy Mode is active with a visual selection (`v`/`V`/`Ctrl+v`).
+    #[must_use]
+    pub fn is_vi_visual(&self) -> bool {
+        self.imp().vi_controller.borrow().is_visual()
+    }
+
+    /// Toggle Vi/Copy Mode on or off.
+    pub fn toggle_vi_mode(&self) {
+        let action = self.imp().vi_controller.borrow_mut().toggle();
+        if let Some(backend) = self.imp().backend.borrow().as_ref() {
+            backend.vi_action(action);
+        }
+        self.notify_vi_mode_changed();
+        self.queue_draw();
+    }
+
+    /// Explicitly exit Vi/Copy Mode if active.
+    pub fn exit_vi_mode(&self) {
+        if !self.is_vi_mode() {
+            return;
+        }
+        let action = self.imp().vi_controller.borrow_mut().exit();
+        if let Some(backend) = self.imp().backend.borrow().as_ref() {
+            backend.vi_action(action);
+        }
+        self.notify_vi_mode_changed();
+        self.queue_draw();
+    }
+
+    /// Register a callback fired whenever Vi mode activates, deactivates, switches
+    /// visual flavor, or updates pending count/prefix keys.
+    pub fn on_vi_mode_changed<F: Fn(ViModeStatus) + 'static>(&self, f: F) {
+        self.imp().vi_mode_callback.replace(Some(Box::new(f)));
+    }
+
+    /// Register a callback fired when `/` or `?` is pressed in Vi mode.
+    pub fn on_vi_search<F: Fn(bool) + 'static>(&self, f: F) {
+        self.imp().vi_search_callback.replace(Some(Box::new(f)));
+    }
+
+    /// Register a callback fired when `a` is pressed in Vi mode to send the active
+    /// selection or OSC 133 command block to Ask Boxxy-Claw.
+    pub fn on_vi_ask_claw<F: Fn(String) + 'static>(&self, f: F) {
+        self.imp().vi_ask_claw_callback.replace(Some(Box::new(f)));
+    }
+
+    /// Record the direction of a search started from the search bar so `n`/`N` stay in sync.
+    pub fn set_vi_search_forward(&self, forward: bool) {
+        self.imp()
+            .vi_controller
+            .borrow_mut()
+            .set_last_search_forward(forward);
+    }
+
+    fn notify_vi_mode_changed(&self) {
+        let status = self.imp().vi_controller.borrow().status();
+        if let Some(cb) = self.imp().vi_mode_callback.borrow().as_ref() {
+            cb(status);
+        }
+    }
+
+    pub(crate) fn dispatch_vi_command(&self, cmd: vi_controller::ViCommand) {
+        use crate::engine::index::Direction;
+        use vi_controller::ViCommand;
+
+        match cmd {
+            ViCommand::None => {}
+            ViCommand::Engine(action) => {
+                if let Some(backend) = self.imp().backend.borrow().as_ref() {
+                    backend.vi_action(action);
+                }
+            }
+            ViCommand::StartSearch { forward } => {
+                if let Some(cb) = self.imp().vi_search_callback.borrow().as_ref() {
+                    cb(forward);
+                }
+            }
+            ViCommand::SearchNext { forward } => {
+                if forward {
+                    self.search_find_next();
+                } else {
+                    self.search_find_previous();
+                }
+            }
+            ViCommand::SearchWord { forward } => {
+                let dir = if forward {
+                    Direction::Right
+                } else {
+                    Direction::Left
+                };
+                let weak = self.downgrade();
+                glib::spawn_future_local(async move {
+                    let Some(term) = weak.upgrade() else { return };
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let sent = term
+                        .imp()
+                        .backend
+                        .borrow()
+                        .as_ref()
+                        .map(|b| {
+                            b.notifier
+                                .0
+                                .send(crate::engine::event_loop::Msg::ViSearchWord(dir, tx))
+                                .is_ok()
+                        })
+                        .unwrap_or(false);
+                    if sent && let Ok(Some(word)) = rx.await {
+                        let mut escaped = String::with_capacity(word.len() * 2 + 4);
+                        escaped.push_str("\\b");
+                        for c in word.chars() {
+                            if "\\.*+?()|[]{}^$".contains(c) {
+                                escaped.push('\\');
+                            }
+                            escaped.push(c);
+                        }
+                        escaped.push_str("\\b");
+                        let imp = term.imp();
+                        imp.search_query.replace(Some(escaped));
+                        imp.search_literal.replace(None);
+                        imp.search_case_sensitive.set(true);
+                        term.queue_draw();
+                    }
+                });
+            }
+            ViCommand::OpenLink => {
+                let weak = self.downgrade();
+                glib::spawn_future_local(async move {
+                    let Some(term) = weak.upgrade() else { return };
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let sent = term
+                        .imp()
+                        .backend
+                        .borrow()
+                        .as_ref()
+                        .map(|b| {
+                            b.notifier
+                                .0
+                                .send(crate::engine::event_loop::Msg::ViOpenLink(tx))
+                                .is_ok()
+                        })
+                        .unwrap_or(false);
+                    if sent && let Ok(Some(uri)) = rx.await {
+                        let launcher = gtk4::UriLauncher::new(&uri);
+                        let parent = term.root().and_downcast::<gtk4::Window>();
+                        launcher.launch(parent.as_ref(), gtk4::gio::Cancellable::NONE, |_| {});
+                    }
+                });
+            }
+            ViCommand::AskClaw => {
+                let weak = self.downgrade();
+                glib::spawn_future_local(async move {
+                    let Some(term) = weak.upgrade() else { return };
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let sent = term
+                        .imp()
+                        .backend
+                        .borrow()
+                        .as_ref()
+                        .map(|b| {
+                            b.notifier
+                                .0
+                                .send(crate::engine::event_loop::Msg::ViExtractForClaw(tx))
+                                .is_ok()
+                        })
+                        .unwrap_or(false);
+                    if sent && let Ok(Some(text)) = rx.await {
+                        term.exit_vi_mode();
+                        if let Some(cb) = term.imp().vi_ask_claw_callback.borrow().as_ref() {
+                            cb(text);
+                        }
+                    }
+                });
+            }
+        }
+
+        self.notify_vi_mode_changed();
+        self.queue_draw();
     }
 
     pub async fn get_text_snapshot(&self, max_lines: usize, offset_lines: usize) -> Option<String> {

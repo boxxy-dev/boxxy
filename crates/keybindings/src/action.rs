@@ -74,6 +74,7 @@ pub enum ShortcutId {
     Paste,
     SelectAll,
     Search,
+    ToggleViMode,
     PrevPrompt,
     NextPrompt,
     CopyLastOutput,
@@ -117,7 +118,7 @@ pub enum ShortcutId {
 }
 
 impl ShortcutId {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::NewWindow,
         Self::CommandPalette,
         Self::ToggleSidebar,
@@ -132,6 +133,7 @@ impl ShortcutId {
         Self::Paste,
         Self::SelectAll,
         Self::Search,
+        Self::ToggleViMode,
         Self::PrevPrompt,
         Self::NextPrompt,
         Self::CopyLastOutput,
@@ -188,6 +190,7 @@ impl ShortcutId {
             Self::Paste => "paste",
             Self::SelectAll => "select-all",
             Self::Search => "search",
+            Self::ToggleViMode => "toggle-vi-mode",
             Self::PrevPrompt => "prev-prompt",
             Self::NextPrompt => "next-prompt",
             Self::CopyLastOutput => "copy-last-output",
@@ -272,6 +275,7 @@ impl FromStr for ShortcutId {
             "close-split" => Ok(Self::ClosePane),
             "previous-tab" => Ok(Self::PrevTab),
             "previous-prompt" => Ok(Self::PrevPrompt),
+            "vi-mode" | "vim-mode" | "copy-mode" => Ok(Self::ToggleViMode),
             _ => Err(UnknownShortcutIdError(normalized.to_string())),
         }
     }

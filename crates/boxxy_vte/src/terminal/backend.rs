@@ -434,6 +434,39 @@ impl TerminalBackend {
         ));
     }
 
+    pub fn vi_action(&self, action: crate::engine::vi_actions::ViAction) {
+        let _ = self.notifier.0.send(Msg::ViAction(action));
+    }
+
+    pub async fn vi_extract_for_claw(&self) -> Option<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.notifier.0.send(Msg::ViExtractForClaw(tx)).is_err() {
+            return None;
+        }
+        rx.await.ok().flatten()
+    }
+
+    pub async fn vi_open_link(&self) -> Option<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.notifier.0.send(Msg::ViOpenLink(tx)).is_err() {
+            return None;
+        }
+        rx.await.ok().flatten()
+    }
+
+    pub async fn vi_search_word(&self, direction: crate::engine::index::Direction) -> Option<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self
+            .notifier
+            .0
+            .send(Msg::ViSearchWord(direction, tx))
+            .is_err()
+        {
+            return None;
+        }
+        rx.await.ok().flatten()
+    }
+
     pub async fn get_text_snapshot(&self, max_lines: usize, offset_lines: usize) -> Option<String> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         if self

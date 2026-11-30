@@ -60,6 +60,9 @@ pub type Osc133CCallback = Box<dyn Fn() + 'static>;
 pub type Osc133DCallback = Box<dyn Fn(Option<i32>) + 'static>;
 pub type AltScreenCallback = Box<dyn Fn(bool) + 'static>;
 pub type ContextMenuCallback = Box<dyn Fn(f64, f64) + 'static>;
+pub type ViModeCallback = Box<dyn Fn(crate::terminal::vi_controller::ViModeStatus) + 'static>;
+pub type ViSearchCallback = Box<dyn Fn(bool) + 'static>;
+pub type ViAskClawCallback = Box<dyn Fn(String) + 'static>;
 
 pub struct TerminalWidget {
     pub backend: RefCell<Option<TerminalBackend>>,
@@ -124,6 +127,10 @@ pub struct TerminalWidget {
     pub alt_screen_callback: RefCell<Option<AltScreenCallback>>,
     pub last_alt_screen: Cell<bool>,
     pub context_menu_callback: RefCell<Option<ContextMenuCallback>>,
+    pub vi_controller: RefCell<crate::terminal::vi_controller::ViController>,
+    pub vi_mode_callback: RefCell<Option<ViModeCallback>>,
+    pub vi_search_callback: RefCell<Option<ViSearchCallback>>,
+    pub vi_ask_claw_callback: RefCell<Option<ViAskClawCallback>>,
     pub last_cwd: RefCell<Option<String>>,
     pub im_context: RefCell<gtk4::IMContext>,
     pub kitty_textures: RefCell<HashMap<u32, (u64, gtk4::gdk::Texture)>>,
@@ -204,6 +211,10 @@ impl Default for TerminalWidget {
             alt_screen_callback: RefCell::new(None),
             last_alt_screen: Cell::new(false),
             context_menu_callback: RefCell::new(None),
+            vi_controller: RefCell::new(crate::terminal::vi_controller::ViController::new()),
+            vi_mode_callback: RefCell::new(None),
+            vi_search_callback: RefCell::new(None),
+            vi_ask_claw_callback: RefCell::new(None),
             last_cwd: RefCell::new(None),
             im_context: RefCell::new(gtk4::IMMulticontext::new().upcast::<gtk4::IMContext>()),
             kitty_textures: RefCell::new(HashMap::new()),

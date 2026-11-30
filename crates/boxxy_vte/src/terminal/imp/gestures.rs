@@ -47,6 +47,36 @@ fn resolve_latin_modified_key(
     key
 }
 
+/// Resolves non-Latin keys (e.g. Greek/Russian) back to their Latin XKB group equivalents
+/// while navigating in Vi mode so `hjkl`/`w`/`b`/`v`/`y`/`g` work regardless of active layout.
+fn resolve_latin_key_for_vi(
+    display: &gtk4::gdk::Display,
+    key: gtk4::gdk::Key,
+    keycode: u32,
+    modifier: gtk4::gdk::ModifierType,
+) -> gtk4::gdk::Key {
+    if !key.to_unicode().is_some_and(|c| !c.is_ascii()) {
+        return key;
+    }
+    let Some(entries) = display.map_keycode(keycode) else {
+        return key;
+    };
+    let want_level = i32::from(modifier.contains(gtk4::gdk::ModifierType::SHIFT_MASK));
+    if let Some((_, ascii_key)) = entries
+        .iter()
+        .find(|(km, kv)| km.level() == want_level && kv.to_unicode().is_some_and(|c| c.is_ascii_graphic()))
+    {
+        return *ascii_key;
+    }
+    if let Some((_, ascii_key)) = entries
+        .iter()
+        .find(|(km, kv)| km.level() == 0 && kv.to_unicode().is_some_and(|c| c.is_ascii_graphic()))
+    {
+        return *ascii_key;
+    }
+    key
+}
+
 impl super::TerminalWidget {
     /// Update the hover state (OSC 8 hyperlink, Ctrl+hover regex match, and pointer cursor)
     /// at widget pixel coordinates `(x, y)` with `modifiers`.
@@ -392,6 +422,26 @@ impl super::TerminalWidget {
             glib::Propagation::Proceed,
             move |ctrl, key, keycode, modifier| {
                 let imp = obj.imp();
+
+                // Intercept keys while Vi/Copy Mode is active so zero keystrokes leak to the PTY.
+                if imp.vi_controller.borrow().is_active() {
+                    if let Some(ev) = ctrl.current_event()
+                        && let Ok(key_ev) = ev.downcast::<gtk4::gdk::KeyEvent>()
+                        && key_ev.is_modifier()
+                    {
+                        return glib::Propagation::Proceed;
+                    }
+                    let awaiting_char = imp.vi_controller.borrow().is_awaiting_find_char();
+                    let vi_key = if awaiting_char {
+                        key
+                    } else {
+                        resolve_latin_key_for_vi(&obj.display(), key, keycode, modifier)
+                    };
+                    let cmd = imp.vi_controller.borrow_mut().handle_key(vi_key, modifier);
+                    obj.dispatch_vi_command(cmd);
+                    return glib::Propagation::Stop;
+                }
+
                 obj.start_cursor_blink();
 
                 if key == gtk4::gdk::Key::Escape

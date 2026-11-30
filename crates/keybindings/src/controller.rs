@@ -116,9 +116,16 @@ pub fn is_binding_eligible(id: ShortcutId, scope: ActionScope, chord: Chord, foc
         FocusContext::Terminal(mode) => match mode {
             TerminalInputMode::Normal => true,
             TerminalInputMode::Search => scope != ActionScope::TerminalFocused || id == ShortcutId::Search,
-            // Reserved for Stage 2 Vi Mode: global/pane shortcuts still work unless unbound,
-            // while Vi key-table handles unmodified single-key motions.
+            // Vi/Copy Mode: always allow ToggleViMode, while letting unmodified keys and
+            // Vi's own single-Ctrl navigation chords (`Ctrl+d/u/f/b/v/e/y/c`) pass through
+            // to `TerminalWidget`'s `ViController`.
             TerminalInputMode::ViNormal | TerminalInputMode::ViVisual => {
+                if id == ShortcutId::ToggleViMode {
+                    return true;
+                }
+                if is_vi_reserved_ctrl_chord(chord) {
+                    return false;
+                }
                 !chord.modifiers.is_empty() || chord.is_bare_function_key()
             }
         },
@@ -157,6 +164,23 @@ pub fn is_binding_eligible(id: ShortcutId, scope: ActionScope, chord: Chord, foc
             true
         }
     }
+}
+
+/// Returns `true` for single-Ctrl chords owned by Vi/Copy Mode (`Ctrl+d/u/f/b/v/e/y/c`)
+/// so custom user shortcuts on those keys don't hijack Vi navigation while active.
+fn is_vi_reserved_ctrl_chord(chord: Chord) -> bool {
+    chord.modifiers == gdk::ModifierType::CONTROL_MASK
+        && matches!(
+            chord.keyval.to_lower(),
+            gdk::Key::d
+                | gdk::Key::u
+                | gdk::Key::f
+                | gdk::Key::b
+                | gdk::Key::v
+                | gdk::Key::e
+                | gdk::Key::y
+                | gdk::Key::c
+        )
 }
 
 /// Protects standard GTK text-editing keys (`Ctrl+C/V/X/A/Z/Y`, unmodified keys, `Shift+<char>`,

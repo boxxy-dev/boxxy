@@ -112,6 +112,7 @@ pub fn setup_actions(
     add_active_tab_action!("paste", paste);
     add_active_tab_action!("select-all", select_all);
     add_active_tab_action!("search", toggle_search);
+    add_active_tab_action!("toggle-vi-mode", toggle_vi_mode);
     add_active_tab_action!("prev-prompt", scroll_to_prev_prompt);
     add_active_tab_action!("next-prompt", scroll_to_next_prompt);
     add_active_tab_action!("ask-claw", open_claw_msgbar);
