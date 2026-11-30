@@ -622,6 +622,10 @@ impl<T> Term<T> {
         self.kitty_graphics.swap_alt(entering_alt);
         self.mode ^= TermMode::ALT_SCREEN;
         self.selection = None;
+        self.vi_mode_cursor.point = self
+            .vi_mode_cursor
+            .point
+            .grid_clamp(self, crate::engine::index::Boundary::Grid);
         self.mark_fully_damaged();
     }
 

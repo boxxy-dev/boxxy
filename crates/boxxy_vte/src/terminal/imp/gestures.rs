@@ -438,6 +438,9 @@ impl super::TerminalWidget {
                         resolve_latin_key_for_vi(&obj.display(), key, keycode, modifier)
                     };
                     let cmd = imp.vi_controller.borrow_mut().handle_key(vi_key, modifier);
+                    if !imp.vi_controller.borrow().is_active() {
+                        imp.vi_swallowed_keycode.set(Some(keycode));
+                    }
                     obj.dispatch_vi_command(cmd);
                     return glib::Propagation::Stop;
                 }
@@ -655,27 +658,35 @@ impl super::TerminalWidget {
             obj,
             move |ctrl, key, keycode, modifier| {
                 let imp = obj.imp();
-                let term_mode = imp
-                    .backend
-                    .borrow()
-                    .as_ref()
-                    .map(|b| b.render_state.load().mode)
-                    .unwrap_or(crate::engine::term::TermMode::NONE);
+                let swallowed_vi_exit = imp.vi_swallowed_keycode.get() == Some(keycode);
+                if swallowed_vi_exit {
+                    imp.vi_swallowed_keycode.set(None);
+                }
 
-                let effective_key = resolve_latin_modified_key(&obj.display(), key, keycode, modifier);
+                if !swallowed_vi_exit && !imp.vi_controller.borrow().is_active() {
+                    let term_mode = imp
+                        .backend
+                        .borrow()
+                        .as_ref()
+                        .map(|b| b.render_state.load().mode)
+                        .unwrap_or(crate::engine::term::TermMode::NONE);
 
-                if term_mode.contains(crate::engine::term::TermMode::REPORT_EVENT_TYPES)
-                    && let Some(backend) = imp.backend.borrow().as_ref()
-                    && let Some(bytes) = crate::terminal::input::translate_key_event(
-                        effective_key,
-                        modifier,
-                        term_mode,
-                        crate::terminal::input::KeyEventType::Release,
-                    )
-                {
-                    backend.write_to_pty(bytes);
-                } else if let Some(event) = ctrl.current_event() {
-                    imp.im_context.borrow().filter_keypress(&event);
+                    let effective_key =
+                        resolve_latin_modified_key(&obj.display(), key, keycode, modifier);
+
+                    if term_mode.contains(crate::engine::term::TermMode::REPORT_EVENT_TYPES)
+                        && let Some(backend) = imp.backend.borrow().as_ref()
+                        && let Some(bytes) = crate::terminal::input::translate_key_event(
+                            effective_key,
+                            modifier,
+                            term_mode,
+                            crate::terminal::input::KeyEventType::Release,
+                        )
+                    {
+                        backend.write_to_pty(bytes);
+                    } else if let Some(event) = ctrl.current_event() {
+                        imp.im_context.borrow().filter_keypress(&event);
+                    }
                 }
 
                 if matches!(
@@ -739,9 +750,11 @@ impl super::TerminalWidget {
                         return glib::Propagation::Stop;
                     }
 
-                    if state
-                        .mode
-                        .intersects(crate::engine::term::TermMode::MOUSE_MODE)
+                    let is_vi = imp.vi_controller.borrow().is_active();
+                    if !is_vi
+                        && state
+                            .mode
+                            .intersects(crate::engine::term::TermMode::MOUSE_MODE)
                         && !modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
                         && let Some((mx, my)) = imp.mouse_pos.get()
                     {
@@ -775,7 +788,8 @@ impl super::TerminalWidget {
                     // Alternate Scroll Mode (DECSET 1007): on the alternate screen without
                     // mouse reporting, translate wheel ticks into Up/Down cursor keys for pagers
                     // like `less`, `man`, and `git log`.
-                    if state.is_alt_screen
+                    if !is_vi
+                        && state.is_alt_screen
                         && state
                             .mode
                             .contains(crate::engine::term::TermMode::ALTERNATE_SCROLL)
@@ -866,10 +880,12 @@ impl super::TerminalWidget {
                     );
                     let point = Point::new(Line(sel_row as i32 - state.display_offset), sel_col);
 
+                    let is_vi = imp.vi_controller.borrow().is_active();
                     let is_shift = modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
-                    let app_owns_mouse = state
-                        .mode
-                        .intersects(crate::engine::term::TermMode::MOUSE_MODE)
+                    let app_owns_mouse = !is_vi
+                        && state
+                            .mode
+                            .intersects(crate::engine::term::TermMode::MOUSE_MODE)
                         && !is_shift;
 
                     if app_owns_mouse {
@@ -917,6 +933,9 @@ impl super::TerminalWidget {
                     }
 
                     if gesture.current_button() == 1 {
+                        if is_vi && imp.vi_controller.borrow_mut().clear_visual() {
+                            obj.notify_vi_mode_changed();
+                        }
                         imp.last_osc52_text.replace(None);
                         imp.tui_drag_start.set(None);
                         imp.tui_drag_end.set(None);
@@ -957,11 +976,13 @@ impl super::TerminalWidget {
                 if let Some(backend) = imp.backend.borrow().as_ref() {
                     let state = backend.render_state.load();
                     let modifiers = gesture.current_event_state();
+                    let is_vi = imp.vi_controller.borrow().is_active();
                     let (col, row) =
                         imp.pixel_to_cell(&obj, x, y, state.columns, state.screen_lines);
-                    if state
-                        .mode
-                        .intersects(crate::engine::term::TermMode::MOUSE_MODE)
+                    if !is_vi
+                        && state
+                            .mode
+                            .intersects(crate::engine::term::TermMode::MOUSE_MODE)
                         && !modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
                     {
                         if gesture.current_button() == 1
@@ -1033,6 +1054,12 @@ impl super::TerminalWidget {
                         );
                         let point =
                             Point::new(Line(sel_row as i32 - state.display_offset), sel_col);
+                        if is_vi {
+                            backend.vi_action(crate::engine::vi_actions::ViAction::GotoPoint(
+                                point,
+                            ));
+                            return;
+                        }
                         if let Some(seq) = state.calculate_navigation_sequence(point) {
                             backend.set_selection(None);
                             backend

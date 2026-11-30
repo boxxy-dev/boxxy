@@ -42,6 +42,8 @@ pub enum ViAction {
     GotoBottom,
     /// Jump to a 1-based line number counted from the topmost scrollback line (`{N}G`).
     GotoLine(usize),
+    /// Move the Vi cursor directly to `point` (clamped to grid) and clear any selection.
+    GotoPoint(Point),
     /// Align the viewport around the current Vi cursor (`zz`, `zt`, `zb`).
     AlignViewport(ViViewportAlign),
     /// Inline character find on the current line (`f`/`F`/`t`/`T` and `;`/`,`).
@@ -62,8 +64,8 @@ pub enum ViAction {
     /// Copy the entire line under the Vi cursor to the clipboard and exit Vi mode (`yy`/`Y`).
     YankLine,
     /// Jump the Vi cursor to the previous (`Direction::Left`) or next (`Direction::Right`)
-    /// OSC 133 semantic prompt boundary (`[[` / `]]`).
-    JumpPrompt(Direction),
+    /// OSC 133 semantic prompt boundary `count` times (`[[` / `]]`).
+    JumpPrompt(Direction, usize),
 }
 
 /// Outcome returned by `Term::vi_apply_action`.
@@ -194,6 +196,18 @@ impl<T: EventListener> Term<T> {
                     clipboard_text: None,
                 }
             }
+            ViAction::GotoPoint(point) => {
+                if !self.mode().contains(TermMode::VI) {
+                    return ViActionOutcome::default();
+                }
+                self.selection = None;
+                let clamped = point.grid_clamp(self, Boundary::Grid);
+                self.vi_goto_point(clamped);
+                ViActionOutcome {
+                    needs_render: true,
+                    clipboard_text: None,
+                }
+            }
             ViAction::AlignViewport(align) => {
                 if !self.mode().contains(TermMode::VI) {
                     return ViActionOutcome::default();
@@ -308,11 +322,19 @@ impl<T: EventListener> Term<T> {
                     clipboard_text,
                 }
             }
-            ViAction::JumpPrompt(direction) => {
+            ViAction::JumpPrompt(direction, count) => {
                 if !self.mode().contains(TermMode::VI) {
                     return ViActionOutcome::default();
                 }
-                let moved = self.vi_jump_prompt(direction);
+                let steps = count.clamp(1, 1000);
+                let mut moved = false;
+                for _ in 0..steps {
+                    if self.vi_jump_prompt(direction) {
+                        moved = true;
+                    } else {
+                        break;
+                    }
+                }
                 ViActionOutcome {
                     needs_render: moved,
                     clipboard_text: None,
@@ -476,8 +498,8 @@ impl<T: EventListener> Term<T> {
         }
     }
 
-    /// Extract the semantic word under the Vi cursor (used by `*` and `#` search).
-    pub fn vi_word_at_cursor(&self) -> Option<String> {
+    /// Extract the semantic word and its inclusive `(start, end)` grid span under the Vi cursor.
+    pub fn vi_word_span_at_cursor(&self) -> Option<(String, Point, Point)> {
         let point = self.vi_mode_cursor.point;
         let cell = &self.grid()[point];
         if cell.c.is_whitespace() || cell.c == '\0' {
@@ -490,8 +512,13 @@ impl<T: EventListener> Term<T> {
         if trimmed.is_empty() {
             None
         } else {
-            Some(trimmed.to_string())
+            Some((trimmed.to_string(), start, end))
         }
+    }
+
+    /// Extract the semantic word under the Vi cursor (used by `*` and `#` search).
+    pub fn vi_word_at_cursor(&self) -> Option<String> {
+        self.vi_word_span_at_cursor().map(|(w, _, _)| w)
     }
 
     /// Extract the OSC 8 hyperlink URI directly under the Vi cursor, if any.
@@ -612,6 +639,28 @@ impl<T: EventListener> Term<T> {
     }
 }
 
+/// Build a regex pattern for Vi `*`/`#` word search, anchoring with `\b` only on sides
+/// that begin or end with a regex word character (`[0-9A-Za-z_]`) so semantic tokens
+/// like `--release`, `/etc/hosts`, or `$PATH` still match cleanly.
+#[must_use]
+pub(crate) fn build_word_search_regex(word: &str) -> String {
+    let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut escaped = String::with_capacity(word.len() * 2 + 4);
+    if word.chars().next().is_some_and(is_word_char) {
+        escaped.push_str("\\b");
+    }
+    for c in word.chars() {
+        if "\\.*+?()|[]{}^$".contains(c) {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    if word.chars().next_back().is_some_and(is_word_char) {
+        escaped.push_str("\\b");
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn jump_prompt_navigates_osc133_markers() {
+    fn jump_prompt_navigates_osc133_markers_with_count() {
         let mut term = make_term(20, 10);
         write_row(&mut term, 1, "$ first");
         term.grid_mut()[Line(1)][Column(0)]
@@ -728,15 +777,19 @@ mod tests {
         term.grid_mut()[Line(5)][Column(0)]
             .flags
             .insert(Flags::SEMANTIC_PROMPT);
+        write_row(&mut term, 8, "$ third");
+        term.grid_mut()[Line(8)][Column(0)]
+            .flags
+            .insert(Flags::SEMANTIC_PROMPT);
 
         term.vi_apply_action(ViAction::Toggle);
-        term.vi_apply_action(ViAction::JumpPrompt(Direction::Right));
-        assert_eq!(term.vi_mode_cursor.point.line, Line(1));
-
-        term.vi_apply_action(ViAction::JumpPrompt(Direction::Right));
+        term.vi_apply_action(ViAction::JumpPrompt(Direction::Right, 2));
         assert_eq!(term.vi_mode_cursor.point.line, Line(5));
 
-        term.vi_apply_action(ViAction::JumpPrompt(Direction::Left));
+        term.vi_apply_action(ViAction::JumpPrompt(Direction::Right, 1));
+        assert_eq!(term.vi_mode_cursor.point.line, Line(8));
+
+        term.vi_apply_action(ViAction::JumpPrompt(Direction::Left, 2));
         assert_eq!(term.vi_mode_cursor.point.line, Line(1));
     }
 
@@ -782,5 +835,65 @@ mod tests {
             term.vi_hyperlink_at_cursor().as_deref(),
             Some("https://example.com/docs")
         );
+    }
+
+    #[test]
+    fn word_search_regex_handles_flags_paths_and_identifiers() {
+        let mut term = make_term(40, 4);
+        write_row(&mut term, 0, "cmd --flag /etc/conf alpha_1");
+        write_row(&mut term, 2, "run --flag /etc/conf alpha_12 alpha_1");
+
+        let re_flag = build_word_search_regex("--flag");
+        assert_eq!(re_flag, r"--flag\b");
+        let mut s_flag =
+            crate::engine::term::search::RegexSearch::new(&re_flag, false).unwrap();
+        let m = term
+            .search_next(
+                &mut s_flag,
+                Point::new(Line(0), Column(10)),
+                Direction::Right,
+                Side::Left,
+                None,
+            )
+            .unwrap();
+        assert_eq!(*m.start(), Point::new(Line(2), Column(4)));
+
+        let re_id = build_word_search_regex("alpha_1");
+        assert_eq!(re_id, r"\balpha_1\b");
+        let mut s_id =
+            crate::engine::term::search::RegexSearch::new(&re_id, false).unwrap();
+        // Skips `alpha_12` and lands on exact whole-word `alpha_1` at col 30.
+        let m2 = term
+            .search_next(
+                &mut s_id,
+                Point::new(Line(1), Column(0)),
+                Direction::Right,
+                Side::Left,
+                None,
+            )
+            .unwrap();
+        assert_eq!(*m2.start(), Point::new(Line(2), Column(30)));
+    }
+
+    #[test]
+    fn swap_alt_clamps_scrollback_vi_cursor_into_alt_grid() {
+        use crate::engine::ansi::Handler;
+
+        let mut term = make_term(20, 4);
+        for _ in 0..10 {
+            term.linefeed();
+        }
+        assert!(term.history_size() > 0);
+
+        term.vi_apply_action(ViAction::Toggle);
+        term.vi_apply_action(ViAction::GotoTop);
+        assert!(term.vi_mode_cursor.point.line < Line(0));
+
+        // Entering alt screen swaps to a 0-history grid; cursor must clamp safely.
+        term.swap_alt();
+        assert!(term.vi_mode_cursor.point.line >= Line(0));
+        assert!(term.vi_word_at_cursor().is_none());
+        term.vi_apply_action(ViAction::Motion(ViMotion::Down, 1));
+        assert_eq!(term.vi_mode_cursor.point.line, Line(1));
     }
 }

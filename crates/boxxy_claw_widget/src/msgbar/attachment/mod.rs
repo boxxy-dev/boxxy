@@ -918,7 +918,7 @@ fn insert_tokens_at_cursor(entry: &gtk::TextView, text_tokens: &[String]) {
     buf.end_user_action();
 }
 
-fn insert_pasted_text(mgr: &AttachmentManager, entry: &gtk::TextView, raw_text: &str) {
+pub(super) fn insert_pasted_text(mgr: &AttachmentManager, entry: &gtk::TextView, raw_text: &str) {
     let mut normalized = normalize_pasted_text(raw_text);
     if should_collapse_pasted_text(&normalized) {
         if normalized.len() > MAX_TEXT_SNIPPET_BYTES {

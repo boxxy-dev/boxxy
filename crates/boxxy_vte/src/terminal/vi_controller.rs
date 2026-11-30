@@ -161,6 +161,12 @@ impl ViController {
         ViAction::Exit
     }
 
+    /// Clear any active visual selection state while remaining in Vi Normal mode
+    /// (e.g. when a mouse drag or alt-screen swap replaces `Term::selection`).
+    pub fn clear_visual(&mut self) -> bool {
+        self.visual.take().is_some()
+    }
+
     /// Record the direction of an externally initiated search (`/` vs `?`).
     pub fn set_last_search_forward(&mut self, forward: bool) {
         self.last_search_forward = forward;
@@ -255,11 +261,19 @@ impl ViController {
             }
             PendingOp::G => {
                 self.pending = PendingOp::None;
-                let count = self.take_count();
+                let explicit_count = self.count.take();
+                let count = explicit_count.unwrap_or(1) as usize;
                 return match key {
-                    gdk::Key::g => ViCommand::Engine(ViAction::GotoTop),
-                    gdk::Key::e => ViCommand::Engine(ViAction::Motion(ViMotion::SemanticLeftEnd, count)),
-                    gdk::Key::E => ViCommand::Engine(ViAction::Motion(ViMotion::WordLeftEnd, count)),
+                    gdk::Key::g => match explicit_count {
+                        Some(line) => ViCommand::Engine(ViAction::GotoLine(line as usize)),
+                        None => ViCommand::Engine(ViAction::GotoTop),
+                    },
+                    gdk::Key::e => {
+                        ViCommand::Engine(ViAction::Motion(ViMotion::SemanticLeftEnd, count))
+                    }
+                    gdk::Key::E => {
+                        ViCommand::Engine(ViAction::Motion(ViMotion::WordLeftEnd, count))
+                    }
                     gdk::Key::x => ViCommand::OpenLink,
                     _ => ViCommand::None,
                 };
@@ -286,17 +300,17 @@ impl ViController {
             }
             PendingOp::LeftBracket => {
                 self.pending = PendingOp::None;
-                self.count = None;
+                let count = self.take_count();
                 if key == gdk::Key::bracketleft {
-                    return ViCommand::Engine(ViAction::JumpPrompt(Direction::Left));
+                    return ViCommand::Engine(ViAction::JumpPrompt(Direction::Left, count));
                 }
                 return ViCommand::None;
             }
             PendingOp::RightBracket => {
                 self.pending = PendingOp::None;
-                self.count = None;
+                let count = self.take_count();
                 if key == gdk::Key::bracketright {
-                    return ViCommand::Engine(ViAction::JumpPrompt(Direction::Right));
+                    return ViCommand::Engine(ViAction::JumpPrompt(Direction::Right, count));
                 }
                 return ViCommand::None;
             }
@@ -725,11 +739,17 @@ mod tests {
         let mut vc = ViController::new();
         vc.toggle();
 
-        // gg -> GotoTop
+        // gg -> GotoTop, 5gg -> GotoLine(5)
         assert_eq!(vc.handle_key(gdk::Key::g, NONE), ViCommand::None);
         assert_eq!(
             vc.handle_key(gdk::Key::g, NONE),
             ViCommand::Engine(ViAction::GotoTop)
+        );
+        vc.handle_key(gdk::Key::_5, NONE);
+        vc.handle_key(gdk::Key::g, NONE);
+        assert_eq!(
+            vc.handle_key(gdk::Key::g, NONE),
+            ViCommand::Engine(ViAction::GotoLine(5))
         );
 
         // zz -> AlignViewport(Center)
@@ -739,11 +759,17 @@ mod tests {
             ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Center))
         );
 
-        // [[ -> JumpPrompt(Left)
+        // [[ -> JumpPrompt(Left, 1), 3]] -> JumpPrompt(Right, 3)
         assert_eq!(vc.handle_key(gdk::Key::bracketleft, NONE), ViCommand::None);
         assert_eq!(
             vc.handle_key(gdk::Key::bracketleft, NONE),
-            ViCommand::Engine(ViAction::JumpPrompt(Direction::Left))
+            ViCommand::Engine(ViAction::JumpPrompt(Direction::Left, 1))
+        );
+        vc.handle_key(gdk::Key::_3, NONE);
+        vc.handle_key(gdk::Key::bracketright, NONE);
+        assert_eq!(
+            vc.handle_key(gdk::Key::bracketright, NONE),
+            ViCommand::Engine(ViAction::JumpPrompt(Direction::Right, 3))
         );
 
         // 2fa -> FindChar('a', forward=true, till=false, count=2)

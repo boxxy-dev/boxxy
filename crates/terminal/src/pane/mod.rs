@@ -514,6 +514,8 @@ impl TerminalPaneComponent {
         {
             let rev = vi_mode_revealer.downgrade();
             let lbl = vi_mode_label.downgrade();
+            let sb_for_exit = Rc::downgrade(&search_bar_rc);
+            let term_for_exit = terminal.downgrade();
             terminal.on_vi_mode_changed(move |status| {
                 let (Some(rev), Some(lbl)) = (rev.upgrade(), lbl.upgrade()) else {
                     return;
@@ -528,6 +530,11 @@ impl TerminalPaneComponent {
                     rev.set_reveal_child(true);
                 } else {
                     rev.set_reveal_child(false);
+                    if sb_for_exit.upgrade().is_none_or(|sb| !sb.is_visible())
+                        && let Some(t) = term_for_exit.upgrade()
+                    {
+                        t.clear_search_highlight();
+                    }
                 }
             });
 
@@ -560,7 +567,7 @@ impl TerminalPaneComponent {
                 popover_claw.show_input_only(&aname);
                 let trimmed = text.trim_end();
                 if !trimmed.is_empty() {
-                    msg_bar_claw.set_text(&format!("```\n{trimmed}\n```\n"));
+                    msg_bar_claw.insert_pasted_text(trimmed);
                 }
             });
         }

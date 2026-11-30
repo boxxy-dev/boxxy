@@ -97,6 +97,7 @@ impl TerminalWidget {
     }
 
     pub fn reset_terminal(&self) {
+        self.exit_vi_mode();
         let imp = self.imp();
         imp.last_osc52_text.replace(None);
         imp.tui_drag_start.set(None);
@@ -205,6 +206,7 @@ impl TerminalWidget {
                         .as_ref()
                         .map(|b| {
                             let state = b.render_state.load();
+                            let is_vi = state.mode.contains(crate::engine::term::TermMode::VI);
                             let shown = state
                                 .mode
                                 .contains(crate::engine::term::TermMode::SHOW_CURSOR);
@@ -212,7 +214,7 @@ impl TerminalWidget {
                                 .cursor_style
                                 .map(|s| s.blinking)
                                 .unwrap_or_else(|| imp.cursor_blinking.get());
-                            shown && blinking
+                            !is_vi && shown && blinking
                         })
                         .unwrap_or(true);
                     if should_draw {
@@ -694,7 +696,9 @@ impl TerminalWidget {
                 imp.search_query.replace(Some(r.to_string()));
                 imp.search_literal.replace(None);
                 imp.search_case_sensitive.set(case_sensitive);
-                if let Some(backend) = imp.backend.borrow().as_ref() {
+                if !self.is_vi_mode()
+                    && let Some(backend) = imp.backend.borrow().as_ref()
+                {
                     backend.clear_selection();
                 }
                 self.queue_draw();
@@ -738,6 +742,16 @@ impl TerminalWidget {
         }
     }
 
+    /// Clears any active viewport search highlight without altering terminal selection.
+    pub fn clear_search_highlight(&self) {
+        let imp = self.imp();
+        let had_query = imp.search_query.replace(None).is_some();
+        let had_lit = imp.search_literal.replace(None).is_some();
+        if had_query || had_lit {
+            self.queue_draw();
+        }
+    }
+
     pub fn search_set_wrap_around(&self, wrap: bool) {
         self.imp().search_wrap_around.set(wrap);
     }
@@ -766,6 +780,7 @@ impl TerminalWidget {
 
     /// Toggle Vi/Copy Mode on or off.
     pub fn toggle_vi_mode(&self) {
+        self.imp().im_context.borrow().reset();
         let action = self.imp().vi_controller.borrow_mut().toggle();
         if let Some(backend) = self.imp().backend.borrow().as_ref() {
             backend.vi_action(action);
@@ -812,7 +827,7 @@ impl TerminalWidget {
             .set_last_search_forward(forward);
     }
 
-    fn notify_vi_mode_changed(&self) {
+    pub(crate) fn notify_vi_mode_changed(&self) {
         let status = self.imp().vi_controller.borrow().status();
         if let Some(cb) = self.imp().vi_mode_callback.borrow().as_ref() {
             cb(status);
@@ -865,19 +880,12 @@ impl TerminalWidget {
                         })
                         .unwrap_or(false);
                     if sent && let Ok(Some(word)) = rx.await {
-                        let mut escaped = String::with_capacity(word.len() * 2 + 4);
-                        escaped.push_str("\\b");
-                        for c in word.chars() {
-                            if "\\.*+?()|[]{}^$".contains(c) {
-                                escaped.push('\\');
-                            }
-                            escaped.push(c);
-                        }
-                        escaped.push_str("\\b");
+                        let escaped = crate::engine::vi_actions::build_word_search_regex(&word);
                         let imp = term.imp();
                         imp.search_query.replace(Some(escaped));
                         imp.search_literal.replace(None);
                         imp.search_case_sensitive.set(true);
+                        imp.search_wrap_around.set(true);
                         term.queue_draw();
                     }
                 });

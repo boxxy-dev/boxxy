@@ -68,7 +68,12 @@ fn apply_search_query(
     }
 }
 
-fn dismiss_search_bar(revealer: &gtk::Revealer, terminal: &glib::WeakRef<TerminalWidget>) {
+fn dismiss_search_bar(
+    revealer: &gtk::Revealer,
+    terminal: &glib::WeakRef<TerminalWidget>,
+    vi_search_forward: &Cell<Option<bool>>,
+) {
+    vi_search_forward.set(None);
     revealer.set_can_target(false);
     revealer.set_reveal_child(false);
     if let Some(term) = terminal.upgrade() {
@@ -251,7 +256,7 @@ impl SearchBarComponent {
     }
 
     pub fn hide(&self) {
-        dismiss_search_bar(&self.revealer, &self.terminal);
+        dismiss_search_bar(&self.revealer, &self.terminal, &self.vi_search_forward);
     }
 
     pub fn is_visible(&self) -> bool {
@@ -395,21 +400,23 @@ impl SearchBarComponent {
 
         let rev_clone = self.revealer.downgrade();
         let term_focus = self.terminal.clone();
+        let vi_fwd_close = self.vi_search_forward.clone();
         close_btn.connect_clicked(move |_| {
             if let Some(rev) = rev_clone.upgrade() {
-                dismiss_search_bar(&rev, &term_focus);
+                dismiss_search_bar(&rev, &term_focus, &vi_fwd_close);
             }
         });
 
         let rev_clone2 = self.revealer.downgrade();
         let term_focus2 = self.terminal.clone();
+        let vi_fwd_esc = self.vi_search_forward.clone();
         let nav_shift_enter = navigate;
         let ev_ctrl = gtk::EventControllerKey::new();
         ev_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
         ev_ctrl.connect_key_pressed(move |_, keyval, _, state| {
             if keyval == gtk::gdk::Key::Escape {
                 if let Some(rev) = rev_clone2.upgrade() {
-                    dismiss_search_bar(&rev, &term_focus2);
+                    dismiss_search_bar(&rev, &term_focus2, &vi_fwd_esc);
                 }
                 gtk::glib::Propagation::Stop
             } else if (keyval == gtk::gdk::Key::Return || keyval == gtk::gdk::Key::KP_Enter)

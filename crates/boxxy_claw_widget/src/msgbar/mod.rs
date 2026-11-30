@@ -987,6 +987,14 @@ impl MsgBarComponent {
         });
     }
 
+    /// Inserts terminal text at the cursor using `MsgBar`'s native paste behavior
+    /// (`[Pasted ~N lines]` inline badge for multi-line/long blocks, plain text for short lines).
+    pub fn insert_pasted_text(&self, text: &str) {
+        self.autocomplete.with_suppressed(|| {
+            attachment::insert_pasted_text(&self.attachment_mgr, &self.entry, text);
+        });
+    }
+
     /// Clears the active character binding and restores the default input placeholder.
     pub fn clear_character(&self) {
         *self.character_id.borrow_mut() = None;

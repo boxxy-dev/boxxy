@@ -418,6 +418,11 @@ where
                                     let mut at_unwrapped_end = false;
                                     if is_vi {
                                         let cur = self.terminal.vi_mode_cursor.point;
+                                        let boundary = if wrap_around {
+                                            crate::engine::index::Boundary::None
+                                        } else {
+                                            crate::engine::index::Boundary::Grid
+                                        };
                                         if direction == Direction::Right {
                                             let last = Point::new(
                                                 self.terminal.bottommost_line(),
@@ -426,22 +431,14 @@ where
                                             if cur >= last && !wrap_around {
                                                 at_unwrapped_end = true;
                                             }
-                                            origin = cur.add(
-                                                &self.terminal,
-                                                crate::engine::index::Boundary::Grid,
-                                                1,
-                                            );
+                                            origin = cur.add(&self.terminal, boundary, 1);
                                         } else {
                                             let first =
                                                 Point::new(self.terminal.topmost_line(), Column(0));
                                             if cur <= first && !wrap_around {
                                                 at_unwrapped_end = true;
                                             }
-                                            origin = cur.sub(
-                                                &self.terminal,
-                                                crate::engine::index::Boundary::Grid,
-                                                1,
-                                            );
+                                            origin = cur.sub(&self.terminal, boundary, 1);
                                         }
                                     } else if let Some(ref sel) = self.terminal.selection
                                         && let Some(range) = sel.to_range(&self.terminal)
@@ -507,6 +504,10 @@ where
                                 let outcome = self.terminal.vi_apply_action(action);
                                 if let Some(text) = outcome.clipboard_text {
                                     self.event_proxy.send_event(Event::ClipboardStore(
+                                        ClipboardType::Selection,
+                                        text.clone(),
+                                    ));
+                                    self.event_proxy.send_event(Event::ClipboardStore(
                                         ClipboardType::Clipboard,
                                         text,
                                     ));
@@ -524,25 +525,26 @@ where
                                 let _ = sender.send(uri);
                             },
                             Ok(Msg::ViSearchWord(direction, sender)) => {
-                                let word = self.terminal.vi_word_at_cursor();
-                                if let Some(ref w) = word {
-                                    let mut escaped = String::with_capacity(w.len() * 2 + 4);
-                                    escaped.push_str("\\b");
-                                    for c in w.chars() {
-                                        if "\\.*+?()|[]{}^$".contains(c) {
-                                            escaped.push('\\');
-                                        }
-                                        escaped.push(c);
-                                    }
-                                    escaped.push_str("\\b");
+                                let span = self.terminal.vi_word_span_at_cursor();
+                                let word = span.as_ref().map(|(w, _, _)| w.clone());
+                                if let Some((ref w, start, end)) = span {
+                                    let escaped =
+                                        crate::engine::vi_actions::build_word_search_regex(w);
                                     if let Ok(mut searcher) =
                                         crate::engine::term::search::RegexSearch::new(&escaped, false)
                                     {
-                                        let cur = self.terminal.vi_mode_cursor.point;
                                         let origin = if direction == Direction::Right {
-                                            cur.add(&self.terminal, crate::engine::index::Boundary::Grid, 1)
+                                            end.add(
+                                                &self.terminal,
+                                                crate::engine::index::Boundary::None,
+                                                1,
+                                            )
                                         } else {
-                                            cur.sub(&self.terminal, crate::engine::index::Boundary::Grid, 1)
+                                            start.sub(
+                                                &self.terminal,
+                                                crate::engine::index::Boundary::None,
+                                                1,
+                                            )
                                         };
                                         if let Some(m) = self.terminal.search_next(
                                             &mut searcher,

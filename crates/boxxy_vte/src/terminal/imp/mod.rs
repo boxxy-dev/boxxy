@@ -128,6 +128,7 @@ pub struct TerminalWidget {
     pub last_alt_screen: Cell<bool>,
     pub context_menu_callback: RefCell<Option<ContextMenuCallback>>,
     pub vi_controller: RefCell<crate::terminal::vi_controller::ViController>,
+    pub vi_swallowed_keycode: Cell<Option<u32>>,
     pub vi_mode_callback: RefCell<Option<ViModeCallback>>,
     pub vi_search_callback: RefCell<Option<ViSearchCallback>>,
     pub vi_ask_claw_callback: RefCell<Option<ViAskClawCallback>>,
@@ -212,6 +213,7 @@ impl Default for TerminalWidget {
             last_alt_screen: Cell::new(false),
             context_menu_callback: RefCell::new(None),
             vi_controller: RefCell::new(crate::terminal::vi_controller::ViController::new()),
+            vi_swallowed_keycode: Cell::new(None),
             vi_mode_callback: RefCell::new(None),
             vi_search_callback: RefCell::new(None),
             vi_ask_claw_callback: RefCell::new(None),
@@ -477,16 +479,21 @@ impl TerminalWidget {
                                 }
                                 if widget.imp().scroll_on_output.get()
                                     && !widget.imp().mouse_pressed.get()
+                                    && !widget.is_vi_mode()
                                     && !is_alt
                                     && backend.render_state.load().display_offset > 0
                                 {
                                     backend.scroll_display(crate::engine::grid::Scroll::Bottom);
                                 }
                             }
-                            if let Some(is_alt) = alt_changed
-                                && let Some(f) = widget.imp().alt_screen_callback.borrow().as_ref()
-                            {
-                                f(is_alt);
+                            if let Some(is_alt) = alt_changed {
+                                if widget.imp().vi_controller.borrow_mut().clear_visual() {
+                                    widget.notify_vi_mode_changed();
+                                }
+                                if let Some(f) = widget.imp().alt_screen_callback.borrow().as_ref()
+                                {
+                                    f(is_alt);
+                                }
                             }
                             if widget.imp().is_effectively_visible(&widget) {
                                 widget.queue_draw();
@@ -762,6 +769,7 @@ impl TerminalWidget {
         if text.is_empty() {
             return;
         }
+        self.obj().exit_vi_mode();
         if let Some(b) = self.backend.borrow().as_ref() {
             if !b.is_alt_screen() && self.scroll_on_keystroke.get() {
                 b.scroll_display(crate::engine::grid::Scroll::Bottom);
