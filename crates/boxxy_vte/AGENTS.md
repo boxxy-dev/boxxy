@@ -58,6 +58,7 @@ The `TerminalWidget` GObject wrapper.
 | `clear_scrollback()` / `reset_terminal()` | Clears scrollback history (`CSI 3 J`) or performs a full terminal state reset (`RIS`, clearing stuck mouse modes and alternate screen). |
 | `dump_buffer(include_scrollback)` | Asynchronously extracts the visible screen or full scrollback + screen plain text. |
 | `paste_clipboard()` / `paste_primary()` / `paste_text(text)` | Paste from clipboard, primary selection, or direct text/file drops (`dnd.rs`: `gdk::FileList`, `gio::File`, `file://` URI lists, and plain text, with POSIX shell quoting for spaces/metacharacters) with automatic bracketed-paste wrapping (`\x1b[200~...\x1b[201~`) when the app has enabled `BRACKETED_PASTE` mode. |
+| `set_frosted_glass(bool)` / `set_draw_background(bool)` / `set_cursor_hidden_by_shader(bool)` | Toggle background fill and native cursor rendering alongside `shader_telemetry()`, `shader_capture_key()`, `write_resolved_palette()`, and `on_shader_event_wake()` hooks for external GPU shader compositors. |
 | `is_mouse_mode()` | Returns `true` if the running app has enabled any mouse-reporting mode (1000/1002/1003). |
 
 ---

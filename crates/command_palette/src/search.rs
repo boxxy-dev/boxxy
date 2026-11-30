@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn query_preferences_lists_main_dialog_then_all_12_categories() {
+    fn query_preferences_lists_main_dialog_then_all_13_categories() {
         let entries = indexed_builtins();
         let results = ranked_titles(&entries, "preferences");
         assert_eq!(results[0], ("Preferences".to_string(), CommandKind::Action));
@@ -328,7 +328,7 @@ mod tests {
             .iter()
             .filter(|(_, kind)| *kind == CommandKind::PreferencesCategory)
             .count();
-        assert_eq!(category_hit_count, 12);
+        assert_eq!(category_hit_count, crate::PREFERENCES_CATEGORIES.len());
     }
 
     #[test]

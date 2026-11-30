@@ -8,6 +8,7 @@ pub(super) struct PaneUiWidgets {
     pub widget: gtk::Overlay,
     pub terminal: TerminalWidget,
     pub scrolled_window: gtk::ScrolledWindow,
+    pub shader_compositor: boxxy_shaders::gpu::ShaderCompositor,
     pub size_revealer: gtk::Revealer,
     pub size_label: gtk::Label,
     pub vi_mode_revealer: gtk::Revealer,
@@ -40,7 +41,8 @@ pub(super) fn build_ui() -> PaneUiWidgets {
     terminal.set_scroll_on_keystroke(true);
 
     scrolled_window.set_child(Some(&terminal));
-    widget.set_child(Some(&scrolled_window));
+    let shader_compositor = boxxy_shaders::gpu::ShaderCompositor::new(&scrolled_window);
+    widget.set_child(Some(&shader_compositor));
 
     terminal.set_vadjustment(Some(&scrolled_window.vadjustment()));
 
@@ -132,6 +134,7 @@ pub(super) fn build_ui() -> PaneUiWidgets {
         widget,
         terminal,
         scrolled_window,
+        shader_compositor,
         size_revealer,
         size_label,
         vi_mode_revealer,

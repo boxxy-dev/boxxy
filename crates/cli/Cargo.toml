@@ -16,6 +16,7 @@ boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-keybindings.workspace = true
 boxxy-mcp.workspace = true
 boxxy-preferences = { path = "../preferences" }
+boxxy-shaders.workspace = true
 boxxy-sys-utils.workspace = true
 boxxy-themes.workspace = true
 clap.workspace = true

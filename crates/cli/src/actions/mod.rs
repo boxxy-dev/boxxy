@@ -10,6 +10,7 @@ pub mod completions;
 pub mod doctor;
 pub mod env_cmd;
 pub mod keybinds;
+pub mod shader;
 pub mod version;
 
 use crate::output::{OutputFormat, TermStyle};

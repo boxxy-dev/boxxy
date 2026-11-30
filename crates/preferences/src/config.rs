@@ -1,5 +1,6 @@
 use arc_swap::ArcSwap;
 pub use boxxy_model_selection::{ModelProvider, ThinkingLevel};
+pub use boxxy_shaders::{ShaderAnimationMode, ShaderExecutionMode};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -272,6 +273,10 @@ pub const BOXXY_THEME_CREATOR_SLUG: &str = "boxxy-theme-creator";
 pub const BOXXY_THEME_CREATOR_SKILL: &str =
     include_str!("../../../resources/skills/boxxy-theme-creator/SKILL.md");
 
+pub const BOXXY_SHADER_CREATOR_SLUG: &str = "boxxy-shader-creator";
+pub const BOXXY_SHADER_CREATOR_SKILL: &str =
+    include_str!("../../../resources/skills/boxxy-shader-creator/SKILL.md");
+
 pub const BOXXY_CHARACTER_CREATOR_SLUG: &str = "boxxy-character-creator";
 pub const BOXXY_CHARACTER_CREATOR_SKILL: &str =
     include_str!("../../../resources/skills/boxxy-character-creator/SKILL.md");
@@ -282,6 +287,7 @@ pub const BOXXY_SELF_DEV_SKILL: &str =
 
 const BUNDLED_DEFAULT_OFF_SKILLS: &[(&str, &str)] = &[
     (BOXXY_THEME_CREATOR_SLUG, BOXXY_THEME_CREATOR_SKILL),
+    (BOXXY_SHADER_CREATOR_SLUG, BOXXY_SHADER_CREATOR_SKILL),
     (BOXXY_CHARACTER_CREATOR_SLUG, BOXXY_CHARACTER_CREATOR_SKILL),
     (BOXXY_SELF_DEV_SLUG, BOXXY_SELF_DEV_SKILL),
 ];
@@ -349,6 +355,20 @@ where
         }
     }
     Ok(out)
+}
+
+/// Per-shader parameter and uniform overrides stored in `settings.json`.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct PerShaderConfig {
+    pub mode_override: Option<ShaderExecutionMode>,
+    pub brightness: Option<f32>,
+    pub animation_speed: Option<f32>,
+    pub text_opacity: Option<f32>,
+    pub auto_dim_under_text: Option<bool>,
+    pub auto_dim_strength: Option<f32>,
+    pub channels: [Option<String>; 4],
+    pub uniforms: HashMap<String, serde_json::Value>,
 }
 
 // --- User Configurable Settings ---
@@ -448,6 +468,30 @@ pub struct Settings {
     pub disabled_skills: Vec<String>,
     #[serde(default)]
     pub openai_compatible_endpoints: Vec<boxxy_model_selection::OpenAiCompatibleEndpoint>,
+    #[serde(default)]
+    pub enable_shaders: bool,
+    #[serde(default)]
+    pub background_shaders: Vec<String>,
+    #[serde(default)]
+    pub cursor_shader: Option<String>,
+    #[serde(default)]
+    pub cursor_shader_hides_cursor: bool,
+    #[serde(default)]
+    pub cursor_shader_disable_in_alt_screen: bool,
+    #[serde(default)]
+    pub shader_animation_mode: ShaderAnimationMode,
+    #[serde(default = "default_shader_brightness")]
+    pub shader_brightness: f32,
+    #[serde(default = "default_shader_animation_speed")]
+    pub shader_animation_speed: f32,
+    #[serde(default = "default_pause_shaders_on_battery")]
+    pub pause_shaders_on_battery: bool,
+    #[serde(default = "default_shader_hot_reload")]
+    pub shader_hot_reload: bool,
+    #[serde(default)]
+    pub shader_readability_mode: bool,
+    #[serde(default)]
+    pub shader_configs: HashMap<String, PerShaderConfig>,
 }
 
 impl Default for Settings {
@@ -523,8 +567,36 @@ impl Default for Settings {
             mcp_servers: vec![],
             disabled_skills: default_disabled_skills(),
             openai_compatible_endpoints: vec![],
+            enable_shaders: false,
+            background_shaders: vec![],
+            cursor_shader: None,
+            cursor_shader_hides_cursor: false,
+            cursor_shader_disable_in_alt_screen: false,
+            shader_animation_mode: ShaderAnimationMode::FocusedOnly,
+            shader_brightness: default_shader_brightness(),
+            shader_animation_speed: default_shader_animation_speed(),
+            pause_shaders_on_battery: default_pause_shaders_on_battery(),
+            shader_hot_reload: default_shader_hot_reload(),
+            shader_readability_mode: false,
+            shader_configs: HashMap::new(),
         }
     }
+}
+
+const fn default_shader_brightness() -> f32 {
+    0.35
+}
+
+const fn default_shader_animation_speed() -> f32 {
+    1.0
+}
+
+const fn default_pause_shaders_on_battery() -> bool {
+    true
+}
+
+const fn default_shader_hot_reload() -> bool {
+    true
 }
 
 fn default_app_theme_id() -> String {
@@ -534,6 +606,7 @@ fn default_app_theme_id() -> String {
 fn default_disabled_skills() -> Vec<String> {
     vec![
         BOXXY_THEME_CREATOR_SLUG.to_string(),
+        BOXXY_SHADER_CREATOR_SLUG.to_string(),
         BOXXY_CHARACTER_CREATOR_SLUG.to_string(),
         BOXXY_SELF_DEV_SLUG.to_string(),
     ]
@@ -1593,6 +1666,7 @@ mod tests {
             legacy.disabled_skills,
             vec![
                 "boxxy-theme-creator",
+                "boxxy-shader-creator",
                 "boxxy-character-creator",
                 "boxxy-self-dev"
             ]

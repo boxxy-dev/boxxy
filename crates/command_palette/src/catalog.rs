@@ -12,8 +12,8 @@ pub struct PreferencesCategorySpec {
     pub keywords: &'static [&'static str],
 }
 
-/// Canonical 12 main categories of `Preferences`, ordered identically to the Preferences sidebar.
-pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 12] = [
+/// Canonical 13 main categories of `Preferences`, ordered identically to the Preferences sidebar.
+pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 13] = [
     PreferencesCategorySpec {
         page_name: "appearance",
         subtitle_id: "pref.terminal",
@@ -45,6 +45,27 @@ pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 12] = [
             "accent color",
             "community themes",
             "color scheme",
+        ],
+    },
+    PreferencesCategorySpec {
+        page_name: "shaders",
+        subtitle_id: "pref.shaders",
+        title: "Shaders",
+        keywords: &[
+            "preferences",
+            "settings",
+            "shaders",
+            "glsl",
+            "gpu",
+            "crt",
+            "scanlines",
+            "bloom",
+            "cursor trail",
+            "cursor blaze",
+            "aurora",
+            "starfield",
+            "shadertoy",
+            "ghostty",
         ],
     },
     PreferencesCategorySpec {
@@ -435,8 +456,31 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
             "color scheme",
         ]),
     );
+    items.push(
+        CommandItem::action("Toggle Terminal Shaders", "win.toggle-shaders").with_keywords([
+            "glsl",
+            "gpu",
+            "crt",
+            "bloom",
+            "cursor trail",
+        ]),
+    );
+    items.push(
+        CommandItem::action(
+            "Toggle Shader Readability Mode",
+            "win.toggle-shader-readability",
+        )
+        .with_keywords(["shaders", "dim", "contrast", "backdrop"]),
+    );
+    items.push(
+        CommandItem::action("Reload Custom Shaders", "win.reload-shaders").with_keywords([
+            "glsl",
+            "hot reload",
+            "recompile",
+        ]),
+    );
 
-    // ── Preferences & All 12 Main Preferences Categories ─────────────────────
+    // ── Preferences & All 13 Main Preferences Categories ─────────────────────
     items.push(cmd_for_id(&km, Id::Preferences, None));
     for spec in PREFERENCES_CATEGORIES {
         items.push(CommandItem::preferences_category(spec));
@@ -483,8 +527,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn preferences_categories_have_12_unique_pages_and_titles() {
-        assert_eq!(PREFERENCES_CATEGORIES.len(), 12);
+    fn preferences_categories_have_13_unique_pages_and_titles() {
+        assert_eq!(PREFERENCES_CATEGORIES.len(), 13);
         let mut pages = HashSet::new();
         let mut subtitles = HashSet::new();
         let mut titles = HashSet::new();
@@ -553,6 +597,6 @@ mod tests {
             }
         }
 
-        assert_eq!(pref_cat_count, 12);
+        assert_eq!(pref_cat_count, PREFERENCES_CATEGORIES.len());
     }
 }

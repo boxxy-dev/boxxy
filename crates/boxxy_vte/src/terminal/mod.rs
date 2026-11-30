@@ -12,6 +12,69 @@ use gtk4::subclass::prelude::ObjectSubclassIsExt;
 pub use crate::engine::ansi::CursorShape;
 pub use vi_controller::{ViModeStatus, ViVisualKind};
 
+/// Lightweight $O(1)$ cache key identifying the exact visual output of `TerminalWidget`,
+/// allowing external GPU post-processors to skip re-capturing stationary terminal frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct TerminalCaptureKey {
+    pub generation: u64,
+    pub kitty_generation: u64,
+    pub display_offset: i32,
+    pub palette_generation: u64,
+    pub colors_generation: u64,
+    pub font_generation: u64,
+    pub scale_milli: u32,
+    pub width: i32,
+    pub height: i32,
+    pub is_dimmed: bool,
+    pub cursor_visible_phase: bool,
+    pub cursor_hidden_by_shader: bool,
+    pub draw_background: bool,
+    pub is_focused: bool,
+    pub selection_hash: u64,
+    pub hover_hash: u64,
+}
+
+/// Zero-allocation snapshot of terminal geometry, cursor state, colors, and shell
+/// integration telemetry consumed by external shader compositors.
+#[derive(Clone, Copy, Debug)]
+pub struct TerminalShaderTelemetry {
+    pub logical_width: f32,
+    pub logical_height: f32,
+    pub scale: f64,
+    /// Current cursor `[x, y_top_down, w, h]` in logical widget pixels.
+    pub current_cursor_rect: [f32; 4],
+    /// Previous cursor `[x, y_top_down, w, h]` in logical widget pixels.
+    pub previous_cursor_rect: [f32; 4],
+    pub current_cursor_color: [f32; 4],
+    pub previous_cursor_color: [f32; 4],
+    /// Style ID (`0=Block, 1=Hollow, 2=Bar, 3=Underline`).
+    pub current_cursor_style: i32,
+    pub previous_cursor_style: i32,
+    pub cursor_visible: bool,
+    pub last_cursor_change: Option<std::time::Instant>,
+    pub last_keystroke: Option<std::time::Instant>,
+    pub last_focus_change: Option<std::time::Instant>,
+    pub has_focus: bool,
+    pub background_color: [f32; 4],
+    pub foreground_color: [f32; 4],
+    pub configured_cursor_color: [f32; 4],
+    pub cursor_text_color: [f32; 4],
+    pub selection_fg_color: [f32; 4],
+    pub selection_bg_color: [f32; 4],
+    pub palette_generation: u64,
+    pub colors_generation: u64,
+    pub mouse_pos: Option<(f64, f64)>,
+    pub mouse_click_pos: Option<(f64, f64)>,
+    pub mouse_pressed: bool,
+    /// `[display_offset, screen_lines, history_size, normalized_depth]`.
+    pub scroll_metrics: [f32; 4],
+    /// `(state: 0=idle,1=running,2=ok,3=err, exit_code, change_instant)`.
+    pub osc133_command: (u8, i32, Option<std::time::Instant>),
+    /// `(state: 0..4, progress_pct: 0..100)`.
+    pub osc9_progress: (u8, u8),
+    pub is_alt_screen: bool,
+}
+
 glib::wrapper! {
     pub struct TerminalWidget(ObjectSubclass<imp::TerminalWidget>)
         @extends gtk4::Widget,
@@ -328,6 +391,235 @@ impl TerminalWidget {
         if imp.frosted_glass.get() != enabled {
             imp.frosted_glass.set(enabled);
             self.queue_draw();
+        }
+    }
+
+    /// Controls whether `TerminalWidget` paints its solid default background fill.
+    ///
+    /// Disabled when a Stage 1 background shader or `transparent_backdrop` post-processor
+    /// renders beneath crisp native terminal text.
+    pub fn set_draw_background(&self, draw: bool) {
+        let imp = self.imp();
+        if imp.draw_background.get() != draw {
+            imp.draw_background.set(draw);
+            self.queue_draw();
+        }
+    }
+
+    /// Controls whether `TerminalWidget` suppresses its built-in GSK cursor overlay
+    /// because an active cursor shader owns cursor rendering.
+    pub fn set_cursor_hidden_by_shader(&self, hidden: bool) {
+        let imp = self.imp();
+        if imp.cursor_hidden_by_shader.get() != hidden {
+            imp.cursor_hidden_by_shader.set(hidden);
+            self.queue_draw();
+        }
+    }
+
+    /// Registers an optional listener fired on keystrokes, cursor jumps, focus transitions,
+    /// and `OSC 133` command state changes so event-driven shaders can wake immediately.
+    pub fn on_shader_event_wake<F: Fn() + 'static>(&self, f: Option<F>) {
+        self.imp()
+            .shader_event_wake_cb
+            .replace(f.map(|cb| Box::new(cb) as imp::ShaderEventWakeCallback));
+    }
+
+    /// Computes an $O(1)$ fingerprint of the terminal's current visual output.
+    pub fn shader_capture_key(&self) -> TerminalCaptureKey {
+        use std::hash::{Hash, Hasher};
+        let imp = self.imp();
+        let mut sel_hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hover_hasher = std::collections::hash_map::DefaultHasher::new();
+
+        if let Some(ref uri) = *imp.hovered_hyperlink.borrow() {
+            uri.hash(&mut hover_hasher);
+        }
+        imp.hovered_regex_match.get().hash(&mut hover_hasher);
+        if let Some(ref q) = *imp.search_query.borrow() {
+            q.hash(&mut hover_hasher);
+            imp.search_case_sensitive.get().hash(&mut hover_hasher);
+        }
+
+        let (generation, kitty_generation, display_offset, colors_generation) =
+            if let Some(backend) = imp.backend.borrow().as_ref() {
+                let state = backend.render_state.load();
+                if let Some(r) = state.selection_range {
+                    (
+                        r.start.line.0,
+                        r.start.column.0,
+                        r.end.line.0,
+                        r.end.column.0,
+                        r.is_block,
+                    )
+                        .hash(&mut sel_hasher);
+                }
+                if state.mode.contains(crate::engine::term::TermMode::VI) {
+                    (state.vi_cursor_point.line.0, state.vi_cursor_point.column.0)
+                        .hash(&mut sel_hasher);
+                }
+                (
+                    state.generation,
+                    state.kitty_generation,
+                    state.display_offset,
+                    state.colors_generation,
+                )
+            } else {
+                (0, 0, 0, 0)
+            };
+
+        TerminalCaptureKey {
+            generation,
+            kitty_generation,
+            display_offset,
+            palette_generation: imp.palette_generation.get(),
+            colors_generation,
+            font_generation: imp.font_generation.get(),
+            scale_milli: imp.scale_milli(self),
+            width: self.width(),
+            height: self.height(),
+            is_dimmed: imp.is_dimmed.get(),
+            cursor_visible_phase: imp.cursor_visible.get(),
+            cursor_hidden_by_shader: imp.cursor_hidden_by_shader.get(),
+            draw_background: imp.draw_background.get() && !imp.frosted_glass.get(),
+            is_focused: self.has_focus(),
+            selection_hash: sel_hasher.finish(),
+            hover_hash: hover_hasher.finish(),
+        }
+    }
+
+    /// Writes the active 256-color ANSI palette (merging `OSC 4` dynamic color overrides)
+    /// into `out`.
+    pub fn write_resolved_palette(&self, out: &mut [[f32; 4]; 256]) {
+        let imp = self.imp();
+        let palette = imp.palette.borrow();
+        let state_guard = imp
+            .backend
+            .borrow()
+            .as_ref()
+            .map(|b| b.render_state.load_full());
+        let custom = state_guard
+            .as_deref()
+            .and_then(|s| s.custom_colors.as_deref());
+
+        for (idx, slot) in out.iter_mut().enumerate() {
+            if let Some(rgb) = custom.and_then(|c| c.get(idx)) {
+                *slot = [
+                    f32::from(rgb.r) / 255.0,
+                    f32::from(rgb.g) / 255.0,
+                    f32::from(rgb.b) / 255.0,
+                    1.0,
+                ];
+            } else if let Some(rgba) = palette.get(idx) {
+                *slot = [rgba.red(), rgba.green(), rgba.blue(), 1.0];
+            } else {
+                *slot = [0.0, 0.0, 0.0, 1.0];
+            }
+        }
+    }
+
+    /// Collects current cursor, color, scroll, mouse, and shell-integration telemetry
+    /// in $O(1)$ without locking the PTY parser thread.
+    pub fn shader_telemetry(&self) -> TerminalShaderTelemetry {
+        let imp = self.imp();
+        let rgba_arr = |c: gtk4::gdk::RGBA| [c.red(), c.green(), c.blue(), c.alpha()];
+        let bg = self.background_color();
+        let fg = self.foreground_color();
+        let cfg_cursor = (*imp.cursor_color.borrow()).unwrap_or(fg);
+
+        let mut cursor_visible = false;
+        let mut colors_generation = 0u64;
+        let mut scroll_metrics = [0.0, 24.0, 0.0, 0.0];
+        let mut is_alt_screen = false;
+        let mut cur_rect = imp.current_cursor_rect.get();
+
+        if let Some(backend) = imp.backend.borrow().as_ref() {
+            let state = backend.render_state.load();
+            colors_generation = state.colors_generation;
+            is_alt_screen = state.is_alt_screen;
+            let history = state.total_lines.saturating_sub(state.screen_lines);
+            let norm_scroll = if history > 0 {
+                (state.display_offset as f32 / history as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            scroll_metrics = [
+                state.display_offset as f32,
+                state.screen_lines as f32,
+                history as f32,
+                norm_scroll,
+            ];
+
+            let is_vi = state.mode.contains(crate::engine::term::TermMode::VI);
+            let shape = if is_vi {
+                crate::engine::ansi::CursorShape::Block
+            } else {
+                state
+                    .cursor_style
+                    .map_or_else(|| imp.cursor_shape.get(), |s| s.shape)
+            };
+            let cp = if is_vi {
+                state.vi_cursor_point
+            } else {
+                state.cursor_point
+            };
+            let cr = cp.line.0 + state.display_offset;
+            if (is_vi
+                || state
+                    .mode
+                    .contains(crate::engine::term::TermMode::SHOW_CURSOR))
+                && shape != crate::engine::ansi::CursorShape::Hidden
+                && cr >= 0
+                && cr < state.screen_lines as i32
+            {
+                cursor_visible = true;
+                if cur_rect[2] <= 0.0 {
+                    let (cw, ch) = imp.get_char_size(self);
+                    let pad = imp.padding.get();
+                    cur_rect = [
+                        pad + cp.column.0 as f32 * cw as f32,
+                        pad + cr as f32 * ch as f32,
+                        cw as f32,
+                        ch as f32,
+                    ];
+                }
+            }
+        }
+
+        let prev_rect = {
+            let p = imp.previous_cursor_rect.get();
+            if p[2] > 0.0 { p } else { cur_rect }
+        };
+
+        TerminalShaderTelemetry {
+            logical_width: (self.width() as f32).max(1.0),
+            logical_height: (self.height() as f32).max(1.0),
+            scale: imp.fractional_scale(self),
+            current_cursor_rect: cur_rect,
+            previous_cursor_rect: prev_rect,
+            current_cursor_color: imp.current_cursor_rgba.get(),
+            previous_cursor_color: imp.previous_cursor_rgba.get(),
+            current_cursor_style: imp.current_cursor_style.get(),
+            previous_cursor_style: imp.previous_cursor_style.get(),
+            cursor_visible,
+            last_cursor_change: imp.last_cursor_change_instant.get(),
+            last_keystroke: imp.last_keystroke_instant.get(),
+            last_focus_change: imp.last_focus_instant.get(),
+            has_focus: self.has_focus(),
+            background_color: rgba_arr(bg),
+            foreground_color: rgba_arr(fg),
+            configured_cursor_color: rgba_arr(cfg_cursor),
+            cursor_text_color: [bg.red(), bg.green(), bg.blue(), 1.0],
+            selection_fg_color: [1.0, 1.0, 1.0, 1.0],
+            selection_bg_color: [0.2, 0.4, 0.6, 0.5],
+            palette_generation: imp.palette_generation.get(),
+            colors_generation,
+            mouse_pos: imp.mouse_pos.get(),
+            mouse_click_pos: imp.drag_start_pos.get(),
+            mouse_pressed: imp.mouse_pressed.get(),
+            scroll_metrics,
+            osc133_command: imp.osc133_shader_state.get(),
+            osc9_progress: imp.osc9_shader_progress.get(),
+            is_alt_screen,
         }
     }
 

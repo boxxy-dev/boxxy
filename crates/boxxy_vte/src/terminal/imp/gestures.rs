@@ -121,6 +121,9 @@ impl super::TerminalWidget {
 
     #[inline]
     fn hide_pointer_on_typing(&self, widget: &crate::terminal::TerminalWidget) {
+        self.last_keystroke_instant
+            .set(Some(std::time::Instant::now()));
+        self.notify_shader_event_wake();
         if self.mouse_autohide.get()
             && self.mouse_pos.get().is_some()
             && !self.pointer_hidden_by_typing.replace(true)
@@ -385,6 +388,8 @@ impl super::TerminalWidget {
 
         obj.connect_has_focus_notify(move |widget| {
             let imp = widget.imp();
+            imp.last_focus_instant.set(Some(std::time::Instant::now()));
+            imp.notify_shader_event_wake();
             let im = imp.im_context.borrow();
             let has_focus = widget.has_focus();
             if has_focus {

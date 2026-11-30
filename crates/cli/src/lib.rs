@@ -333,4 +333,48 @@ mod tests {
             ParseOutcome::Launch(_) => panic!("expected +version to exit headlessly"),
         }
     }
+
+    #[test]
+    fn plus_shader_lint_validates_synthetic_files_and_exit_codes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let valid_glsl = tmp.path().join("synthetic_ok.glsl");
+        std::fs::write(
+            &valid_glsl,
+            "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = vec4(fragCoord / iResolution.xy, 0.5, 1.0);\n}\n",
+        )
+        .unwrap();
+
+        match parse_and_dispatch(
+            [
+                "boxxy-terminal",
+                "+shader",
+                "lint",
+                &valid_glsl.to_string_lossy(),
+            ],
+            Some(tmp.path()),
+        ) {
+            ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::SUCCESS),
+            ParseOutcome::Launch(_) => panic!("expected +shader lint to exit"),
+        }
+
+        let invalid_glsl = tmp.path().join("synthetic_bad.glsl");
+        std::fs::write(
+            &invalid_glsl,
+            "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = missingUniform;\n}\n",
+        )
+        .unwrap();
+
+        match parse_and_dispatch(
+            [
+                "boxxy-terminal",
+                "+shader",
+                "lint",
+                &invalid_glsl.to_string_lossy(),
+            ],
+            Some(tmp.path()),
+        ) {
+            ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::FAILURE),
+            ParseOutcome::Launch(_) => panic!("expected +shader lint failure exit"),
+        }
+    }
 }

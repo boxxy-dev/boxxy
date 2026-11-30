@@ -188,6 +188,45 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             toast.set_timeout(3);
             inner.toast_overlay.add_toast(toast);
         }
+        AppInput::ToggleShaders => {
+            let settings = boxxy_preferences::Settings::update(|s| {
+                s.enable_shaders = !s.enable_shaders;
+            });
+            let enabled = settings.enable_shaders;
+            window_state::settings_changed(&mut inner, (*settings).clone());
+            let toast_msg = if enabled {
+                "Terminal Shaders: Enabled"
+            } else {
+                "Terminal Shaders: Disabled"
+            };
+            let toast = adw::Toast::new(toast_msg);
+            toast.set_use_markup(false);
+            toast.set_timeout(3);
+            inner.toast_overlay.add_toast(toast);
+        }
+        AppInput::ToggleShaderReadability => {
+            let settings = boxxy_preferences::Settings::update(|s| {
+                s.shader_readability_mode = !s.shader_readability_mode;
+            });
+            let enabled = settings.shader_readability_mode;
+            window_state::settings_changed(&mut inner, (*settings).clone());
+            let toast_msg = if enabled {
+                "Shader Readability Dimming: Enabled"
+            } else {
+                "Shader Readability Dimming: Disabled"
+            };
+            let toast = adw::Toast::new(toast_msg);
+            toast.set_use_markup(false);
+            toast.set_timeout(3);
+            inner.toast_overlay.add_toast(toast);
+        }
+        AppInput::ReloadCustomShaders => {
+            boxxy_terminal::reload_all_live_pane_shaders();
+            let toast = adw::Toast::new("Reloaded custom shaders");
+            toast.set_use_markup(false);
+            toast.set_timeout(3);
+            inner.toast_overlay.add_toast(toast);
+        }
         AppInput::ZoomIn => {
             if is_active_tab_claw_drawer_visible(&inner) {
                 boxxy_terminal::TerminalComponent::zoom_in_claw_overlay();

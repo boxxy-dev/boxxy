@@ -67,6 +67,20 @@
                               </object>
                             </child>
                             <child>
+                              <object class="GtkListBoxRow" id="nav_shaders">
+                                <property name="child">
+                                  <object class="GtkLabel">
+                                    <property name="label" translatable="yes">Shaders</property>
+                                    <property name="xalign">0</property>
+                                    <property name="margin-start">12</property>
+                                    <property name="margin-end">12</property>
+                                    <property name="margin-top">10</property>
+                                    <property name="margin-bottom">10</property>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkListBoxRow" id="nav_apis">
                                 <property name="child">
                                   <object class="GtkLabel">
@@ -415,36 +429,74 @@
                                   </object>
                                 </child>
                                 <child>
-                                  <object class="AdwActionRow" id="pane_move_handle_row">
+                                  <object class="AdwPreferencesRow" id="pane_move_handle_row">
                                     <property name="title" translatable="yes">Display Move Handle</property>
-                                    <property name="subtitle" translatable="yes">Show the top drag handle used to rearrange panes</property>
-                                    <child type="suffix">
-                                      <object class="AdwToggleGroup" id="pane_move_handle_toggle">
-                                        <property name="valign">center</property>
-                                        <property name="active-name">split_panes_only</property>
+                                    <property name="activatable">False</property>
+                                    <property name="focusable">False</property>
+                                    <property name="child">
+                                      <object class="GtkBox">
+                                        <property name="orientation">vertical</property>
+                                        <property name="spacing">4</property>
+                                        <property name="margin-start">12</property>
+                                        <property name="margin-end">12</property>
+                                        <property name="margin-top">8</property>
+                                        <property name="margin-bottom">8</property>
                                         <child>
-                                          <object class="AdwToggle">
-                                            <property name="name">always</property>
-                                            <property name="label" translatable="yes">Always</property>
-                                            <property name="tooltip" translatable="yes">Always show the move handle on hover, including single panes</property>
+                                          <object class="GtkBox">
+                                            <property name="orientation">horizontal</property>
+                                            <property name="spacing">12</property>
+                                            <child>
+                                              <object class="GtkLabel">
+                                                <property name="label" translatable="yes">Display Move Handle</property>
+                                                <property name="xalign">0</property>
+                                                <property name="hexpand">True</property>
+                                                <property name="valign">start</property>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="AdwToggleGroup" id="pane_move_handle_toggle">
+                                                <property name="homogeneous">False</property>
+                                                <property name="halign">end</property>
+                                                <property name="valign">center</property>
+                                                <property name="active-name">split_panes_only</property>
+                                                <child>
+                                                  <object class="AdwToggle">
+                                                    <property name="name">always</property>
+                                                    <property name="label" translatable="yes">Always</property>
+                                                    <property name="tooltip" translatable="yes">Always show the move handle on hover, including single panes</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="AdwToggle">
+                                                    <property name="name">split_panes_only</property>
+                                                    <property name="label" translatable="yes">Split Panes</property>
+                                                    <property name="tooltip" translatable="yes">Show the move handle for split panes only</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="AdwToggle">
+                                                    <property name="name">never</property>
+                                                    <property name="label" translatable="yes">Never</property>
+                                                    <property name="tooltip" translatable="yes">Never show the pane move handle</property>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </child>
                                           </object>
                                         </child>
                                         <child>
-                                          <object class="AdwToggle">
-                                            <property name="name">split_panes_only</property>
-                                            <property name="label" translatable="yes">Split Panes</property>
-                                            <property name="tooltip" translatable="yes">Show the move handle for split panes only</property>
-                                          </object>
-                                        </child>
-                                        <child>
-                                          <object class="AdwToggle">
-                                            <property name="name">never</property>
-                                            <property name="label" translatable="yes">Never</property>
-                                            <property name="tooltip" translatable="yes">Never show the pane move handle</property>
+                                          <object class="GtkLabel">
+                                            <property name="label" translatable="yes">Always shows the top drag handle on hover, Split Panes shows it only when split, Never hides it.</property>
+                                            <property name="xalign">0</property>
+                                            <property name="wrap">True</property>
+                                            <property name="wrap-mode">word-char</property>
+                                            <style>
+                                              <class name="subtitle"/>
+                                            </style>
                                           </object>
                                         </child>
                                       </object>
-                                    </child>
+                                    </property>
                                   </object>
                                 </child>
                                 <child>
@@ -489,6 +541,36 @@
                         <property name="name">themes</property>
                         <property name="child">
                           <object class="AdwPreferencesPage" id="page_themes">
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="AdwViewStackPage">
+                        <property name="name">shaders</property>
+                        <property name="child">
+                          <object class="GtkStack" id="shaders_stack">
+                            <property name="transition-type">slide-left-right</property>
+                            <property name="transition-duration">200</property>
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">list</property>
+                                <property name="child">
+                                  <object class="AdwPreferencesPage" id="page_shaders">
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">picker</property>
+                                <property name="child">
+                                  <object class="AdwPreferencesPage" id="page_shader_picker">
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
                           </object>
                         </property>
                       </object>

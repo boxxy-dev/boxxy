@@ -245,11 +245,10 @@ impl super::TerminalWidget {
         }
 
         let effective_alpha = bg_to_paint.alpha();
-        if self.frosted_glass.get() {
-            // When frosted glass is active, the window-level FrostedGlassContainer handles
-            // the Wayland blur node, window corner radii, and background tint across both the
-            // headerbar and the terminal. We keep terminal widget background transparent
-            // to prevent double-tinting and sharp rectangular corner clipping.
+        if self.frosted_glass.get() || !self.draw_background.get() {
+            // When frosted glass or a background/transparent-backdrop shader is active,
+            // keep the terminal's backdrop transparent so the underlying surface or shader
+            // pass shines cleanly beneath crisp native glyphs.
         } else if effective_alpha > 0.0 {
             snapshot.append_color(
                 &bg_to_paint,
@@ -1353,14 +1352,15 @@ impl super::TerminalWidget {
                     .unwrap_or_else(|| self.cursor_blinking.get())
             };
             let is_focused = self.obj().has_focus();
-            let cursor_shown = (is_vi
+            let cursor_in_viewport_mode = (is_vi
                 || state
                     .mode
                     .contains(crate::engine::term::TermMode::SHOW_CURSOR))
-                && effective_shape != crate::engine::ansi::CursorShape::Hidden
+                && effective_shape != crate::engine::ansi::CursorShape::Hidden;
+            let cursor_shown = cursor_in_viewport_mode
                 && (!is_focused || !effective_blinking || self.cursor_visible.get());
 
-            if cursor_shown {
+            if cursor_in_viewport_mode {
                 let mut cp = if is_vi {
                     state.vi_cursor_point
                 } else {
@@ -1393,95 +1393,153 @@ impl super::TerminalWidget {
                         .map(rgb_to_rgba)
                         .or_else(|| *self.cursor_color.borrow())
                         .unwrap_or(fg_color_default);
-                    let cursor_rect = gtk4::graphene::Rect::new(
-                        cp.column.0 as f32 * char_width,
-                        cr as f32 * char_height + cy,
+
+                    // Record widget-relative cursor geometry & style for `shader_telemetry()`,
+                    // even when `cursor_hidden_by_shader` suppresses the native GSK cursor draw.
+                    let widget_rect = [
+                        padding + cp.column.0 as f32 * char_width,
+                        padding + cr as f32 * char_height + cy,
                         cw,
                         ch,
-                    );
-
-                    let is_block = matches!(
-                        effective_shape,
-                        crate::engine::ansi::CursorShape::Block
-                            | crate::engine::ansi::CursorShape::HollowBlock
-                    );
-                    if (!is_focused && is_block)
-                        || effective_shape == crate::engine::ansi::CursorShape::HollowBlock
-                    {
-                        let rounded = gtk4::gsk::RoundedRect::from_rect(cursor_rect, 0.0);
-                        snapshot.append_border(&rounded, &[1.5, 1.5, 1.5, 1.5], &[cc, cc, cc, cc]);
-                    } else {
-                        snapshot.append_color(&cc, &cursor_rect);
-                        // Redraw the character under a solid focused Block cursor in reverse video
-                        // so the character remains legible underneath the cursor.
-                        if is_block
-                            && !cell.flags.contains(Flags::HIDDEN)
-                            && cell.c != ' '
-                            && cell.c != '\0'
-                            && cell.c != super::kitty::KITTY_UNICODE_PLACEHOLDER
-                        {
-                            let mut cursor_str = String::with_capacity(8);
-                            cursor_str.push(cell.c);
-                            if let Some(zw) = cell.zerowidth() {
-                                for &c in zw {
-                                    cursor_str.push(c);
-                                }
-                            }
-                            apply_pango_style(&layout, cell.flags & STYLE_FLAGS);
-                            layout.set_text(&cursor_str);
-                            snapshot.save();
-                            let is_filling = is_cell_filling_char(cell.c);
-                            if is_filling {
-                                let (_, logical) = layout.extents();
-                                let aw =
-                                    (logical.width() as f32 / gtk4::pango::SCALE as f32).max(0.1);
-                                let ah =
-                                    (logical.height() as f32 / gtk4::pango::SCALE as f32).max(0.1);
-                                let sx = char_width / aw;
-                                let sy = char_height / ah;
-                                snapshot.translate(&gtk4::graphene::Point::new(
-                                    cp.column.0 as f32 * char_width,
-                                    cr as f32 * char_height,
-                                ));
-                                if (sx - 1.0).abs() > 0.02 || (sy - 1.0).abs() > 0.02 {
-                                    snapshot.scale(sx, sy);
-                                }
+                    ];
+                    let style_id = match effective_shape {
+                        crate::engine::ansi::CursorShape::HollowBlock => 1,
+                        crate::engine::ansi::CursorShape::Beam => 2,
+                        crate::engine::ansi::CursorShape::Underline => 3,
+                        _ => {
+                            if is_focused {
+                                0
                             } else {
-                                snapshot.translate(&gtk4::graphene::Point::new(
-                                    cp.column.0 as f32 * char_width,
-                                    cr as f32 * char_height + offset_y,
-                                ));
-                                if wide || !cell.c.is_ascii() {
-                                    let (_, logical) = layout.extents();
-                                    let aw = logical.width() as f32 / gtk4::pango::SCALE as f32;
-                                    let ah = logical.height() as f32 / gtk4::pango::SCALE as f32;
-                                    let target_w = if wide { char_width * 2.0 } else { char_width };
-                                    if wide && (aw - target_w).abs() > 0.1 && aw > 0.0 {
-                                        let s = target_w / aw;
-                                        snapshot.scale(s, s);
-                                        let scaled_h = ah * s;
-                                        if scaled_h < char_height {
-                                            snapshot.translate(&gtk4::graphene::Point::new(
-                                                0.0,
-                                                (char_height - scaled_h) / 2.0,
-                                            ));
-                                        }
-                                    } else if (ah - char_height).abs() > 0.5 && ah > 0.0 {
-                                        snapshot.translate(&gtk4::graphene::Point::new(
-                                            0.0,
-                                            (char_height - ah) / 2.0,
-                                        ));
+                                1
+                            }
+                        }
+                    };
+                    let cur_rgba = [
+                        cc.red(),
+                        cc.green(),
+                        cc.blue(),
+                        if cursor_shown { cc.alpha() } else { 0.0 },
+                    ];
+                    let prev_tracked = self.current_cursor_rect.get();
+                    if (prev_tracked[0] - widget_rect[0]).abs() > 0.25
+                        || (prev_tracked[1] - widget_rect[1]).abs() > 0.25
+                        || (prev_tracked[2] - widget_rect[2]).abs() > 0.25
+                        || (prev_tracked[3] - widget_rect[3]).abs() > 0.25
+                    {
+                        if prev_tracked[2] > 0.0 {
+                            self.previous_cursor_rect.set(prev_tracked);
+                            self.previous_cursor_style
+                                .set(self.current_cursor_style.get());
+                            self.previous_cursor_rgba
+                                .set(self.current_cursor_rgba.get());
+                        } else {
+                            self.previous_cursor_rect.set(widget_rect);
+                        }
+                        self.current_cursor_rect.set(widget_rect);
+                        self.last_cursor_change_instant
+                            .set(Some(std::time::Instant::now()));
+                    }
+                    self.current_cursor_style.set(style_id);
+                    self.current_cursor_rgba.set(cur_rgba);
+
+                    if cursor_shown && !self.cursor_hidden_by_shader.get() {
+                        let cursor_rect = gtk4::graphene::Rect::new(
+                            cp.column.0 as f32 * char_width,
+                            cr as f32 * char_height + cy,
+                            cw,
+                            ch,
+                        );
+
+                        let is_block = matches!(
+                            effective_shape,
+                            crate::engine::ansi::CursorShape::Block
+                                | crate::engine::ansi::CursorShape::HollowBlock
+                        );
+                        if (!is_focused && is_block)
+                            || effective_shape == crate::engine::ansi::CursorShape::HollowBlock
+                        {
+                            let rounded = gtk4::gsk::RoundedRect::from_rect(cursor_rect, 0.0);
+                            snapshot.append_border(
+                                &rounded,
+                                &[1.5, 1.5, 1.5, 1.5],
+                                &[cc, cc, cc, cc],
+                            );
+                        } else {
+                            snapshot.append_color(&cc, &cursor_rect);
+                            // Redraw the character under a solid focused Block cursor in reverse video
+                            // so the character remains legible underneath the cursor.
+                            if is_block
+                                && !cell.flags.contains(Flags::HIDDEN)
+                                && cell.c != ' '
+                                && cell.c != '\0'
+                                && cell.c != super::kitty::KITTY_UNICODE_PLACEHOLDER
+                            {
+                                let mut cursor_str = String::with_capacity(8);
+                                cursor_str.push(cell.c);
+                                if let Some(zw) = cell.zerowidth() {
+                                    for &c in zw {
+                                        cursor_str.push(c);
                                     }
                                 }
+                                apply_pango_style(&layout, cell.flags & STYLE_FLAGS);
+                                layout.set_text(&cursor_str);
+                                snapshot.save();
+                                let is_filling = is_cell_filling_char(cell.c);
+                                if is_filling {
+                                    let (_, logical) = layout.extents();
+                                    let aw = (logical.width() as f32 / gtk4::pango::SCALE as f32)
+                                        .max(0.1);
+                                    let ah = (logical.height() as f32 / gtk4::pango::SCALE as f32)
+                                        .max(0.1);
+                                    let sx = char_width / aw;
+                                    let sy = char_height / ah;
+                                    snapshot.translate(&gtk4::graphene::Point::new(
+                                        cp.column.0 as f32 * char_width,
+                                        cr as f32 * char_height,
+                                    ));
+                                    if (sx - 1.0).abs() > 0.02 || (sy - 1.0).abs() > 0.02 {
+                                        snapshot.scale(sx, sy);
+                                    }
+                                } else {
+                                    snapshot.translate(&gtk4::graphene::Point::new(
+                                        cp.column.0 as f32 * char_width,
+                                        cr as f32 * char_height + offset_y,
+                                    ));
+                                    if wide || !cell.c.is_ascii() {
+                                        let (_, logical) = layout.extents();
+                                        let aw =
+                                            logical.width() as f32 / gtk4::pango::SCALE as f32;
+                                        let ah =
+                                            logical.height() as f32 / gtk4::pango::SCALE as f32;
+                                        let target_w =
+                                            if wide { char_width * 2.0 } else { char_width };
+                                        if wide && (aw - target_w).abs() > 0.1 && aw > 0.0 {
+                                            let s = target_w / aw;
+                                            snapshot.scale(s, s);
+                                            let scaled_h = ah * s;
+                                            if scaled_h < char_height {
+                                                snapshot.translate(&gtk4::graphene::Point::new(
+                                                    0.0,
+                                                    (char_height - scaled_h) / 2.0,
+                                                ));
+                                            }
+                                        } else if (ah - char_height).abs() > 0.5 && ah > 0.0 {
+                                            snapshot.translate(&gtk4::graphene::Point::new(
+                                                0.0,
+                                                (char_height - ah) / 2.0,
+                                            ));
+                                        }
+                                    }
+                                }
+                                let text_on_cursor = gtk4::gdk::RGBA::new(
+                                    bg_color.red(),
+                                    bg_color.green(),
+                                    bg_color.blue(),
+                                    1.0,
+                                );
+                                snapshot.append_layout(&layout, &text_on_cursor);
+                                snapshot.restore();
                             }
-                            let text_on_cursor = gtk4::gdk::RGBA::new(
-                                bg_color.red(),
-                                bg_color.green(),
-                                bg_color.blue(),
-                                1.0,
-                            );
-                            snapshot.append_layout(&layout, &text_on_cursor);
-                            snapshot.restore();
                         }
                     }
                 }

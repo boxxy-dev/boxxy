@@ -303,7 +303,7 @@ pub fn seed_config_tree_from(src_config: &Path, dst_config: &Path) -> io::Result
         }
     }
 
-    for dir_name in ["user", "themes"] {
+    for dir_name in ["user", "themes", "shaders"] {
         let src_sub = src_config.join(dir_name);
         if src_sub.is_dir() {
             copy_dir_filtered(&src_sub, &dst_config.join(dir_name), &[], 0)?;
@@ -394,6 +394,12 @@ mod tests {
         fs::write(src.join("last_seen_commit"), "abc1234").unwrap();
         fs::create_dir_all(src.join("themes")).unwrap();
         fs::write(src.join("themes/custom.toml"), "name = 'Synthetic'").unwrap();
+        fs::create_dir_all(src.join("shaders")).unwrap();
+        fs::write(
+            src.join("shaders/demo.glsl"),
+            "void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }",
+        )
+        .unwrap();
         fs::create_dir_all(src.join("bookmarks/runs")).unwrap();
         fs::write(src.join("bookmarks/build.sh"), "echo ok").unwrap();
         fs::write(src.join("bookmarks/runs/tmp.sh"), "echo transient").unwrap();
@@ -411,6 +417,7 @@ mod tests {
         assert!(dst.join("settings.json").is_file());
         assert!(dst.join("state.json").is_file());
         assert!(dst.join("themes/custom.toml").is_file());
+        assert!(dst.join("shaders/demo.glsl").is_file());
         assert!(dst.join("bookmarks/build.sh").is_file());
         assert!(
             dst.join("boxxyclaw/characters/demo/CHARACTER.toml")

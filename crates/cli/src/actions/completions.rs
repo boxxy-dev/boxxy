@@ -37,6 +37,10 @@ pub const PUBLIC_PLUS_ACTIONS: &[(&str, &str)] = &[
         "Inspect active, default, or customized keyboard shortcuts",
     ),
     (
+        "+shader",
+        "List or validate Ghostty / Shadertoy GLSL terminal shaders",
+    ),
+    (
         "+agent",
         "Inspect or control the host-side boxxy-agent D-Bus daemon",
     ),

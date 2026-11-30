@@ -36,7 +36,7 @@ pub(crate) fn setup_appearance_page(
     let hide_scrollbars_switch: adw::SwitchRow = builder.object("hide_scrollbars_switch").unwrap();
     let invert_scroll_switch: adw::SwitchRow = builder.object("invert_scroll_switch").unwrap();
     let dim_inactive_switch: adw::SwitchRow = builder.object("dim_inactive_switch").unwrap();
-    let pane_move_handle_row: adw::ActionRow = builder.object("pane_move_handle_row").unwrap();
+    let pane_move_handle_row: adw::PreferencesRow = builder.object("pane_move_handle_row").unwrap();
     let pane_move_handle_toggle: adw::ToggleGroup =
         builder.object("pane_move_handle_toggle").unwrap();
     let smart_tab_naming_switch: adw::SwitchRow =

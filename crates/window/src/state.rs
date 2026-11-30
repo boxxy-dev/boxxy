@@ -112,6 +112,9 @@ pub enum AppInput {
     ShowThemesSidebar,
     ShowClawSidebar,
     ToggleClawCodeBlocks,
+    ToggleShaders,
+    ToggleShaderReadability,
+    ReloadCustomShaders,
     ShowBookmarksSidebar,
     ExecuteBookmark(String, String, String), // Name, Filename, Script
     ExecuteInNewTab(String, String, String), // Name, Filename, Script

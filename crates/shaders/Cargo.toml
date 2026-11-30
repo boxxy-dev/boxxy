@@ -1,0 +1,35 @@
+[package]
+name = "boxxy-shaders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["gtk"]
+gtk = ["dep:gtk4", "dep:glow"]
+
+[dependencies]
+boxxy-assets = { path = "../boxxy_assets" }
+boxxy-sys-utils.workspace = true
+bytemuck.workspace = true
+glow = { workspace = true, optional = true }
+gtk4 = { workspace = true, optional = true }
+libc.workspace = true
+log.workspace = true
+naga.workspace = true
+notify.workspace = true
+notify-debouncer-mini.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

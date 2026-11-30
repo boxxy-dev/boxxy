@@ -45,6 +45,33 @@ pub(crate) fn find_live_pane(id: &str) -> Option<std::rc::Rc<std::cell::RefCell<
     LIVE_PANES.with(|map| map.borrow().get(id).and_then(|w| w.upgrade()))
 }
 
+/// Flushes compiled shader caches and hot-reloads custom `.glsl` shaders across all open panes.
+pub fn reload_all_live_pane_shaders() {
+    boxxy_shaders::gpu::invalidate_compiled_shader_cache();
+    let panes: Vec<std::rc::Rc<std::cell::RefCell<pane::PaneInner>>> = LIVE_PANES.with(|map| {
+        map.borrow()
+            .values()
+            .filter_map(std::rc::Weak::upgrade)
+            .collect()
+    });
+    for pane_rc in panes {
+        let comp = pane_rc.borrow().shader_compositor.clone();
+        comp.reload_custom_shaders();
+    }
+}
+
+pub(crate) fn refresh_all_live_pane_shader_configs() {
+    let panes: Vec<std::rc::Rc<std::cell::RefCell<pane::PaneInner>>> = LIVE_PANES.with(|map| {
+        map.borrow()
+            .values()
+            .filter_map(std::rc::Weak::upgrade)
+            .collect()
+    });
+    for pane_rc in panes {
+        pane::shaders::refresh_pane_shader_config(&pane_rc);
+    }
+}
+
 /// Global broadcast channel — every TerminalComponent writes here;
 /// every AppWindow subscribes and filters by the IDs it owns.
 pub static TERMINAL_EVENT_BUS: LazyLock<broadcast::Sender<TerminalEvent>> = LazyLock::new(|| {

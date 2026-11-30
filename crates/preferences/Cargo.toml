@@ -25,6 +25,7 @@ boxxy-core-widgets.workspace = true
 boxxy-keybindings.workspace = true
 boxxy-model-selection.workspace = true
 boxxy-mcp.workspace = true
+boxxy-shaders.workspace = true
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 uuid.workspace = true
 arc-swap.workspace = true

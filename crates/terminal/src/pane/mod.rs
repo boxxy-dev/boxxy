@@ -24,6 +24,7 @@ mod events;
 pub mod gestures;
 pub(crate) mod preview;
 mod session;
+pub(crate) mod shaders;
 mod spawn;
 mod ui;
 
@@ -142,6 +143,9 @@ impl Drop for PaneInner {
 pub(crate) struct PaneInner {
     pub terminal: TerminalWidget,
     pub(super) scrolled_window: gtk::ScrolledWindow,
+    pub(crate) shader_compositor: boxxy_shaders::gpu::ShaderCompositor,
+    pub(super) shader_agent_name: Rc<RefCell<String>>,
+    pub(super) shader_session_status: Rc<RefCell<AgentStatus>>,
     pub(super) working_dir: Option<String>,
     pub(super) last_title: Option<String>,
     pub(super) foreground_process: Option<String>,
@@ -331,6 +335,7 @@ impl TerminalPaneComponent {
             widget,
             terminal,
             scrolled_window,
+            shader_compositor,
             size_revealer,
             size_label,
             vi_mode_revealer,
@@ -424,6 +429,9 @@ impl TerminalPaneComponent {
         let inner = Rc::new(RefCell::new(PaneInner {
             terminal: terminal.clone(),
             scrolled_window,
+            shader_compositor: shader_compositor.clone(),
+            shader_agent_name: agent_name.clone(),
+            shader_session_status: session_status.clone(),
             working_dir: init.working_dir,
             last_title: None,
             foreground_process: None,
@@ -458,6 +466,15 @@ impl TerminalPaneComponent {
 
         *inner_weak_ref.borrow_mut() = Some(Rc::downgrade(&inner));
         crate::register_live_pane(id.clone(), Rc::downgrade(&inner));
+
+        shaders::wire_pane_shaders(
+            &terminal,
+            &shader_compositor,
+            &inner,
+            &settings,
+            &agent_name,
+            &session_status,
+        );
 
         let app_menu = gestures::setup_gestures(
             &widget,
@@ -992,7 +1009,19 @@ impl TerminalPaneComponent {
     pub fn set_session_status(&self, status: AgentStatus) {
         *self.session_status.borrow_mut() = status.clone();
         self.msg_bar.set_status(status.clone());
-        self.claw_indicator.set_mode(status);
+        self.claw_indicator.set_mode(status.clone());
+        let (comp, settings_opt) = {
+            let inner = self.inner.borrow();
+            (inner.shader_compositor.clone(), inner.current_settings.clone())
+        };
+        if let Some(ref s) = settings_opt {
+            shaders::apply_settings_to_pane_shaders(
+                &comp,
+                s,
+                &self.agent_name.borrow(),
+                &status,
+            );
+        }
     }
 
     pub fn reload_claw(&self) {
@@ -1202,11 +1231,16 @@ impl TerminalPaneComponent {
         }
 
         let hide_badge = settings.hide_character_badge;
-        inner.current_settings = Some(settings);
+        let shader_comp = inner.shader_compositor.clone();
+        let aname = self.agent_name.borrow().clone();
+        let cur_status = self.session_status.borrow().clone();
+        inner.current_settings = Some(settings.clone());
         inner.sync_drag_handle_allowed();
         if let Some(ind) = &inner.claw_indicator {
             ind.update_settings(hide_badge);
         }
+        drop(inner);
+        shaders::apply_settings_to_pane_shaders(&shader_comp, &settings, &aname, &cur_status);
     }
 
     pub fn set_dimmed(&self, dimmed: bool) {

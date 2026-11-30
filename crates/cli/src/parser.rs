@@ -5,6 +5,7 @@ use crate::actions::completions::{CompletionsArgs, PUBLIC_PLUS_ACTIONS};
 use crate::actions::doctor::DoctorArgs;
 use crate::actions::env_cmd::EnvArgs;
 use crate::actions::keybinds::KeybindsArgs;
+use crate::actions::shader::ShaderArgs;
 use crate::actions::version::{VersionArgs, full_version_str};
 use crate::actions::{ActionContext, finish_action};
 use crate::output::TermStyle;
@@ -209,6 +210,9 @@ pub enum ActionSubcommand {
     /// Inspect active, default, or customized keyboard shortcuts.
     #[command(name = "+keybinds", visible_alias = "+list-keybinds")]
     Keybinds(KeybindsArgs),
+    /// List or validate Ghostty / Shadertoy GLSL terminal shaders.
+    #[command(name = "+shader")]
+    Shader(ShaderArgs),
     /// Inspect or control the host-side boxxy-agent D-Bus daemon.
     #[command(name = "+agent")]
     Agent(AgentArgs),
@@ -223,6 +227,7 @@ const KNOWN_HEADLESS_ACTIONS: &[&str] = &[
     "env",
     "keybinds",
     "list-keybinds",
+    "shader",
     "agent",
     "completions",
 ];
@@ -547,6 +552,7 @@ fn dispatch_headless_action(
         ActionSubcommand::Doctor(args) => crate::actions::doctor::run(&ctx, args),
         ActionSubcommand::Env(args) => crate::actions::env_cmd::run(&ctx, args),
         ActionSubcommand::Keybinds(args) => crate::actions::keybinds::run(&ctx, args),
+        ActionSubcommand::Shader(args) => crate::actions::shader::run(&ctx, args),
         ActionSubcommand::Agent(args) => crate::actions::agent::run(&ctx, args),
         ActionSubcommand::Completions(args) => crate::actions::completions::run(&ctx, args),
     };

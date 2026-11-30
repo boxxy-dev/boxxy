@@ -28,6 +28,7 @@ members = [
     "crates/boxxy_assets",
     "crates/cli",
     "crates/broadcast",
+    "crates/shaders",
     ]
 
 [workspace.package]
@@ -135,9 +136,15 @@ clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"
 boxxy-cli = { path = "crates/cli" }
 boxxy-broadcast = { path = "crates/broadcast" }
+boxxy-shaders = { path = "crates/shaders", default-features = false }
+naga = { version = "30.0.2", default-features = false, features = ["glsl-in", "glsl-out"] }
+glow = { version = "0.18.0", default-features = false }
+bytemuck = { version = "1.25.2", features = ["derive"] }
 
-# Optimize pure-Rust image codecs in dev/test builds so 4K/8K JPEG/PNG/WebP decoding
-# runs at near-release SIMD speed during `--dev` sessions without affecting incremental builds.
+# Optimize pure-Rust image codecs and shader compiler in dev/test builds so 4K/8K JPEG/PNG/WebP
+# decoding and GLSL AST transpilation run at near-release speed during `--dev` sessions.
+[profile.dev.package.naga]
+opt-level = 2
 [profile.dev.package.image]
 opt-level = 2
 [profile.dev.package.zune-jpeg]

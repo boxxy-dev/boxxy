@@ -6,10 +6,11 @@ use libadwaita as adw;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Canonical `(page_name, header_title)` list for the 12 top-level Preferences categories.
-pub const PREFERENCE_CATEGORIES: [(&str, &str); 12] = [
+/// Canonical `(page_name, header_title)` list for the 13 top-level Preferences categories.
+pub const PREFERENCE_CATEGORIES: [(&str, &str); 13] = [
     ("appearance", "Terminal"),
     ("themes", "Themes"),
+    ("shaders", "Shaders"),
     ("apis", "APIs & Subscriptions"),
     ("characters", "Characters"),
     ("integrations", "Desktop Integrations"),
@@ -69,6 +70,7 @@ impl PreferencesComponent {
         let split_view: adw::NavigationSplitView = builder.object("split_view").unwrap();
         let stack: adw::ViewStack = builder.object("stack").unwrap();
         let content_title: adw::WindowTitle = builder.object("content_title").unwrap();
+        let shaders_stack: gtk::Stack = builder.object("shaders_stack").unwrap();
         let apis_stack: gtk::Stack = builder.object("apis_stack").unwrap();
         let mcp_stack: gtk::Stack = builder.object("mcp_stack").unwrap();
         let subpage_back_btn: gtk::Button = builder.object("subpage_back_btn").unwrap();
@@ -83,10 +85,12 @@ impl PreferencesComponent {
         widen_preferences_clamps(stack.upcast_ref());
 
         let reset_subpages: Rc<dyn Fn()> = {
+            let shaders_stack = shaders_stack.clone();
             let apis_stack = apis_stack.clone();
             let mcp_stack = mcp_stack.clone();
             let back_btn = subpage_back_btn.clone();
             Rc::new(move || {
+                shaders_stack.set_visible_child_name("list");
                 apis_stack.set_visible_child_name("list");
                 mcp_stack.set_visible_child_name("list");
                 back_btn.set_visible(false);
@@ -95,10 +99,16 @@ impl PreferencesComponent {
 
         let pop_active_subpage: Rc<dyn Fn() -> bool> = {
             let stack = stack.clone();
+            let shaders_stack = shaders_stack;
             let apis_stack = apis_stack;
             let mcp_stack = mcp_stack;
             let header = subpage_header;
             Rc::new(move || match stack.visible_child_name().as_deref() {
+                Some("shaders") if shaders_stack.visible_child_name().as_deref() != Some("list") => {
+                    shaders_stack.set_visible_child_name("list");
+                    header.leave("Shaders");
+                    true
+                }
                 Some("apis") if apis_stack.visible_child_name().as_deref() != Some("list") => {
                     apis_stack.set_visible_child_name("list");
                     header.leave("APIs & Subscriptions");
@@ -161,6 +171,7 @@ impl PreferencesComponent {
             crate::appearance::setup_appearance_page(&builder, Rc::new(on_open_themes));
         let (previews_sync, previews_filter) = crate::previews::setup_previews_page(&builder);
         let (themes_sync, themes_filter) = crate::themes_page::setup_themes_page(&builder);
+        let (shaders_sync, shaders_filter) = crate::shaders_page::setup_shaders_page(&builder);
         let (apis_sync, apis_filter) = crate::apis::setup_apis_page(&builder);
         let (characters_sync, characters_filter) =
             crate::characters::setup_characters_page(&builder);
@@ -186,6 +197,7 @@ impl PreferencesComponent {
             appearance_sync,
             previews_sync,
             themes_sync,
+            shaders_sync,
             apis_sync,
             characters_sync,
             integrations_sync,
@@ -216,6 +228,7 @@ impl PreferencesComponent {
         let categories = Rc::new(vec![
             make_cat("appearance", "nav_appearance", "Terminal", terminal_filter),
             make_cat("themes", "nav_themes", "Themes", themes_filter),
+            make_cat("shaders", "nav_shaders", "Shaders", shaders_filter),
             make_cat("apis", "nav_apis", "APIs & Subscriptions", apis_filter),
             make_cat(
                 "characters",
@@ -426,7 +439,7 @@ mod tests {
         let builder = gtk::Builder::from_string(include_str!(
             "../../../resources/ui/preferences.ui"
         ));
-        let row: adw::ActionRow = builder
+        let row: adw::PreferencesRow = builder
             .object("pane_move_handle_row")
             .expect("pane_move_handle_row must exist in preferences.ui");
         assert_eq!(row.title().as_str(), "Display Move Handle");
@@ -445,5 +458,18 @@ mod tests {
                 "expected toggle '{name}' in pane_move_handle_toggle"
             );
         }
+
+        let shaders_stack: gtk::Stack = builder
+            .object("shaders_stack")
+            .expect("shaders_stack must exist in preferences.ui");
+        assert_eq!(shaders_stack.visible_child_name().as_deref(), Some("list"));
+        assert!(shaders_stack.child_by_name("picker").is_some());
+
+        let (sync_shaders, filter_shaders) = crate::shaders_page::setup_shaders_page(&builder);
+        let mut s = Settings::default();
+        s.background_shaders = vec!["bundled:crt_classic".to_string()];
+        s.cursor_shader = Some("bundled:cursor_blaze".to_string());
+        sync_shaders(&s);
+        assert!(filter_shaders("crt"));
     }
 }

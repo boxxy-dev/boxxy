@@ -63,6 +63,7 @@ pub type ContextMenuCallback = Box<dyn Fn(f64, f64) + 'static>;
 pub type ViModeCallback = Box<dyn Fn(crate::terminal::vi_controller::ViModeStatus) + 'static>;
 pub type ViSearchCallback = Box<dyn Fn(bool) + 'static>;
 pub type ViAskClawCallback = Box<dyn Fn(String) + 'static>;
+pub type ShaderEventWakeCallback = Box<dyn Fn() + 'static>;
 
 pub struct TerminalWidget {
     pub backend: RefCell<Option<TerminalBackend>>,
@@ -145,6 +146,21 @@ pub struct TerminalWidget {
     pub surface_state_handler: RefCell<Option<(gtk4::gdk::Surface, glib::SignalHandlerId)>>,
     pub cached_layout: RefCell<Option<gtk4::pango::Layout>>,
     pub frosted_glass: Cell<bool>,
+    pub draw_background: Cell<bool>,
+    pub cursor_hidden_by_shader: Cell<bool>,
+    pub last_keystroke_instant: Cell<Option<std::time::Instant>>,
+    pub last_focus_instant: Cell<Option<std::time::Instant>>,
+    pub last_cursor_change_instant: Cell<Option<std::time::Instant>>,
+    pub tracked_cursor_point: Cell<Option<(i32, usize, i32)>>,
+    pub current_cursor_rect: Cell<[f32; 4]>,
+    pub previous_cursor_rect: Cell<[f32; 4]>,
+    pub current_cursor_style: Cell<i32>,
+    pub previous_cursor_style: Cell<i32>,
+    pub current_cursor_rgba: Cell<[f32; 4]>,
+    pub previous_cursor_rgba: Cell<[f32; 4]>,
+    pub osc133_shader_state: Cell<(u8, i32, Option<std::time::Instant>)>,
+    pub osc9_shader_progress: Cell<(u8, u8)>,
+    pub shader_event_wake_cb: RefCell<Option<ShaderEventWakeCallback>>,
     pub palette_generation: Cell<u64>,
     pub font_generation: Cell<u64>,
     pub row_cache_epoch: Cell<Option<RowCacheEpochKey>>,
@@ -230,6 +246,21 @@ impl Default for TerminalWidget {
             surface_state_handler: RefCell::new(None),
             cached_layout: RefCell::new(None),
             frosted_glass: Cell::new(false),
+            draw_background: Cell::new(true),
+            cursor_hidden_by_shader: Cell::new(false),
+            last_keystroke_instant: Cell::new(None),
+            last_focus_instant: Cell::new(None),
+            last_cursor_change_instant: Cell::new(None),
+            tracked_cursor_point: Cell::new(None),
+            current_cursor_rect: Cell::new([0.0; 4]),
+            previous_cursor_rect: Cell::new([0.0; 4]),
+            current_cursor_style: Cell::new(0),
+            previous_cursor_style: Cell::new(0),
+            current_cursor_rgba: Cell::new([0.85, 0.85, 0.85, 1.0]),
+            previous_cursor_rgba: Cell::new([0.85, 0.85, 0.85, 1.0]),
+            osc133_shader_state: Cell::new((0, 0, None)),
+            osc9_shader_progress: Cell::new((0, 0)),
+            shader_event_wake_cb: RefCell::new(None),
             palette_generation: Cell::new(0),
             font_generation: Cell::new(0),
             row_cache_epoch: Cell::new(None),
@@ -321,6 +352,13 @@ impl ObjectImpl for TerminalWidget {
 }
 
 impl TerminalWidget {
+    #[inline]
+    pub(crate) fn notify_shader_event_wake(&self) {
+        if let Some(ref cb) = *self.shader_event_wake_cb.borrow() {
+            cb();
+        }
+    }
+
     pub(crate) fn invalidate_font_metrics(&self) {
         self.cached_char_size.set(None);
         self.cached_layout.replace(None);
@@ -471,20 +509,43 @@ impl TerminalWidget {
                     match event {
                         Event::Wakeup => {
                             let mut alt_changed = None;
+                            let mut cursor_moved = false;
                             if let Some(backend) = widget.imp().backend.borrow().as_ref() {
                                 backend.clear_pending_wakeups();
                                 let is_alt = backend.is_alt_screen();
                                 if widget.imp().last_alt_screen.replace(is_alt) != is_alt {
                                     alt_changed = Some(is_alt);
                                 }
+                                let state = backend.render_state.load();
+                                let cp = if state.mode.contains(crate::engine::term::TermMode::VI) {
+                                    state.vi_cursor_point
+                                } else {
+                                    state.cursor_point
+                                };
+                                let style_key = state
+                                    .cursor_style
+                                    .map_or(0, |s| s.shape as i32);
+                                let cur_key = (cp.line.0, cp.column.0, style_key);
+                                if widget.imp().tracked_cursor_point.replace(Some(cur_key))
+                                    != Some(cur_key)
+                                {
+                                    cursor_moved = true;
+                                }
                                 if widget.imp().scroll_on_output.get()
                                     && !widget.imp().mouse_pressed.get()
                                     && !widget.is_vi_mode()
                                     && !is_alt
-                                    && backend.render_state.load().display_offset > 0
+                                    && state.display_offset > 0
                                 {
                                     backend.scroll_display(crate::engine::grid::Scroll::Bottom);
                                 }
+                            }
+                            if cursor_moved {
+                                widget
+                                    .imp()
+                                    .last_cursor_change_instant
+                                    .set(Some(std::time::Instant::now()));
+                                widget.imp().notify_shader_event_wake();
                             }
                             if let Some(is_alt) = alt_changed {
                                 if widget.imp().vi_controller.borrow_mut().clear_visual() {
@@ -519,6 +580,7 @@ impl TerminalWidget {
                             }
                         }
                         Event::ProgressChanged { state, progress } => {
+                            widget.imp().osc9_shader_progress.set((state, progress));
                             if let Some(f) = widget.imp().progress_callback.borrow().as_ref() {
                                 f(state, progress);
                             }
@@ -534,11 +596,25 @@ impl TerminalWidget {
                             }
                         }
                         Event::Osc133C => {
+                            widget.imp().osc133_shader_state.set((
+                                1,
+                                0,
+                                Some(std::time::Instant::now()),
+                            ));
+                            widget.imp().notify_shader_event_wake();
                             if let Some(f) = widget.imp().osc_133_c_callback.borrow().as_ref() {
                                 f();
                             }
                         }
                         Event::Osc133D(ec) => {
+                            let code = ec.unwrap_or(0);
+                            let st = if code == 0 { 2 } else { 3 };
+                            widget.imp().osc133_shader_state.set((
+                                st,
+                                code,
+                                Some(std::time::Instant::now()),
+                            ));
+                            widget.imp().notify_shader_event_wake();
                             if let Some(f) = widget.imp().osc_133_d_callback.borrow().as_ref() {
                                 f(ec);
                             }
