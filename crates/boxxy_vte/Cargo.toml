@@ -33,6 +33,7 @@ miniz_oxide = { workspace = true }
 [dev-dependencies]
 env_logger = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix-openpty = { workspace = true }

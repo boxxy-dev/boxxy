@@ -1,49 +1,47 @@
-use base64::Engine;
-use log::error;
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+mod media;
+#[cfg(test)]
+mod tests;
 
-#[inline]
-pub(crate) fn decode_kitty_base64(input: &[u8]) -> Result<Vec<u8>, base64::DecodeError> {
-    #[cfg(any(
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_feature = "neon")
-    ))]
-    {
-        static ENGINE: OnceLock<base64::engine::Simd> = OnceLock::new();
-        ENGINE
-            .get_or_init(|| {
-                base64::engine::Simd::standard(base64::engine::general_purpose::PAD_INDIFFERENT)
-            })
-            .decode(input)
-    }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_feature = "neon")
-    )))]
-    {
-        base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT.decode(input)
-    }
-}
+pub(crate) use media::decode_kitty_base64;
+
+use crate::engine::index::Point;
+use log::error;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     #[default]
+    TransmitOnly,
     TransmitAndDisplay,
     DisplayExisting,
-    TransmitOnly,
     Query,
-    ControlPlacement,
     Delete,
     Ignore,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
+    Indexed8 = 8,
+    Indexed16 = 16,
     Rgb = 24,
     #[default]
     Rgba = 32,
     Png = 100,
+}
+
+impl Format {
+    #[inline]
+    pub const fn bytes_per_pixel(self) -> Option<usize> {
+        match self {
+            Self::Indexed8 => Some(1),
+            Self::Indexed16 => Some(2),
+            Self::Rgb => Some(3),
+            Self::Rgba => Some(4),
+            Self::Png => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +71,11 @@ pub enum CursorMovement {
 pub struct Command {
     pub action: Action,
     pub format: Format,
+    pub invalid_format: bool,
     pub transmission: Transmission,
+    pub invalid_transmission: bool,
     pub compression: Compression,
+    pub invalid_compression: bool,
     pub image_id: Option<u32>,
     pub image_number: Option<u32>,
     pub placement_id: Option<u32>,
@@ -91,14 +92,13 @@ pub struct Command {
     pub z: Option<i32>,
     pub offset: Option<u32>,
     pub size: Option<u32>,
+    pub usage_hints: u32,
     pub delete_mode: Option<u8>,
     pub cursor_movement: CursorMovement,
     pub unicode_placeholder: bool,
     pub quiet: u8,
     pub more: bool,
 }
-
-use crate::engine::index::Point;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -143,6 +143,12 @@ impl Placement {
 #[derive(Clone)]
 pub enum KittyImageData {
     Dynamic(image::DynamicImage),
+    Indexed {
+        width: u32,
+        height: u32,
+        has_alpha: bool,
+        data: Arc<[u8]>,
+    },
     RawRgb {
         width: u32,
         height: u32,
@@ -156,24 +162,43 @@ pub enum KittyImageData {
 }
 
 impl KittyImageData {
+    #[inline]
     pub fn width(&self) -> u32 {
         match self {
             Self::Dynamic(img) => img.width(),
-            Self::RawRgb { width, .. } => *width,
-            Self::RawRgba { width, .. } => *width,
+            Self::Indexed { width, .. }
+            | Self::RawRgb { width, .. }
+            | Self::RawRgba { width, .. } => *width,
         }
     }
 
+    #[inline]
     pub fn height(&self) -> u32 {
         match self {
             Self::Dynamic(img) => img.height(),
-            Self::RawRgb { height, .. } => *height,
-            Self::RawRgba { height, .. } => *height,
+            Self::Indexed { height, .. }
+            | Self::RawRgb { height, .. }
+            | Self::RawRgba { height, .. } => *height,
         }
     }
-}
 
-use std::sync::atomic::{AtomicU64, Ordering};
+    #[inline]
+    pub fn byte_len(&self) -> usize {
+        match self {
+            Self::Dynamic(d) => (d.width() as usize)
+                .saturating_mul(d.height() as usize)
+                .saturating_mul(4),
+            Self::Indexed { data, .. }
+            | Self::RawRgb { data, .. }
+            | Self::RawRgba { data, .. } => data.len(),
+        }
+    }
+
+    #[inline]
+    pub const fn is_indexed(&self) -> bool {
+        matches!(self, Self::Indexed { .. })
+    }
+}
 
 pub struct KittyImage {
     pub id: u32,
@@ -182,6 +207,7 @@ pub struct KittyImage {
     pub data: KittyImageData,
     pub texture: Option<gtk4::gdk::Texture>,
     pub is_anonymous: bool,
+    pub transient: bool,
     pub last_used: AtomicU64,
 }
 
@@ -203,6 +229,29 @@ pub type KittyResponse = (Option<String>, Option<(Option<u32>, Option<u32>, u32,
 impl Default for KittyGraphics {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[inline]
+fn parse_u32(val: &[u8]) -> Option<u32> {
+    std::str::from_utf8(val).ok().and_then(|s| s.parse().ok())
+}
+
+#[inline]
+fn parse_nonzero_u32(val: &[u8]) -> Option<u32> {
+    parse_u32(val).filter(|&n| n != 0)
+}
+
+#[inline]
+fn format_error_reply(cmd: &Command, err: &str) -> Option<String> {
+    if cmd.quiet == 2 {
+        return None;
+    }
+    if let Some(id) = cmd.image_id {
+        Some(format!("\x1b_Gi={id};{err}\x1b\\"))
+    } else {
+        cmd.image_number
+            .map(|num| format!("\x1b_GI={num};{err}\x1b\\"))
     }
 }
 
@@ -315,14 +364,7 @@ impl KittyGraphics {
     }
 
     pub fn current_image_bytes(&self) -> usize {
-        self.images
-            .values()
-            .map(|img| match &img.data {
-                KittyImageData::Dynamic(d) => (d.width() * d.height() * 4) as usize,
-                KittyImageData::RawRgb { data, .. } => data.len(),
-                KittyImageData::RawRgba { data, .. } => data.len(),
-            })
-            .sum()
+        self.images.values().map(|img| img.data.byte_len()).sum()
     }
 
     #[inline]
@@ -343,41 +385,54 @@ impl KittyGraphics {
     }
 
     pub fn reap_unused_images(&mut self) {
+        let needs_quota_eviction =
+            self.images.len() > self.max_images || self.current_image_bytes() > self.max_image_bytes;
         let has_anon = self.images.values().any(|img| img.is_anonymous);
-        if has_anon {
-            let used_ids: std::collections::HashSet<u32> = self
-                .placements
-                .iter()
-                .chain(self.inactive_placements.iter())
-                .map(|p| p.image_id)
-                .collect();
 
+        if !has_anon && !needs_quota_eviction {
+            return;
+        }
+
+        let used_ids: HashSet<u32> = self
+            .placements
+            .iter()
+            .chain(self.inactive_placements.iter())
+            .map(|p| p.image_id)
+            .collect();
+
+        if has_anon {
             self.images
                 .retain(|id, img| !img.is_anonymous || used_ids.contains(id));
         }
 
         let mut current_bytes = self.current_image_bytes();
         if self.images.len() > self.max_images || current_bytes > self.max_image_bytes {
-            let mut candidates: Vec<(u32, u64)> = self
+            // Prefer evicting unplaced `N=1` transient images first, then other unplaced
+            // images, and finally oldest LRU placed images.
+            let mut candidates: Vec<(u32, bool, bool, u64)> = self
                 .images
                 .iter()
-                .map(|(id, img)| (*id, img.last_used.load(Ordering::Relaxed)))
+                .map(|(id, img)| {
+                    (
+                        *id,
+                        used_ids.contains(id),
+                        !img.transient,
+                        img.last_used.load(Ordering::Relaxed),
+                    )
+                })
                 .collect();
 
-            candidates.sort_by_key(|(_, last_used)| *last_used);
+            candidates.sort_by_key(|&(_, is_placed, non_transient, last_used)| {
+                (is_placed, non_transient, last_used)
+            });
 
-            for (id, _) in candidates {
+            for (id, _, _, _) in candidates {
                 if self.images.len() <= self.max_images && current_bytes <= self.max_image_bytes {
                     break;
                 }
 
                 if let Some(removed) = self.images.remove(&id) {
-                    let bytes = match &removed.data {
-                        KittyImageData::Dynamic(d) => (d.width() * d.height() * 4) as usize,
-                        KittyImageData::RawRgb { data, .. } => data.len(),
-                        KittyImageData::RawRgba { data, .. } => data.len(),
-                    };
-                    current_bytes = current_bytes.saturating_sub(bytes);
+                    current_bytes = current_bytes.saturating_sub(removed.data.byte_len());
                     self.placements.retain(|p| p.image_id != id);
                     self.inactive_placements.retain(|p| p.image_id != id);
                 }
@@ -386,33 +441,15 @@ impl KittyGraphics {
     }
 
     pub fn handle_command(&mut self, data: &[u8], cursor_point: Point) -> KittyResponse {
-        // Remove 'G' prefix
-        let data = if data.starts_with(b"G") {
-            &data[1..]
-        } else {
-            data
-        };
+        let data = data.strip_prefix(b"G").unwrap_or(data);
 
         let mut parts = data.splitn(2, |&b| b == b';');
         let control = parts.next().unwrap_or(&[]);
         let payload = parts.next().unwrap_or(&[]);
 
-        log::trace!(
-            "KittyGraphics: handle_command raw control len={}, payload len={}",
-            control.len(),
-            payload.len()
-        );
-        if !control.is_empty() {
-            log::trace!(
-                "KittyGraphics: control sequence: {}",
-                String::from_utf8_lossy(control)
-            );
-        }
-
         let mut cmd = Command::default();
-        let mut data_only = false;
-
         let mut has_explicit_action = false;
+        let mut feature_query_action: Option<&[u8]> = None;
 
         for param in control.split(|&b| b == b',') {
             if param.is_empty() {
@@ -430,61 +467,50 @@ impl KittyGraphics {
                         b"p" => Action::DisplayExisting,
                         b"t" => Action::TransmitOnly,
                         b"q" => Action::Query,
-                        b"c" => Action::ControlPlacement,
                         b"d" => Action::Delete,
                         _ => Action::Ignore,
                     }
                 }
-                b"f" => {
-                    cmd.format = match value {
-                        b"24" => Format::Rgb,
-                        b"32" => Format::Rgba,
-                        b"100" => Format::Png,
-                        _ => Format::Rgba,
-                    }
+                b"e" => {
+                    feature_query_action = Some(value);
                 }
-                b"t" => {
-                    cmd.transmission = match value {
-                        b"f" => Transmission::File,
-                        b"t" => Transmission::TempFile,
-                        b"s" => Transmission::SharedMemory,
-                        _ => Transmission::Direct,
-                    }
-                }
-                b"o" => {
-                    cmd.compression = match value {
-                        b"z" => Compression::Zlib,
-                        _ => Compression::None,
-                    }
-                }
-                b"i" => cmd.image_id = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"I" => {
-                    cmd.image_number = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
-                b"p" => {
-                    cmd.placement_id = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
-                b"s" => cmd.width = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"v" => cmd.height = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"c" => cmd.columns = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"r" => cmd.rows = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"x" => cmd.src_x = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"y" => cmd.src_y = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"w" => {
-                    cmd.src_width = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
-                b"h" => {
-                    cmd.src_height = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
-                b"X" => {
-                    cmd.cell_x_offset = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
-                b"Y" => {
-                    cmd.cell_y_offset = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok())
-                }
+                b"f" => match value {
+                    b"8" => cmd.format = Format::Indexed8,
+                    b"16" => cmd.format = Format::Indexed16,
+                    b"24" => cmd.format = Format::Rgb,
+                    b"32" => cmd.format = Format::Rgba,
+                    b"100" => cmd.format = Format::Png,
+                    _ => cmd.invalid_format = true,
+                },
+                b"t" => match value {
+                    b"d" => cmd.transmission = Transmission::Direct,
+                    b"f" => cmd.transmission = Transmission::File,
+                    b"t" => cmd.transmission = Transmission::TempFile,
+                    b"s" => cmd.transmission = Transmission::SharedMemory,
+                    _ => cmd.invalid_transmission = true,
+                },
+                b"o" => match value {
+                    b"z" => cmd.compression = Compression::Zlib,
+                    b"" => cmd.compression = Compression::None,
+                    _ => cmd.invalid_compression = true,
+                },
+                b"i" => cmd.image_id = parse_nonzero_u32(value),
+                b"I" => cmd.image_number = parse_nonzero_u32(value),
+                b"p" => cmd.placement_id = parse_nonzero_u32(value),
+                b"s" => cmd.width = parse_u32(value),
+                b"v" => cmd.height = parse_u32(value),
+                b"c" => cmd.columns = parse_u32(value),
+                b"r" => cmd.rows = parse_u32(value),
+                b"x" => cmd.src_x = parse_u32(value),
+                b"y" => cmd.src_y = parse_u32(value),
+                b"w" => cmd.src_width = parse_u32(value),
+                b"h" => cmd.src_height = parse_u32(value),
+                b"X" => cmd.cell_x_offset = parse_u32(value),
+                b"Y" => cmd.cell_y_offset = parse_u32(value),
                 b"z" => cmd.z = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"O" => cmd.offset = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
-                b"S" => cmd.size = std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()),
+                b"O" => cmd.offset = parse_u32(value),
+                b"S" => cmd.size = parse_u32(value),
+                b"N" => cmd.usage_hints = parse_u32(value).unwrap_or(0),
                 b"d" => cmd.delete_mode = value.first().copied(),
                 b"C" => {
                     cmd.cursor_movement = if value == b"1" {
@@ -499,31 +525,44 @@ impl KittyGraphics {
                         cmd.cursor_movement = CursorMovement::DoNotMove;
                     }
                 }
-                b"q" => {
-                    cmd.quiet = std::str::from_utf8(value)
-                        .ok()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0)
-                }
+                b"q" => cmd.quiet = parse_u32(value).and_then(|n| u8::try_from(n).ok()).unwrap_or(0),
                 b"m" => cmd.more = value == b"1",
                 _ => {}
             }
         }
 
+        // Kitty 0.50 protocol feature queries (`e=`) never mutate stored images or disturb
+        // any in-flight multi-chunk upload (`m=1`).
+        if let Some(e_val) = feature_query_action {
+            let reply = media::evaluate_feature_query(
+                control,
+                cmd.action,
+                e_val,
+                cmd.image_id,
+                cmd.image_number,
+                cmd.quiet,
+            );
+            return (reply, None);
+        }
+
         // If it's a continuation chunk for an in-progress multi-chunk command (`m=1`)
-        if let Some(ref pending) = self.pending_command
+        let data_only = if let Some(ref pending) = self.pending_command
             && pending.more
             && (!has_explicit_action || cmd.action == pending.action)
             && (cmd.image_id.is_none() || cmd.image_id == pending.image_id)
             && (cmd.image_number.is_none() || cmd.image_number == pending.image_number)
         {
-            data_only = true;
-        }
+            true
+        } else {
+            false
+        };
 
         if data_only {
             if let Some(ref mut pending) = self.pending_command {
-                // We MUST update the `more` flag, otherwise we'll never know when the last chunk arrives!
                 pending.more = cmd.more;
+                if cmd.quiet != 0 {
+                    pending.quiet = cmd.quiet;
+                }
             }
         } else {
             self.pending_data.clear();
@@ -534,38 +573,250 @@ impl KittyGraphics {
             self.pending_data.extend_from_slice(payload);
         }
 
-        log::trace!(
-            "KittyGraphics: chunk parsed, action={:?}, id={:?}, more={}, quiet={}, pending_len={}",
-            cmd.action,
-            cmd.image_id,
-            cmd.more,
-            cmd.quiet,
-            self.pending_data.len()
-        );
-
         if self.pending_command.as_ref().is_some_and(|c| !c.more) {
-            log::trace!("KittyGraphics: more=0, processing pending command...");
-            let (response, cursor_movement) = self.process_pending(cursor_point);
-            log::trace!("KittyGraphics: returning response: {:?}", response);
-            return (response, cursor_movement);
+            return self.process_pending(cursor_point);
         }
         (None, None)
     }
 
+    fn execute_delete(&mut self, cmd: &Command, cursor_point: Point) {
+        let delete_mode = cmd.delete_mode.unwrap_or(b'a');
+        let free_data = delete_mode.is_ascii_uppercase();
+        let mut candidate_free_ids: Vec<u32> = Vec::new();
+
+        match delete_mode {
+            b'a' | b'A' => {
+                // Virtual placements (`U=1`) do not have physical screen coordinates and
+                // are unaffected by `d=a`/`d=A` per the Kitty Graphics Protocol spec.
+                self.placements.retain(|p| {
+                    if p.unicode_placeholder {
+                        true
+                    } else {
+                        if free_data {
+                            candidate_free_ids.push(p.image_id);
+                        }
+                        false
+                    }
+                });
+                if free_data {
+                    // `d=A` also reclaims unplaced images not referenced in scrollback/alt screen.
+                    candidate_free_ids.extend(self.images.keys().copied());
+                }
+            }
+            b'i' | b'I' => {
+                if let Some(id) = cmd.image_id {
+                    if let Some(pid) = cmd.placement_id {
+                        self.placements
+                            .retain(|p| !(p.image_id == id && p.placement_id == pid));
+                    } else {
+                        self.placements.retain(|p| p.image_id != id);
+                    }
+                    if free_data {
+                        candidate_free_ids.push(id);
+                    }
+                }
+            }
+            b'n' | b'N' => {
+                if let Some(num) = cmd.image_number
+                    && let Some(id) = self.newest_image_id_by_number(num)
+                {
+                    if let Some(pid) = cmd.placement_id {
+                        self.placements
+                            .retain(|p| !(p.image_id == id && p.placement_id == pid));
+                    } else {
+                        self.placements.retain(|p| p.image_id != id);
+                    }
+                    if free_data {
+                        candidate_free_ids.push(id);
+                    }
+                }
+            }
+            b'r' | b'R' => {
+                if let (Some(min_id), Some(max_id)) = (cmd.src_x, cmd.src_y)
+                    && min_id <= max_id
+                {
+                    let id_range = min_id..=max_id;
+                    self.placements.retain(|p| {
+                        if id_range.contains(&p.image_id) {
+                            if free_data {
+                                candidate_free_ids.push(p.image_id);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if free_data {
+                        candidate_free_ids.extend(
+                            self.images
+                                .keys()
+                                .copied()
+                                .filter(|id| id_range.contains(id)),
+                        );
+                    }
+                }
+            }
+            b'p' | b'P' => {
+                if let (Some(x), Some(y)) = (cmd.src_x, cmd.src_y) {
+                    let target = Point::new(
+                        crate::engine::index::Line(y.saturating_sub(1) as i32),
+                        crate::engine::index::Column(x.saturating_sub(1) as usize),
+                    );
+                    self.placements.retain(|p| {
+                        if p.intersects_point(target) {
+                            if free_data {
+                                candidate_free_ids.push(p.image_id);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+            b'q' | b'Q' => {
+                if let (Some(x), Some(y)) = (cmd.src_x, cmd.src_y) {
+                    let z = cmd.z.unwrap_or(0);
+                    let target = Point::new(
+                        crate::engine::index::Line(y.saturating_sub(1) as i32),
+                        crate::engine::index::Column(x.saturating_sub(1) as usize),
+                    );
+                    self.placements.retain(|p| {
+                        if p.z_index == z && p.intersects_point(target) {
+                            if free_data {
+                                candidate_free_ids.push(p.image_id);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+            b'c' | b'C' => {
+                self.placements.retain(|p| {
+                    if p.intersects_point(cursor_point) {
+                        if free_data {
+                            candidate_free_ids.push(p.image_id);
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            b'x' | b'X' => {
+                if let Some(x) = cmd.src_x {
+                    let col = x.saturating_sub(1) as usize;
+                    self.placements.retain(|p| {
+                        if !p.unicode_placeholder && p.spans_column(col) {
+                            if free_data {
+                                candidate_free_ids.push(p.image_id);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+            b'y' | b'Y' => {
+                if let Some(y) = cmd.src_y {
+                    let line = y.saturating_sub(1) as i32;
+                    self.placements.retain(|p| {
+                        if !p.unicode_placeholder && p.spans_line(line) {
+                            if free_data {
+                                candidate_free_ids.push(p.image_id);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+            b'z' | b'Z' => {
+                let z = cmd.z.unwrap_or(0);
+                self.placements.retain(|p| {
+                    if !p.unicode_placeholder && p.z_index == z {
+                        if free_data {
+                            candidate_free_ids.push(p.image_id);
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            _ => {
+                log::debug!(
+                    "KittyGraphics: Ignoring unsupported delete mode '{}'",
+                    delete_mode as char
+                );
+            }
+        }
+
+        if free_data {
+            for id in candidate_free_ids {
+                if !self.has_placement_for_image(id) {
+                    self.images.remove(&id);
+                }
+            }
+        }
+
+        self.reap_unused_images();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     fn process_pending(&mut self, cursor_point: Point) -> KittyResponse {
-        let cmd = match self.pending_command.take() {
-            Some(c) => c,
-            None => return (None, None),
+        let Some(cmd) = self.pending_command.take() else {
+            return (None, None);
         };
 
-        if matches!(cmd.action, Action::Ignore | Action::ControlPlacement) {
+        if cmd.action == Action::Ignore {
             self.pending_data.clear();
             return (None, None);
         }
 
+        // Spec: specifying both `i` and `I` in any command is an EINVAL error.
+        if cmd.image_id.is_some() && cmd.image_number.is_some() {
+            self.pending_data.clear();
+            return (
+                format_error_reply(&cmd, "EINVAL:cannot specify both i and I"),
+                None,
+            );
+        }
+
+        if cmd.action == Action::Delete {
+            self.pending_data.clear();
+            self.execute_delete(&cmd, cursor_point);
+            return (None, None);
+        }
+
+        if cmd.invalid_format {
+            self.pending_data.clear();
+            return (
+                format_error_reply(&cmd, "EINVAL:unsupported pixel format"),
+                None,
+            );
+        }
+        if cmd.invalid_transmission {
+            self.pending_data.clear();
+            return (
+                format_error_reply(&cmd, "EINVAL:unsupported transmission medium"),
+                None,
+            );
+        }
+        if cmd.invalid_compression {
+            self.pending_data.clear();
+            return (
+                format_error_reply(&cmd, "EINVAL:unsupported compression"),
+                None,
+            );
+        }
+
         let mut raw_data = Vec::new();
         if !self.pending_data.is_empty() {
-            // Kitty protocol may send base64 data with whitespace (like newlines) or missing padding.
             // Strip ASCII whitespace in-place and decode with PAD_INDIFFERENT + runtime SIMD.
             self.pending_data.retain(|b| !b.is_ascii_whitespace());
 
@@ -578,335 +829,147 @@ impl KittyGraphics {
                         self.pending_data.len()
                     );
                     self.pending_data.clear();
-
-                    if cmd.quiet != 2 {
-                        let err_msg = "ERROR:base64 decode error";
-                        if let Some(id) = cmd.image_id {
-                            return (Some(format!("\x1b_Gi={};{}\x1b\\", id, err_msg)), None);
-                        } else if let Some(num) = cmd.image_number {
-                            return (Some(format!("\x1b_GI={};{}\x1b\\", num, err_msg)), None);
-                        }
-                    }
-                    return (None, None);
+                    return (format_error_reply(&cmd, "EINVAL:base64 decode error"), None);
                 }
-            };
+            }
         }
         self.pending_data.clear();
-
-        log::trace!(
-            "KittyGraphics: Processing image: action={:?}, id={:?}, num={:?}, len={}",
-            cmd.action,
-            cmd.image_id,
-            cmd.image_number,
-            raw_data.len()
-        );
 
         let mut image_id = cmd.image_id.unwrap_or(0);
         let mut is_anonymous = false;
         if image_id == 0 {
-            if cmd.action == Action::DisplayExisting
-                && let Some(num) = cmd.image_number
-                && let Some(found_id) = self.newest_image_id_by_number(num)
-            {
-                image_id = found_id;
-            } else if cmd.action != Action::Delete {
+            if cmd.action == Action::DisplayExisting {
+                if let Some(num) = cmd.image_number
+                    && let Some(found_id) = self.newest_image_id_by_number(num)
+                {
+                    image_id = found_id;
+                }
+            } else {
                 static NEXT_ANON_ID: std::sync::atomic::AtomicU32 =
                     std::sync::atomic::AtomicU32::new(2_000_000_000);
-                image_id = NEXT_ANON_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                image_id = NEXT_ANON_ID.fetch_add(1, Ordering::Relaxed);
                 is_anonymous = cmd.image_number.is_none();
             }
         }
 
-        let mut error_msg = None;
-
-        let raw_data = match cmd.transmission {
-            Transmission::Direct => raw_data,
-            Transmission::File | Transmission::TempFile => {
-                let path = String::from_utf8_lossy(&raw_data).to_string();
-                let data = match std::fs::read(&path) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        if cmd.action == Action::Query {
-                            log::debug!("KittyGraphics: Query file probe failed {}: {}", path, e);
-                        } else {
-                            error!("KittyGraphics: Failed to read file {}: {}", path, e);
-                        }
-                        error_msg = Some(format!("ERROR:failed to read file: {}", e));
-                        Vec::new()
-                    }
-                };
-                if cmd.transmission == Transmission::TempFile {
-                    let _ = std::fs::remove_file(&path);
-                }
-                data
-            }
-            Transmission::SharedMemory => {
-                let name = String::from_utf8_lossy(&raw_data).to_string();
-                let path = if name.starts_with('/') {
-                    format!("/dev/shm{}", name)
-                } else {
-                    format!("/dev/shm/{}", name)
-                };
-
-                let data = match std::fs::read(&path) {
-                    Ok(mut d) => {
-                        if let Some(offset) = cmd.offset {
-                            let offset = offset as usize;
-                            if offset < d.len() {
-                                d.drain(0..offset);
-                            } else {
-                                d.clear();
-                            }
-                        }
-                        if let Some(size) = cmd.size {
-                            let size = size as usize;
-                            if size < d.len() {
-                                d.truncate(size);
-                            }
-                        }
-                        d
-                    }
-                    Err(e) => {
-                        if cmd.action == Action::Query {
-                            log::debug!("KittyGraphics: Query shm probe failed {}: {}", path, e);
-                        } else {
-                            error!("KittyGraphics: Failed to read shm {}: {}", path, e);
-                        }
-                        error_msg = Some(format!("ERROR:failed to read shm: {}", e));
-                        Vec::new()
-                    }
-                };
-
-                // Unlink shared memory
-                let _ = std::fs::remove_file(&path);
-                data
-            }
-        };
-
-        let raw_data = if cmd.compression == Compression::Zlib && error_msg.is_none() {
-            match miniz_oxide::inflate::decompress_to_vec_zlib(&raw_data) {
-                Ok(data) => data,
-                Err(e) => {
-                    error!("KittyGraphics: Failed to decompress zlib data: {:?}", e);
-                    error_msg = Some("ERROR:zlib decompression failed".to_string());
-                    Vec::new() // Will be handled by the next check
-                }
-            }
-        } else {
-            raw_data
-        };
-
-        let data_len = raw_data.len();
-
-        if cmd.action == Action::Delete {
-            let delete_mode = cmd.delete_mode.unwrap_or(b'a');
-            let free_data = delete_mode.is_ascii_uppercase();
-            let mut candidate_free_ids: Vec<u32> = Vec::new();
-            log::trace!(
-                "KittyGraphics: Deleting images, mode={}",
-                delete_mode as char
-            );
-
-            match delete_mode {
-                b'a' => {
-                    self.placements.retain(|p| p.unicode_placeholder);
-                }
-                b'A' => {
-                    self.placements.clear();
-                    self.images.clear();
-                }
-                b'i' | b'I' => {
-                    if let Some(id) = cmd.image_id {
-                        if let Some(pid) = cmd.placement_id.filter(|&p| p != 0) {
-                            self.placements
-                                .retain(|p| !(p.image_id == id && p.placement_id == pid));
-                        } else {
-                            self.placements.retain(|p| p.image_id != id);
-                        }
-                        if free_data {
-                            candidate_free_ids.push(id);
-                        }
-                    }
-                }
-                b'n' | b'N' => {
-                    if let Some(num) = cmd.image_number
-                        && let Some(id) = self.newest_image_id_by_number(num)
-                    {
-                        if let Some(pid) = cmd.placement_id.filter(|&p| p != 0) {
-                            self.placements
-                                .retain(|p| !(p.image_id == id && p.placement_id == pid));
-                        } else {
-                            self.placements.retain(|p| p.image_id != id);
-                        }
-                        if free_data {
-                            candidate_free_ids.push(id);
-                        }
-                    }
-                }
-                b'p' | b'P' => {
-                    if let (Some(x), Some(y)) = (cmd.src_x, cmd.src_y) {
-                        let target = Point::new(
-                            crate::engine::index::Line(y.saturating_sub(1) as i32),
-                            crate::engine::index::Column(x.saturating_sub(1) as usize),
-                        );
-                        self.placements.retain(|p| {
-                            if p.intersects_point(target) {
-                                if free_data {
-                                    candidate_free_ids.push(p.image_id);
-                                }
-                                false
-                            } else {
-                                true
-                            }
-                        });
-                    } else if let Some(pid) = cmd.placement_id {
-                        self.placements.retain(|p| {
-                            if p.placement_id == pid {
-                                if free_data {
-                                    candidate_free_ids.push(p.image_id);
-                                }
-                                false
-                            } else {
-                                true
-                            }
-                        });
-                    }
-                }
-                b'c' | b'C' => {
-                    self.placements.retain(|p| {
-                        if p.intersects_point(cursor_point) {
-                            if free_data {
-                                candidate_free_ids.push(p.image_id);
-                            }
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                }
-                b'x' | b'X' => {
-                    if let Some(x) = cmd.src_x {
-                        let col = x.saturating_sub(1) as usize;
-                        self.placements.retain(|p| {
-                            if !p.unicode_placeholder && p.spans_column(col) {
-                                if free_data {
-                                    candidate_free_ids.push(p.image_id);
-                                }
-                                false
-                            } else {
-                                true
-                            }
-                        });
-                    }
-                }
-                b'y' | b'Y' => {
-                    if let Some(y) = cmd.src_y {
-                        let line = y.saturating_sub(1) as i32;
-                        self.placements.retain(|p| {
-                            if !p.unicode_placeholder && p.spans_line(line) {
-                                if free_data {
-                                    candidate_free_ids.push(p.image_id);
-                                }
-                                false
-                            } else {
-                                true
-                            }
-                        });
-                    }
-                }
-                b'z' | b'Z' => {
-                    let z = cmd.z.unwrap_or(0);
-                    self.placements.retain(|p| {
-                        if !p.unicode_placeholder && p.z_index == z {
-                            if free_data {
-                                candidate_free_ids.push(p.image_id);
-                            }
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                }
-                _ => {
-                    self.placements.clear();
-                }
-            }
-
-            if free_data {
-                for id in candidate_free_ids {
-                    if !self.has_placement_for_image(id) {
-                        self.images.remove(&id);
-                    }
-                }
-            }
-
-            self.reap_unused_images();
-            self.generation = self.generation.wrapping_add(1);
-
-            let response = if cmd.quiet != 1 && cmd.quiet != 2 {
-                Some("\x1b_G;OK\x1b\\".to_string())
-            } else {
-                None
-            };
-            return (response, None);
-        }
+        let mut error_msg: Option<String> = None;
 
         if matches!(
             cmd.action,
             Action::TransmitAndDisplay | Action::TransmitOnly | Action::Query
-        ) && error_msg.is_none()
-        {
-            let img_data = if cmd.format == Format::Png {
-                match image::load_from_memory(&raw_data) {
-                    Ok(img) => Some(KittyImageData::Dynamic(img)),
-                    Err(e) => {
-                        error!("KittyGraphics: Failed to load PNG image: {}", e);
-                        error_msg = Some(format!("ERROR:{}", e));
-                        None
-                    }
-                }
+        ) {
+            let loaded_bytes = if cmd.transmission == Transmission::Direct {
+                raw_data
             } else {
-                // RGB or RGBA
-                let width = cmd.width.unwrap_or(0);
-                let height = cmd.height.unwrap_or(0);
-                if width == 0 || height == 0 {
-                    error_msg = Some("ERROR:width or height is zero for raw pixels".to_string());
-                    None
-                } else {
-                    let expected_len =
-                        (width * height * (if cmd.format == Format::Rgb { 3 } else { 4 })) as usize;
-                    if data_len < expected_len {
-                        error_msg = Some(format!(
-                            "ERROR:data too short, expected {}, got {}",
-                            expected_len, data_len
-                        ));
-                        None
-                    } else {
-                        let arc_data: Arc<[u8]> = Arc::from(raw_data.into_boxed_slice());
-                        match cmd.format {
-                            Format::Rgb => Some(KittyImageData::RawRgb {
-                                width,
-                                height,
-                                data: arc_data,
-                            }),
-                            Format::Rgba => Some(KittyImageData::RawRgba {
-                                width,
-                                height,
-                                data: arc_data,
-                            }),
-                            _ => unreachable!(),
-                        }
+                match media::load_local_transmission(
+                    cmd.transmission,
+                    cmd.action,
+                    &raw_data,
+                    cmd.offset,
+                    cmd.size,
+                    self.max_image_bytes,
+                ) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        error_msg = Some(err);
+                        Vec::new()
                     }
                 }
             };
 
-            if let Some(img_data) = img_data {
-                if cmd.action == Action::Query {
-                    log::trace!(
-                        "KittyGraphics: Query successful for image data (len={})",
-                        data_len
-                    );
+            let raw_pixels = if cmd.compression == Compression::Zlib && error_msg.is_none() {
+                match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+                    &loaded_bytes,
+                    self.max_image_bytes,
+                ) {
+                    Ok(data) => data,
+                    Err(e) => {
+                        error!("KittyGraphics: Failed to decompress zlib data: {:?}", e);
+                        error_msg = Some("EINVAL:zlib decompression failed".to_string());
+                        Vec::new()
+                    }
+                }
+            } else {
+                loaded_bytes
+            };
+
+            if error_msg.is_none() {
+                let data_len = raw_pixels.len();
+                let img_data = if cmd.format == Format::Png {
+                    match image::load_from_memory(&raw_pixels) {
+                        Ok(img) => Some(KittyImageData::Dynamic(img)),
+                        Err(e) => {
+                            error!("KittyGraphics: Failed to load PNG image: {}", e);
+                            error_msg = Some(format!("EINVAL:{e}"));
+                            None
+                        }
+                    }
                 } else {
+                    let width = cmd.width.unwrap_or(0);
+                    let height = cmd.height.unwrap_or(0);
+                    let bpp = cmd.format.bytes_per_pixel().unwrap_or(4);
+                    let expected_opt = (width as usize)
+                        .checked_mul(height as usize)
+                        .and_then(|px| px.checked_mul(bpp));
+
+                    if width == 0 || height == 0 {
+                        error_msg =
+                            Some("EINVAL:width or height is zero for raw pixels".to_string());
+                        None
+                    } else if let Some(expected_len) = expected_opt
+                        && expected_len <= self.max_image_bytes
+                    {
+                        if data_len < expected_len {
+                            error_msg = Some(format!(
+                                "EINVAL:data too short, expected {expected_len}, got {data_len}"
+                            ));
+                            None
+                        } else {
+                            let mut trimmed = raw_pixels;
+                            trimmed.truncate(expected_len);
+                            let arc_data: Arc<[u8]> = Arc::from(trimmed.into_boxed_slice());
+                            match cmd.format {
+                                Format::Indexed8 => Some(KittyImageData::Indexed {
+                                    width,
+                                    height,
+                                    has_alpha: false,
+                                    data: arc_data,
+                                }),
+                                Format::Indexed16 => Some(KittyImageData::Indexed {
+                                    width,
+                                    height,
+                                    has_alpha: true,
+                                    data: arc_data,
+                                }),
+                                Format::Rgb => Some(KittyImageData::RawRgb {
+                                    width,
+                                    height,
+                                    data: arc_data,
+                                }),
+                                Format::Rgba => Some(KittyImageData::RawRgba {
+                                    width,
+                                    height,
+                                    data: arc_data,
+                                }),
+                                Format::Png => unreachable!(),
+                            }
+                        }
+                    } else {
+                        error_msg = Some("ENOSPC:image dimensions exceed quota".to_string());
+                        None
+                    }
+                };
+
+                if let Some(img_data) = img_data
+                    && cmd.action != Action::Query
+                {
+                    // Spec: re-transmitting image data for an existing `id` deletes the
+                    // previous image and all of its placements before storing the new data.
+                    if cmd.image_id.is_some() {
+                        self.placements.retain(|p| p.image_id != image_id);
+                        self.inactive_placements.retain(|p| p.image_id != image_id);
+                    }
+
                     let seq = NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed);
                     let kitty_img = Arc::new(KittyImage {
                         id: image_id,
@@ -915,10 +978,10 @@ impl KittyGraphics {
                         data: img_data,
                         texture: None,
                         is_anonymous,
+                        transient: (cmd.usage_hints & 1) != 0,
                         last_used: AtomicU64::new(seq),
                     });
                     self.images.insert(image_id, kitty_img);
-                    log::trace!("KittyGraphics: Loaded image {}", image_id);
                 }
             }
         }
@@ -954,7 +1017,12 @@ impl KittyGraphics {
                 let y_offset = cmd.cell_y_offset.unwrap_or(0);
 
                 let z_idx = cmd.z.unwrap_or(0);
-                let pid = cmd.placement_id.unwrap_or(0);
+                // Spec: placement IDs on anonymous (`i=0` / no `i` or `I`) images are ignored.
+                let pid = if is_anonymous {
+                    0
+                } else {
+                    cmd.placement_id.unwrap_or(0)
+                };
                 self.placements.retain(|p| {
                     !(p.image_id == image_id
                         && p.placement_id == pid
@@ -987,354 +1055,38 @@ impl KittyGraphics {
                     unicode_placeholder: cmd.unicode_placeholder,
                 };
                 self.placements.push(placement);
-                log::trace!(
-                    "KittyGraphics: Created placement for image {} (p={}) at {:?}",
-                    image_id,
-                    pid,
-                    cursor_point
-                );
 
                 if cmd.cursor_movement == CursorMovement::Move {
                     cursor_offset = Some((cmd.columns, cmd.rows, src_width, src_height));
                 }
             } else {
-                error_msg = Some("ERROR:image not found".to_string());
+                error_msg = Some("ENOENT:image not found".to_string());
             }
         }
 
         self.reap_unused_images();
         self.generation = self.generation.wrapping_add(1);
 
-        // Return a response if required: quiet=1 suppresses OK, quiet=2 suppresses OK and ERROR
         let response = if let Some(err) = error_msg {
-            if cmd.quiet == 2 {
-                None
-            } else if let Some(id) = cmd.image_id {
-                Some(format!("\x1b_Gi={};{}\x1b\\", id, err))
-            } else {
-                cmd.image_number
-                    .map(|num| format!("\x1b_GI={};{}\x1b\\", num, err))
-            }
+            format_error_reply(&cmd, &err)
         } else if cmd.quiet == 1 || cmd.quiet == 2 {
             None
         } else if let Some(id) = cmd.image_id {
             if let Some(pid) = cmd.placement_id {
-                Some(format!("\x1b_Gi={},p={};OK\x1b\\", id, pid))
+                Some(format!("\x1b_Gi={id},p={pid};OK\x1b\\"))
             } else {
-                Some(format!("\x1b_Gi={};OK\x1b\\", id))
+                Some(format!("\x1b_Gi={id};OK\x1b\\"))
             }
         } else {
-            cmd.image_number
-                .map(|num| format!("\x1b_Gi={},I={};OK\x1b\\", image_id, num))
+            cmd.image_number.map(|num| {
+                if let Some(pid) = cmd.placement_id {
+                    format!("\x1b_Gi={image_id},I={num},p={pid};OK\x1b\\")
+                } else {
+                    format!("\x1b_Gi={image_id},I={num};OK\x1b\\")
+                }
+            })
         };
 
         (response, cursor_offset)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::index::{Column, Line};
-
-    #[test]
-    fn test_image_reaping() {
-        let mut kg = KittyGraphics::new();
-        kg.max_images = 2;
-        kg.max_image_bytes = 10000;
-
-        for id in 1..=2 {
-            let data = KittyImageData::RawRgb {
-                width: 1,
-                height: 1,
-                data: Arc::from([0, 0, 0]),
-            };
-            let img = Arc::new(KittyImage {
-                id,
-                image_number: None,
-                unique_id: id as u64,
-                data,
-                texture: None,
-                is_anonymous: true,
-                last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-            });
-            kg.images.insert(id, img);
-            kg.placements.push(Placement {
-                image_id: id,
-                placement_id: 0,
-                point: Point::new(Line(id as i32), Column(0)),
-                width: None,
-                height: None,
-                x_offset: 0,
-                y_offset: 0,
-                src_x: 0,
-                src_y: 0,
-                src_width: 1,
-                src_height: 1,
-                z_index: 0,
-                visible_width: 1,
-                visible_height: 1,
-                unicode_placeholder: false,
-            });
-        }
-
-        assert_eq!(kg.images.len(), 2);
-
-        let id = 3;
-        let data = KittyImageData::RawRgb {
-            width: 1,
-            height: 1,
-            data: Arc::from([0, 0, 0]),
-        };
-        kg.images.insert(
-            id,
-            Arc::new(KittyImage {
-                id,
-                image_number: None,
-                unique_id: id as u64,
-                data,
-                texture: None,
-                is_anonymous: true,
-                last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-            }),
-        );
-        kg.placements.push(Placement {
-            image_id: id,
-            placement_id: 0,
-            point: Point::new(Line(id as i32), Column(0)),
-            width: None,
-            height: None,
-            x_offset: 0,
-            y_offset: 0,
-            src_x: 0,
-            src_y: 0,
-            src_width: 1,
-            src_height: 1,
-            z_index: 0,
-            visible_width: 1,
-            visible_height: 1,
-            unicode_placeholder: false,
-        });
-
-        kg.reap_unused_images();
-        assert_eq!(kg.images.len(), 2);
-        assert!(!kg.images.contains_key(&1));
-        assert!(kg.images.contains_key(&2));
-        assert!(kg.images.contains_key(&3));
-
-        assert_eq!(kg.placements.len(), 2);
-        assert!(kg.placements.iter().all(|p| p.image_id != 1));
-    }
-
-    #[test]
-    fn test_lru_eviction() {
-        let mut kg = KittyGraphics::new();
-        kg.max_images = 2;
-        kg.max_image_bytes = 10000;
-
-        for id in 1..=3 {
-            let data = KittyImageData::RawRgb {
-                width: 1,
-                height: 1,
-                data: Arc::from([0, 0, 0]),
-            };
-            kg.images.insert(
-                id,
-                Arc::new(KittyImage {
-                    id,
-                    image_number: None,
-                    unique_id: id as u64,
-                    data,
-                    texture: None,
-                    is_anonymous: false,
-                    last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-                }),
-            );
-            kg.reap_unused_images();
-        }
-
-        assert_eq!(kg.images.len(), 2);
-        assert!(!kg.images.contains_key(&1));
-        assert!(kg.images.contains_key(&2));
-        assert!(kg.images.contains_key(&3));
-
-        kg.images.get(&2).unwrap().last_used.store(
-            NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed),
-            Ordering::Relaxed,
-        );
-
-        let id = 4;
-        let data = KittyImageData::RawRgb {
-            width: 1,
-            height: 1,
-            data: Arc::from([0, 0, 0]),
-        };
-        kg.images.insert(
-            id,
-            Arc::new(KittyImage {
-                id,
-                image_number: None,
-                unique_id: id as u64,
-                data,
-                texture: None,
-                is_anonymous: false,
-                last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-            }),
-        );
-        kg.reap_unused_images();
-
-        assert_eq!(kg.images.len(), 2);
-        assert!(!kg.images.contains_key(&3));
-        assert!(kg.images.contains_key(&2));
-        assert!(kg.images.contains_key(&4));
-    }
-
-    #[test]
-    fn test_image_bytes_eviction() {
-        let mut kg = KittyGraphics::new();
-        kg.max_images = 100;
-        kg.max_image_bytes = 10;
-
-        let data1 = KittyImageData::RawRgb {
-            width: 2,
-            height: 1,
-            data: Arc::from([0; 6]),
-        };
-        kg.images.insert(
-            1,
-            Arc::new(KittyImage {
-                id: 1,
-                image_number: None,
-                unique_id: 1,
-                data: data1,
-                texture: None,
-                is_anonymous: false,
-                last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-            }),
-        );
-
-        let data2 = KittyImageData::RawRgb {
-            width: 2,
-            height: 1,
-            data: Arc::from([0; 6]),
-        };
-        kg.images.insert(
-            2,
-            Arc::new(KittyImage {
-                id: 2,
-                image_number: None,
-                unique_id: 2,
-                data: data2,
-                texture: None,
-                is_anonymous: false,
-                last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
-            }),
-        );
-
-        kg.reap_unused_images();
-
-        assert_eq!(kg.images.len(), 1);
-        assert!(!kg.images.contains_key(&1));
-        assert!(kg.images.contains_key(&2));
-    }
-
-    #[test]
-    fn test_decode_kitty_base64_padded_unpadded_and_simd_bulk() {
-        // Short padded and unpadded payloads
-        assert_eq!(decode_kitty_base64(b"aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(decode_kitty_base64(b"aGVsbG8").unwrap(), b"hello");
-
-        // Large payload (> 64 bytes) exercising the runtime SIMD bulk decode path
-        let expected: Vec<u8> = (0u8..=255).collect();
-        let encoded_no_pad = base64::engine::general_purpose::STANDARD_NO_PAD.encode(&expected);
-        assert_eq!(
-            decode_kitty_base64(encoded_no_pad.as_bytes()).unwrap(),
-            expected
-        );
-    }
-
-    #[test]
-    fn test_source_crop_subcell_offset_and_selective_placement_delete() {
-        let mut kg = KittyGraphics::new();
-
-        // Transmit a 20x40 synthetic RGB image (i=500, a=t)
-        let raw_rgb = vec![128u8; 20 * 40 * 3];
-        let payload = base64::engine::general_purpose::STANDARD.encode(&raw_rgb);
-        let transmit = format!("Gq=2,a=t,i=500,f=24,s=20,v=40;{payload}");
-        let (resp, cur) = kg.handle_command(transmit.as_bytes(), Point::new(Line(0), Column(0)));
-        assert!(resp.is_none());
-        assert!(cur.is_none());
-        assert!(kg.images.contains_key(&500));
-        assert!(kg.placements.is_empty());
-
-        // Place four 1x1 cell slices (p=1..=4) with source crop `x,y,w,h` and `z=-1,C=1`
-        let slices = [
-            (0, 0, 1u32, 0u32, 0u32, 10u32, 20u32),
-            (0, 1, 2u32, 10u32, 0u32, 10u32, 20u32),
-            (1, 0, 3u32, 0u32, 20u32, 10u32, 20u32),
-            (1, 1, 4u32, 10u32, 20u32, 0u32, 0u32), // w=0,h=0 -> remaining 10x20
-        ];
-        for (line, col, pid, sx, sy, sw, sh) in slices {
-            let cmd = format!(
-                "Gq=2,a=p,i=500,p={pid},x={sx},y={sy},w={sw},h={sh},X=1,Y=2,c=1,r=1,z=-1,C=1;"
-            );
-            kg.handle_command(cmd.as_bytes(), Point::new(Line(line), Column(col)));
-        }
-
-        assert_eq!(kg.placements.len(), 4);
-        assert_eq!(kg.placements[1].src_x, 10);
-        assert_eq!(kg.placements[1].src_y, 0);
-        assert_eq!(kg.placements[1].src_width, 10);
-        assert_eq!(kg.placements[1].src_height, 20);
-        assert_eq!(kg.placements[1].x_offset, 1);
-        assert_eq!(kg.placements[1].y_offset, 2);
-        // `w=0,h=0` resolves to remaining width/height from `(10, 20)` -> `(10, 20)`
-        assert_eq!(kg.placements[3].src_width, 10);
-        assert_eq!(kg.placements[3].src_height, 20);
-
-        // Selective delete `d=i,i=500,p=3` removes ONLY placement `p=3` while keeping `p=1,2,4`
-        kg.handle_command(b"Gq=2,a=d,d=i,i=500,p=3;", Point::new(Line(0), Column(0)));
-        let remaining_pids: Vec<u32> = kg.placements.iter().map(|p| p.placement_id).collect();
-        assert_eq!(remaining_pids, vec![1, 2, 4]);
-        assert!(kg.images.contains_key(&500));
-
-        // Selective `d=I,i=500,p=4` removes `p=4` but retains image `500` while `p=1,2` still exist
-        kg.handle_command(b"Gq=2,a=d,d=I,i=500,p=4;", Point::new(Line(0), Column(0)));
-        assert_eq!(kg.placements.len(), 2);
-        assert!(kg.images.contains_key(&500));
-
-        // Unscoped `d=I,i=500` removes all remaining placements and frees image `500`
-        kg.handle_command(b"Gq=2,a=d,d=I,i=500;", Point::new(Line(0), Column(0)));
-        assert!(kg.placements.is_empty());
-        assert!(!kg.images.contains_key(&500));
-    }
-
-    #[test]
-    fn test_quiet_levels_and_default_rgba_format() {
-        let mut kg = KittyGraphics::new();
-
-        // Default format when `f=` is omitted is 32-bit RGBA (`4` bytes for `1x1`)
-        let rgba_b64 = base64::engine::general_purpose::STANDARD.encode([255u8, 0, 128, 255]);
-        let cmd = format!("Ga=t,i=77,s=1,v=1,q=1;{rgba_b64}");
-        let (resp, _) = kg.handle_command(cmd.as_bytes(), Point::new(Line(0), Column(0)));
-        // `q=1` suppresses `OK`
-        assert!(resp.is_none());
-        assert!(matches!(
-            kg.images.get(&77).unwrap().data,
-            KittyImageData::RawRgba {
-                width: 1,
-                height: 1,
-                ..
-            }
-        ));
-
-        // `q=1` still reports errors, whereas `q=2` suppresses errors too
-        let (err_q1, _) = kg.handle_command(b"Ga=p,i=999999,q=1;", Point::new(Line(0), Column(0)));
-        assert_eq!(
-            err_q1.as_deref(),
-            Some("\x1b_Gi=999999;ERROR:image not found\x1b\\")
-        );
-        let (err_q2, _) = kg.handle_command(b"Ga=p,i=999999,q=2;", Point::new(Line(0), Column(0)));
-        assert!(err_q2.is_none());
     }
 }

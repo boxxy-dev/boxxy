@@ -299,7 +299,7 @@ impl TerminalWidget {
         let imp = self.imp();
         imp.mouse_autohide.set(autohide);
         if !autohide && imp.pointer_hidden_by_typing.replace(false) {
-            self.set_cursor_from_name(Some("text"));
+            imp.refresh_mouse_cursor(self);
         }
     }
 
@@ -708,6 +708,8 @@ impl TerminalWidget {
     pub fn set_color_cursor(&self, color: Option<&gtk4::gdk::RGBA>) {
         let imp = self.imp();
         imp.cursor_color.replace(color.copied());
+        imp.palette_generation
+            .set(imp.palette_generation.get().wrapping_add(1));
         self.queue_draw();
     }
 

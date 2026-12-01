@@ -33,6 +33,7 @@ pub struct RenderState {
     pub cell_height: u16,
     pub is_alt_screen: bool,
     pub cl_mode: Option<String>,
+    pub pointer_shape: Option<&'static str>,
     pub mode: TermMode,
     pub(crate) has_any_extra: bool,
 }
@@ -84,6 +85,7 @@ impl RenderState {
             cell_height: term.cell_height,
             is_alt_screen,
             cl_mode,
+            pointer_shape: term.pointer_shape_stack.last().copied(),
             mode,
             has_any_extra: term.has_any_extra,
         }
@@ -168,6 +170,7 @@ impl RenderState {
         self.cell_height = term.cell_height;
         self.is_alt_screen = is_alt_screen;
         self.cl_mode.clone_from(&term.cl_mode);
+        self.pointer_shape = term.pointer_shape_stack.last().copied();
         self.mode = term.mode;
     }
 

@@ -1695,6 +1695,12 @@ impl<T: EventListener> Handler for Term<T> {
         self.vi_mode_cursor = Default::default();
         self.keyboard_mode_stack = Default::default();
         self.inactive_keyboard_mode_stack = Default::default();
+        let had_pointer_shape = !self.pointer_shape_stack.is_empty();
+        self.pointer_shape_stack.clear();
+        self.inactive_pointer_shape_stack.clear();
+        if had_pointer_shape {
+            self.event_proxy.send_event(Event::MouseCursorDirty);
+        }
         self.kitty_graphics.clear_all_placements();
         self.cl_mode = None;
 
@@ -1913,6 +1919,11 @@ impl<T: EventListener> Handler for Term<T> {
             .cursor_style
             .get_or_insert(self.config.default_cursor_style);
         style.shape = shape;
+    }
+
+    #[inline]
+    fn osc_22(&mut self, payload: &[u8], terminator: &str) {
+        self.handle_osc_22(payload, terminator);
     }
 
     #[inline]

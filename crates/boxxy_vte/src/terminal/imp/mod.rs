@@ -114,6 +114,8 @@ pub struct TerminalWidget {
     pub hovered_regex_match: Cell<Option<(usize, usize, usize)>>, // (row, start_col, end_col)
     pub mouse_autohide: Cell<bool>,
     pub pointer_hidden_by_typing: Cell<bool>,
+    pub applied_cursor_name: Cell<&'static str>,
+    pub pressed_keycodes: RefCell<Vec<u32>>,
     pub scroll_on_keystroke: Cell<bool>,
     pub scroll_on_output: Cell<bool>,
     pub title_callback: RefCell<Option<TitleCallback>>,
@@ -135,7 +137,7 @@ pub struct TerminalWidget {
     pub vi_ask_claw_callback: RefCell<Option<ViAskClawCallback>>,
     pub last_cwd: RefCell<Option<String>>,
     pub im_context: RefCell<gtk4::IMContext>,
-    pub kitty_textures: RefCell<HashMap<u32, (u64, gtk4::gdk::Texture)>>,
+    pub kitty_textures: RefCell<HashMap<u32, (u64, u64, gtk4::gdk::Texture)>>,
     pub is_dimmed: Cell<bool>,
     pub cached_search_regex: RefCell<Option<(String, bool, regex::Regex)>>,
     pub visible_search_matches: RefCell<Vec<crate::engine::selection::SelectionRange>>,
@@ -213,6 +215,8 @@ impl Default for TerminalWidget {
             hovered_regex_match: Cell::new(None),
             mouse_autohide: Cell::new(false),
             pointer_hidden_by_typing: Cell::new(false),
+            applied_cursor_name: Cell::new(""),
+            pressed_keycodes: RefCell::new(Vec::new()),
             scroll_on_keystroke: Cell::new(true),
             scroll_on_output: Cell::new(false),
             next_match_tag: Cell::new(1),
@@ -557,8 +561,16 @@ impl TerminalWidget {
                                 }
                             }
                             if widget.imp().is_effectively_visible(&widget) {
+                                if widget.imp().mouse_pos.get().is_some() {
+                                    widget.imp().refresh_mouse_cursor(&widget);
+                                }
                                 widget.queue_draw();
                                 widget.update_scroll_adjustment();
+                            }
+                        }
+                        Event::MouseCursorDirty => {
+                            if widget.imp().mouse_pos.get().is_some() {
+                                widget.imp().refresh_mouse_cursor(&widget);
                             }
                         }
                         Event::PtyWrite(text) => {

@@ -20,7 +20,9 @@ fn resolve_latin_modified_key(
     if !modifier.intersects(
         gtk4::gdk::ModifierType::CONTROL_MASK
             | gtk4::gdk::ModifierType::ALT_MASK
-            | gtk4::gdk::ModifierType::SUPER_MASK,
+            | gtk4::gdk::ModifierType::SUPER_MASK
+            | gtk4::gdk::ModifierType::HYPER_MASK
+            | gtk4::gdk::ModifierType::META_MASK,
     ) {
         return key;
     }
@@ -77,7 +79,62 @@ fn resolve_latin_key_for_vi(
     key
 }
 
+/// Resolves the PC-101 / Latin XKB group base character for `keycode` when the active
+/// layout produced a non-ASCII keyval, used for Kitty's `REPORT_ALTERNATE_KEYS` (`::base`).
+fn resolve_base_layout_char(
+    display: &gtk4::gdk::Display,
+    key: gtk4::gdk::Key,
+    keycode: u32,
+) -> Option<char> {
+    if !key.to_unicode().is_some_and(|c| !c.is_ascii()) {
+        return None;
+    }
+    let entries = display.map_keycode(keycode)?;
+    entries
+        .iter()
+        .find_map(|(km, kv)| {
+            (km.level() == 0)
+                .then(|| kv.to_unicode())
+                .flatten()
+                .filter(|c| c.is_ascii_graphic())
+        })
+        .map(|c| c.to_ascii_lowercase())
+}
+
 impl super::TerminalWidget {
+    /// Applies the effective mouse cursor shape with $O(1)$ `applied_cursor_name` deduplication.
+    /// Precedence (per Kitty `OSC 22` spec): typing-autohide (`"none"`) > link hover (`"pointer"`)
+    /// > active `OSC 22` stack top (`state.pointer_shape`) > default I-beam (`"text"`).
+    pub(crate) fn refresh_mouse_cursor(&self, widget: &crate::terminal::TerminalWidget) {
+        let target: &'static str = if self.pointer_hidden_by_typing.get() {
+            "none"
+        } else if self.hovered_hyperlink.borrow().is_some()
+            || self.hovered_regex_match.get().is_some()
+        {
+            "pointer"
+        } else if let Some(shape) = self
+            .backend
+            .borrow()
+            .as_ref()
+            .and_then(|b| b.render_state.load().pointer_shape)
+        {
+            shape
+        } else {
+            "text"
+        };
+
+        if self.applied_cursor_name.get() != target {
+            self.applied_cursor_name.set(target);
+            if matches!(target, "none" | "text" | "default" | "pointer") {
+                widget.set_cursor_from_name(Some(target));
+            } else {
+                let fallback = gtk4::gdk::Cursor::from_name("default", None);
+                let cursor = gtk4::gdk::Cursor::from_name(target, fallback.as_ref());
+                widget.set_cursor(cursor.as_ref());
+            }
+        }
+    }
+
     /// Update the hover state (OSC 8 hyperlink, Ctrl+hover regex match, and pointer cursor)
     /// at widget pixel coordinates `(x, y)` with `modifiers`.
     /// Only triggers a widget redraw if the active hover underline span actually changes.
@@ -113,10 +170,7 @@ impl super::TerminalWidget {
             widget.queue_draw();
         }
 
-        if !self.pointer_hidden_by_typing.get() {
-            let is_link = is_osclink || next_regex_bounds.is_some();
-            widget.set_cursor_from_name(Some(if is_link { "pointer" } else { "text" }));
-        }
+        self.refresh_mouse_cursor(widget);
     }
 
     #[inline]
@@ -128,7 +182,7 @@ impl super::TerminalWidget {
             && self.mouse_pos.get().is_some()
             && !self.pointer_hidden_by_typing.replace(true)
         {
-            widget.set_cursor_from_name(Some("none"));
+            self.refresh_mouse_cursor(widget);
         }
     }
     /// Convert widget pixel coordinates `(x, y)` into clamped `(col, row)` grid indices.
@@ -398,6 +452,7 @@ impl super::TerminalWidget {
             } else {
                 widget.stop_cursor_blink();
                 imp.cursor_visible.set(true);
+                imp.pressed_keycodes.borrow_mut().clear();
                 im.focus_out();
                 widget.queue_draw();
             }
@@ -619,13 +674,37 @@ impl super::TerminalWidget {
                     return glib::Propagation::Stop;
                 }
 
-                let effective_key = resolve_latin_modified_key(&obj.display(), key, keycode, modifier);
+                let event_type = {
+                    let mut held = imp.pressed_keycodes.borrow_mut();
+                    if held.contains(&keycode) {
+                        crate::terminal::input::KeyEventType::Repeat
+                    } else {
+                        if held.len() < 16 {
+                            held.push(keycode);
+                        }
+                        crate::terminal::input::KeyEventType::Press
+                    }
+                };
+
+                let base_layout_char =
+                    if term_mode.contains(crate::engine::term::TermMode::REPORT_ALTERNATE_KEYS) {
+                        resolve_base_layout_char(&obj.display(), key, keycode)
+                    } else {
+                        None
+                    };
+                let effective_key = if base_layout_char.is_some() {
+                    key
+                } else {
+                    resolve_latin_modified_key(&obj.display(), key, keycode, modifier)
+                };
 
                 if let Some(backend) = imp.backend.borrow().as_ref()
-                    && let Some(bytes) = crate::terminal::input::translate_key_with_mode(
+                    && let Some(bytes) = crate::terminal::input::translate_key_event_with_base(
                         effective_key,
+                        base_layout_char,
                         modifier,
                         term_mode,
+                        event_type,
                     )
                 {
                     // Special key handled (Ctrl+C, Up, Tab, Shift+Tab, CSI u, etc.)
@@ -663,6 +742,7 @@ impl super::TerminalWidget {
             obj,
             move |ctrl, key, keycode, modifier| {
                 let imp = obj.imp();
+                imp.pressed_keycodes.borrow_mut().retain(|&k| k != keycode);
                 let swallowed_vi_exit = imp.vi_swallowed_keycode.get() == Some(keycode);
                 if swallowed_vi_exit {
                     imp.vi_swallowed_keycode.set(None);
@@ -676,13 +756,24 @@ impl super::TerminalWidget {
                         .map(|b| b.render_state.load().mode)
                         .unwrap_or(crate::engine::term::TermMode::NONE);
 
-                    let effective_key =
-                        resolve_latin_modified_key(&obj.display(), key, keycode, modifier);
+                    let base_layout_char = if term_mode
+                        .contains(crate::engine::term::TermMode::REPORT_ALTERNATE_KEYS)
+                    {
+                        resolve_base_layout_char(&obj.display(), key, keycode)
+                    } else {
+                        None
+                    };
+                    let effective_key = if base_layout_char.is_some() {
+                        key
+                    } else {
+                        resolve_latin_modified_key(&obj.display(), key, keycode, modifier)
+                    };
 
                     if term_mode.contains(crate::engine::term::TermMode::REPORT_EVENT_TYPES)
                         && let Some(backend) = imp.backend.borrow().as_ref()
-                        && let Some(bytes) = crate::terminal::input::translate_key_event(
+                        && let Some(bytes) = crate::terminal::input::translate_key_event_with_base(
                             effective_key,
+                            base_layout_char,
                             modifier,
                             term_mode,
                             crate::terminal::input::KeyEventType::Release,
@@ -1200,6 +1291,7 @@ impl super::TerminalWidget {
             move |_| {
                 obj.set_cursor(None);
                 let imp = obj.imp();
+                imp.applied_cursor_name.set("");
                 imp.pointer_hidden_by_typing.set(false);
                 if !imp.mouse_pressed.get() {
                     imp.mouse_pos.set(None);

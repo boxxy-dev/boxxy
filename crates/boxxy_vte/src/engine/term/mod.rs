@@ -24,6 +24,7 @@ pub mod color;
 mod cursor;
 mod handler;
 mod modes;
+pub(crate) mod pointer_shape;
 mod render_state;
 pub mod search;
 #[cfg(test)]
@@ -294,6 +295,12 @@ pub struct Term<T> {
     /// Currently inactive keyboard mode stack.
     inactive_keyboard_mode_stack: Vec<KeyboardModes>,
 
+    /// Active screen `OSC 22` mouse pointer shape stack.
+    pub(crate) pointer_shape_stack: Vec<&'static str>,
+
+    /// Inactive screen `OSC 22` mouse pointer shape stack (isolated across `?1049h`/`?1049l`).
+    pub(crate) inactive_pointer_shape_stack: Vec<&'static str>,
+
     /// Information about damaged cells.
     damage: TermDamageState,
 
@@ -401,6 +408,8 @@ impl<T> Term<T> {
             tabs,
             inactive_keyboard_mode_stack: Default::default(),
             keyboard_mode_stack: Default::default(),
+            pointer_shape_stack: Default::default(),
+            inactive_pointer_shape_stack: Default::default(),
             active_charset: Default::default(),
             vi_mode_cursor: Default::default(),
             cursor_style: Default::default(),

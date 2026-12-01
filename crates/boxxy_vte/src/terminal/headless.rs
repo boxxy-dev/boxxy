@@ -1480,4 +1480,66 @@ mod tests {
             (3, 10, Some(2), Some(1), 0, 20, 20, 20)
         );
     }
+
+    #[test]
+    fn kitty_050_feature_queries_and_indexed_formats_precede_da1() {
+        let mut h = HeadlessTerminal::new(80, 24);
+
+        // Standard Kitty 0.50 capability discovery batch:
+        // 1) `f=8` 1x1 probe (`AA==`), 2) `e=T,U=1,C=1,f=16`, 3) `e=f` (animations), 4) DA1 (`CSI c`)
+        let probe = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=8;AA==\x1b\\\
+                      \x1b_Ga=q,i=32,e=T,U=1,C=1,f=16\x1b\\\
+                      \x1b_Ga=q,i=33,e=f\x1b\\\
+                      \x1b[c";
+        h.feed_chunked(probe, 5);
+
+        assert_eq!(
+            h.take_pty_writes(),
+            vec![
+                "\x1b_Gi=31;OK\x1b\\",
+                "\x1b_Gi=32,e=T,U=1,C=1,f=16;OK\x1b\\",
+                "\x1b_Gi=33;OK\x1b\\",
+                "\x1b[?62;c",
+            ]
+        );
+    }
+
+    #[test]
+    fn kitty_osc_22_pointer_shape_stack_queries_and_alt_screen_isolation() {
+        let mut h = HeadlessTerminal::new(80, 24);
+        assert_eq!(h.render_state().pointer_shape, None);
+
+        // 1. Initial queries on empty stack
+        h.feed(b"\x1b]22;?__current__,__default__,__grabbed__,pointer,ew-resize,no-such-shape\x1b\\");
+        assert_eq!(
+            h.take_pty_writes(),
+            vec!["\x1b]22;0,text,default,1,1,0\x1b\\"]
+        );
+
+        // 2. Push shapes (`>wait,pointer`) and legacy X11 alias (`>sb_h_double_arrow` -> `ew-resize`)
+        h.feed(b"\x1b]22;>wait,pointer\x1b\\\x1b]22;>sb_h_double_arrow\x1b\\");
+        assert_eq!(h.render_state().pointer_shape, Some("ew-resize"));
+        h.feed(b"\x1b]22;?__current__\x07");
+        assert_eq!(h.take_pty_writes(), vec!["\x1b]22;ew-resize\x07"]);
+
+        // 3. Pop (`<`) restores `pointer`
+        h.feed(b"\x1b]22;<\x1b\\");
+        assert_eq!(h.render_state().pointer_shape, Some("pointer"));
+
+        // 4. Entering ALT_SCREEN (`?1049h`) isolates a fresh empty stack
+        h.feed(b"\x1b[?1049h");
+        assert_eq!(h.render_state().pointer_shape, None);
+        h.feed(b"\x1b]22;=grabbing\x1b\\");
+        assert_eq!(h.render_state().pointer_shape, Some("grabbing"));
+
+        // 5. Leaving ALT_SCREEN (`?1049l`) restores primary screen `pointer`
+        h.feed(b"\x1b[?1049l");
+        assert_eq!(h.render_state().pointer_shape, Some("pointer"));
+
+        // 6. Empty `OSC 22 ; ST` clears the active stack; `RIS` (`\x1bc`) also clears all stacks
+        h.feed(b"\x1b]22;\x1b\\");
+        assert_eq!(h.render_state().pointer_shape, None);
+        h.feed(b"\x1b]22;>crosshair\x1b\\\x1bc");
+        assert_eq!(h.render_state().pointer_shape, None);
+    }
 }

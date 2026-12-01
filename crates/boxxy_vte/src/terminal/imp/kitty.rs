@@ -443,20 +443,143 @@ pub(super) fn quad_viewport_cell_bounds(
     }
 }
 
+#[inline]
+fn rgba_to_rgb_u8(c: gtk4::gdk::RGBA) -> [u8; 3] {
+    [
+        (c.red().clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.green().clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.blue().clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+/// Builds the 256-entry RGB lookup table defined by Kitty 0.50's Indexed Color Data spec:
+/// - `0..=247`: SGR 256-color table (16 ANSI + 6x6x6 cube + first 16 grayscale shades)
+/// - `248`: Default background color (always opaque before `f=16` pixel alpha)
+/// - `249`: Default foreground color
+/// - `250`: Selection background color
+/// - `251`: Selection foreground color
+/// - `252`: Cursor color
+/// - `253`: Cursor text color
+/// - `254`: URL hover highlight color
+/// - `255`: Reserved (currently default foreground color)
+pub(crate) fn build_indexed_color_lut(
+    palette: &[gtk4::gdk::RGBA],
+    custom_colors: Option<&crate::engine::term::color::Colors>,
+    fg_opt: Option<gtk4::gdk::RGBA>,
+    bg_opt: Option<gtk4::gdk::RGBA>,
+    cursor_opt: Option<gtk4::gdk::RGBA>,
+) -> [[u8; 3]; 256] {
+    use crate::engine::ansi::NamedColor;
+
+    let default_bg = custom_colors
+        .and_then(|c| c.get(NamedColor::Background as usize))
+        .map(|rgb| [rgb.r, rgb.g, rgb.b])
+        .or_else(|| bg_opt.map(rgba_to_rgb_u8))
+        .unwrap_or([13, 13, 13]);
+
+    let default_fg = custom_colors
+        .and_then(|c| c.get(NamedColor::Foreground as usize))
+        .map(|rgb| [rgb.r, rgb.g, rgb.b])
+        .or_else(|| fg_opt.map(rgba_to_rgb_u8))
+        .unwrap_or([204, 204, 204]);
+
+    let cursor_rgb = custom_colors
+        .and_then(|c| c.get(NamedColor::Cursor as usize))
+        .map(|rgb| [rgb.r, rgb.g, rgb.b])
+        .or_else(|| cursor_opt.map(rgba_to_rgb_u8))
+        .unwrap_or(default_fg);
+
+    let url_hover_rgb = custom_colors
+        .and_then(|c| c.get(12))
+        .map(|rgb| [rgb.r, rgb.g, rgb.b])
+        .or_else(|| palette.get(12).copied().map(rgba_to_rgb_u8))
+        .unwrap_or(default_fg);
+
+    let mut lut = [[0u8; 3]; 256];
+    for (idx, slot) in lut.iter_mut().enumerate().take(248) {
+        if let Some(rgb) = custom_colors.and_then(|c| c.get(idx)) {
+            *slot = [rgb.r, rgb.g, rgb.b];
+        } else if let Some(&rgba) = palette.get(idx) {
+            *slot = rgba_to_rgb_u8(rgba);
+        } else if (16..232).contains(&idx) {
+            let c = idx - 16;
+            *slot = [
+                ((c / 36) * 51) as u8,
+                (((c / 6) % 6) * 51) as u8,
+                ((c % 6) * 51) as u8,
+            ];
+        } else if idx >= 232 {
+            let v = ((idx - 232) * 10 + 8) as u8;
+            *slot = [v, v, v];
+        }
+    }
+
+    lut[248] = default_bg;
+    lut[249] = default_fg;
+    lut[250] = [51, 102, 153];
+    lut[251] = [255, 255, 255];
+    lut[252] = cursor_rgb;
+    lut[253] = default_bg;
+    lut[254] = url_hover_rgb;
+    lut[255] = default_fg;
+    lut
+}
+
+/// Expands `f=8` (1-byte index) or `f=16` (2-byte `[index, alpha]`) pixel buffers into
+/// unpremultiplied RGBA8 bytes using `lut`.
+pub(crate) fn expand_indexed_pixels(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    has_alpha: bool,
+    lut: &[[u8; 3]; 256],
+) -> Vec<u8> {
+    let pixel_count = (width as usize).saturating_mul(height as usize);
+    let mut rgba = Vec::with_capacity(pixel_count.saturating_mul(4));
+    if has_alpha {
+        for &[idx, alpha] in data.as_chunks::<2>().0.iter().take(pixel_count) {
+            let [r, g, b] = lut[idx as usize];
+            rgba.extend_from_slice(&[r, g, b, alpha]);
+        }
+    } else {
+        for &idx in data.iter().take(pixel_count) {
+            let [r, g, b] = lut[idx as usize];
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    rgba
+}
+
 impl super::TerminalWidget {
+    #[inline]
+    fn indexed_palette_epoch(&self, state: &RenderState) -> u64 {
+        let mix = self
+            .palette_generation
+            .get()
+            .rotate_left(32)
+            .wrapping_add(0x9e37_79b9_7f4a_7c15)
+            ^ state.colors_generation;
+        if mix == 0 { 1 } else { mix }
+    }
+
     pub(super) fn prune_kitty_textures(&self, state: &RenderState) {
         if state.kitty_images.is_empty() && self.kitty_textures.borrow().is_empty() {
             return;
         }
-        // Prune textures that are no longer in the engine's image set or whose
-        // `unique_id` changed (e.g. when Yazi reuses the same `image_id` for a new file).
+        let indexed_epoch = self.indexed_palette_epoch(state);
+        // Prune textures that are no longer in the engine's image set, whose `unique_id`
+        // changed, or (for `f=8`/`f=16` indexed images only) whose palette epoch changed.
         self.kitty_textures
             .borrow_mut()
-            .retain(|id, (cached_uid, _)| {
-                state
-                    .kitty_images
-                    .get(id)
-                    .is_some_and(|img| img.unique_id == *cached_uid)
+            .retain(|id, (cached_uid, cached_epoch, _)| {
+                state.kitty_images.get(id).is_some_and(|img| {
+                    let expected_epoch = if img.data.is_indexed() {
+                        indexed_epoch
+                    } else {
+                        0
+                    };
+                    img.unique_id == *cached_uid && *cached_epoch == expected_epoch
+                })
             });
     }
 
@@ -471,24 +594,55 @@ impl super::TerminalWidget {
         if quads.is_empty() {
             return;
         }
+        let indexed_epoch = self.indexed_palette_epoch(state);
+        let mut lazy_lut: Option<[[u8; 3]; 256]> = None;
         let mut texture_cache = self.kitty_textures.borrow_mut();
 
         for quad in quads {
-            let texture = if let Some((_, tex)) = texture_cache.get(&quad.image_id) {
+            let texture = if let Some((_, _, tex)) = texture_cache.get(&quad.image_id) {
                 Some(tex.clone())
             } else if let Some(img) = state.kitty_images.get(&quad.image_id) {
-                let tex = match &img.data {
+                let (epoch, tex) = match &img.data {
                     crate::engine::kitty::KittyImageData::Dynamic(dyn_img) => {
                         let rgba = dyn_img.to_rgba8();
                         let (w, h) = (rgba.width() as i32, rgba.height() as i32);
-                        gtk4::gdk::MemoryTexture::new(
+                        let t = gtk4::gdk::MemoryTexture::new(
                             w,
                             h,
                             gtk4::gdk::MemoryFormat::R8g8b8a8,
                             &glib::Bytes::from(&rgba.into_raw()),
                             (w * 4) as usize,
                         )
-                        .upcast::<gtk4::gdk::Texture>()
+                        .upcast::<gtk4::gdk::Texture>();
+                        (0, t)
+                    }
+                    crate::engine::kitty::KittyImageData::Indexed {
+                        width,
+                        height,
+                        has_alpha,
+                        data,
+                    } => {
+                        let lut = lazy_lut.get_or_insert_with(|| {
+                            let pal = self.palette.borrow();
+                            build_indexed_color_lut(
+                                &pal,
+                                state.custom_colors.as_deref(),
+                                *self.fg_color.borrow(),
+                                *self.bg_color.borrow(),
+                                *self.cursor_color.borrow(),
+                            )
+                        });
+                        let rgba = expand_indexed_pixels(data, *width, *height, *has_alpha, lut);
+                        let (w, h) = (*width as i32, *height as i32);
+                        let t = gtk4::gdk::MemoryTexture::new(
+                            w,
+                            h,
+                            gtk4::gdk::MemoryFormat::R8g8b8a8,
+                            &glib::Bytes::from_owned(rgba),
+                            (w * 4) as usize,
+                        )
+                        .upcast::<gtk4::gdk::Texture>();
+                        (indexed_epoch, t)
                     }
                     crate::engine::kitty::KittyImageData::RawRgb {
                         width,
@@ -501,14 +655,15 @@ impl super::TerminalWidget {
                         for &[r, g, b] in data.as_chunks::<3>().0.iter().take(pixel_count) {
                             rgba.extend_from_slice(&[r, g, b, 255]);
                         }
-                        gtk4::gdk::MemoryTexture::new(
+                        let t = gtk4::gdk::MemoryTexture::new(
                             w,
                             h,
                             gtk4::gdk::MemoryFormat::R8g8b8a8,
                             &glib::Bytes::from_owned(rgba),
                             (w * 4) as usize,
                         )
-                        .upcast::<gtk4::gdk::Texture>()
+                        .upcast::<gtk4::gdk::Texture>();
+                        (0, t)
                     }
                     crate::engine::kitty::KittyImageData::RawRgba {
                         width,
@@ -516,17 +671,18 @@ impl super::TerminalWidget {
                         data,
                     } => {
                         let (w, h) = (*width as i32, *height as i32);
-                        gtk4::gdk::MemoryTexture::new(
+                        let t = gtk4::gdk::MemoryTexture::new(
                             w,
                             h,
                             gtk4::gdk::MemoryFormat::R8g8b8a8,
-                            &glib::Bytes::from_owned(data.clone()),
+                            &glib::Bytes::from_owned(data.to_vec()),
                             (w * 4) as usize,
                         )
-                        .upcast::<gtk4::gdk::Texture>()
+                        .upcast::<gtk4::gdk::Texture>();
+                        (0, t)
                     }
                 };
-                texture_cache.insert(quad.image_id, (img.unique_id, tex.clone()));
+                texture_cache.insert(quad.image_id, (img.unique_id, epoch, tex.clone()));
                 Some(tex)
             } else {
                 None
@@ -655,5 +811,48 @@ mod tests {
         assert!(ar_clip.is_none());
         assert!((ar_rect.width() - 100.0).abs() < 1e-4);
         assert!((ar_rect.height() - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn indexed_color_lut_and_pixel_expansion_follow_theme_and_osc4_overrides() {
+        use crate::engine::ansi::{NamedColor, Rgb};
+        use crate::engine::term::color::Colors;
+
+        let mut custom = Colors::default();
+        custom[1] = Some(Rgb {
+            r: 220,
+            g: 40,
+            b: 60,
+        });
+        custom[NamedColor::Cursor as usize] = Some(Rgb {
+            r: 10,
+            g: 200,
+            b: 180,
+        });
+
+        let dark_fg = gtk4::gdk::RGBA::new(0.9, 0.9, 0.9, 1.0);
+        let dark_bg = gtk4::gdk::RGBA::new(0.1, 0.1, 0.12, 0.4); // translucent window bg -> 248 is still opaque!
+        let lut_dark = build_indexed_color_lut(&[], Some(&custom), Some(dark_fg), Some(dark_bg), None);
+
+        assert_eq!(lut_dark[1], [220, 40, 60]);
+        assert_eq!(lut_dark[248], [26, 26, 31]);
+        assert_eq!(lut_dark[249], [230, 230, 230]);
+        assert_eq!(lut_dark[252], [10, 200, 180]);
+        assert_eq!(lut_dark[255], [230, 230, 230]);
+
+        // `f=8` expansion: 2x1 pixels `[1, 248]` -> opaque `255` alpha
+        let rgba8 = expand_indexed_pixels(&[1, 248], 2, 1, false, &lut_dark);
+        assert_eq!(rgba8, vec![220, 40, 60, 255, 26, 26, 31, 255]);
+
+        // `f=16` expansion: 2x1 pixels `[249, 128, 252, 0]` -> preserves exact alpha
+        let rgba16 = expand_indexed_pixels(&[249, 128, 252, 0], 2, 1, true, &lut_dark);
+        assert_eq!(rgba16, vec![230, 230, 230, 128, 10, 200, 180, 0]);
+
+        // Switching to a light theme automatically remaps semantic indices `248`/`249`
+        let light_fg = gtk4::gdk::RGBA::new(0.1, 0.1, 0.1, 1.0);
+        let light_bg = gtk4::gdk::RGBA::new(0.98, 0.98, 0.98, 1.0);
+        let lut_light = build_indexed_color_lut(&[], None, Some(light_fg), Some(light_bg), None);
+        let rgba8_light = expand_indexed_pixels(&[248, 249], 2, 1, false, &lut_light);
+        assert_eq!(rgba8_light, vec![250, 250, 250, 255, 26, 26, 26, 255]);
     }
 }

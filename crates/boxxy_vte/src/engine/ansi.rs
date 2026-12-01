@@ -774,7 +774,11 @@ pub trait Handler {
     fn set_hyperlink(&mut self, _: Option<Hyperlink>) {}
 
     /// Set mouse cursor icon.
+    /// Set mouse cursor shape (`OSC 22`).
     fn set_mouse_cursor_icon(&mut self, _: CursorIcon) {}
+
+    /// Kitty `OSC 22` mouse pointer shape protocol (`=`, `>`, `<`, `?` operations).
+    fn osc_22(&mut self, _payload: &[u8], _terminator: &str) {}
 
     /// Report current keyboard mode.
     fn report_keyboard_mode(&mut self) {}
@@ -1743,17 +1747,9 @@ where
                 unhandled(params);
             }
 
-            // Set mouse cursor shape.
+            // Set/push/pop/query mouse pointer shape (Kitty OSC 22 protocol).
             b"22" if params.len() == 2 => {
-                if params[1].is_empty() {
-                    self.handler.set_mouse_cursor_icon(CursorIcon::Text);
-                } else {
-                    let shape = String::from_utf8_lossy(params[1]);
-                    match CursorIcon::from_str(&shape) {
-                        Ok(cursor_icon) => self.handler.set_mouse_cursor_icon(cursor_icon),
-                        Err(_) => debug!("[osc 22] unrecognized cursor icon shape: {shape:?}"),
-                    }
-                }
+                self.handler.osc_22(params[1], terminator);
             }
 
             // Set cursor style.

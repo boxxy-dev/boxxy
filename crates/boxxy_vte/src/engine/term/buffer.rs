@@ -619,6 +619,19 @@ impl<T> Term<T> {
         self.set_keyboard_mode(keyboard_mode, KeyboardModesApplyBehavior::Replace);
 
         mem::swap(&mut self.grid, &mut self.inactive_grid);
+        if entering_alt {
+            self.inactive_pointer_shape_stack.clear();
+            mem::swap(
+                &mut self.pointer_shape_stack,
+                &mut self.inactive_pointer_shape_stack,
+            );
+        } else {
+            mem::swap(
+                &mut self.pointer_shape_stack,
+                &mut self.inactive_pointer_shape_stack,
+            );
+            self.inactive_pointer_shape_stack.clear();
+        }
         self.kitty_graphics.swap_alt(entering_alt);
         self.mode ^= TermMode::ALT_SCREEN;
         self.selection = None;
