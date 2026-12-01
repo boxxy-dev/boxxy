@@ -923,11 +923,9 @@ dependencies = [
  "boxxy-telemetry",
  "chrono",
  "futures-util",
- "home",
  "image",
  "log",
  "notify",
- "petname",
  "regex",
  "rig",
  "serde",
@@ -1271,7 +1269,6 @@ dependencies = [
 name = "boxxy-themes"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "boxxy-sys-utils",
  "gio",
  "glib",

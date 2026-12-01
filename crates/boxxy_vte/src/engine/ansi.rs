@@ -438,7 +438,7 @@ struct Performer<'a, H: Handler, T: Timeout> {
 impl<'a, H: Handler + 'a, T: Timeout> Performer<'a, H, T> {
     /// Create a performer.
     #[inline]
-    pub fn new<'b>(state: &'b mut ProcessorState<T>, handler: &'b mut H) -> Performer<'b, H, T> {
+    fn new<'b>(state: &'b mut ProcessorState<T>, handler: &'b mut H) -> Performer<'b, H, T> {
         Performer {
             state,
             handler,
@@ -2416,7 +2416,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    pub struct TestSyncHandler {
+    struct TestSyncHandler {
         is_sync: usize,
     }
 

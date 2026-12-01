@@ -39,3 +39,6 @@ tempfile = { workspace = true }
 rustix-openpty = { workspace = true }
 rustix = { workspace = true, features = ["std"] }
 signal-hook = { workspace = true }
+
+[lints]
+workspace = true

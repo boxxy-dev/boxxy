@@ -118,7 +118,7 @@ pub(super) struct TabSlot {
 }
 
 impl TabSlot {
-    pub fn new(tab: BoxxyTab, page: adw::TabPage, initial_progress: f64) -> Rc<Self> {
+    pub(super) fn new(tab: BoxxyTab, page: adw::TabPage, initial_progress: f64) -> Rc<Self> {
         let widget = TabSlotWidget::new(&tab);
         Rc::new(Self {
             widget,
@@ -133,11 +133,11 @@ impl TabSlot {
         })
     }
 
-    pub fn is_alive(&self) -> bool {
+    pub(super) fn is_alive(&self) -> bool {
         self.page.borrow().is_some()
     }
 
-    pub fn stop_animations(&self) {
+    pub(super) fn stop_animations(&self) {
         if let Some(anim) = self.appear_anim.borrow_mut().take() {
             anim.pause();
         }
@@ -146,7 +146,7 @@ impl TabSlot {
         }
     }
 
-    pub fn animate_appear(
+    pub(super) fn animate_appear(
         self: &Rc<Self>,
         host_widget: &impl IsA<gtk::Widget>,
         to: f64,
@@ -204,7 +204,7 @@ impl TabSlot {
         anim.play();
     }
 
-    pub fn animate_offset_to_zero(
+    pub(super) fn animate_offset_to_zero(
         self: &Rc<Self>,
         host_widget: &impl IsA<gtk::Widget>,
         duration_ms: u32,

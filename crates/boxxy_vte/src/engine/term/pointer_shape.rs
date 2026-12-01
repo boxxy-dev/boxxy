@@ -2,12 +2,12 @@ use crate::engine::event::{Event, EventListener};
 use crate::engine::term::Term;
 
 /// Maximum depth of the `OSC 22` mouse pointer shape stack (Kitty spec mandates >= 16).
-pub const POINTER_SHAPE_STACK_MAX_DEPTH: usize = 32;
+pub(crate) const POINTER_SHAPE_STACK_MAX_DEPTH: usize = 32;
 
 /// Maps any of the 30 standard CSS cursor names mandated by the Kitty Pointer Shapes
 /// specification — as well as legacy X11 `cursorfont.h` aliases — to its canonical
 /// CSS `&'static str` name accepted by GDK4 / Wayland `cursor-shape-v1`.
-pub fn canonical_pointer_shape(raw: &str) -> Option<&'static str> {
+pub(crate) fn canonical_pointer_shape(raw: &str) -> Option<&'static str> {
     match raw.trim() {
         // 30 mandatory CSS pointer shapes (Kitty Pointer Shapes spec)
         "alias" => Some("alias"),

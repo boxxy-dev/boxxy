@@ -22,3 +22,6 @@ sha2.workspace = true
 parking_lot.workspace = true
 boxxy-sys-utils = { path = "../sys_utils" }
 boxxy-assets = { path = "../boxxy_assets" }
+
+[lints]
+workspace = true

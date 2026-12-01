@@ -120,7 +120,7 @@ impl NotificationHub {
         {
             let _ = conn
                 .emit_signal(
-                    Option::<zbus::names::BusName>::None,
+                    Option::<zbus::names::BusName<'_>>::None,
                     "/dev/boxxy/Agent",
                     "dev.boxxy.BoxxyTerminal.Agent",
                     "DaemonNotification",

@@ -48,22 +48,22 @@ pub struct ViewportGridCacheKey {
     pub search_hash: u64,
 }
 
-pub type TitleCallback = Box<dyn Fn(String) + 'static>;
-pub type CwdCallback = Box<dyn Fn(String) + 'static>;
-pub type ProgressCallback = Box<dyn Fn(u8, u8) + 'static>;
-pub type BellCallback = Box<dyn Fn() + 'static>;
-pub type ExitCallback = Box<dyn Fn(i32) + 'static>;
+pub(super) type TitleCallback = Box<dyn Fn(String) + 'static>;
+pub(super) type CwdCallback = Box<dyn Fn(String) + 'static>;
+pub(super) type ProgressCallback = Box<dyn Fn(u8, u8) + 'static>;
+pub(super) type BellCallback = Box<dyn Fn() + 'static>;
+pub(super) type ExitCallback = Box<dyn Fn(i32) + 'static>;
 
-pub type Osc133ACallback = Box<dyn Fn() + 'static>;
-pub type Osc133BCallback = Box<dyn Fn() + 'static>;
-pub type Osc133CCallback = Box<dyn Fn() + 'static>;
-pub type Osc133DCallback = Box<dyn Fn(Option<i32>) + 'static>;
-pub type AltScreenCallback = Box<dyn Fn(bool) + 'static>;
-pub type ContextMenuCallback = Box<dyn Fn(f64, f64) + 'static>;
-pub type ViModeCallback = Box<dyn Fn(crate::terminal::vi_controller::ViModeStatus) + 'static>;
-pub type ViSearchCallback = Box<dyn Fn(bool) + 'static>;
-pub type ViAskClawCallback = Box<dyn Fn(String) + 'static>;
-pub type ShaderEventWakeCallback = Box<dyn Fn() + 'static>;
+pub(super) type Osc133ACallback = Box<dyn Fn() + 'static>;
+pub(super) type Osc133BCallback = Box<dyn Fn() + 'static>;
+pub(super) type Osc133CCallback = Box<dyn Fn() + 'static>;
+pub(super) type Osc133DCallback = Box<dyn Fn(Option<i32>) + 'static>;
+pub(super) type AltScreenCallback = Box<dyn Fn(bool) + 'static>;
+pub(super) type ContextMenuCallback = Box<dyn Fn(f64, f64) + 'static>;
+pub(super) type ViModeCallback = Box<dyn Fn(crate::terminal::vi_controller::ViModeStatus) + 'static>;
+pub(super) type ViSearchCallback = Box<dyn Fn(bool) + 'static>;
+pub(super) type ViAskClawCallback = Box<dyn Fn(String) + 'static>;
+pub(super) type ShaderEventWakeCallback = Box<dyn Fn() + 'static>;
 
 pub struct TerminalWidget {
     pub backend: RefCell<Option<TerminalBackend>>,

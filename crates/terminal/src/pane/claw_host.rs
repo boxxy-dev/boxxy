@@ -24,12 +24,12 @@ fn build_cd_command(path: &str) -> String {
     format!("cd -- {}\r", shell_single_quote(path))
 }
 
-pub struct PaneClawHost {
-    pub id: String,
-    pub inner_weak: Weak<RefCell<PaneInner>>,
-    pub claw_sender: async_channel::Sender<ClawMessage>,
-    pub event_sender: async_channel::Sender<ClawEngineEvent>,
-    pub callback: Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>,
+pub(crate) struct PaneClawHost {
+    pub(crate) id: String,
+    pub(crate) inner_weak: Weak<RefCell<PaneInner>>,
+    pub(crate) claw_sender: async_channel::Sender<ClawMessage>,
+    pub(crate) event_sender: async_channel::Sender<ClawEngineEvent>,
+    pub(crate) callback: Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>,
 }
 
 impl ClawHost for PaneClawHost {

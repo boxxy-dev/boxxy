@@ -37,7 +37,7 @@ pub(crate) fn spawn_signal_broadcasters(
             if let Ok(snapshot_json) = serde_json::to_string(&snapshot) {
                 let _ = conn_for_signals
                     .emit_signal(
-                        Option::<zbus::names::BusName>::None,
+                        Option::<zbus::names::BusName<'_>>::None,
                         "/dev/boxxy/Agent",
                         "dev.boxxy.BoxxyTerminal.Agent",
                         "ClaimsChanged",
@@ -103,7 +103,7 @@ pub(crate) fn spawn_signal_broadcasters(
                 last_detached_json = Some(json.clone());
                 let _ = conn_for_pty_signals
                     .emit_signal(
-                        Option::<zbus::names::BusName>::None,
+                        Option::<zbus::names::BusName<'_>>::None,
                         "/dev/boxxy/Agent",
                         "dev.boxxy.BoxxyTerminal.Agent",
                         "DetachedSessionsChanged",
@@ -224,7 +224,7 @@ pub(crate) async fn emit_pending_tasks_changed(
     {
         let _ = conn
             .emit_signal(
-                Option::<zbus::names::BusName>::None,
+                Option::<zbus::names::BusName<'_>>::None,
                 "/dev/boxxy/Agent",
                 "dev.boxxy.BoxxyTerminal.Agent",
                 "PendingTasksChanged",
@@ -239,7 +239,7 @@ pub(crate) async fn emit_mcp_status_changed(conn: &Connection, statuses: &[(Stri
     if let Ok(json) = serde_json::to_string(statuses) {
         let _ = conn
             .emit_signal(
-                Option::<zbus::names::BusName>::None,
+                Option::<zbus::names::BusName<'_>>::None,
                 "/dev/boxxy/Agent",
                 "dev.boxxy.BoxxyTerminal.Agent",
                 "McpStatusChanged",

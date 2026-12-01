@@ -30,7 +30,7 @@ const MAX_CACHE_SIZE: usize = 1_000;
 /// [`zero`]: #structfield.zero
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct Storage<T> {
+pub(super) struct Storage<T> {
     inner: Vec<Row<T>>,
 
     /// Starting point for the storage of rows.
@@ -64,7 +64,7 @@ impl<T: PartialEq> PartialEq for Storage<T> {
 
 impl<T> Storage<T> {
     #[inline]
-    pub fn with_capacity(visible_lines: usize, columns: usize) -> Storage<T>
+    pub(super) fn with_capacity(visible_lines: usize, columns: usize) -> Storage<T>
     where
         T: Default,
     {
@@ -82,7 +82,7 @@ impl<T> Storage<T> {
 
     /// Increase the number of lines in the buffer.
     #[inline]
-    pub fn grow_visible_lines(&mut self, next: usize)
+    pub(super) fn grow_visible_lines(&mut self, next: usize)
     where
         T: Default,
     {
@@ -98,7 +98,7 @@ impl<T> Storage<T> {
 
     /// Decrease the number of lines in the buffer.
     #[inline]
-    pub fn shrink_visible_lines(&mut self, next: usize) {
+    pub(super) fn shrink_visible_lines(&mut self, next: usize) {
         // Shrink the size without removing any lines.
         let shrinkage = self.visible_lines - next;
         self.shrink_lines(shrinkage);
@@ -109,7 +109,7 @@ impl<T> Storage<T> {
 
     /// Shrink the number of lines in the buffer.
     #[inline]
-    pub fn shrink_lines(&mut self, shrinkage: usize) {
+    pub(super) fn shrink_lines(&mut self, shrinkage: usize) {
         self.len -= shrinkage;
 
         // Free memory.
@@ -120,7 +120,7 @@ impl<T> Storage<T> {
 
     /// Truncate the invisible elements from the raw buffer.
     #[inline]
-    pub fn truncate(&mut self) {
+    pub(super) fn truncate(&mut self) {
         self.rezero();
 
         self.inner.truncate(self.len);
@@ -129,7 +129,7 @@ impl<T> Storage<T> {
 
     /// Dynamically grow the storage buffer at runtime.
     #[inline]
-    pub fn initialize(&mut self, additional_rows: usize, columns: usize)
+    pub(super) fn initialize(&mut self, additional_rows: usize, columns: usize)
     where
         T: Default,
     {
@@ -144,7 +144,7 @@ impl<T> Storage<T> {
     }
 
     #[inline]
-    pub fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.len
     }
 
@@ -156,7 +156,7 @@ impl<T> Storage<T> {
     /// The default implementation from swap generates 8 movups and 4 movaps
     /// instructions. This implementation achieves the swap in only 8 movups
     /// instructions.
-    pub fn swap(&mut self, a: Line, b: Line) {
+    pub(super) fn swap(&mut self, a: Line, b: Line) {
         debug_assert_eq!(mem::size_of::<Row<T>>(), mem::size_of::<usize>() * 4);
 
         let a = self.compute_index(a);
@@ -175,7 +175,7 @@ impl<T> Storage<T> {
 
     /// Rotate the grid, moving all lines up/down in history.
     #[inline]
-    pub fn rotate(&mut self, count: isize) {
+    pub(super) fn rotate(&mut self, count: isize) {
         debug_assert!(count.unsigned_abs() <= self.inner.len());
 
         let len = self.inner.len();
@@ -196,7 +196,7 @@ impl<T> Storage<T> {
     ///
     /// [`rotate_left`]: https://doc.rust-lang.org/std/vec/struct.Vec.html#method.rotate_left
     #[inline]
-    pub fn rotate_down(&mut self, count: usize) {
+    pub(super) fn rotate_down(&mut self, count: usize) {
         let len = self.inner.len();
         let zeroed = self.zero + count;
         self.zero = if zeroed >= len { zeroed % len } else { zeroed };
@@ -204,7 +204,7 @@ impl<T> Storage<T> {
 
     /// Update the raw storage buffer.
     #[inline]
-    pub fn replace_inner(&mut self, vec: Vec<Row<T>>) {
+    pub(super) fn replace_inner(&mut self, vec: Vec<Row<T>>) {
         self.len = vec.len();
         self.inner = vec;
         self.zero = 0;
@@ -212,7 +212,7 @@ impl<T> Storage<T> {
 
     /// Remove all rows from storage.
     #[inline]
-    pub fn take_all(&mut self) -> Vec<Row<T>> {
+    pub(super) fn take_all(&mut self) -> Vec<Row<T>> {
         self.truncate();
 
         let mut buffer = Vec::new();
