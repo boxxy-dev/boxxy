@@ -751,9 +751,7 @@ async fn permanent_failures_reports_config_and_auth_faults_but_ignores_offline_t
     };
     let perm_cfg = sample_stdio_config("bad-auth", "nonexistent_mcp_binary_xyz");
 
-    manager
-        .update_configs(vec![http_cfg, perm_cfg])
-        .await;
+    manager.update_configs(vec![http_cfg, perm_cfg]).await;
 
     manager.failed_servers.write().await.insert(
         "local-dev".to_string(),
@@ -781,4 +779,66 @@ async fn permanent_failures_reports_config_and_auth_faults_but_ignores_offline_t
     // Disabling / removing the server clears its fault immediately.
     manager.update_configs(Vec::new()).await;
     assert!(manager.permanent_failures().await.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn replacing_stdio_binary_on_disk_invalidates_cache_and_resets_breaker_on_update() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bin_path = tmp.path().join("mock-mcp-srv");
+    let cfg = sample_stdio_config("managed-srv", &bin_path.to_string_lossy());
+
+    let manager = McpClientManager::new();
+    manager.update_configs(vec![cfg.clone()]).await;
+
+    // 1. Before the binary exists on disk, ensure_client trips the circuit breaker.
+    assert!(manager.ensure_client("managed-srv").await.is_err());
+    assert!(
+        manager
+            .failed_servers
+            .read()
+            .await
+            .contains_key("managed-srv")
+    );
+
+    // 2. Installing the executable on disk and calling update_configs with the same config
+    //    clears the circuit breaker immediately.
+    std::fs::write(&bin_path, b"#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    manager.update_configs(vec![cfg.clone()]).await;
+    assert!(
+        !manager
+            .failed_servers
+            .read()
+            .await
+            .contains_key("managed-srv")
+    );
+
+    // 3. Seed recorded binary stamp + tool cache, then atomically swap the binary via rename.
+    let initial_stamp = super::StdioBinaryStamp::probe(&bin_path.to_string_lossy()).unwrap();
+    manager
+        .stdio_stamps
+        .write()
+        .await
+        .insert("managed-srv".to_string(), initial_stamp);
+    manager.tool_cache.write().await.insert(
+        "managed-srv".to_string(),
+        CachedToolList {
+            tools: vec![],
+            expires_at: None,
+        },
+    );
+
+    let staged = tmp.path().join("mock-mcp-srv.new");
+    std::fs::write(&staged, b"#!/bin/sh\n# upgraded build\nexit 0\n").unwrap();
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&staged, &bin_path).unwrap();
+
+    manager.update_configs(vec![cfg]).await;
+    assert!(
+        !manager.tool_cache.read().await.contains_key("managed-srv"),
+        "Upgraded binary inode/size must invalidate cached tools on reload"
+    );
 }

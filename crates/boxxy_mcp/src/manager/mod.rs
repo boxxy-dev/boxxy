@@ -4,7 +4,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::future::join_all;
 use log::{debug, error, info, warn};
@@ -53,10 +53,39 @@ enum ToolFetchOutcome {
     Failed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StdioBinaryStamp {
+    pub(super) len: u64,
+    pub(super) modified: Option<SystemTime>,
+    #[cfg(unix)]
+    pub(super) ino: u64,
+}
+
+impl StdioBinaryStamp {
+    pub(super) fn probe(command: &str) -> Option<Self> {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let cmd = rmcp::transport::which_command(trimmed).ok()?;
+        let meta = std::fs::metadata(cmd.as_std().get_program()).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            ino: {
+                use std::os::unix::fs::MetadataExt;
+                meta.ino()
+            },
+        })
+    }
+}
+
 pub struct McpClientManager {
     self_weak: Weak<Self>,
     configs: RwLock<HashMap<String, McpServerConfig>>,
     active_clients: RwLock<HashMap<String, Arc<McpClientWrapper>>>,
+    stdio_stamps: RwLock<HashMap<String, StdioBinaryStamp>>,
     tool_cache: RwLock<HashMap<String, CachedToolList>>,
     failed_servers: RwLock<HashMap<String, CircuitBreakerState>>,
     /// Per-server single-flight mutex preventing duplicate process spawns / HTTP handshakes
@@ -85,6 +114,7 @@ impl McpClientManager {
             self_weak: weak.clone(),
             configs: RwLock::new(HashMap::new()),
             active_clients: RwLock::new(HashMap::new()),
+            stdio_stamps: RwLock::new(HashMap::new()),
             tool_cache: RwLock::new(HashMap::new()),
             failed_servers: RwLock::new(HashMap::new()),
             connect_locks: SyncMutex::new(HashMap::new()),
@@ -197,6 +227,29 @@ impl McpClientManager {
         );
     }
 
+    fn check_unchanged_stdio_stamp(
+        server_name: &str,
+        cfg: &McpServerConfig,
+        recorded_stamps: &HashMap<String, StdioBinaryStamp>,
+        failed_snapshot: &HashMap<String, CircuitBreakerState>,
+        to_disconnect: &mut Vec<String>,
+        to_reset_breaker: &mut Vec<String>,
+    ) {
+        let McpTransport::Stdio { command, .. } = &cfg.transport else {
+            return;
+        };
+        let live_stamp = StdioBinaryStamp::probe(command);
+        if let Some(prev_stamp) = recorded_stamps.get(server_name) {
+            if live_stamp.as_ref() != Some(prev_stamp) {
+                to_disconnect.push(server_name.to_string());
+                to_reset_breaker.push(server_name.to_string());
+            }
+        } else if failed_snapshot.contains_key(server_name) && live_stamp.is_some() {
+            // Binary was installed after an earlier PermanentConfigError.
+            to_reset_breaker.push(server_name.to_string());
+        }
+    }
+
     /// Synchronizes the active server configurations with the user's preferences.
     ///
     /// Disconnects and invalidates cached tools for any server that was removed,
@@ -216,6 +269,9 @@ impl McpClientManager {
                 }
             }
 
+            let recorded_stamps = self.stdio_stamps.read().await;
+            let failed_snapshot = self.failed_servers.read().await;
+
             for (old_name, old_cfg) in configs.iter() {
                 match new_configs.get(old_name) {
                     None => {
@@ -227,9 +283,20 @@ impl McpClientManager {
                         to_disconnect.push(old_name.clone());
                         to_reset_breaker.push(old_name.clone());
                     }
-                    Some(_) => {}
+                    Some(same_cfg) => {
+                        Self::check_unchanged_stdio_stamp(
+                            old_name,
+                            same_cfg,
+                            &recorded_stamps,
+                            &failed_snapshot,
+                            &mut to_disconnect,
+                            &mut to_reset_breaker,
+                        );
+                    }
                 }
             }
+            drop(failed_snapshot);
+            drop(recorded_stamps);
 
             for new_name in new_configs.keys() {
                 if !configs.contains_key(new_name) {
@@ -266,6 +333,13 @@ impl McpClientManager {
                         locks.remove(name);
                     }
                 }
+            }
+        }
+
+        {
+            let mut stamps = self.stdio_stamps.write().await;
+            for name in &to_disconnect {
+                stamps.remove(name);
             }
         }
 
@@ -405,6 +479,14 @@ impl McpClientManager {
             match res {
                 Ok(client) => {
                     let client_arc = Arc::new(client);
+                    if let McpTransport::Stdio { command, .. } = &config.transport
+                        && let Some(stamp) = StdioBinaryStamp::probe(command)
+                    {
+                        self.stdio_stamps
+                            .write()
+                            .await
+                            .insert(server_name.to_string(), stamp);
+                    }
                     self.bump_generation(server_name);
                     self.failed_servers.write().await.remove(server_name);
                     self.active_clients

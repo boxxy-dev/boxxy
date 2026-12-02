@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 mod mcp_dialog;
 
-fn make_unique_mcp_name(
+pub(crate) fn make_unique_mcp_name(
     servers: &[boxxy_mcp::config::McpServerConfig],
     desired: &str,
     skip_index: Option<usize>,

@@ -796,6 +796,45 @@
                                   </object>
                                 </child>
                                 <child>
+                                  <object class="AdwActionRow" id="gnome_mcp_row">
+                                    <property name="title" translatable="yes">GNOME MCP Server</property>
+                                    <property name="subtitle" translatable="yes">Control GNOME windows, workspaces, settings, media, and apps from Claw via MCP and the companion Shell extension.</property>
+                                    <child type="suffix">
+                                      <object class="GtkBox" id="gnome_mcp_actions_box">
+                                        <property name="orientation">horizontal</property>
+                                        <property name="spacing">8</property>
+                                        <property name="valign">center</property>
+                                        <child>
+                                          <object class="AdwSpinner" id="gnome_mcp_spinner">
+                                            <property name="visible">False</property>
+                                            <property name="valign">center</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="gnome_mcp_enable_btn">
+                                            <property name="visible">False</property>
+                                            <property name="label" translatable="yes">Enable MCP</property>
+                                            <property name="tooltip-text" translatable="yes">Enable GNOME MCP Server in Boxxy MCP settings and activate the companion Shell extension</property>
+                                            <property name="valign">center</property>
+                                            <style>
+                                              <class name="flat"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="gnome_mcp_action_btn">
+                                            <property name="label" translatable="yes">Install</property>
+                                            <property name="valign">center</property>
+                                            <style>
+                                              <class name="suggested-action"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="AdwActionRow" id="gnome_companion_row">
                                     <property name="title" translatable="yes">GNOME Shell Companion</property>
                                     <property name="subtitle" translatable="yes">https://github.com/boxxy-dev/gnome-shell-boxxy-companion</property>

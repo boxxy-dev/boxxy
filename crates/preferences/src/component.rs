@@ -104,7 +104,9 @@ impl PreferencesComponent {
             let mcp_stack = mcp_stack;
             let header = subpage_header;
             Rc::new(move || match stack.visible_child_name().as_deref() {
-                Some("shaders") if shaders_stack.visible_child_name().as_deref() != Some("list") => {
+                Some("shaders")
+                    if shaders_stack.visible_child_name().as_deref() != Some("list") =>
+                {
                     shaders_stack.set_visible_child_name("list");
                     header.leave("Shaders");
                     true
@@ -436,9 +438,8 @@ mod tests {
         adw::ToggleGroup::ensure_type();
         adw::Toggle::ensure_type();
 
-        let builder = gtk::Builder::from_string(include_str!(
-            "../../../resources/ui/preferences.ui"
-        ));
+        let builder =
+            gtk::Builder::from_string(include_str!("../../../resources/ui/preferences.ui"));
         let row: adw::PreferencesRow = builder
             .object("pane_move_handle_row")
             .expect("pane_move_handle_row must exist in preferences.ui");
@@ -471,5 +472,24 @@ mod tests {
         s.cursor_shader = Some("bundled:cursor_blaze".to_string());
         sync_shaders(&s);
         assert!(filter_shaders("crt"));
+
+        let gnome_mcp_row: adw::ActionRow = builder
+            .object("gnome_mcp_row")
+            .expect("gnome_mcp_row must exist in preferences.ui");
+        assert_eq!(gnome_mcp_row.title().as_str(), "GNOME MCP Server");
+        let _: adw::Spinner = builder
+            .object("gnome_mcp_spinner")
+            .expect("gnome_mcp_spinner must exist in preferences.ui");
+        let _: gtk::Button = builder
+            .object("gnome_mcp_enable_btn")
+            .expect("gnome_mcp_enable_btn must exist in preferences.ui");
+        let _: gtk::Button = builder
+            .object("gnome_mcp_action_btn")
+            .expect("gnome_mcp_action_btn must exist in preferences.ui");
+
+        let (sync_integrations, filter_integrations) =
+            crate::integrations::setup_integrations_page(&builder);
+        sync_integrations(&s);
+        assert!(filter_integrations("gnome mcp"));
     }
 }
