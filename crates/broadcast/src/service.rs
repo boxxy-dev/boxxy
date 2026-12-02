@@ -111,25 +111,31 @@ pub async fn get_next_pending_article() -> Result<Option<StoredBroadcastArticle>
     db.store().get_next_pending_broadcast().await
 }
 
-/// Marks an article `'read'` in local SQLite and notifies open UI listeners.
+/// Marks an article `'read'` in local SQLite and notifies open UI listeners only when its
+/// receipt disposition actually changed (preventing self-retriggering refresh loops).
 pub async fn mark_article_read(id: &str) -> Result<()> {
     let db = ensure_db().await?;
-    db.store().mark_broadcast_read(id, now_epoch_ms()).await?;
-    let _ = BROADCAST_EVENT_BUS.send(BroadcastEvent::Updated {
-        sync_succeeded: last_sync_succeeded(),
-    });
+    if db.store().mark_broadcast_read(id, now_epoch_ms()).await? {
+        let _ = BROADCAST_EVENT_BUS.send(BroadcastEvent::Updated {
+            sync_succeeded: last_sync_succeeded(),
+        });
+    }
     Ok(())
 }
 
-/// Marks a `'pending'` toast `'dismissed'` when closed via `×` so it never auto-toasts again.
+/// Marks a `'pending'` toast `'dismissed'` when closed via `×` so it never auto-toasts again,
+/// notifying open UI listeners only when the disposition transitioned.
 pub async fn mark_article_dismissed(id: &str) -> Result<()> {
     let db = ensure_db().await?;
-    db.store()
+    if db
+        .store()
         .mark_broadcast_dismissed(id, now_epoch_ms())
-        .await?;
-    let _ = BROADCAST_EVENT_BUS.send(BroadcastEvent::Updated {
-        sync_succeeded: last_sync_succeeded(),
-    });
+        .await?
+    {
+        let _ = BROADCAST_EVENT_BUS.send(BroadcastEvent::Updated {
+            sync_succeeded: last_sync_succeeded(),
+        });
+    }
     Ok(())
 }
 
@@ -353,9 +359,21 @@ mod tests {
             .expect("new post should be pending");
         assert_eq!(pending.slug, "fresh-release");
 
-        // 4. Mark read clears pending
+        // 4. Mark read clears pending and emits exactly one event; repeating `mark_article_read`
+        //    on an already-read post emits zero spurious events.
+        let mut rx_ev = subscribe_events();
         mark_article_read(&pending.id).await.unwrap();
         assert_eq!(get_next_pending_article().await.unwrap(), None);
+        assert!(rx_ev.try_recv().is_ok());
+
+        mark_article_read(&pending.id).await.unwrap();
+        assert!(
+            matches!(
+                rx_ev.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
+            "already-read article must not re-broadcast BroadcastEvent::Updated"
+        );
 
         // Clean up env var -> in `--ephemeral` mode without endpoint override, auto broadcast is disabled,
         // whereas regular `--dev` mode enables auto broadcast out of the box.

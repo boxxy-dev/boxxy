@@ -385,25 +385,31 @@ impl Store<'_> {
     }
 
     /// Marks a broadcast UUID as `'read'` so it never toasts again and clears its unread dot.
-    pub async fn mark_broadcast_read(&self, id: &str, now_ms: i64) -> Result<()> {
-        sqlx::query(
+    ///
+    /// Returns `Ok(true)` when a receipt was inserted or transitioned to `'read'`, and
+    /// `Ok(false)` when it was already `'read'` (performing zero disk writes on repeat opens).
+    pub async fn mark_broadcast_read(&self, id: &str, now_ms: i64) -> Result<bool> {
+        let res = sqlx::query(
             "INSERT INTO broadcast_receipts (id, disposition, updated_at_ms) \
              VALUES (?, 'read', ?) \
              ON CONFLICT(id) DO UPDATE SET \
                  disposition = 'read', \
-                 updated_at_ms = excluded.updated_at_ms",
+                 updated_at_ms = excluded.updated_at_ms \
+             WHERE broadcast_receipts.disposition != 'read'",
         )
         .bind(id)
         .bind(now_ms)
         .execute(self.pool)
         .await?;
-        Ok(())
+        Ok(res.rows_affected() > 0)
     }
 
     /// Resolves a `'pending'` toast when the user clicks `×` on the toast notification,
     /// keeping the unread dot in `Boxxy News` while never downgrading an already `'read'` post.
-    pub async fn mark_broadcast_dismissed(&self, id: &str, now_ms: i64) -> Result<()> {
-        sqlx::query(
+    ///
+    /// Returns `Ok(true)` only if the receipt transitioned from `'pending'` to `'dismissed'`.
+    pub async fn mark_broadcast_dismissed(&self, id: &str, now_ms: i64) -> Result<bool> {
+        let res = sqlx::query(
             "UPDATE broadcast_receipts \
              SET disposition = 'dismissed', updated_at_ms = ? \
              WHERE id = ? AND disposition = 'pending'",
@@ -412,7 +418,7 @@ impl Store<'_> {
         .bind(id)
         .execute(self.pool)
         .await?;
-        Ok(())
+        Ok(res.rows_affected() > 0)
     }
 
     /// Returns the epoch millisecond timestamp of the last successful feed sync, if any.
@@ -577,7 +583,8 @@ mod tests {
         assert_eq!(archived_row.disposition, "baseline");
 
         // 3. User clicks `×` on toast -> transitions 'pending' -> 'dismissed' (still unread in list, never re-toasts)
-        store.mark_broadcast_dismissed(alpha_id, 3_000).await.unwrap();
+        assert!(store.mark_broadcast_dismissed(alpha_id, 3_000).await.unwrap());
+        assert!(!store.mark_broadcast_dismissed(alpha_id, 3_100).await.unwrap());
         assert_eq!(store.get_next_pending_broadcast().await.unwrap(), None);
         let dismissed_alpha = store.get_broadcast_article(alpha_id).await.unwrap().unwrap();
         assert_eq!(dismissed_alpha.disposition, "dismissed");
@@ -599,10 +606,11 @@ mod tests {
         assert_eq!(updated_alpha.revision, 2);
         assert_eq!(updated_alpha.disposition, "dismissed");
 
-        // 5. User opens Alpha in dialog -> transitions 'dismissed' -> 'read', and a late `mark_broadcast_dismissed`
-        //    never downgrades 'read' back to 'dismissed'.
-        store.mark_broadcast_read(alpha_id, 5_000).await.unwrap();
-        store.mark_broadcast_dismissed(alpha_id, 5_500).await.unwrap();
+        // 5. User opens Alpha in dialog -> transitions 'dismissed' -> 'read' (`Ok(true)` once, then `Ok(false)`),
+        //    and a late `mark_broadcast_dismissed` never downgrades 'read' back to 'dismissed'.
+        assert!(store.mark_broadcast_read(alpha_id, 5_000).await.unwrap());
+        assert!(!store.mark_broadcast_read(alpha_id, 5_200).await.unwrap());
+        assert!(!store.mark_broadcast_dismissed(alpha_id, 5_500).await.unwrap());
         let read_alpha = store.get_broadcast_article(alpha_id).await.unwrap().unwrap();
         assert_eq!(read_alpha.disposition, "read");
         assert!(!read_alpha.is_unread());

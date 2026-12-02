@@ -95,6 +95,35 @@ fn launch_https_uri(widget: &impl IsA<gtk::Widget>, url: &str) {
 struct NewsDialogState {
     articles: Vec<StoredBroadcastArticle>,
     active_article_id: Option<String>,
+    rendered_detail: Option<StoredBroadcastArticle>,
+}
+
+fn same_detail_content(a: &StoredBroadcastArticle, b: &StoredBroadcastArticle) -> bool {
+    a.id == b.id
+        && a.revision == b.revision
+        && a.updated_at == b.updated_at
+        && a.category == b.category
+        && a.published_at == b.published_at
+        && a.title == b.title
+        && a.summary == b.summary
+        && a.body_md == b.body_md
+        && a.slug == b.slug
+        && a.action_label == b.action_label
+        && a.action_url == b.action_url
+}
+
+fn same_list_rows(prev: &[StoredBroadcastArticle], next: &[StoredBroadcastArticle]) -> bool {
+    prev.len() == next.len()
+        && prev.iter().zip(next.iter()).all(|(a, b)| {
+            a.id == b.id
+                && a.slug == b.slug
+                && a.title == b.title
+                && a.summary == b.summary
+                && a.category == b.category
+                && a.published_at == b.published_at
+                && a.is_unread() == b.is_unread()
+                && format_relative_date(&a.published_at) == format_relative_date(&b.published_at)
+        })
 }
 
 /// Handle stored on `AppWindowInner` while the `Boxxy News` dialog is open so toast
@@ -129,6 +158,7 @@ impl BoxxyNewsDialogHandle {
 }
 
 type RebuildCallback = Rc<dyn Fn()>;
+type RenderDetailCallback = Rc<dyn Fn(&str, bool)>;
 
 pub fn open_broadcasts(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut AppWindowInner) {
     if let Some(ref handle) = inner.open_news_dialog
@@ -177,6 +207,9 @@ fn present_news_dialog(
     let detail_cta_label = builder.object::<gtk::Label>("detail_cta_label");
     let detail_open_web_btn = builder.object::<gtk::Button>("detail_open_web_btn");
 
+    let list_close_btn = builder.object::<gtk::Button>("close_btn");
+    let detail_close_btn = builder.object::<gtk::Button>("detail_bottom_close_btn");
+
     let viewer = StructuredViewer::new_remote_safe();
     if let Some(slot) = builder.object::<gtk::Box>("detail_viewer_slot") {
         slot.append(viewer.widget());
@@ -185,6 +218,7 @@ fn present_news_dialog(
     let state_rc = Rc::new(RefCell::new(NewsDialogState {
         articles: Vec::new(),
         active_article_id: initial_article_id.clone(),
+        rendered_detail: None,
     }));
     let pending_initial_open = Rc::new(RefCell::new(initial_article_id));
     let active_cta_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
@@ -207,29 +241,46 @@ fn present_news_dialog(
 
     let rebuild_rows_holder: Rc<RefCell<Option<RebuildCallback>>> = Rc::new(RefCell::new(None));
 
-    let show_article_detail: Rc<dyn Fn(&str)> = {
+    let render_article_detail: RenderDetailCallback = {
         let builder_c = builder.clone();
         let state_c = state_rc.clone();
-        let viewer_c = viewer;
+        let viewer_c = viewer.clone();
         let cta_btn_c = detail_cta_btn.clone();
         let cta_lbl_c = detail_cta_label;
         let cta_url_c = active_cta_url.clone();
         let web_slug_c = active_web_slug.clone();
         let inner_weak = Rc::downgrade(inner_ref);
         let rebuild_holder = rebuild_rows_holder.clone();
+        let detail_sc_opt = detail_scrolled;
+        let stack_opt = news_stack.clone();
+        let detail_close_opt = detail_close_btn;
 
-        Rc::new(move |target_id: &str| {
-            let (idx, article, total) = {
+        Rc::new(move |target_id: &str, reset_scroll: bool| {
+            let (idx, article, total, was_unread, needs_mark_read, same_content) = {
                 let mut st = state_c.borrow_mut();
                 let Some(pos) = st.articles.iter().position(|a| a.id == target_id) else {
                     return;
                 };
                 let was_unread = st.articles[pos].is_unread();
-                if was_unread {
+                let needs_mark_read = st.articles[pos].disposition != "read";
+                if needs_mark_read {
                     st.articles[pos].disposition = "read".to_string();
                 }
+                let article = st.articles[pos].clone();
+                let same_content = st
+                    .rendered_detail
+                    .as_ref()
+                    .is_some_and(|prev| same_detail_content(prev, &article));
                 st.active_article_id = Some(target_id.to_string());
-                (pos, st.articles[pos].clone(), st.articles.len())
+                st.rendered_detail = Some(article.clone());
+                (
+                    pos,
+                    article,
+                    st.articles.len(),
+                    was_unread,
+                    needs_mark_read,
+                    same_content,
+                )
             };
 
             if let Some(rc) = inner_weak.upgrade()
@@ -238,49 +289,60 @@ fn present_news_dialog(
                 super::broadcast::teardown_toast_if_matching(&mut guard, &article.id);
             }
 
-            let id_to_mark = article.id.clone();
-            gtk::glib::spawn_future_local(async move {
-                let _ = boxxy_sys_utils::runtime()
-                    .spawn(async move { boxxy_broadcast::mark_article_read(&id_to_mark).await })
-                    .await;
-            });
+            // Only persist `'read'` when transitioning away from a non-`'read'` disposition;
+            // repeating on an already-read article would otherwise emit redundant live events.
+            if needs_mark_read {
+                let id_to_mark = article.id.clone();
+                gtk::glib::spawn_future_local(async move {
+                    let _ = boxxy_sys_utils::runtime()
+                        .spawn(async move { boxxy_broadcast::mark_article_read(&id_to_mark).await })
+                        .await;
+                });
+            }
 
-            if let Some(ref rebuild) = *rebuild_holder.borrow() {
+            if was_unread
+                && let Some(ref rebuild) = *rebuild_holder.borrow()
+            {
                 rebuild();
             }
 
-            if let Some(cat_lbl) = builder_c.object::<gtk::Label>("detail_category_badge") {
-                apply_category_badge(&cat_lbl, &article.category);
-            }
-            if let Some(date_lbl) = builder_c.object::<gtk::Label>("detail_date_label") {
-                date_lbl.set_label(&format_full_date(&article.published_at));
-            }
-            if let Some(title_lbl) = builder_c.object::<gtk::Label>("detail_title_label") {
-                title_lbl.set_label(&article.title);
-            }
-            if let Some(sum_lbl) = builder_c.object::<gtk::Label>("detail_summary_label") {
-                sum_lbl.set_label(&article.summary);
-            }
-
-            viewer_c.set_content(&article.body_md);
-
-            *web_slug_c.borrow_mut() = article.slug.clone();
-
-            match (&article.action_label, &article.action_url) {
-                (Some(lbl), Some(url)) if url.starts_with("https://") => {
-                    *cta_url_c.borrow_mut() = Some(url.clone());
-                    if let Some(ref l) = cta_lbl_c {
-                        l.set_label(lbl);
-                    }
-                    if let Some(ref b) = cta_btn_c {
-                        b.set_tooltip_text(Some(url));
-                        b.set_visible(true);
-                    }
+            // Skip mutating selectable labels and `StructuredViewer` when refreshing the
+            // exact same article revision in-place so text selection, async images, and
+            // layout stay undisturbed without flashing.
+            if !same_content {
+                if let Some(cat_lbl) = builder_c.object::<gtk::Label>("detail_category_badge") {
+                    apply_category_badge(&cat_lbl, &article.category);
                 }
-                _ => {
-                    *cta_url_c.borrow_mut() = None;
-                    if let Some(ref b) = cta_btn_c {
-                        b.set_visible(false);
+                if let Some(date_lbl) = builder_c.object::<gtk::Label>("detail_date_label") {
+                    date_lbl.set_label(&format_full_date(&article.published_at));
+                }
+                if let Some(title_lbl) = builder_c.object::<gtk::Label>("detail_title_label") {
+                    title_lbl.set_label(&article.title);
+                }
+                if let Some(sum_lbl) = builder_c.object::<gtk::Label>("detail_summary_label") {
+                    sum_lbl.set_label(&article.summary);
+                }
+
+                viewer_c.set_content(&article.body_md);
+
+                web_slug_c.borrow_mut().clone_from(&article.slug);
+
+                match (&article.action_label, &article.action_url) {
+                    (Some(lbl), Some(url)) if url.starts_with("https://") => {
+                        *cta_url_c.borrow_mut() = Some(url.clone());
+                        if let Some(ref l) = cta_lbl_c {
+                            l.set_label(lbl);
+                        }
+                        if let Some(ref b) = cta_btn_c {
+                            b.set_tooltip_text(Some(url));
+                            b.set_visible(true);
+                        }
+                    }
+                    _ => {
+                        *cta_url_c.borrow_mut() = None;
+                        if let Some(ref b) = cta_btn_c {
+                            b.set_visible(false);
+                        }
                     }
                 }
             }
@@ -291,12 +353,35 @@ fn present_news_dialog(
             if let Some(next_btn) = builder_c.object::<gtk::Button>("detail_next_btn") {
                 next_btn.set_sensitive(idx + 1 < total);
             }
-            if let Some(ref sc) = builder_c.object::<gtk::ScrolledWindow>("detail_scrolled") {
+            if reset_scroll && let Some(ref sc) = detail_sc_opt {
                 sc.vadjustment().set_value(0.0);
             }
-            if let Some(stack) = builder_c.object::<gtk::Stack>("news_stack") {
-                stack.set_visible_child_name("detail");
+
+            let was_on_detail = stack_opt
+                .as_ref()
+                .is_some_and(|st| st.visible_child_name().as_deref() == Some("detail"));
+            if !was_on_detail {
+                if let Some(ref stack) = stack_opt {
+                    stack.set_visible_child_name("detail");
+                }
+                if let Some(ref close_btn) = detail_close_opt {
+                    close_btn.grab_focus();
+                }
             }
+        })
+    };
+
+    let show_article_detail: Rc<dyn Fn(&str)> = {
+        let render_detail = render_article_detail.clone();
+        let state_c = state_rc.clone();
+        let stack_c = news_stack.clone();
+        Rc::new(move |target_id: &str| {
+            let already_viewing_this =
+                state_c.borrow().active_article_id.as_deref() == Some(target_id)
+                    && stack_c
+                        .as_ref()
+                        .is_some_and(|st| st.visible_child_name().as_deref() == Some("detail"));
+            render_detail(target_id, !already_viewing_this);
         })
     };
 
@@ -337,14 +422,14 @@ fn present_news_dialog(
     let show_list_page: Rc<dyn Fn()> = {
         let stack_opt = news_stack.clone();
         let state_c = state_rc.clone();
-        let detail_sc_opt = detail_scrolled;
+        let list_close_opt = list_close_btn;
         Rc::new(move || {
             state_c.borrow_mut().active_article_id = None;
-            if let Some(ref sc) = detail_sc_opt {
-                sc.vadjustment().set_value(0.0);
-            }
             if let Some(ref stack) = stack_opt {
                 stack.set_visible_child_name("list");
+            }
+            if let Some(ref close_btn) = list_close_opt {
+                close_btn.grab_focus();
             }
         })
     };
@@ -453,21 +538,35 @@ fn present_news_dialog(
     let apply_articles: Rc<dyn Fn(Vec<StoredBroadcastArticle>)> = {
         let state_c = state_rc;
         let rebuild = rebuild_rows;
-        let open_detail = show_article_detail.clone();
+        let render_detail = render_article_detail;
         let pending_init = pending_initial_open;
         let show_list = show_list_page.clone();
+        let list_stack_c = list_state_stack.clone();
 
         Rc::new(move |articles: Vec<StoredBroadcastArticle>| {
-            let active_before = state_c.borrow().active_article_id.clone();
-            state_c.borrow_mut().articles = articles;
-            rebuild();
+            let (active_before, skip_list_rebuild) = {
+                let mut st = state_c.borrow_mut();
+                let active_before = st.active_article_id.clone();
+                let list_already_content = list_stack_c
+                    .as_ref()
+                    .is_some_and(|ls| ls.visible_child_name().as_deref() == Some("content"));
+                let skip_list_rebuild =
+                    !articles.is_empty() && list_already_content && same_list_rows(&st.articles, &articles);
+                st.articles = articles;
+                (active_before, skip_list_rebuild)
+            };
+
+            if !skip_list_rebuild {
+                rebuild();
+            }
 
             if let Some(init_id) = pending_init.borrow_mut().take() {
-                open_detail(&init_id);
+                render_detail(&init_id, true);
             } else if let Some(ref cur_id) = active_before {
                 let still_exists = state_c.borrow().articles.iter().any(|a| a.id == *cur_id);
                 if still_exists {
-                    open_detail(cur_id);
+                    // Refresh in-place without resetting scroll position (`reset_scroll = false`).
+                    render_detail(cur_id, false);
                 } else {
                     show_list();
                 }
@@ -563,7 +662,9 @@ fn present_news_dialog(
 
     {
         let inner_weak_close = Rc::downgrade(inner_ref);
+        let viewer_for_close = viewer;
         dialog.connect_closed(move |_| {
+            viewer_for_close.park_for_recycle();
             if let Some(rc) = inner_weak_close.upgrade()
                 && let Ok(mut guard) = rc.try_borrow_mut()
             {
@@ -633,6 +734,7 @@ fn build_article_row(
     let row_btn = gtk::Button::new();
     row_btn.add_css_class("flat");
     row_btn.add_css_class("boxxy-news-row");
+    row_btn.set_focus_on_click(false);
     row_btn.set_hexpand(true);
 
     let outer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -712,6 +814,55 @@ fn build_article_row(
 mod tests {
     use super::*;
 
+    fn synthetic_article(id: &str, slug: &str, revision: i64, disposition: &str) -> StoredBroadcastArticle {
+        StoredBroadcastArticle {
+            id: id.to_string(),
+            slug: slug.to_string(),
+            title: format!("Title {slug}"),
+            summary: format!("Summary {slug}"),
+            body_md: format!("Paragraph one for {slug}.\n\nParagraph two for {slug}."),
+            category: "news".to_string(),
+            status: "published".to_string(),
+            notify: true,
+            action_label: Some("Details".to_string()),
+            action_url: Some("https://example.com/docs".to_string()),
+            published_at: "2026-11-20T10:00:00Z".to_string(),
+            updated_at: "2026-11-20T10:00:00Z".to_string(),
+            revision,
+            cached_at_ms: 1_000,
+            disposition: disposition.to_string(),
+        }
+    }
+
+    #[test]
+    fn detail_and_list_diff_helpers_ignore_cache_timestamps_and_detect_revisions() {
+        let base = synthetic_article("00000000-0000-4000-8000-000000000001", "alpha", 1, "pending");
+        let mut read_resynced = base.clone();
+        read_resynced.disposition = "read".to_string();
+        read_resynced.cached_at_ms = 9_999;
+
+        assert!(
+            same_detail_content(&base, &read_resynced),
+            "disposition and cached_at_ms updates must not re-render detail widgets"
+        );
+        assert!(
+            !same_list_rows(std::slice::from_ref(&base), std::slice::from_ref(&read_resynced)),
+            "unread -> read transition must rebuild list rows once to clear the unread dot"
+        );
+
+        let mut cache_only_bump = read_resynced.clone();
+        cache_only_bump.cached_at_ms = 25_000;
+        assert!(same_list_rows(
+            std::slice::from_ref(&read_resynced),
+            std::slice::from_ref(&cache_only_bump)
+        ));
+
+        let mut revised = read_resynced.clone();
+        revised.revision = 2;
+        revised.body_md = "Updated paragraph.".to_string();
+        assert!(!same_detail_content(&read_resynced, &revised));
+    }
+
     #[gtk4::test]
     fn boxxy_news_dialog_ui_parses_with_list_and_detail_pages() {
         let _ = adw::init();
@@ -734,6 +885,21 @@ mod tests {
         assert!(list_state_stack.child_by_name("loading").is_some());
         assert!(list_state_stack.child_by_name("empty").is_some());
         assert!(list_state_stack.child_by_name("content").is_some());
+
+        for scroller_id in ["news_scrolled", "detail_scrolled"] {
+            let scroller: gtk::ScrolledWindow = builder
+                .object(scroller_id)
+                .unwrap_or_else(|| panic!("missing scroller '{scroller_id}'"));
+            assert!(scroller.propagates_natural_height());
+            let viewport = scroller
+                .child()
+                .and_downcast::<gtk::Viewport>()
+                .unwrap_or_else(|| panic!("'{scroller_id}' must use a GtkViewport"));
+            assert!(
+                !viewport.is_scroll_to_focus(),
+                "'{scroller_id}' must disable scroll-to-focus so selectable labels never yank scroll"
+            );
+        }
 
         for required_btn in [
             "news_refresh_btn",
