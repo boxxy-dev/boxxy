@@ -487,9 +487,24 @@ mod tests {
             .object("gnome_mcp_action_btn")
             .expect("gnome_mcp_action_btn must exist in preferences.ui");
 
+        let gnome_companion_row: adw::ActionRow = builder
+            .object("gnome_companion_row")
+            .expect("gnome_companion_row must exist in preferences.ui");
+        assert_eq!(gnome_companion_row.title().as_str(), "GNOME Shell Companion");
+        let _: adw::Spinner = builder
+            .object("gnome_companion_spinner")
+            .expect("gnome_companion_spinner must exist in preferences.ui");
+        let _: gtk::Button = builder
+            .object("gnome_companion_enable_btn")
+            .expect("gnome_companion_enable_btn must exist in preferences.ui");
+        let _: gtk::Button = builder
+            .object("gnome_companion_action_btn")
+            .expect("gnome_companion_action_btn must exist in preferences.ui");
+
         let (sync_integrations, filter_integrations) =
             crate::integrations::setup_integrations_page(&builder);
         sync_integrations(&s);
         assert!(filter_integrations("gnome mcp"));
+        assert!(filter_integrations("companion"));
     }
 }

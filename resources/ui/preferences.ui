@@ -837,12 +837,38 @@
                                 <child>
                                   <object class="AdwActionRow" id="gnome_companion_row">
                                     <property name="title" translatable="yes">GNOME Shell Companion</property>
-                                    <property name="subtitle" translatable="yes">https://github.com/boxxy-dev/gnome-shell-boxxy-companion</property>
-                                    <property name="activatable">True</property>
+                                    <property name="subtitle" translatable="yes">Top-bar indicator for boxxy-agent, detached background shells, pending reminders, and AI character shortcuts.</property>
                                     <child type="suffix">
-                                      <object class="GtkImage">
-                                        <property name="icon-name">boxxy-external-link-symbolic</property>
+                                      <object class="GtkBox" id="gnome_companion_actions_box">
+                                        <property name="orientation">horizontal</property>
+                                        <property name="spacing">8</property>
                                         <property name="valign">center</property>
+                                        <child>
+                                          <object class="AdwSpinner" id="gnome_companion_spinner">
+                                            <property name="visible">False</property>
+                                            <property name="valign">center</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="gnome_companion_enable_btn">
+                                            <property name="visible">False</property>
+                                            <property name="label" translatable="yes">Enable</property>
+                                            <property name="tooltip-text" translatable="yes">Enable the Boxxy Terminal Companion GNOME Shell extension</property>
+                                            <property name="valign">center</property>
+                                            <style>
+                                              <class name="flat"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="gnome_companion_action_btn">
+                                            <property name="label" translatable="yes">Install</property>
+                                            <property name="valign">center</property>
+                                            <style>
+                                              <class name="suggested-action"/>
+                                            </style>
+                                          </object>
+                                        </child>
                                       </object>
                                     </child>
                                   </object>
