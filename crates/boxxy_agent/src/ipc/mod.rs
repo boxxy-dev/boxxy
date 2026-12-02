@@ -841,6 +841,155 @@ mod tests {
         assert!(matches!(typed_pid, AgentClawError::InvalidArgs(_)));
     }
 
+    #[tokio::test]
+    async fn p2p_claim_and_vectored_claw_event_signals_decode_body_fields() {
+        use crate::claw::CharacterRegistry;
+        use crate::daemon::lifecycle;
+        use boxxy_claw_protocol::{
+            ClawEngineEvent, ClawMessage,
+            characters::{ClaimError, ClaimedSession, HolderKind, RegistrySnapshot},
+        };
+
+        let (p0, p1) = UnixStream::pair().expect("unix stream pair");
+        let state = AgentState::new();
+        let db = boxxy_db::Db::new_in_memory().await.expect("in-memory db");
+        let registry = Arc::new(CharacterRegistry::load_or_default(&db).await);
+        let (client_tx, client_rx) = watch::channel(0usize);
+        let ghost = lifecycle::start(client_rx);
+        let dream_status = DreamStatusCell::new(DreamStatus::Idle);
+        let power_monitor = power::ac_only();
+
+        let core = Arc::new(DaemonCore {
+            state: state.clone(),
+            registry,
+            power: power_monitor,
+            ghost,
+            dream_status,
+            notifications: crate::daemon::notifications::NotificationHub::new(),
+            db,
+        });
+        let claw_subsystem = ClawSubsystem::new(state);
+        let session_manager = Arc::new(Mutex::new(ClawSessionManager::new(Arc::new(
+            claw_subsystem,
+        ))));
+
+        let (server_conn, client_conn) = futures_util::try_join!(
+            Builder::unix_stream(p0)
+                .server(Guid::generate())
+                .p2p()
+                .serve_at(
+                    "/dev/boxxy/Agent",
+                    AgentInterface {
+                        core: core.clone(),
+                        client_count_tx: client_tx,
+                        session_manager: session_manager.clone(),
+                    },
+                )
+                .build(),
+            Builder::unix_stream(p1).p2p().build(),
+        )
+        .expect("p2p connections should build");
+
+        broadcasters::spawn_signal_broadcasters(&server_conn, &core, &session_manager);
+        let server_conn_for_mcp = server_conn.clone();
+        let _server_task = tokio::spawn(async move {
+            let _keep = server_conn;
+            std::future::pending::<()>().await;
+        });
+
+        let agent_proxy = AgentProxy::new(&client_conn).await.expect("agent proxy");
+        let mut claims_stream = agent_proxy
+            .receive_claims_changed()
+            .await
+            .expect("subscribe claims_changed");
+        let mut claw_stream = agent_proxy
+            .receive_claw_event()
+            .await
+            .expect("subscribe claw_event");
+        let mut mcp_stream = agent_proxy
+            .receive_mcp_status_changed()
+            .await
+            .expect("subscribe mcp_status_changed");
+
+        let snap: RegistrySnapshot = serde_json::from_str(
+            &agent_proxy
+                .get_registry_snapshot()
+                .await
+                .expect("snapshot"),
+        )
+        .expect("valid snapshot json");
+        let char_id = snap.catalog[0].config.id.clone();
+
+        // 1. Claiming a character broadcasts `ClaimsChanged(s)` via `emit_signal`
+        let claim_raw = agent_proxy
+            .try_claim_character(
+                "pane-zbus66-test".to_string(),
+                HolderKind::Pane as u8,
+                char_id,
+            )
+            .await
+            .expect("try_claim_character");
+        let claimed: std::result::Result<ClaimedSession, ClaimError> =
+            serde_json::from_str(&claim_raw).expect("claim json");
+        let claimed = claimed.expect("claim should succeed");
+
+        let claims_sig = tokio::time::timeout(Duration::from_secs(3), claims_stream.next())
+            .await
+            .expect("timed out waiting for ClaimsChanged")
+            .expect("claims stream ended");
+        let claims_args = claims_sig.args().expect("ClaimsChanged body field");
+        let updated_snap: RegistrySnapshot =
+            serde_json::from_str(&claims_args.snapshot_json).expect("snapshot json");
+        assert!(
+            updated_snap
+                .claims
+                .iter()
+                .any(|c| c.holder_id == "pane-zbus66-test")
+        );
+
+        // 2. Posting `Evict` emits `ClawEvent(ss)` built with `Message::signal` + `send_all`
+        let evict_json = serde_json::to_string(&ClawMessage::Evict).expect("evict json");
+        agent_proxy
+            .post_claw_message(claimed.session_id.clone(), evict_json)
+            .await
+            .expect("post_claw_message");
+
+        let mut saw_evicted = false;
+        while !saw_evicted {
+            let ev_sig = tokio::time::timeout(Duration::from_secs(3), claw_stream.next())
+                .await
+                .expect("timed out waiting for ClawEvent")
+                .expect("claw_event stream ended");
+            let ev_args = ev_sig.args().expect("ClawEvent (ss) body fields");
+            assert_eq!(ev_args.session_id, claimed.session_id);
+            let event: ClawEngineEvent =
+                serde_json::from_str(&ev_args.event_json).expect("ClawEngineEvent json");
+            if matches!(event, ClawEngineEvent::Evicted) {
+                saw_evicted = true;
+            }
+        }
+
+        // 3. `emit_mcp_status_changed` broadcasts `McpStatusChanged(s)` cleanly
+        emit_mcp_status_changed(
+            &server_conn_for_mcp,
+            &[("test-mcp".to_string(), true)],
+        )
+        .await;
+        let mcp_sig = tokio::time::timeout(Duration::from_secs(3), mcp_stream.next())
+            .await
+            .expect("timed out waiting for McpStatusChanged")
+            .expect("mcp stream ended");
+        let mcp_args = mcp_sig.args().expect("McpStatusChanged body field");
+        let statuses: Vec<(String, bool)> =
+            serde_json::from_str(&mcp_args.statuses_json).expect("mcp statuses json");
+        assert_eq!(statuses, vec![("test-mcp".to_string(), true)]);
+
+        agent_proxy
+            .release_holder("pane-zbus66-test".to_string())
+            .await
+            .expect("release_holder");
+    }
+
     #[test]
     fn is_service_unavailable_recognizes_fdo_errors() {
         let svc_unknown =

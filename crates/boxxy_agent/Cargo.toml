@@ -43,6 +43,7 @@ petname = "3.2.0"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+zbus = { workspace = true, features = ["p2p"] }
 
 [lints]
 workspace = true
