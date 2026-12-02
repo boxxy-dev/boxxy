@@ -1241,6 +1241,12 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
             };
         }
 
+        if let ModelProvider::OpenRouter(cfg) = m
+            && cfg.model.trim().is_empty()
+        {
+            return ModelConfigState::Unconfigured;
+        }
+
         if let ModelProvider::OpenAiCompatible {
             provider_name,
             model_id,

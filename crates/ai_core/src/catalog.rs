@@ -56,7 +56,7 @@ pub fn resolve_catalog_spec(provider: &ModelProvider) -> Option<&'static ModelSp
             let id = model.api_name().trim();
             catalog_get_spec("opencode-go", id).or_else(|| resolve_any_catalog_spec(id))
         }
-        ModelProvider::OpenRouter(slug) => resolve_any_catalog_spec(slug),
+        ModelProvider::OpenRouter(cfg) => resolve_any_catalog_spec(&cfg.model),
         ModelProvider::OpenAiCompatible { model_id, .. } => resolve_any_catalog_spec(model_id),
         ModelProvider::Ollama(name) => {
             let trimmed = name.trim();
@@ -607,7 +607,7 @@ mod tests {
 
         // 5. Authoritative $0.00 wire cost on OpenRouter `:free` route is preserved, not overwritten.
         let or_prov = Some(ModelProvider::OpenRouter(
-            "anthropic/claude-sonnet-5".to_string(),
+            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
         ));
         let mut free_wire = Usage::new().input_tokens(50_000).output_tokens(5_000);
         free_wire.cost = Some(Cost::from_total(0.0));

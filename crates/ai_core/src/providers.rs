@@ -257,6 +257,31 @@ pub fn configure_agent_builder(
         );
     }
 
+    if let ModelProvider::OpenRouter(cfg) = provider {
+        let routed_providers = cfg.parsed_providers();
+        let session_id = (!stateless)
+            .then(|| session_cache_key.map(str::trim).filter(|k| !k.is_empty()))
+            .flatten();
+        if !routed_providers.is_empty() || session_id.is_some() {
+            let mut or_opts = rig::providers::openrouter::extension::OpenRouterOptions::new();
+            if !routed_providers.is_empty() {
+                let prefs = if routed_providers.len() == 1 {
+                    rig::providers::openrouter::extension::ProviderPreferences::new()
+                        .only(routed_providers)
+                } else {
+                    rig::providers::openrouter::extension::ProviderPreferences::new()
+                        .order(routed_providers.clone())
+                        .only(routed_providers)
+                };
+                or_opts = or_opts.provider(prefs);
+            }
+            if let Some(sid) = session_id {
+                or_opts = or_opts.session_id(sid);
+            }
+            builder = builder.provider_option(or_opts);
+        }
+    }
+
     builder
 }
 
@@ -320,16 +345,11 @@ pub fn build_provider_model_with_options(
             }
             finish_provider_model(model.into(), "OpenAI", id, provider, *t, creds)
         }
-        ModelProvider::OpenRouter(name) => {
-            let id = name.trim();
+        ModelProvider::OpenRouter(cfg) => {
+            let id = cfg.model.trim();
             let key = creds.resolve_api_key("OpenRouter");
             let model = rig::providers::openrouter::new(key.as_ref()).chat(id);
-            (
-                ProviderModelBackend::Static(model.into()),
-                "OpenRouter".to_owned(),
-                id.to_owned(),
-                None,
-            )
+            finish_provider_model(model.into(), "OpenRouter", id, provider, cfg.thinking, creds)
         }
         ModelProvider::DeepSeek(m) => {
             let id = m.api_name().trim();

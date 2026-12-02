@@ -239,6 +239,13 @@ pub fn resolve_model_reasoning_with_endpoints(
         return None;
     }
 
+    // OpenRouter accepts unified `reasoning.effort` across all upstream vendors (including
+    // newly launched unlisted models and `:thinking` variants) without requiring a static
+    // `max_tokens` budget reservation.
+    if matches!(provider, ModelProvider::OpenRouter(_)) {
+        return Some(map_thinking_level(level));
+    }
+
     if let Some(s) = spec {
         if !s.reasoning.supported() {
             return None;
@@ -344,6 +351,39 @@ mod tests {
                 &[]
             ),
             None
+        );
+    }
+
+    #[test]
+    fn openrouter_resolves_unified_effort_and_leaves_default_unset() {
+        use boxxy_model_selection::OpenRouterConfig;
+
+        let default_or = ModelProvider::OpenRouter(OpenRouterConfig::new("vendor/unlisted-model"));
+        assert_eq!(resolve_model_reasoning(&default_or, None), None);
+
+        let medium_or = ModelProvider::OpenRouter(
+            OpenRouterConfig::new("vendor/unlisted-model")
+                .with_thinking(Some(ThinkingLevel::Medium)),
+        );
+        assert_eq!(
+            resolve_model_reasoning(&medium_or, medium_or.effective_thinking_level()),
+            Some(Reasoning::Effort(Effort::Medium))
+        );
+        assert_eq!(
+            recommended_max_tokens_for_reasoning(
+                &medium_or,
+                Some(Reasoning::Effort(Effort::Medium)),
+                &[],
+            ),
+            None
+        );
+
+        let off_or = ModelProvider::OpenRouter(
+            OpenRouterConfig::new("vendor/unlisted-model").with_thinking(Some(ThinkingLevel::None)),
+        );
+        assert_eq!(
+            resolve_model_reasoning(&off_or, off_or.effective_thinking_level()),
+            Some(Reasoning::Off)
         );
     }
 }

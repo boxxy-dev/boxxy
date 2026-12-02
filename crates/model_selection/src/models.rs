@@ -1539,6 +1539,188 @@ pub async fn fetch_openai_compatible_models(
     }
 }
 
+/// Configuration for an OpenRouter model, including optional thinking effort and
+/// upstream provider routing (`provider.only` / `provider.order`).
+///
+/// Deserializes transparently from both legacy plain model strings (`"anthropic/claude-sonnet-4"`)
+/// and structured objects (`{ "model": "...", "thinking": "medium", "provider_routing": "..." }`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OpenRouterConfig {
+    pub model: String,
+    pub thinking: Option<ThinkingLevel>,
+    pub provider_routing: Option<String>,
+}
+
+impl OpenRouterConfig {
+    pub const THINKING_OPTIONS: [Option<ThinkingLevel>; 7] = [
+        None,
+        Some(ThinkingLevel::None),
+        Some(ThinkingLevel::Minimal),
+        Some(ThinkingLevel::Low),
+        Some(ThinkingLevel::Medium),
+        Some(ThinkingLevel::High),
+        Some(ThinkingLevel::XHigh),
+    ];
+
+    #[must_use]
+    pub fn new(model: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            thinking: None,
+            provider_routing: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_thinking(mut self, thinking: Option<ThinkingLevel>) -> Self {
+        self.thinking = thinking;
+        self
+    }
+
+    #[must_use]
+    pub fn with_provider_routing(mut self, routing: Option<String>) -> Self {
+        self.provider_routing = routing.and_then(|s| Self::normalize_routing(&s));
+        self
+    }
+
+    /// Parses comma-separated OpenRouter upstream provider slugs, preserving order and
+    /// removing empty or duplicate entries.
+    #[must_use]
+    pub fn parse_routing_slugs(raw: &str) -> Vec<String> {
+        let mut slugs = Vec::new();
+        for part in raw.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && !slugs.iter().any(|existing| existing == trimmed) {
+                slugs.push(trimmed.to_string());
+            }
+        }
+        slugs
+    }
+
+    /// Normalizes a user-entered provider routing string (`None` when blank).
+    #[must_use]
+    pub fn normalize_routing(raw: &str) -> Option<String> {
+        let slugs = Self::parse_routing_slugs(raw);
+        if slugs.is_empty() {
+            None
+        } else {
+            Some(slugs.join(", "))
+        }
+    }
+
+    /// Returns the deduplicated list of upstream provider slugs to route to.
+    #[must_use]
+    pub fn parsed_providers(&self) -> Vec<String> {
+        self.provider_routing
+            .as_deref()
+            .map(Self::parse_routing_slugs)
+            .unwrap_or_default()
+    }
+
+    /// Returns the Thinking Level dropdown labels for OpenRouter (`"Default"` at index 0).
+    #[must_use]
+    pub fn thinking_dropdown_labels() -> Vec<String> {
+        Self::THINKING_OPTIONS
+            .into_iter()
+            .map(|opt| match opt {
+                None => "Default".to_string(),
+                Some(level) => level.to_string(),
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn thinking_from_dropdown_idx(idx: Option<u32>) -> Option<ThinkingLevel> {
+        idx.and_then(|i| Self::THINKING_OPTIONS.get(i as usize).copied().flatten())
+    }
+
+    #[must_use]
+    pub fn dropdown_idx_from_thinking(thinking: Option<ThinkingLevel>) -> u32 {
+        Self::THINKING_OPTIONS
+            .iter()
+            .position(|cand| *cand == thinking)
+            .unwrap_or(0) as u32
+    }
+}
+
+impl From<String> for OpenRouterConfig {
+    fn from(model: String) -> Self {
+        Self::new(model)
+    }
+}
+
+impl From<&str> for OpenRouterConfig {
+    fn from(model: &str) -> Self {
+        Self::new(model)
+    }
+}
+
+impl Serialize for OpenRouterConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        #[derive(Serialize)]
+        struct OpenRouterConfigWire<'a> {
+            model: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            thinking: Option<ThinkingLevel>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            provider_routing: Option<&'a str>,
+        }
+
+        let normalized_routing = self
+            .provider_routing
+            .as_deref()
+            .and_then(Self::normalize_routing);
+        if self.thinking.is_none() && normalized_routing.is_none() {
+            serializer.serialize_str(&self.model)
+        } else {
+            OpenRouterConfigWire {
+                model: &self.model,
+                thinking: self.thinking,
+                provider_routing: normalized_routing.as_deref(),
+            }
+            .serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OpenRouterConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct OpenRouterConfigObj {
+            model: String,
+            #[serde(default)]
+            thinking: Option<ThinkingLevel>,
+            #[serde(default)]
+            provider_routing: Option<String>,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OpenRouterConfigRepr {
+            LegacySlug(String),
+            Structured(OpenRouterConfigObj),
+        }
+
+        match OpenRouterConfigRepr::deserialize(deserializer)? {
+            OpenRouterConfigRepr::LegacySlug(model) => Ok(Self::new(model)),
+            OpenRouterConfigRepr::Structured(obj) => Ok(Self {
+                model: obj.model,
+                thinking: obj.thinking,
+                provider_routing: obj
+                    .provider_routing
+                    .as_deref()
+                    .and_then(Self::normalize_routing),
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModelProvider {
     ChatGpt(ChatGptModel, Option<ThinkingLevel>),
@@ -1546,7 +1728,7 @@ pub enum ModelProvider {
     Ollama(String),
     Anthropic(AnthropicModel, Option<ThinkingLevel>),
     OpenAi(OpenAiModel, Option<ThinkingLevel>),
-    OpenRouter(String),
+    OpenRouter(OpenRouterConfig),
     DeepSeek(DeepSeekModel),
     Moonshot(MoonshotModel, Option<ThinkingLevel>),
     Xai(XaiModel, Option<ThinkingLevel>),
@@ -1616,7 +1798,7 @@ impl ModelProvider {
             ModelProvider::Ollama(model) => model.as_str(),
             ModelProvider::Anthropic(model, _) => model.api_name(),
             ModelProvider::OpenAi(model, _) => model.api_name(),
-            ModelProvider::OpenRouter(model) => model.as_str(),
+            ModelProvider::OpenRouter(cfg) => cfg.model.as_str(),
             ModelProvider::DeepSeek(model) => model.api_name(),
             ModelProvider::Moonshot(model, _) => model.api_name(),
             ModelProvider::Xai(model, _) => model.api_name(),
@@ -1637,7 +1819,7 @@ impl ModelProvider {
             ModelProvider::Ollama(model) => format!("Ollama/{}", model),
             ModelProvider::Anthropic(model, _) => format!("Anthropic/{}", model),
             ModelProvider::OpenAi(model, _) => format!("OpenAI/{}", model),
-            ModelProvider::OpenRouter(model) => format!("OpenRouter/{}", model),
+            ModelProvider::OpenRouter(cfg) => format!("OpenRouter/{}", cfg.model),
             ModelProvider::DeepSeek(model) => format!("DeepSeek/{}", model),
             ModelProvider::Moonshot(model, _) => format!("Moonshot/{}", model),
             ModelProvider::Xai(model, _) => format!("xAI/{}", model),
@@ -1662,7 +1844,8 @@ impl ModelProvider {
         match self {
             ModelProvider::ChatGpt(model, _) => model.to_string(),
             ModelProvider::Gemini(model, _) => model.to_string(),
-            ModelProvider::Ollama(model) | ModelProvider::OpenRouter(model) => model.clone(),
+            ModelProvider::Ollama(model) => model.clone(),
+            ModelProvider::OpenRouter(cfg) => cfg.model.clone(),
             ModelProvider::Anthropic(model, _) => model.to_string(),
             ModelProvider::OpenAi(model, _) => model.to_string(),
             ModelProvider::DeepSeek(model) => model.to_string(),
@@ -1696,8 +1879,9 @@ impl ModelProvider {
             ModelProvider::OpenCodeZen(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::OpenCodeGo(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::DeepSeek(model) => model.default_thinking_level(),
+            ModelProvider::OpenRouter(cfg) => cfg.thinking,
             ModelProvider::OpenAiCompatible { thinking, .. } => *thinking,
-            ModelProvider::Ollama(_) | ModelProvider::OpenRouter(_) => None,
+            ModelProvider::Ollama(_) => None,
         }
     }
 
@@ -2054,7 +2238,7 @@ mod tests {
         );
         assert!(!ModelProvider::Ollama("llama3.2".to_string()).supports_native_search());
         assert!(
-            !ModelProvider::OpenRouter("anthropic/claude-sonnet-4".to_string())
+            !ModelProvider::OpenRouter(OpenRouterConfig::new("anthropic/claude-sonnet-4"))
                 .supports_native_search()
         );
         assert!(
@@ -2096,7 +2280,7 @@ mod tests {
                 .supports_image_generation()
         );
         assert!(
-            ModelProvider::OpenRouter("anthropic/claude-sonnet-5-5".to_string())
+            ModelProvider::OpenRouter(OpenRouterConfig::new("anthropic/claude-sonnet-5-5"))
                 .supports_image_generation()
         );
 
@@ -2167,6 +2351,41 @@ mod tests {
         let ollama = ModelProvider::Ollama("qwen3:32b".to_string());
         assert_eq!(ollama.display_model_name(), "qwen3:32b");
         assert_eq!(ollama.effective_thinking_level(), None);
+
+        let openrouter_default = ModelProvider::OpenRouter(OpenRouterConfig::new("vendor/model-a"));
+        assert_eq!(openrouter_default.effective_thinking_level(), None);
+
+        let openrouter_medium = ModelProvider::OpenRouter(
+            OpenRouterConfig::new("vendor/model-a")
+                .with_thinking(Some(ThinkingLevel::Medium))
+                .with_provider_routing(Some(
+                    " google-vertex , fireworks, google-vertex , ".to_string(),
+                )),
+        );
+        assert_eq!(
+            openrouter_medium.effective_thinking_level(),
+            Some(ThinkingLevel::Medium)
+        );
+        if let ModelProvider::OpenRouter(ref cfg) = openrouter_medium {
+            assert_eq!(
+                cfg.parsed_providers(),
+                vec!["google-vertex".to_string(), "fireworks".to_string()]
+            );
+        }
+
+        // Legacy string settings.json format deserializes cleanly and round-trips as plain string
+        let legacy_json = r#"{"OpenRouter":"anthropic/claude-sonnet-4"}"#;
+        let parsed_legacy: ModelProvider = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(
+            parsed_legacy,
+            ModelProvider::OpenRouter(OpenRouterConfig::new("anthropic/claude-sonnet-4"))
+        );
+        assert_eq!(serde_json::to_string(&parsed_legacy).unwrap(), legacy_json);
+
+        // Structured OpenRouterConfig with thinking + provider_routing round-trips cleanly
+        let encoded = serde_json::to_string(&openrouter_medium).unwrap();
+        let decoded: ModelProvider = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, openrouter_medium);
     }
 
     #[test]

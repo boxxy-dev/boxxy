@@ -591,7 +591,7 @@ pub async fn generate_image_with_base_url(
                 .or_else(|| catalog_get_spec("minimax", target_model));
             finalize_generated_image(resp.image, model_used, resp.usage, spec)
         }
-        ModelProvider::OpenRouter(slug) => {
+        ModelProvider::OpenRouter(cfg) => {
             let key = creds.resolve_api_key("OpenRouter");
             if key.is_empty() {
                 return Err(
@@ -599,7 +599,7 @@ pub async fn generate_image_with_base_url(
                         .to_owned(),
                 );
             }
-            generate_openrouter_image(slug, key.as_ref(), params, base_url_override).await
+            generate_openrouter_image(&cfg.model, key.as_ref(), params, base_url_override).await
         }
         _ => Err(format!(
             "Provider '{}' does not support native image generation.",
@@ -876,7 +876,9 @@ mod tests {
         let mut keys = HashMap::new();
         keys.insert("OpenRouter".to_owned(), "or-synthetic-key".to_owned());
         let creds = AiCredentials::new(keys, String::new());
-        let provider = ModelProvider::OpenRouter("anthropic/claude-sonnet-5-5".to_owned());
+        let provider = ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
+            "anthropic/claude-sonnet-5-5",
+        ));
 
         let (base_url, rx) = spawn_mock_json_server(json!({
             "model": "google/gemini-3.1-flash-image",

@@ -440,7 +440,7 @@ mod tests {
             "qwen3:8b".to_string()
         )));
         assert!(needs_relaxed_finish_reasons(&ModelProvider::OpenRouter(
-            "anthropic/claude-sonnet-5".to_string()
+            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5")
         )));
         assert!(needs_relaxed_finish_reasons(
             &ModelProvider::OpenAiCompatible {
@@ -665,5 +665,140 @@ mod tests {
         let usage = usage_opt.expect("usage present");
         assert_eq!(usage.total_tokens, Some(135));
         assert!(usage.cost.is_none());
+    }
+
+    #[tokio::test]
+    async fn openrouter_wire_encodes_reasoning_effort_and_provider_routing() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::with_capacity(2);
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.expect("accept client");
+                let mut req_buf = Vec::with_capacity(8192);
+                let mut chunk = [0_u8; 4096];
+                loop {
+                    let n = socket.read(&mut chunk).await.expect("read request");
+                    if n == 0 {
+                        break;
+                    }
+                    req_buf.extend_from_slice(&chunk[..n]);
+                    if let Some(hdr_end) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let hdr_str = String::from_utf8_lossy(&req_buf[..hdr_end]);
+                        let content_len = hdr_str
+                            .lines()
+                            .find_map(|line| {
+                                let (k, v) = line.split_once(':')?;
+                                k.trim()
+                                    .eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if req_buf.len() >= hdr_end + 4 + content_len {
+                            break;
+                        }
+                    }
+                }
+                let raw_req = String::from_utf8_lossy(&req_buf).into_owned();
+                let json_body = "{\"id\":\"gen_1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"vendor/reasoning-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":2,\"total_tokens\":10}}";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write response");
+                captured.push(raw_req);
+            }
+            captured
+        });
+
+        // 1. Explicit thinking level + comma-separated provider routing + session ID
+        let or_configured = ModelProvider::OpenRouter(
+            boxxy_model_selection::OpenRouterConfig::new("vendor/reasoning-model")
+                .with_thinking(Some(boxxy_model_selection::ThinkingLevel::Medium))
+                .with_provider_routing(Some("google-vertex, fireworks".to_string())),
+        );
+        let reasoning = crate::resolve_model_reasoning(
+            &or_configured,
+            or_configured.effective_thinking_level(),
+        );
+        let model_1 = rig::providers::openai::OpenAIConfig::with_key(
+            &rig::providers::openai::wire::OPENROUTER,
+            "or-synthetic-key",
+        )
+        .with_base_url(format!("http://{addr}/v1"))
+        .client()
+        .chat("vendor/reasoning-model");
+        let agent_1 = crate::configure_agent_builder(
+            rig::agent::AgentBuilder::new(model_1),
+            &or_configured,
+            reasoning,
+            &[],
+            Some("sess-or-1"),
+            false,
+        )
+        .preamble("System")
+        .build();
+
+        let resp_1 = agent_1
+            .prompt("Hello")
+            .await
+            .expect("openrouter configured prompt");
+        assert_eq!(resp_1.output(), "ok");
+
+        // 2. Default thinking (None) + empty provider routing + stateless
+        let or_default = ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
+            "vendor/reasoning-model",
+        ));
+        let model_2 = rig::providers::openai::OpenAIConfig::with_key(
+            &rig::providers::openai::wire::OPENROUTER,
+            "or-synthetic-key",
+        )
+        .with_base_url(format!("http://{addr}/v1"))
+        .client()
+        .chat("vendor/reasoning-model");
+        let agent_2 = crate::configure_agent_builder(
+            rig::agent::AgentBuilder::new(model_2),
+            &or_default,
+            crate::resolve_model_reasoning(&or_default, or_default.effective_thinking_level()),
+            &[],
+            Some("sess-ignored-in-stateless"),
+            true,
+        )
+        .preamble("System")
+        .build();
+
+        let resp_2 = agent_2
+            .prompt("Hello")
+            .await
+            .expect("openrouter default prompt");
+        assert_eq!(resp_2.output(), "ok");
+
+        let captured = server.await.expect("captured requests");
+        let (_, body_1_str) = captured[0].split_once("\r\n\r\n").expect("HTTP body 1");
+        let body_1: serde_json::Value = serde_json::from_str(body_1_str).expect("JSON 1");
+        assert_eq!(body_1["model"], "vendor/reasoning-model");
+        assert_eq!(body_1["reasoning"], serde_json::json!({"effort": "medium"}));
+        assert_eq!(
+            body_1["provider"],
+            serde_json::json!({
+                "order": ["google-vertex", "fireworks"],
+                "only": ["google-vertex", "fireworks"]
+            })
+        );
+        assert_eq!(body_1["session_id"], "sess-or-1");
+
+        let (_, body_2_str) = captured[1].split_once("\r\n\r\n").expect("HTTP body 2");
+        let body_2: serde_json::Value = serde_json::from_str(body_2_str).expect("JSON 2");
+        assert!(body_2.get("reasoning").is_none());
+        assert!(body_2.get("provider").is_none());
+        assert!(body_2.get("session_id").is_none());
     }
 }

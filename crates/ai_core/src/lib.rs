@@ -306,7 +306,7 @@ mod tests {
         );
         assert_eq!(
             native_search_provider_tool(&ModelProvider::OpenRouter(
-                "anthropic/claude-sonnet-4".to_string()
+                boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-4")
             )),
             None
         );
@@ -457,7 +457,7 @@ mod tests {
 
         // OpenRouter with a base vendor/model slug resolves via fallback
         let openrouter = Some(ModelProvider::OpenRouter(
-            "anthropic/claude-sonnet-5".to_string(),
+            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
         ));
         assert_eq!(model_context_window(&openrouter), Some(1_000_000));
 

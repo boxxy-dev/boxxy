@@ -99,7 +99,8 @@ impl AgentHook for InFlightTranscriptHook {
 }
 
 /// Hard-blocks any tool execution during an ephemeral `/btw` side query (defense-in-depth
-/// for local gateways such as Ollama that ignore wire-level `ToolChoice::None`).
+/// for local or multi-upstream gateways such as Ollama, OpenRouter, and OpenAI-compatible
+/// proxies that reject or ignore wire-level `ToolChoice::None`).
 #[derive(Clone, Copy)]
 struct ForbidToolsHook;
 
@@ -188,6 +189,7 @@ impl ClawAgent {
             self.config.model,
             Some(
                 boxxy_model_selection::ModelProvider::Ollama(_)
+                    | boxxy_model_selection::ModelProvider::OpenRouter(_)
                     | boxxy_model_selection::ModelProvider::OpenAiCompatible { .. }
             )
         );

@@ -1,8 +1,8 @@
 use crate::models::{
     AnthropicModel, ChatGptModel, CustomModelConfig, DeepSeekModel, GeminiModel, GroqModel,
     MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiCompatibleEndpoint,
-    OpenAiModel, OpenCodeGoModel, OpenCodeZenModel, ThinkingLevel, XaiModel, ZaiModel,
-    catalog_thinking_levels_for_any_slug,
+    OpenAiModel, OpenCodeGoModel, OpenCodeZenModel, OpenRouterConfig, ThinkingLevel, XaiModel,
+    ZaiModel, catalog_thinking_levels_for_any_slug,
 };
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -367,13 +367,23 @@ impl AiProvider for OpenRouterProviderImpl {
     fn get_models(&self) -> Vec<String> {
         vec![]
     }
+    fn supports_thinking(&self, _model_idx: u32) -> bool {
+        true
+    }
+    fn get_thinking_levels(&self, _model_idx: u32) -> Vec<String> {
+        OpenRouterConfig::thinking_dropdown_labels()
+    }
+    fn default_thinking_idx(&self, _model_idx: u32) -> u32 {
+        0
+    }
     fn create_model_provider(
         &self,
         _idx: u32,
         name: Option<String>,
-        _think: Option<u32>,
+        think: Option<u32>,
     ) -> ModelProvider {
-        ModelProvider::OpenRouter(name.unwrap_or_default())
+        let thinking = OpenRouterConfig::thinking_from_dropdown_idx(think);
+        ModelProvider::OpenRouter(OpenRouterConfig::new(name.unwrap_or_default()).with_thinking(thinking))
     }
     fn sync_ui(
         &self,

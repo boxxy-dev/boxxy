@@ -325,7 +325,9 @@ mod tests {
             ModelProvider::Ollama("llama3:8b".to_string()),
             ModelProvider::Anthropic(AnthropicModel::new("claude-sonnet-5-5"), None),
             ModelProvider::OpenAi(OpenAiModel::new("gpt-6-astra"), None),
-            ModelProvider::OpenRouter("anthropic/claude-sonnet-5-5".to_string()),
+            ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
+                "anthropic/claude-sonnet-5-5",
+            )),
             ModelProvider::DeepSeek(DeepSeekModel::new("deepseek-flash")),
             ModelProvider::Moonshot(MoonshotModel::new("kimi-k3"), None),
             ModelProvider::Xai(XaiModel::new("grok-4.7"), None),

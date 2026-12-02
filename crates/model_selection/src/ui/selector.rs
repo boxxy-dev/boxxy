@@ -1,5 +1,6 @@
 use crate::models::{
-    ModelProvider, OpenAiCompatibleEndpoint, catalog_thinking_levels_for_any_slug,
+    ModelProvider, OpenAiCompatibleEndpoint, OpenRouterConfig, ThinkingLevel,
+    catalog_thinking_levels_for_any_slug,
 };
 use crate::registry::{AiProvider, get_providers_with_custom};
 use gtk4 as gtk;
@@ -132,12 +133,16 @@ struct SingleModelSelectorInner {
     model_entry: gtk::Entry,
     options_vbox: gtk::Box,
     thinking_dropdown: gtk::DropDown,
+    openrouter_routing_col: gtk::Box,
+    provider_routing_entry: gtk::Entry,
     model_list: gtk::StringList,
     thinking_list: gtk::StringList,
     ollama_cache: OllamaTagsCache,
     providers: Vec<Box<dyn AiProvider>>,
     last_selected_ollama_model: String,
     last_selected_openrouter_model: String,
+    last_selected_openrouter_thinking: Option<ThinkingLevel>,
+    last_selected_openrouter_routing: String,
     on_change_callback: Option<Rc<dyn Fn()>>,
 }
 
@@ -173,6 +178,7 @@ impl SingleModelSelectorInner {
         self.thinking_list
             .splice(0, self.thinking_list.n_items(), &[]);
         self.model_entry.set_visible(false);
+        self.openrouter_routing_col.set_visible(false);
 
         if self.layout == SelectorLayout::Horizontal {
             self.model_col.set_visible(true);
@@ -262,11 +268,11 @@ impl SingleModelSelector {
             .unwrap_or_else(|| OllamaTagsCache::new(ollama_url));
         let updating = Rc::new(Cell::new(false));
 
-        let root_orientation = match options.layout {
+        let columns_orientation = match options.layout {
             SelectorLayout::Vertical => gtk::Orientation::Vertical,
             SelectorLayout::Horizontal => gtk::Orientation::Horizontal,
         };
-        let main_box = gtk::Box::new(root_orientation, 10);
+        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
         main_box.set_hexpand(true);
 
         if providers.is_empty() {
@@ -302,12 +308,16 @@ impl SingleModelSelector {
                         None::<gtk::StringList>,
                         None::<&gtk::Expression>,
                     ),
+                    openrouter_routing_col: gtk::Box::new(gtk::Orientation::Vertical, 4),
+                    provider_routing_entry: gtk::Entry::new(),
                     model_list: gtk::StringList::new(&[]),
                     thinking_list: gtk::StringList::new(&[]),
                     ollama_cache,
                     providers: vec![],
                     last_selected_ollama_model: String::new(),
                     last_selected_openrouter_model: String::new(),
+                    last_selected_openrouter_thinking: None,
+                    last_selected_openrouter_routing: String::new(),
                     on_change_callback: None,
                 })),
             };
@@ -352,7 +362,7 @@ impl SingleModelSelector {
         model_dropdown.set_hexpand(true);
 
         let model_entry = gtk::Entry::builder()
-            .placeholder_text("e.g. anthropic/claude-3.7-sonnet")
+            .placeholder_text("e.g. anthropic/claude-sonnet-4.6")
             .hexpand(true)
             .visible(false)
             .build();
@@ -376,9 +386,29 @@ impl SingleModelSelector {
         options_vbox.append(&thinking_label);
         options_vbox.append(&thinking_dropdown);
 
-        main_box.append(&provider_col);
-        main_box.append(&model_col);
-        main_box.append(&options_vbox);
+        let columns_box = gtk::Box::new(columns_orientation, 10);
+        columns_box.set_hexpand(true);
+        columns_box.append(&provider_col);
+        columns_box.append(&model_col);
+        columns_box.append(&options_vbox);
+
+        // 4. Optional OpenRouter Upstream Provider Routing Row (shown strictly when OpenRouter is selected)
+        let openrouter_routing_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        openrouter_routing_col.set_hexpand(true);
+        openrouter_routing_col.set_visible(false);
+        let routing_label = gtk::Label::new(Some("Provider Routing (Optional)"));
+        routing_label.set_halign(gtk::Align::Start);
+        routing_label.add_css_class("caption");
+        routing_label.add_css_class("dim-label");
+        let provider_routing_entry = gtk::Entry::builder()
+            .placeholder_text("Auto (e.g. google-vertex, fireworks)")
+            .hexpand(true)
+            .build();
+        openrouter_routing_col.append(&routing_label);
+        openrouter_routing_col.append(&provider_routing_entry);
+
+        main_box.append(&columns_box);
+        main_box.append(&openrouter_routing_col);
 
         let inner = Rc::new(RefCell::new(SingleModelSelectorInner {
             layout: options.layout,
@@ -389,6 +419,8 @@ impl SingleModelSelector {
             model_entry: model_entry.clone(),
             options_vbox,
             thinking_dropdown: thinking_dropdown.clone(),
+            openrouter_routing_col,
+            provider_routing_entry: provider_routing_entry.clone(),
             model_list,
             thinking_list,
             ollama_cache: ollama_cache.clone(),
@@ -399,8 +431,18 @@ impl SingleModelSelector {
                 String::new()
             },
             last_selected_openrouter_model: match &initial {
-                Some(ModelProvider::OpenRouter(m)) => m.clone(),
+                Some(ModelProvider::OpenRouter(cfg)) => cfg.model.clone(),
                 Some(ModelProvider::OpenAiCompatible { model_id, .. }) => model_id.clone(),
+                _ => String::new(),
+            },
+            last_selected_openrouter_thinking: match &initial {
+                Some(ModelProvider::OpenRouter(cfg)) => cfg.thinking,
+                _ => None,
+            },
+            last_selected_openrouter_routing: match &initial {
+                Some(ModelProvider::OpenRouter(cfg)) => {
+                    cfg.provider_routing.clone().unwrap_or_default()
+                }
                 _ => String::new(),
             },
             on_change_callback: None,
@@ -433,8 +475,20 @@ impl SingleModelSelector {
                                 inner_mut.last_selected_ollama_model.clone_from(name);
                             }
                         }
-                        ModelProvider::OpenRouter(name)
-                        | ModelProvider::OpenAiCompatible { model_id: name, .. } => {
+                        ModelProvider::OpenRouter(cfg) => {
+                            if cfg.model.is_empty() {
+                                return;
+                            }
+                            if let Ok(mut inner_mut) = s_clone.inner.try_borrow_mut() {
+                                inner_mut
+                                    .last_selected_openrouter_model
+                                    .clone_from(&cfg.model);
+                                inner_mut.last_selected_openrouter_thinking = cfg.thinking;
+                                inner_mut.last_selected_openrouter_routing =
+                                    cfg.provider_routing.clone().unwrap_or_default();
+                            }
+                        }
+                        ModelProvider::OpenAiCompatible { model_id: name, .. } => {
                             if name.is_empty() {
                                 return;
                             }
@@ -505,10 +559,35 @@ impl SingleModelSelector {
         thinking_dropdown.connect_selected_notify({
             let update_state = Rc::clone(&update_state);
             let s_clone = self_.clone();
-            move |_| {
-                if !s_clone.updating.get() {
-                    update_state();
+            move |dropdown| {
+                if s_clone.updating.get() {
+                    return;
                 }
+                if let Ok(mut inner) = s_clone.inner.try_borrow_mut() {
+                    let is_openrouter = inner
+                        .selected_provider_index()
+                        .and_then(|idx| inner.providers.get(idx))
+                        .is_some_and(|p| p.name() == "OpenRouter");
+                    if is_openrouter {
+                        inner.last_selected_openrouter_thinking =
+                            OpenRouterConfig::thinking_from_dropdown_idx(Some(dropdown.selected()));
+                    }
+                }
+                update_state();
+            }
+        });
+
+        provider_routing_entry.connect_changed({
+            let update_state = Rc::clone(&update_state);
+            let s_clone = self_.clone();
+            move |entry| {
+                if s_clone.updating.get() {
+                    return;
+                }
+                if let Ok(mut inner) = s_clone.inner.try_borrow_mut() {
+                    inner.last_selected_openrouter_routing = entry.text().to_string();
+                }
+                update_state();
             }
         });
 
@@ -646,7 +725,13 @@ impl SingleModelSelector {
                     m_name = Some(s);
                 }
             }
-            Some(prov_def.create_model_provider(m_idx, m_name, Some(t_idx)))
+            let mut created = prov_def.create_model_provider(m_idx, m_name, Some(t_idx));
+            if let ModelProvider::OpenRouter(ref mut cfg) = created {
+                cfg.provider_routing = OpenRouterConfig::normalize_routing(
+                    inner.provider_routing_entry.text().as_str(),
+                );
+            }
+            Some(created)
         })
     }
 
@@ -669,7 +754,17 @@ impl SingleModelSelector {
 
             if let Some(prov_def) = inner.providers.get(p_idx) {
                 let is_ollama = prov_def.name() == "Ollama";
+                let is_openrouter = prov_def.name() == "OpenRouter";
                 let uses_entry = prov_def.uses_custom_entry();
+
+                inner.openrouter_routing_col.set_visible(is_openrouter);
+                if is_openrouter {
+                    inner
+                        .provider_routing_entry
+                        .set_text(&inner.last_selected_openrouter_routing);
+                } else {
+                    inner.provider_routing_entry.set_text("");
+                }
 
                 if uses_entry {
                     inner.model_dropdown.set_visible(false);
@@ -680,16 +775,23 @@ impl SingleModelSelector {
                         prov_def.get_models().into_iter().next().unwrap_or_default()
                     };
                     inner.model_entry.set_text(&seed);
-                    let levels: Vec<String> = if prov_def.name() != "OpenRouter" && !seed.is_empty()
-                    {
-                        catalog_thinking_levels_for_any_slug(&seed)
-                            .into_iter()
-                            .map(|l| l.to_string())
-                            .collect()
+                    if is_openrouter {
+                        let levels = prov_def.get_thinking_levels(0);
+                        let sel = OpenRouterConfig::dropdown_idx_from_thinking(
+                            inner.last_selected_openrouter_thinking,
+                        );
+                        inner.apply_thinking_levels(&levels, sel);
                     } else {
-                        Vec::new()
-                    };
-                    inner.apply_thinking_levels(&levels, 0);
+                        let levels: Vec<String> = if !seed.is_empty() {
+                            catalog_thinking_levels_for_any_slug(&seed)
+                                .into_iter()
+                                .map(|l| l.to_string())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        inner.apply_thinking_levels(&levels, 0);
+                    }
                     should_update = true;
                 } else if !is_ollama {
                     inner.model_dropdown.set_visible(true);
@@ -805,15 +907,26 @@ impl SingleModelSelector {
         inner.model_col.set_visible(true);
         let prov_def = &inner.providers[p_idx];
         let is_ollama = prov_name == "Ollama";
+        let is_openrouter = prov_name == "OpenRouter";
         let uses_entry = prov_def.uses_custom_entry();
+
+        inner.openrouter_routing_col.set_visible(is_openrouter);
+        if !is_openrouter {
+            inner.provider_routing_entry.set_text("");
+        }
 
         if uses_entry {
             inner.model_dropdown.set_visible(false);
             inner.model_entry.set_visible(true);
             match provider {
-                ModelProvider::OpenRouter(ref target_m) => {
-                    inner.model_entry.set_text(target_m);
-                    inner.apply_thinking_levels(&[], 0);
+                ModelProvider::OpenRouter(ref cfg) => {
+                    inner.model_entry.set_text(&cfg.model);
+                    inner
+                        .provider_routing_entry
+                        .set_text(cfg.provider_routing.as_deref().unwrap_or(""));
+                    let levels = prov_def.get_thinking_levels(0);
+                    let sel = OpenRouterConfig::dropdown_idx_from_thinking(cfg.thinking);
+                    inner.apply_thinking_levels(&levels, sel);
                 }
                 ModelProvider::OpenAiCompatible {
                     ref model_id,
@@ -969,5 +1082,68 @@ mod tests {
             dreams_sel.get_current_provider(),
             Some(ModelProvider::Gemini(ref m, _)) if m.api_name() == "gemini-4-neon"
         ));
+    }
+
+    #[test]
+    fn openrouter_selector_supports_thinking_dropdown_and_provider_routing() {
+        if gtk::init().is_err() {
+            return;
+        }
+
+        let mut api_keys = HashMap::new();
+        api_keys.insert("OpenAI".to_string(), "sk-synthetic-test".to_string());
+        api_keys.insert("OpenRouter".to_string(), "or-synthetic-test".to_string());
+
+        let initial_or = ModelProvider::OpenRouter(
+            OpenRouterConfig::new("vendor/reasoning-model")
+                .with_thinking(Some(ThinkingLevel::Medium))
+                .with_provider_routing(Some("google-vertex".to_string())),
+        );
+
+        let sel = SingleModelSelector::new_with_options(
+            Some(initial_or.clone()),
+            "http://127.0.0.1:11434".to_string(),
+            api_keys,
+            Vec::new(),
+            SelectorOptions {
+                layout: SelectorLayout::Vertical,
+                allow_none: false,
+                ollama_cache: None,
+            },
+            |_| {},
+        );
+
+        {
+            let inner = sel.inner.borrow();
+            assert!(inner.openrouter_routing_col.is_visible());
+            assert!(inner.thinking_dropdown.is_sensitive());
+            assert_eq!(inner.thinking_list.n_items(), 7);
+            assert_eq!(inner.thinking_dropdown.selected(), 4); // Medium
+            assert_eq!(inner.provider_routing_entry.text(), "google-vertex");
+        }
+        assert_eq!(sel.get_current_provider(), Some(initial_or));
+
+        // Switching to OpenAI hides the OpenRouter routing row cleanly
+        sel.set_model_provider(Some(ModelProvider::OpenAi(
+            OpenAiModel::new("gpt-6.1-terra"),
+            Some(ThinkingLevel::Low),
+        )));
+        {
+            let inner = sel.inner.borrow();
+            assert!(!inner.openrouter_routing_col.is_visible());
+            assert_eq!(inner.provider_routing_entry.text(), "");
+        }
+
+        // Switching back to OpenRouter with Default thinking (`None`) and blank routing
+        let default_or = ModelProvider::OpenRouter(OpenRouterConfig::new("vendor/other-model"));
+        sel.set_model_provider(Some(default_or.clone()));
+        {
+            let inner = sel.inner.borrow();
+            assert!(inner.openrouter_routing_col.is_visible());
+            assert!(inner.thinking_dropdown.is_sensitive());
+            assert_eq!(inner.thinking_dropdown.selected(), 0); // Default
+            assert_eq!(inner.provider_routing_entry.text(), "");
+        }
+        assert_eq!(sel.get_current_provider(), Some(default_or));
     }
 }
