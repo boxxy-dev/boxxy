@@ -271,9 +271,9 @@ mod tests {
     use crate::identity::TEST_TELEMETRY_OVERRIDE;
     use boxxy_db::Db;
     use boxxy_model_selection::{
-        AnthropicModel, ChatGptModel, DeepSeekModel, GeminiModel, GroqModel, MiniMaxModel,
-        MistralModel, ModelProvider, MoonshotModel, OpenAiModel, OpenCodeGoModel, OpenCodeZenModel,
-        XaiModel, ZaiModel,
+        AnthropicModel, ChatGptModel, CopilotModel, DeepSeekModel, GeminiModel, GroqModel,
+        MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiModel, OpenCodeGoModel,
+        OpenCodeZenModel, XaiModel, ZaiModel,
     };
     use serial_test::serial;
     use std::sync::Arc;
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn test_builtin_boxxy_tools_is_sorted_and_normalizes_all_tools() {
-        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 47);
+        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 48);
         for window in BUILTIN_BOXXY_TOOLS.windows(2) {
             assert!(
                 window[0] < window[1],
@@ -321,6 +321,7 @@ mod tests {
     fn test_all_model_provider_variants_sync_with_telemetry_allowlist() {
         let variants = [
             ModelProvider::ChatGpt(ChatGptModel::new("gpt-6.2-sol"), None),
+            ModelProvider::Copilot(CopilotModel::new("claude-sonnet-5.5"), None),
             ModelProvider::Gemini(GeminiModel::new("gemini-3.8-flash"), None),
             ModelProvider::Ollama("llama3:8b".to_string()),
             ModelProvider::Anthropic(AnthropicModel::new("claude-sonnet-5-5"), None),
@@ -332,6 +333,7 @@ mod tests {
             ModelProvider::Moonshot(MoonshotModel::new("kimi-k3"), None),
             ModelProvider::Xai(XaiModel::new("grok-4.7"), None),
             ModelProvider::Zai(ZaiModel::new("glm-5.3"), None),
+            ModelProvider::ZaiCoding(ZaiModel::new("glm-5.3"), None),
             ModelProvider::Mistral(MistralModel::new("mistral-large-latest"), None),
             ModelProvider::MiniMax(MiniMaxModel::new("MiniMax-M3"), None),
             ModelProvider::Groq(GroqModel::new("openai/gpt-oss-120b"), None),

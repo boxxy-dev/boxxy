@@ -4,6 +4,7 @@
 mod agent;
 mod catalog;
 mod chatgpt_auth;
+mod copilot_auth;
 mod credentials;
 mod hook;
 mod image_gen;
@@ -26,6 +27,12 @@ pub use chatgpt_auth::{
     build_chatgpt_model_spec, chatgpt_auth_dir_in, chatgpt_auth_status, inspect_chatgpt_auth_in,
     is_chatgpt_oauth_signed_in, refresh_chatgpt_account_models, refresh_chatgpt_auth_status,
     shared_chatgpt_authenticator, sign_in_chatgpt_oauth, sign_out_chatgpt_oauth,
+};
+pub use copilot_auth::{
+    COPILOT_OAUTH_SENTINEL, CopilotAuthStatus, CopilotSignInPrompt, build_copilot_model_spec,
+    copilot_auth_dir_in, copilot_auth_status, inspect_copilot_auth_in, is_copilot_oauth_signed_in,
+    refresh_copilot_account_models, refresh_copilot_auth_status, shared_copilot_authenticator,
+    sign_in_copilot_oauth, sign_out_copilot_oauth,
 };
 pub use credentials::AiCredentials;
 pub use hook::ModelContextHook;
@@ -51,8 +58,8 @@ pub use search::{
 mod tests {
     use super::*;
     use boxxy_model_selection::{
-        AnthropicModel, ChatGptModel, CustomModelConfig, DeepSeekModel, GeminiModel, GroqModel,
-        MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiApiRoute,
+        AnthropicModel, ChatGptModel, CopilotModel, CustomModelConfig, DeepSeekModel, GeminiModel,
+        GroqModel, MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiApiRoute,
         OpenAiCompatibleEndpoint, OpenAiModel, OpenCodeGoModel, OpenCodeZenModel, ThinkingLevel,
         XaiModel, ZaiModel,
     };
@@ -603,6 +610,43 @@ mod tests {
                 .cost
                 .is_none(),
             "ChatGPT subscription turns must report $0.00 marginal token cost"
+        );
+    }
+
+    #[test]
+    fn test_copilot_and_zai_coding_subscription_providers_zero_cost() {
+        let creds = AiCredentials::default();
+
+        let copilot_prov = ModelProvider::Copilot(
+            CopilotModel::new("claude-sonnet-5.5"),
+            Some(ThinkingLevel::High),
+        );
+        let (backend, provider_name, model_name, _) = build_provider_model(&copilot_prov, &creds);
+        assert!(matches!(backend, ProviderModelBackend::SignedIn(_)));
+        assert_eq!(provider_name, "GitHub Copilot");
+        assert_eq!(model_name, "claude-sonnet-5.5");
+        assert_eq!(native_search_provider_tool(&copilot_prov), None);
+
+        let zai_coding =
+            ModelProvider::ZaiCoding(ZaiModel::Glm5_3, Some(ThinkingLevel::Low));
+        let (zai_backend, zai_provider, zai_model, zai_reasoning) =
+            build_provider_model(&zai_coding, &creds);
+        assert!(matches!(zai_backend, ProviderModelBackend::Static(_)));
+        assert_eq!(zai_provider, "Z.ai Coding Plan");
+        assert_eq!(zai_model, "glm-5.3");
+        assert_eq!(zai_reasoning, Some(Reasoning::Effort(Effort::Low)));
+
+        let mut usage = Usage::new().input_tokens(40_000).output_tokens(8_000);
+        usage.cost = Some(Cost::from_total(0.75));
+        assert!(
+            enrich_usage_with_catalog_cost(usage, &Some(copilot_prov))
+                .cost
+                .is_none()
+        );
+        assert!(
+            enrich_usage_with_catalog_cost(usage, &Some(zai_coding))
+                .cost
+                .is_none()
         );
     }
 }

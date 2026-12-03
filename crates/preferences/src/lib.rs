@@ -17,7 +17,10 @@ mod ui_utils;
 pub mod user_profile;
 
 pub mod component;
-pub use boxxy_ai_core::{is_chatgpt_oauth_signed_in, refresh_chatgpt_account_models};
+pub use boxxy_ai_core::{
+    is_chatgpt_oauth_signed_in, is_copilot_oauth_signed_in, refresh_chatgpt_account_models,
+    refresh_copilot_account_models,
+};
 pub use component::{PREFERENCE_CATEGORIES, PreferencesComponent};
 pub use config::{
     AppState, AppThemeMode, CursorShape, ImagePreviewTrigger, PaneMoveHandleMode, PerShaderConfig,

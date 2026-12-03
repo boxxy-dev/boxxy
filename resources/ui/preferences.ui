@@ -589,17 +589,24 @@
                                 <property name="child">
                                   <object class="AdwPreferencesPage" id="page_apis">
                                     <child>
-                                      <object class="AdwPreferencesGroup" id="dynamic_apis_group">
-                                        <property name="title" translatable="yes">Configure API keys for your LLM providers</property>
+                                      <object class="AdwPreferencesGroup" id="group_add_provider">
                                         <child>
                                           <object class="AdwActionRow" id="add_catalog_provider_row">
-                                            <property name="title" translatable="yes">Add Provider…</property>
-                                            <property name="subtitle" translatable="yes">Configure a built-in AI provider from the catalog.</property>
-                                            <property name="activatable">True</property>
+                                            <property name="title" translatable="yes">Add AI Provider</property>
+                                            <property name="subtitle" translatable="yes">Connect a pay-as-you-go API key or flat-rate subscription.</property>
+                                            <property name="activatable-widget">add_catalog_provider_btn</property>
                                             <child type="suffix">
-                                              <object class="GtkImage">
-                                                <property name="icon-name">list-add-symbolic</property>
+                                              <object class="GtkButton" id="add_catalog_provider_btn">
                                                 <property name="valign">center</property>
+                                                <style>
+                                                  <class name="suggested-action"/>
+                                                </style>
+                                                <child>
+                                                  <object class="AdwButtonContent">
+                                                    <property name="icon-name">list-add-symbolic</property>
+                                                    <property name="label" translatable="yes">Add Provider</property>
+                                                  </object>
+                                                </child>
                                               </object>
                                             </child>
                                           </object>
@@ -607,78 +614,17 @@
                                       </object>
                                     </child>
                                     <child>
+                                      <object class="AdwPreferencesGroup" id="dynamic_apis_group">
+                                        <property name="visible">False</property>
+                                        <property name="title" translatable="yes">API Keys</property>
+                                        <property name="description" translatable="yes">Configured pay-as-you-go LLM provider keys.</property>
+                                      </object>
+                                    </child>
+                                    <child>
                                       <object class="AdwPreferencesGroup" id="group_subscriptions">
+                                        <property name="visible">False</property>
                                         <property name="title" translatable="yes">Subscriptions</property>
-                                        <property name="description" translatable="yes">Connect existing AI subscriptions via OAuth without separate API billing.</property>
-                                        <child>
-                                          <object class="AdwActionRow" id="chatgpt_oauth_row">
-                                            <property name="title" translatable="yes">ChatGPT</property>
-                                            <property name="subtitle" translatable="yes">Use your ChatGPT Plus, Pro, or Team subscription (Codex) via OAuth.</property>
-                                            <child type="suffix">
-                                              <object class="GtkBox" id="chatgpt_oauth_actions_box">
-                                                <property name="orientation">horizontal</property>
-                                                <property name="spacing">8</property>
-                                                <property name="valign">center</property>
-                                                <child>
-                                                  <object class="AdwSpinner" id="chatgpt_oauth_spinner">
-                                                    <property name="visible">False</property>
-                                                    <property name="valign">center</property>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkButton" id="chatgpt_copy_btn">
-                                                    <property name="visible">False</property>
-                                                    <property name="label" translatable="yes">Copy Link</property>
-                                                    <property name="valign">center</property>
-                                                    <style>
-                                                      <class name="flat"/>
-                                                    </style>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkButton" id="chatgpt_device_btn">
-                                                    <property name="label" translatable="yes">Device Code</property>
-                                                    <property name="tooltip-text" translatable="yes">Sign in with a one-time device code instead of a local browser callback</property>
-                                                    <property name="valign">center</property>
-                                                    <style>
-                                                      <class name="flat"/>
-                                                    </style>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkButton" id="chatgpt_signin_btn">
-                                                    <property name="label" translatable="yes">Sign In</property>
-                                                    <property name="valign">center</property>
-                                                    <style>
-                                                      <class name="suggested-action"/>
-                                                    </style>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkButton" id="chatgpt_cancel_btn">
-                                                    <property name="visible">False</property>
-                                                    <property name="label" translatable="yes">Cancel</property>
-                                                    <property name="valign">center</property>
-                                                    <style>
-                                                      <class name="flat"/>
-                                                    </style>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkButton" id="chatgpt_signout_btn">
-                                                    <property name="visible">False</property>
-                                                    <property name="label" translatable="yes">Sign Out</property>
-                                                    <property name="valign">center</property>
-                                                    <style>
-                                                      <class name="flat"/>
-                                                      <class name="destructive-action"/>
-                                                    </style>
-                                                  </object>
-                                                </child>
-                                              </object>
-                                            </child>
-                                          </object>
-                                        </child>
+                                        <property name="description" translatable="yes">Active AI and coding subscriptions without per-token API billing.</property>
                                       </object>
                                     </child>
                                     <child>

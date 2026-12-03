@@ -190,6 +190,17 @@ pub fn open_model_selection(inner: &AppWindowInner, initial_character_id: Option
             }
         });
     }
+    if boxxy_preferences::is_copilot_oauth_signed_in() {
+        let dialog_refresh = dialog.clone();
+        gtk4::glib::spawn_future_local(async move {
+            let res = boxxy_sys_utils::runtime()
+                .spawn(async { boxxy_preferences::refresh_copilot_account_models().await })
+                .await;
+            if matches!(res, Ok(Ok(_))) {
+                dialog_refresh.refresh_copilot_models();
+            }
+        });
+    }
     dialog.present(Some(&inner.window));
 }
 

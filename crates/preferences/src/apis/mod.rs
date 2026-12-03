@@ -3,6 +3,7 @@ use crate::ui_utils::{
     Debouncer, PageHooks, SearchRow, SubpageHeader, VoidCallbackSlot, show_toast,
 };
 use adw::prelude::*;
+use boxxy_ai_core::{refresh_chatgpt_auth_status, refresh_copilot_auth_status};
 use gtk4 as gtk;
 use gtk4::glib;
 use libadwaita as adw;
@@ -11,8 +12,60 @@ use std::rc::Rc;
 use std::time::Duration;
 
 mod catalog_provider_dialog;
-mod chatgpt_oauth;
+mod oauth_rows;
 mod openai_compat_dialog;
+
+use catalog_provider_dialog::subscription_key_entry_title;
+use oauth_rows::{OAuthProviderKind, build_connected_oauth_row};
+
+#[derive(Clone, PartialEq, Eq)]
+struct ProvidersSignature {
+    api_keys: Vec<(String, String, bool)>,
+    oauth: Vec<(&'static str, bool, bool, String)>,
+    sub_keys: Vec<(String, String, bool)>,
+}
+
+fn compute_providers_signature(s: &Settings) -> ProvidersSignature {
+    let providers = boxxy_model_selection::get_providers();
+    let mut api_keys = Vec::new();
+    let mut sub_keys = Vec::new();
+
+    for p in providers {
+        if !p.requires_api_key() || p.uses_oauth() {
+            continue;
+        }
+        let name = p.name().to_string();
+        let effective = s.get_effective_api_key(&name);
+        if effective.is_empty() {
+            continue;
+        }
+        let direct = s.api_keys.get(&name).cloned().unwrap_or_default();
+        let from_env = direct.trim().is_empty();
+        if p.is_subscription() {
+            sub_keys.push((name, direct, from_env));
+        } else {
+            api_keys.push((name, direct, from_env));
+        }
+    }
+
+    let oauth = OAuthProviderKind::ALL
+        .into_iter()
+        .map(|k| {
+            (
+                k.provider_name(),
+                k.is_signed_in(),
+                k.is_from_env(),
+                k.format_subtitle(),
+            )
+        })
+        .collect();
+
+    ProvidersSignature {
+        api_keys,
+        oauth,
+        sub_keys,
+    }
+}
 
 fn tag_status_title_label_once(widget: &gtk::Widget, title: &str) -> bool {
     if let Some(label) = widget.downcast_ref::<gtk::Label>()
@@ -55,17 +108,134 @@ fn make_unique_endpoint_name(
     candidate
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_configured_key_row(
+    prov_name: &str,
+    base_title: &str,
+    direct_key: &str,
+    has_env_fallback: bool,
+    toast_anchor: &adw::PreferencesGroup,
+    last_sig_inner: &Rc<RefCell<Option<ProvidersSignature>>>,
+    update_status: &Rc<dyn Fn(&Settings)>,
+    render_ref: &VoidCallbackSlot,
+) -> (String, adw::PasswordEntryRow) {
+    let title = if direct_key.trim().is_empty() && has_env_fallback {
+        format!("{base_title} (Set from environment)")
+    } else {
+        base_title.to_string()
+    };
+
+    let row = adw::PasswordEntryRow::builder()
+        .use_markup(false)
+        .title(&title)
+        .build();
+    row.set_text(direct_key);
+
+    let debouncer = Debouncer::new();
+    debouncer.bind_flush_lifecycle(&row);
+    {
+        let prov_name_inner = prov_name.to_string();
+        let base_title_owned = base_title.to_string();
+        let update_status_inner = Rc::clone(update_status);
+        let row_clone = row.clone();
+        let last_sig_edit = last_sig_inner.clone();
+        let debouncer_edit = debouncer.clone();
+        row.connect_changed(move |entry| {
+            let new_val = entry.text().to_string();
+            if new_val.trim().is_empty() && has_env_fallback {
+                row_clone.set_title(&format!("{base_title_owned} (Set from environment)"));
+            } else {
+                row_clone.set_title(&base_title_owned);
+            }
+
+            let prov_save = prov_name_inner.clone();
+            let update_status_save = Rc::clone(&update_status_inner);
+            let last_sig_save = last_sig_edit.clone();
+            debouncer_edit.schedule(Duration::from_millis(250), move || {
+                // Do NOT call check_and_unset_invalid_models() on text edits so
+                // clearing/pasting a rotated key never wipes claw_model/memory_model.
+                let updated = Settings::update(|s| {
+                    s.api_keys.insert(prov_save.clone(), new_val.clone());
+                });
+                *last_sig_save.borrow_mut() = Some(compute_providers_signature(&updated));
+                update_status_save(&updated);
+            });
+        });
+    }
+    {
+        let debouncer_act = debouncer;
+        row.connect_entry_activated(move |_| debouncer_act.flush());
+    }
+
+    let del_btn = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "destructive-action"])
+        .tooltip_text("Remove provider")
+        .build();
+    {
+        let render_ref_inner = render_ref.clone();
+        let update_status_inner = Rc::clone(update_status);
+        let prov_name_del = prov_name.to_string();
+        let anchor = toast_anchor.clone();
+        del_btn.connect_clicked(move |_| {
+            let was_default_broken = Settings::load().default_model_broken_reason().is_some();
+            Settings::remove_env_api_key(&prov_name_del);
+            let mut reverted_count = 0usize;
+            let updated = Settings::update(|s| {
+                s.api_keys.remove(&prov_name_del);
+                reverted_count = s.revert_non_default_invalid_models();
+            });
+            update_status_inner(&updated);
+            if !was_default_broken
+                && let Some(reason) = updated.default_model_broken_reason()
+            {
+                show_toast(&anchor, &format!("Default model is broken: {reason}"));
+            } else if reverted_count > 0 {
+                show_toast(
+                    &anchor,
+                    &format!(
+                        "{prov_name_del} removed — {reverted_count} character override(s) reverted to default model."
+                    ),
+                );
+            }
+            let render_ref_idle = render_ref_inner.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(render) = render_ref_idle.borrow().as_ref() {
+                    render();
+                }
+            });
+        });
+    }
+    row.add_suffix(&del_btn);
+
+    let extra = match prov_name {
+        "Moonshot" => " kimi",
+        "xAI" => " grok",
+        "Z.ai" | "Z.ai Coding Plan" => " zai glm zhipu coding plan subscription",
+        "OpenCode Go" => " opencode go subscription",
+        _ => "",
+    };
+    let haystack = format!("{}{} api key", prov_name.to_lowercase(), extra);
+    (haystack, row)
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     let apis_stack: gtk::Stack = builder.object("apis_stack").unwrap();
+    let page_apis: adw::PreferencesPage = builder.object("page_apis").unwrap();
     let subpage_header = SubpageHeader::from_builder(builder);
     let page_openai_compat_editor: adw::PreferencesPage =
         builder.object("page_openai_compat_editor").unwrap();
     let page_catalog_provider_editor: adw::PreferencesPage =
         builder.object("page_catalog_provider_editor").unwrap();
+    let group_add_provider: adw::PreferencesGroup = builder.object("group_add_provider").unwrap();
     let dynamic_apis_group: adw::PreferencesGroup = builder.object("dynamic_apis_group").unwrap();
+    let group_subscriptions: adw::PreferencesGroup = builder.object("group_subscriptions").unwrap();
     let add_catalog_provider_row: adw::ActionRow =
         builder.object("add_catalog_provider_row").unwrap();
+    let add_catalog_provider_btn: gtk::Button =
+        builder.object("add_catalog_provider_btn").unwrap();
     let group_openai_compatible: adw::PreferencesGroup =
         builder.object("group_openai_compatible").unwrap();
     let add_openai_compat_row: adw::ActionRow = builder.object("add_openai_compat_row").unwrap();
@@ -95,9 +265,10 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     let _ = tag_status_title_label_once(model_status_row.upcast_ref(), "Models Status");
 
     let is_syncing = Rc::new(Cell::new(false));
+    let active_search_query: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let initial = Settings::load();
 
-    let update_model_status = {
+    let update_model_status: Rc<dyn Fn(&Settings)> = {
         let row = model_status_row.clone();
         Rc::new(move |s: &Settings| {
             let is_complete = s.is_models_selection_complete();
@@ -140,55 +311,72 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     };
     update_model_status(&initial);
 
-    // --- OAuth Subscriptions Management (ChatGPT / Codex) ---
-    let (chatgpt_oauth_ctrl, s_chatgpt_oauth) =
-        chatgpt_oauth::ChatGptOAuthController::setup(builder, update_model_status.clone());
-
-    // --- Configured Catalog Providers Management ---
-    let catalog_added_rows: Rc<RefCell<Vec<(String, String, adw::PasswordEntryRow)>>> =
+    // --- Configured API Keys & Active Subscriptions Management ---
+    let catalog_added_rows: Rc<RefCell<Vec<(String, adw::PasswordEntryRow)>>> =
         Rc::new(RefCell::new(Vec::new()));
-    let last_configured_catalog: Rc<RefCell<Vec<(String, String, bool)>>> =
+    let subscription_added_rows: Rc<RefCell<Vec<(String, gtk::Widget, bool)>>> =
         Rc::new(RefCell::new(Vec::new()));
+    let last_providers_sig: Rc<RefCell<Option<ProvidersSignature>>> = Rc::new(RefCell::new(None));
     let render_catalog_list: VoidCallbackSlot = Rc::new(RefCell::new(None));
 
-    let compute_catalog_signature = |s: &Settings| -> Vec<(String, String, bool)> {
-        boxxy_model_selection::get_providers()
-            .into_iter()
-            .filter(|p| p.requires_api_key() && !p.uses_oauth())
-            .filter_map(|p| {
-                let name = p.name().to_string();
-                let effective = s.get_effective_api_key(&name);
-                if effective.is_empty() {
-                    None
-                } else {
-                    let direct = s.api_keys.get(&name).cloned().unwrap_or_default();
-                    let from_env = direct.trim().is_empty();
-                    Some((name, direct, from_env))
-                }
-            })
-            .collect()
-    };
-
     let render_catalog_impl: Rc<dyn Fn()> = {
-        let group = dynamic_apis_group.clone();
+        let api_group = dynamic_apis_group.clone();
+        let sub_group = group_subscriptions.clone();
         let add_row = add_catalog_provider_row.clone();
-        let added_rows_inner = catalog_added_rows.clone();
-        let last_sig_inner = last_configured_catalog.clone();
+        let add_btn = add_catalog_provider_btn.clone();
+        let api_rows_inner = catalog_added_rows.clone();
+        let sub_rows_inner = subscription_added_rows.clone();
+        let last_sig_inner = last_providers_sig.clone();
         let render_ref = render_catalog_list.clone();
         let update_status = update_model_status.clone();
+        let query_ref = active_search_query.clone();
 
         Rc::new(move || {
-            let mut rows_vec = added_rows_inner.borrow_mut();
-            for (_, _, row) in rows_vec.drain(..) {
-                group.remove(&row);
+            for (_, row) in api_rows_inner.borrow_mut().drain(..) {
+                api_group.remove(&row);
+            }
+            for (_, widget, _) in sub_rows_inner.borrow_mut().drain(..) {
+                sub_group.remove(&widget);
             }
 
             let current = Settings::load();
-            *last_sig_inner.borrow_mut() = compute_catalog_signature(&current);
+            *last_sig_inner.borrow_mut() = Some(compute_providers_signature(&current));
 
             let providers = boxxy_model_selection::get_providers();
             let mut unconfigured_count = 0usize;
 
+            let mut new_api_rows = Vec::new();
+            let mut new_sub_rows: Vec<(String, gtk::Widget, bool)> = Vec::new();
+
+            // 1. Connected OAuth Subscriptions (ChatGPT, GitHub Copilot)
+            for kind in OAuthProviderKind::ALL {
+                if kind.is_signed_in() {
+                    let render_after_signout: Rc<dyn Fn()> = {
+                        let render_ref = render_ref.clone();
+                        Rc::new(move || {
+                            if let Some(render) = render_ref.borrow().as_ref() {
+                                render();
+                            }
+                        })
+                    };
+                    let row = build_connected_oauth_row(
+                        kind,
+                        &sub_group,
+                        &update_status,
+                        &render_after_signout,
+                    );
+                    sub_group.add(&row);
+                    new_sub_rows.push((
+                        kind.search_haystack().to_string(),
+                        row.upcast::<gtk::Widget>(),
+                        false,
+                    ));
+                } else {
+                    unconfigured_count += 1;
+                }
+            }
+
+            // 2. Configured API-Key Providers & Key-Based Subscriptions (OpenCode Go, Z.ai Coding Plan)
             for prov in &providers {
                 if !prov.requires_api_key() || prov.uses_oauth() {
                     continue;
@@ -213,162 +401,165 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
                     !probe.get_effective_api_key(&prov_name).is_empty()
                 };
 
-                let title = if direct_key.trim().is_empty() && has_env_fallback {
-                    format!("{prov_name} API Key (Set from environment)")
+                if prov.is_subscription() {
+                    let base_title = subscription_key_entry_title(&prov_name);
+                    let (haystack, row) = build_configured_key_row(
+                        &prov_name,
+                        &base_title,
+                        &direct_key,
+                        has_env_fallback,
+                        &sub_group,
+                        &last_sig_inner,
+                        &update_status,
+                        &render_ref,
+                    );
+                    sub_group.add(&row);
+                    new_sub_rows.push((haystack, row.upcast::<gtk::Widget>(), true));
                 } else {
-                    format!("{prov_name} API Key")
-                };
-
-                let row = adw::PasswordEntryRow::builder()
-                    .use_markup(false)
-                    .title(&title)
-                    .build();
-                row.set_text(&direct_key);
-
-                let debouncer = Debouncer::new();
-                debouncer.bind_flush_lifecycle(&row);
-                {
-                    let prov_name_inner = prov_name.clone();
-                    let prov_name_title = prov_name.clone();
-                    let update_status_inner = update_status.clone();
-                    let row_clone = row.clone();
-                    let last_sig_edit = last_sig_inner.clone();
-                    let compute_sig = compute_catalog_signature;
-                    let debouncer_edit = debouncer.clone();
-                    row.connect_changed(move |entry| {
-                        let new_val = entry.text().to_string();
-                        if new_val.trim().is_empty() && has_env_fallback {
-                            row_clone.set_title(&format!(
-                                "{prov_name_title} API Key (Set from environment)"
-                            ));
-                        } else {
-                            row_clone.set_title(&format!("{prov_name_title} API Key"));
-                        }
-
-                        let prov_save = prov_name_inner.clone();
-                        let update_status_save = update_status_inner.clone();
-                        let last_sig_save = last_sig_edit.clone();
-                        debouncer_edit.schedule(Duration::from_millis(250), move || {
-                            // Do NOT call check_and_unset_invalid_models() on text edits so
-                            // clearing/pasting a rotated key never wipes claw_model/memory_model.
-                            let updated = Settings::update(|s| {
-                                s.api_keys.insert(prov_save.clone(), new_val.clone());
-                            });
-                            *last_sig_save.borrow_mut() = compute_sig(&updated);
-                            update_status_save(&updated);
-                        });
-                    });
+                    let base_title = format!("{prov_name} API Key");
+                    let (haystack, row) = build_configured_key_row(
+                        &prov_name,
+                        &base_title,
+                        &direct_key,
+                        has_env_fallback,
+                        &api_group,
+                        &last_sig_inner,
+                        &update_status,
+                        &render_ref,
+                    );
+                    api_group.add(&row);
+                    new_api_rows.push((haystack, row));
                 }
-                {
-                    let debouncer_act = debouncer;
-                    row.connect_entry_activated(move |_| debouncer_act.flush());
-                }
-
-                let del_btn = gtk::Button::builder()
-                    .icon_name("user-trash-symbolic")
-                    .valign(gtk::Align::Center)
-                    .css_classes(["flat", "destructive-action"])
-                    .tooltip_text("Remove provider")
-                    .build();
-                {
-                    let render_ref_inner = render_ref.clone();
-                    let update_status_inner = update_status.clone();
-                    let prov_name_del = prov_name.clone();
-                    let toast_anchor = group.clone();
-                    del_btn.connect_clicked(move |_| {
-                        let was_default_broken =
-                            Settings::load().default_model_broken_reason().is_some();
-                        Settings::remove_env_api_key(&prov_name_del);
-                        let mut reverted_count = 0usize;
-                        let updated = Settings::update(|s| {
-                            s.api_keys.remove(&prov_name_del);
-                            reverted_count = s.revert_non_default_invalid_models();
-                        });
-                        update_status_inner(&updated);
-                        if !was_default_broken
-                            && let Some(reason) = updated.default_model_broken_reason()
-                        {
-                            show_toast(
-                                &toast_anchor,
-                                &format!("Default model is broken: {reason}"),
-                            );
-                        } else if reverted_count > 0 {
-                            show_toast(
-                                &toast_anchor,
-                                &format!(
-                                    "{prov_name_del} removed — {reverted_count} character override(s) reverted to default model."
-                                ),
-                            );
-                        }
-                        let render_ref_idle = render_ref_inner.clone();
-                        glib::idle_add_local_once(move || {
-                            if let Some(render) = render_ref_idle.borrow().as_ref() {
-                                render();
-                            }
-                        });
-                    });
-                }
-                row.add_suffix(&del_btn);
-
-                let extra = match prov_name.as_str() {
-                    "Moonshot" => " kimi",
-                    "xAI" => " grok",
-                    "Z.ai" => " zai glm zhipu",
-                    _ => "",
-                };
-                let haystack = format!("{}{} api key", prov_name.to_lowercase(), extra);
-
-                group.add(&row);
-                rows_vec.push((prov_name, haystack, row));
             }
+
+            let q = query_ref.borrow().clone();
+            let mut any_sub_visible = false;
+            for (haystack, widget, _) in &new_sub_rows {
+                let m = q.is_empty() || haystack.contains(&q);
+                widget.set_visible(m);
+                if m {
+                    any_sub_visible = true;
+                }
+            }
+            sub_group.set_visible(!new_sub_rows.is_empty() && any_sub_visible);
+
+            let mut any_api_visible = false;
+            for (haystack, row) in &new_api_rows {
+                let m = q.is_empty() || haystack.contains(&q);
+                row.set_visible(m);
+                if m {
+                    any_api_visible = true;
+                }
+            }
+            api_group.set_visible(!new_api_rows.is_empty() && any_api_visible);
+
+            *api_rows_inner.borrow_mut() = new_api_rows;
+            *sub_rows_inner.borrow_mut() = new_sub_rows;
 
             if unconfigured_count == 0 {
                 add_row.set_sensitive(false);
-                add_row.set_subtitle("All built-in catalog providers are configured.");
+                add_btn.set_sensitive(false);
+                add_row.set_subtitle("All built-in providers and subscriptions are configured.");
             } else {
                 add_row.set_sensitive(true);
-                add_row.set_subtitle("Configure a built-in AI provider from the catalog.");
+                add_btn.set_sensitive(true);
+                add_row.set_subtitle("Connect a pay-as-you-go API key or flat-rate subscription.");
             }
         })
     };
     *render_catalog_list.borrow_mut() = Some(render_catalog_impl.clone());
     render_catalog_impl();
 
+    // Refresh OAuth status from disk whenever the APIs page is mapped.
+    {
+        let render_on_map = render_catalog_impl.clone();
+        let last_sig_map = last_providers_sig.clone();
+        let update_status_map = update_model_status.clone();
+        page_apis.connect_map(move |_| {
+            let render_inner = render_on_map.clone();
+            let last_sig_inner = last_sig_map.clone();
+            let update_inner = update_status_map.clone();
+            glib::spawn_future_local(async move {
+                let _ = tokio::task::spawn_blocking(|| {
+                    let _ = refresh_chatgpt_auth_status();
+                    let _ = refresh_copilot_auth_status();
+                })
+                .await;
+                let s = Settings::load();
+                update_inner(&s);
+                if *last_sig_inner.borrow() != Some(compute_providers_signature(&s)) {
+                    render_inner();
+                }
+            });
+        });
+    }
+
     {
         let render_ref = render_catalog_list;
         let update_status = update_model_status.clone();
-        add_catalog_provider_row.connect_activated(move |_| {
-            let unconfigured: Vec<String> = {
-                let s = Settings::load();
-                boxxy_model_selection::get_providers()
-                    .into_iter()
-                    .filter(|p| {
-                        p.requires_api_key()
-                            && !p.uses_oauth()
-                            && s.get_effective_api_key(p.name()).is_empty()
-                    })
-                    .map(|p| p.name().to_string())
-                    .collect()
-            };
-            if unconfigured.is_empty() {
+        add_catalog_provider_btn.connect_clicked(move |_| {
+            let s = Settings::load();
+            let providers = boxxy_model_selection::get_providers();
+
+            let mut unconfigured_api = Vec::new();
+            let mut unconfigured_sub_keys = Vec::new();
+            for p in providers {
+                if !p.requires_api_key() || p.uses_oauth() {
+                    continue;
+                }
+                if s.get_effective_api_key(p.name()).is_empty() {
+                    if p.is_subscription() {
+                        unconfigured_sub_keys.push(p.name().to_string());
+                    } else {
+                        unconfigured_api.push(p.name().to_string());
+                    }
+                }
+            }
+
+            let unconfigured_oauth: Vec<OAuthProviderKind> = OAuthProviderKind::ALL
+                .into_iter()
+                .filter(|k| !k.is_signed_in())
+                .collect();
+
+            if unconfigured_api.is_empty()
+                && unconfigured_oauth.is_empty()
+                && unconfigured_sub_keys.is_empty()
+            {
                 return;
             }
 
-            let render_ref_inner = render_ref.clone();
-            let update_status_inner = update_status.clone();
+            let render_ref_add = render_ref.clone();
+            let update_status_add = update_status.clone();
+            let render_ref_oauth = render_ref.clone();
+            let update_status_oauth = update_status.clone();
 
-            catalog_editor_page.open_editor(unconfigured, move |provider_name, key| {
-                let updated = Settings::update(|s| {
-                    s.api_keys.insert(provider_name.clone(), key.clone());
-                });
-                update_status_inner(&updated);
-                let render_ref_idle = render_ref_inner.clone();
-                glib::idle_add_local_once(move || {
-                    if let Some(render) = render_ref_idle.borrow().as_ref() {
-                        render();
-                    }
-                });
-            });
+            catalog_editor_page.open_editor(
+                unconfigured_api,
+                unconfigured_oauth,
+                unconfigured_sub_keys,
+                move |provider_name, key| {
+                    let updated = Settings::update(|s| {
+                        s.api_keys.insert(provider_name.clone(), key.clone());
+                    });
+                    update_status_add(&updated);
+                    let render_ref_idle = render_ref_add.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(render) = render_ref_idle.borrow().as_ref() {
+                            render();
+                        }
+                    });
+                },
+                move || {
+                    let current = Settings::load();
+                    update_status_oauth(&current);
+                    let render_ref_idle = render_ref_oauth.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(render) = render_ref_idle.borrow().as_ref() {
+                            render();
+                        }
+                    });
+                },
+            );
         });
     }
 
@@ -704,11 +895,11 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
 
     let s_add_cat = SearchRow::new(
         &add_catalog_provider_row,
-        "add provider catalog api key gemini anthropic claude openai openrouter deepseek moonshot kimi xai grok zai glm zhipu mistral codestral minimax groq opencode zen go",
+        "add provider catalog api key subscription subscriptions oauth sign in login device code gemini anthropic claude openai openrouter deepseek moonshot kimi xai grok zai glm zhipu coding plan mistral codestral minimax groq opencode zen go chatgpt codex github copilot",
     );
     let s_models = SearchRow::new(
         &model_status_row,
-        "open models selection ai claw memories status chatgpt codex openai openrouter opencode",
+        "open models selection ai claw memories status chatgpt codex github copilot openai openrouter opencode zai",
     );
     let s_add_compat = SearchRow::new(
         &add_openai_compat_row,
@@ -722,22 +913,27 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     );
 
     let catalog_rows_sync = catalog_added_rows.clone();
+    let sub_rows_sync = subscription_added_rows.clone();
     let tavily_sync = tavily_api_key_entry;
     let native_sync = native_search_switch;
     let ollama_sync = ollama_base_url_entry;
-    let chatgpt_sync = chatgpt_oauth_ctrl.clone();
 
     let sync = Box::new(move |s: &Settings| {
         is_syncing.set(true);
 
-        chatgpt_sync.sync();
         update_model_status(s);
 
-        let any_cat_focused = catalog_rows_sync
+        let any_key_focused = catalog_rows_sync
             .borrow()
             .iter()
-            .any(|(_, _, r)| r.has_focus() || r.focus_child().is_some());
-        if !any_cat_focused && *last_configured_catalog.borrow() != compute_catalog_signature(s) {
+            .any(|(_, r)| r.has_focus() || r.focus_child().is_some())
+            || sub_rows_sync
+                .borrow()
+                .iter()
+                .any(|(_, w, editable)| *editable && (w.has_focus() || w.focus_child().is_some()));
+
+        if !any_key_focused && *last_providers_sig.borrow() != Some(compute_providers_signature(s))
+        {
             render_catalog_impl();
         }
 
@@ -769,17 +965,32 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
 
     let add_compat_filter = add_openai_compat_row;
     let filter = Box::new(move |query: &str| {
-        let subscriptions_visible = chatgpt_oauth_ctrl.apply_filter(&s_chatgpt_oauth, query);
+        query.clone_into(&mut active_search_query.borrow_mut());
 
-        let mut any_cat_visible = s_add_cat.apply(query);
-        for (_, haystack, row) in catalog_added_rows.borrow().iter() {
+        let add_visible = s_add_cat.apply(query);
+        group_add_provider.set_visible(add_visible);
+
+        let mut any_cat_visible = false;
+        let api_rows_borrow = catalog_added_rows.borrow();
+        for (haystack, row) in api_rows_borrow.iter() {
             let m = query.is_empty() || haystack.contains(query);
             row.set_visible(m);
             if m {
                 any_cat_visible = true;
             }
         }
-        dynamic_apis_group.set_visible(any_cat_visible);
+        dynamic_apis_group.set_visible(!api_rows_borrow.is_empty() && any_cat_visible);
+
+        let mut subscriptions_visible = false;
+        let sub_rows_borrow = subscription_added_rows.borrow();
+        for (haystack, widget, _) in sub_rows_borrow.iter() {
+            let m = query.is_empty() || haystack.contains(query);
+            widget.set_visible(m);
+            if m {
+                subscriptions_visible = true;
+            }
+        }
+        group_subscriptions.set_visible(!sub_rows_borrow.is_empty() && subscriptions_visible);
 
         let mut compat_visible = s_add_compat.apply(query);
         for (haystack, row) in compat_added_rows.borrow().iter() {
@@ -803,7 +1014,8 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
         let search_visible = s_tavily.apply(query) | s_native.apply(query);
         group_search_engines.set_visible(search_visible);
 
-        subscriptions_visible
+        add_visible
+            || subscriptions_visible
             || any_cat_visible
             || compat_visible
             || ollama_visible

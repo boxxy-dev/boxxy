@@ -534,8 +534,8 @@ fn check_models(settings: &Settings) -> DiagnosticCheck {
             ModelConfigState::Unconfigured => (CheckLevel::Ok, format!("{slot}: Not configured")),
             ModelConfigState::MissingApiKey { provider_name } => (
                 CheckLevel::Warn,
-                if provider_name == "ChatGPT" {
-                    format!("{slot}: ChatGPT selected, but not signed in")
+                if matches!(provider_name.as_str(), "ChatGPT" | "GitHub Copilot") {
+                    format!("{slot}: {provider_name} selected, but not signed in")
                 } else {
                     format!("{slot}: {provider_name} selected, but API key is missing")
                 },

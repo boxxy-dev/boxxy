@@ -682,6 +682,13 @@ impl GlobalModelSelectorDialog {
         self.memory_selector.refresh_chatgpt_models_if_selected();
     }
 
+    /// Re-syncs any selector currently displaying `"GitHub Copilot"` after live account models load.
+    pub fn refresh_copilot_models(&self) {
+        self.claw_selector.refresh_copilot_models_if_selected();
+        self.char_selector.refresh_copilot_models_if_selected();
+        self.memory_selector.refresh_copilot_models_if_selected();
+    }
+
     pub fn set_on_open_apis<FA: Fn() + 'static>(&self, cb: FA) {
         *self.on_open_apis.borrow_mut() = Some(Rc::new(cb));
     }

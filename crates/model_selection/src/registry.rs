@@ -1,8 +1,8 @@
 use crate::models::{
-    AnthropicModel, ChatGptModel, CustomModelConfig, DeepSeekModel, GeminiModel, GroqModel,
-    MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiCompatibleEndpoint,
-    OpenAiModel, OpenCodeGoModel, OpenCodeZenModel, OpenRouterConfig, ThinkingLevel, XaiModel,
-    ZaiModel, catalog_thinking_levels_for_any_slug,
+    AnthropicModel, ChatGptModel, CopilotModel, CustomModelConfig, DeepSeekModel,
+    DEFAULT_COPILOT_MODEL, GeminiModel, GroqModel, MiniMaxModel, MistralModel, ModelProvider,
+    MoonshotModel, OpenAiCompatibleEndpoint, OpenAiModel, OpenCodeGoModel, OpenCodeZenModel,
+    OpenRouterConfig, ThinkingLevel, XaiModel, ZaiModel, catalog_thinking_levels_for_any_slug,
 };
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -20,6 +20,11 @@ pub trait AiProvider {
     /// Returns true if this provider authenticates via OAuth subscription sign-in rather than a static API key.
     fn uses_oauth(&self) -> bool {
         false
+    }
+
+    /// Returns true if this provider represents a flat-rate subscription plan (OAuth or subscription key).
+    fn is_subscription(&self) -> bool {
+        self.uses_oauth()
     }
 
     /// Returns true if this provider uses a free-form text entry instead of a fixed dropdown.
@@ -262,6 +267,94 @@ impl AiProvider for ChatGptProviderImpl {
         }
     }
 }
+
+struct CopilotProviderImpl;
+impl AiProvider for CopilotProviderImpl {
+    fn name(&self) -> &str {
+        "GitHub Copilot"
+    }
+    fn uses_oauth(&self) -> bool {
+        true
+    }
+    fn get_models(&self) -> Vec<String> {
+        CopilotModel::all()
+            .into_iter()
+            .map(|m| m.to_string())
+            .collect()
+    }
+    fn supports_thinking(&self, model_idx: u32) -> bool {
+        let am = CopilotModel::all();
+        am.get(model_idx as usize)
+            .is_some_and(CopilotModel::supports_thinking)
+    }
+    fn get_thinking_levels(&self, model_idx: u32) -> Vec<String> {
+        let am = CopilotModel::all();
+        if let Some(m) = am.get(model_idx as usize) {
+            return m
+                .available_thinking_levels()
+                .into_iter()
+                .map(|l| l.to_string())
+                .collect();
+        }
+        vec![]
+    }
+    fn default_thinking_idx(&self, model_idx: u32) -> u32 {
+        let am = CopilotModel::all();
+        if let Some(m) = am.get(model_idx as usize) {
+            let levels = m.available_thinking_levels();
+            if let Some(def) = m.default_thinking_level()
+                && let Some(pos) = levels.iter().position(|l| *l == def)
+            {
+                return pos as u32;
+            }
+        }
+        0
+    }
+    fn create_model_provider(
+        &self,
+        model_idx: u32,
+        _name: Option<String>,
+        thinking_idx: Option<u32>,
+    ) -> ModelProvider {
+        let am = CopilotModel::all();
+        let model = am
+            .get(model_idx as usize)
+            .cloned()
+            .unwrap_or_else(|| CopilotModel::new(DEFAULT_COPILOT_MODEL));
+        let levels = model.available_thinking_levels();
+        let thinking = thinking_idx
+            .and_then(|idx| levels.get(idx as usize))
+            .copied();
+        ModelProvider::Copilot(model, thinking)
+    }
+    fn sync_ui(
+        &self,
+        provider: &ModelProvider,
+        model_dropdown: &gtk::DropDown,
+        thinking_dropdown: &gtk::DropDown,
+        _model_list: &gtk::StringList,
+        thinking_list: &gtk::StringList,
+    ) {
+        if let ModelProvider::Copilot(m, t) = provider {
+            let am = CopilotModel::all();
+            if let Some(pos) = am.iter().position(|x| x.api_name() == m.api_name()) {
+                model_dropdown.set_selected(pos as u32);
+                thinking_list.splice(0, thinking_list.n_items(), &[]);
+                let levels = am[pos].available_thinking_levels();
+                for l in &levels {
+                    thinking_list.append(&l.to_string());
+                }
+                if let Some(think) = t
+                    && let Some(t_pos) = levels.iter().position(|l| l == think)
+                {
+                    thinking_dropdown.set_selected(t_pos as u32);
+                } else if !levels.is_empty() {
+                    thinking_dropdown.set_selected(self.default_thinking_idx(pos as u32));
+                }
+            }
+        }
+    }
+}
 impl_catalog_provider!(
     MoonshotProviderImpl,
     "Moonshot",
@@ -292,6 +385,98 @@ impl_catalog_provider!(
     Groq,
     "openai/gpt-oss-120b"
 );
+macro_rules! impl_catalog_subscription_provider {
+    ($struct_name:ident, $provider_name:literal, $model_type:ident, $variant:ident, $fallback_id:literal) => {
+        struct $struct_name;
+        impl AiProvider for $struct_name {
+            fn name(&self) -> &str {
+                $provider_name
+            }
+            fn is_subscription(&self) -> bool {
+                true
+            }
+            fn get_models(&self) -> Vec<String> {
+                $model_type::all()
+                    .into_iter()
+                    .map(|m| m.to_string())
+                    .collect()
+            }
+            fn supports_thinking(&self, model_idx: u32) -> bool {
+                let am = $model_type::all();
+                am.get(model_idx as usize)
+                    .is_some_and($model_type::supports_thinking)
+            }
+            fn get_thinking_levels(&self, model_idx: u32) -> Vec<String> {
+                let am = $model_type::all();
+                if let Some(m) = am.get(model_idx as usize) {
+                    return m
+                        .available_thinking_levels()
+                        .into_iter()
+                        .map(|l| l.to_string())
+                        .collect();
+                }
+                vec![]
+            }
+            fn default_thinking_idx(&self, model_idx: u32) -> u32 {
+                let am = $model_type::all();
+                if let Some(m) = am.get(model_idx as usize) {
+                    let levels = m.available_thinking_levels();
+                    if let Some(def) = m.default_thinking_level()
+                        && let Some(pos) = levels.iter().position(|l| *l == def)
+                    {
+                        return pos as u32;
+                    }
+                }
+                0
+            }
+            fn create_model_provider(
+                &self,
+                model_idx: u32,
+                _name: Option<String>,
+                thinking_idx: Option<u32>,
+            ) -> ModelProvider {
+                let am = $model_type::all();
+                let model = am
+                    .get(model_idx as usize)
+                    .cloned()
+                    .unwrap_or_else(|| $model_type::new($fallback_id));
+                let levels = model.available_thinking_levels();
+                let thinking = thinking_idx
+                    .and_then(|idx| levels.get(idx as usize))
+                    .copied();
+                ModelProvider::$variant(model, thinking)
+            }
+            fn sync_ui(
+                &self,
+                provider: &ModelProvider,
+                model_dropdown: &gtk::DropDown,
+                thinking_dropdown: &gtk::DropDown,
+                _model_list: &gtk::StringList,
+                thinking_list: &gtk::StringList,
+            ) {
+                if let ModelProvider::$variant(m, t) = provider {
+                    let am = $model_type::all();
+                    if let Some(pos) = am.iter().position(|x| x.api_name() == m.api_name()) {
+                        model_dropdown.set_selected(pos as u32);
+                        thinking_list.splice(0, thinking_list.n_items(), &[]);
+                        let levels = am[pos].available_thinking_levels();
+                        for l in &levels {
+                            thinking_list.append(&l.to_string());
+                        }
+                        if let Some(think) = t
+                            && let Some(t_pos) = levels.iter().position(|l| l == think)
+                        {
+                            thinking_dropdown.set_selected(t_pos as u32);
+                        } else if !levels.is_empty() {
+                            thinking_dropdown.set_selected(self.default_thinking_idx(pos as u32));
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
 impl_catalog_provider!(
     OpenCodeZenProviderImpl,
     "OpenCode Zen",
@@ -299,11 +484,18 @@ impl_catalog_provider!(
     OpenCodeZen,
     "claude-sonnet-5-5"
 );
-impl_catalog_provider!(
+impl_catalog_subscription_provider!(
     OpenCodeGoProviderImpl,
     "OpenCode Go",
     OpenCodeGoModel,
     OpenCodeGo,
+    "glm-5.3"
+);
+impl_catalog_subscription_provider!(
+    ZaiCodingProviderImpl,
+    "Z.ai Coding Plan",
+    ZaiModel,
+    ZaiCoding,
     "glm-5.3"
 );
 
@@ -566,6 +758,7 @@ pub fn get_providers_with_custom(
 ) -> Vec<Box<dyn AiProvider>> {
     let mut providers: Vec<Box<dyn AiProvider>> = vec![
         Box::new(ChatGptProviderImpl),
+        Box::new(CopilotProviderImpl),
         Box::new(GeminiProviderImpl),
         Box::new(OllamaProviderImpl),
         Box::new(AnthropicProviderImpl),
@@ -575,6 +768,7 @@ pub fn get_providers_with_custom(
         Box::new(MoonshotProviderImpl),
         Box::new(XaiProviderImpl),
         Box::new(ZaiProviderImpl),
+        Box::new(ZaiCodingProviderImpl),
         Box::new(MistralProviderImpl),
         Box::new(MiniMaxProviderImpl),
         Box::new(GroqProviderImpl),

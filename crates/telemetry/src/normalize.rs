@@ -30,6 +30,7 @@ pub const BUILTIN_BOXXY_TOOLS: &[&str] = &[
     "memory_store",
     "native_web_search",
     "orchestrate_agent",
+    "prepare_character_assets",
     "publish_custom_event",
     "read_pane_buffer",
     "read_scrollback_page",
@@ -52,9 +53,10 @@ pub const BUILTIN_BOXXY_TOOLS: &[&str] = &[
     "web_search",
 ];
 
-/// Canonical display names of all 15 built-in Boxxy model providers.
+/// Canonical display names of all 17 built-in Boxxy model providers.
 pub const BUILTIN_PROVIDERS: &[&str] = &[
     "ChatGPT",
+    "GitHub Copilot",
     "Gemini",
     "Ollama",
     "Anthropic",
@@ -64,6 +66,7 @@ pub const BUILTIN_PROVIDERS: &[&str] = &[
     "Moonshot",
     "xAI",
     "Z.ai",
+    "Z.ai Coding Plan",
     "Mistral",
     "MiniMax",
     "Groq",
@@ -97,12 +100,13 @@ pub fn normalize_tool_name(tool_name: &str) -> &'static str {
         .map_or(EXTERNAL_MCP_TOOL_NAME, |idx| BUILTIN_BOXXY_TOOLS[idx])
 }
 
-/// Normalizes a model provider name to one of the 15 built-in providers or `"Custom Endpoints"`,
+/// Normalizes a model provider name to one of the 17 built-in providers or `"Custom Endpoints"`,
 /// ensuring user-defined custom endpoint names never leak into telemetry.
 #[must_use]
 pub fn normalize_provider_name(provider: &str) -> &'static str {
     match provider.trim().to_ascii_lowercase().as_str() {
         "chatgpt" | "chatgpt (codex)" | "codex" => "ChatGPT",
+        "github copilot" | "github-copilot" | "github_copilot" | "copilot" => "GitHub Copilot",
         "gemini" | "google" => "Gemini",
         "ollama" => "Ollama",
         "anthropic" => "Anthropic",
@@ -112,6 +116,9 @@ pub fn normalize_provider_name(provider: &str) -> &'static str {
         "moonshot" => "Moonshot",
         "xai" => "xAI",
         "z.ai" | "zai" => "Z.ai",
+        "z.ai coding plan" | "zai coding plan" | "zai-coding" | "zai_coding" => {
+            "Z.ai Coding Plan"
+        }
         "mistral" => "Mistral",
         "minimax" => "MiniMax",
         "groq" => "Groq",

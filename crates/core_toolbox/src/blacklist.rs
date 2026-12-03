@@ -268,13 +268,17 @@ mod tests {
 
         assert!(is_path_blacklisted(&link_path, &rules));
 
-        // Active config_dir/auth (where ChatGPT OAuth tokens live) is blacklisted without
-        // blocking unrelated `auth/` directories inside a user's workspace.
+        // Active config_dir/auth (where ChatGPT and GitHub Copilot OAuth tokens live) is
+        // blacklisted without blocking unrelated `auth/` directories inside a user's workspace.
         let loaded = load_blacklist();
         let oauth_record = boxxy_sys_utils::get_config_dir()
             .join("auth")
             .join("chatgpt.json");
+        let copilot_record = boxxy_sys_utils::get_config_dir()
+            .join("auth")
+            .join("copilot.json");
         assert!(is_path_blacklisted(&oauth_record, &loaded));
+        assert!(is_path_blacklisted(&copilot_record, &loaded));
         assert!(!is_path_blacklisted(
             Path::new("/workspace/project/src/auth/login.rs"),
             &loaded

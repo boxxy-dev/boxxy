@@ -22,12 +22,14 @@ pub fn native_search_provider_tool(provider: &ModelProvider) -> Option<ProviderT
                 .with_config("name", serde_json::json!("web_search")),
         ),
         ModelProvider::Gemini(_, _)
+        | ModelProvider::Copilot(_, _)
         | ModelProvider::Ollama(_)
         | ModelProvider::OpenRouter(_)
         | ModelProvider::DeepSeek(_)
         | ModelProvider::Moonshot(_, _)
         | ModelProvider::Xai(_, _)
         | ModelProvider::Zai(_, _)
+        | ModelProvider::ZaiCoding(_, _)
         | ModelProvider::Mistral(_, _)
         | ModelProvider::MiniMax(_, _)
         | ModelProvider::Groq(_, _)
@@ -51,6 +53,7 @@ pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde
             }
         })),
         ModelProvider::ChatGpt(_, _)
+        | ModelProvider::Copilot(_, _)
         | ModelProvider::OpenAi(_, _)
         | ModelProvider::Anthropic(_, _)
         | ModelProvider::Ollama(_)
@@ -59,6 +62,7 @@ pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde
         | ModelProvider::Moonshot(_, _)
         | ModelProvider::Xai(_, _)
         | ModelProvider::Zai(_, _)
+        | ModelProvider::ZaiCoding(_, _)
         | ModelProvider::Mistral(_, _)
         | ModelProvider::MiniMax(_, _)
         | ModelProvider::Groq(_, _)

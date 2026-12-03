@@ -1003,6 +1003,17 @@ impl SingleModelSelector {
         }
     }
 
+    /// Re-syncs the model dropdown when live GitHub Copilot account models finish loading
+    /// while `"GitHub Copilot"` is the active provider on this selector.
+    pub fn refresh_copilot_models_if_selected(&self) {
+        let current = self.get_current_provider();
+        if matches!(current, Some(ModelProvider::Copilot(_, _))) {
+            self.updating.set(true);
+            self.set_model_provider_internal(current);
+            self.updating.set(false);
+        }
+    }
+
     pub fn widget(&self) -> &gtk::Box {
         &self.widget
     }

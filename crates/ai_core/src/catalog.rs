@@ -36,6 +36,10 @@ pub fn resolve_catalog_spec(provider: &ModelProvider) -> Option<&'static ModelSp
             let id = model.api_name().trim();
             catalog_get_spec("chatgpt", id).or_else(|| resolve_any_catalog_spec(id))
         }
+        ModelProvider::Copilot(model, _) => {
+            let id = model.api_name().trim();
+            catalog_get_spec("copilot", id).or_else(|| resolve_any_catalog_spec(id))
+        }
         ModelProvider::Gemini(model, _) => catalog_get_spec("gcp.gemini", model.api_name().trim()),
         ModelProvider::Anthropic(model, _) => {
             catalog_get_spec("anthropic", model.api_name().trim())
@@ -44,7 +48,9 @@ pub fn resolve_catalog_spec(provider: &ModelProvider) -> Option<&'static ModelSp
         ModelProvider::DeepSeek(model) => catalog_get_spec("deepseek", model.api_name().trim()),
         ModelProvider::Moonshot(model, _) => catalog_get_spec("moonshot", model.api_name().trim()),
         ModelProvider::Xai(model, _) => catalog_get_spec("xai", model.api_name().trim()),
-        ModelProvider::Zai(model, _) => catalog_get_spec("zai", model.api_name().trim()),
+        ModelProvider::Zai(model, _) | ModelProvider::ZaiCoding(model, _) => {
+            catalog_get_spec("zai", model.api_name().trim())
+        }
         ModelProvider::Mistral(model, _) => catalog_get_spec("mistral", model.api_name().trim()),
         ModelProvider::MiniMax(model, _) => catalog_get_spec("minimax", model.api_name().trim()),
         ModelProvider::Groq(model, _) => catalog_get_spec("groq", model.api_name().trim()),
@@ -284,11 +290,16 @@ pub fn enrich_usage_with_endpoints_cost(
         return usage;
     };
 
-    // Local Ollama and flat-rate subscription models (ChatGPT / OpenCode Go) never incur per-token
-    // USD charges, even if an upstream gateway wire includes a synthetic cost field.
+    // Local Ollama and flat-rate subscription models (ChatGPT, GitHub Copilot, OpenCode Go,
+    // Z.ai Coding Plan) never incur per-token USD charges, even if an upstream gateway wire
+    // includes a synthetic cost field.
     if matches!(
         p,
-        ModelProvider::Ollama(_) | ModelProvider::OpenCodeGo(_, _) | ModelProvider::ChatGpt(_, _)
+        ModelProvider::Ollama(_)
+            | ModelProvider::OpenCodeGo(_, _)
+            | ModelProvider::ChatGpt(_, _)
+            | ModelProvider::Copilot(_, _)
+            | ModelProvider::ZaiCoding(_, _)
     ) {
         usage.cost = None;
         return usage;
@@ -382,7 +393,11 @@ pub fn enrich_prompt_response_usage(
     };
     if matches!(
         p,
-        ModelProvider::Ollama(_) | ModelProvider::OpenCodeGo(_, _) | ModelProvider::ChatGpt(_, _)
+        ModelProvider::Ollama(_)
+            | ModelProvider::OpenCodeGo(_, _)
+            | ModelProvider::ChatGpt(_, _)
+            | ModelProvider::Copilot(_, _)
+            | ModelProvider::ZaiCoding(_, _)
     ) {
         let mut cleared = res.usage;
         cleared.cost = None;

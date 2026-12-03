@@ -4,6 +4,10 @@ use crate::chatgpt_auth::{
     CHATGPT_OAUTH_SENTINEL, build_chatgpt_model_spec, explicit_token_chatgpt_authenticator,
     shared_chatgpt_authenticator,
 };
+use crate::copilot_auth::{
+    COPILOT_OAUTH_SENTINEL, build_copilot_model_spec, explicit_token_copilot_authenticator,
+    shared_copilot_authenticator,
+};
 use crate::credentials::AiCredentials;
 use crate::reasoning::{
     recommended_max_tokens_for_reasoning, resolve_model_reasoning_with_endpoints,
@@ -92,6 +96,45 @@ fn build_chatgpt_model(
     (
         backend,
         "ChatGPT".to_owned(),
+        model_id.to_owned(),
+        reasoning,
+    )
+}
+
+fn build_copilot_model(
+    provider: &ModelProvider,
+    model_id: &str,
+    thinking: Option<ThinkingLevel>,
+    creds: &AiCredentials,
+) -> BuiltProviderModel {
+    let spec = build_copilot_model_spec(model_id);
+    let key = creds.resolve_api_key("GitHub Copilot");
+    let auth = if !key.is_empty() && key.as_ref() != COPILOT_OAUTH_SENTINEL {
+        explicit_token_copilot_authenticator(key.as_ref())
+    } else {
+        shared_copilot_authenticator()
+    };
+    let http = rig::rig_reqwest::shared();
+    let backend = rig::client::signed_in::SignedInModel::new(spec, auth, http).map_or_else(
+        |_| {
+            let fallback = rig::providers::openai::OpenAIConfig::with_key(
+                &rig::providers::copilot::DIALECT,
+                "",
+            )
+            .client()
+            .completion(model_id);
+            ProviderModelBackend::Static(fallback.into())
+        },
+        |signed_in| ProviderModelBackend::SignedIn(rig::serve::ErasedHandler::new(signed_in)),
+    );
+    let reasoning = resolve_model_reasoning_with_endpoints(
+        provider,
+        thinking,
+        &creds.openai_compatible_endpoints,
+    );
+    (
+        backend,
+        "GitHub Copilot".to_owned(),
         model_id.to_owned(),
         reasoning,
     )
@@ -308,6 +351,9 @@ pub fn build_provider_model_with_options(
         ModelProvider::ChatGpt(m, t) => {
             build_chatgpt_model(provider, m.api_name().trim(), *t, creds)
         }
+        ModelProvider::Copilot(m, t) => {
+            build_copilot_model(provider, m.api_name().trim(), *t, creds)
+        }
         ModelProvider::Gemini(m, t) => {
             let id = m.api_name().trim();
             let key = creds.resolve_api_key("Gemini");
@@ -384,6 +430,17 @@ pub fn build_provider_model_with_options(
             let key = creds.resolve_api_key("Z.ai");
             let model = rig::providers::zai::new(key.as_ref()).chat(id);
             finish_provider_model(model.into(), "Z.ai", id, provider, *t, creds)
+        }
+        ModelProvider::ZaiCoding(m, t) => {
+            let id = m.api_name().trim();
+            let key = creds.resolve_api_key("Z.ai Coding Plan");
+            let model = rig::providers::openai::OpenAIConfig::with_key(
+                &rig::providers::openai::wire::ZAI_CODING,
+                key.as_ref(),
+            )
+            .client()
+            .chat(id);
+            finish_provider_model(model.into(), "Z.ai Coding Plan", id, provider, *t, creds)
         }
         ModelProvider::Mistral(m, t) => {
             let id = m.api_name().trim();

@@ -126,6 +126,26 @@ static VENDOR_CATALOG_CACHE: std::sync::LazyLock<
                     || spec.id == "big-pickle"
                     || spec.id.starts_with("iceman-")
             });
+        } else if vendor == "copilot" {
+            // Prioritize flagship Claude, GPT-6/5, and Gemini 4/3 families ahead of legacy GPT-4/2.0 tiers
+            specs.sort_by_key(|spec| {
+                let id = spec.id.as_str();
+                if id.starts_with("claude-sonnet-5")
+                    || id.starts_with("claude-opus-5")
+                    || id.starts_with("gpt-6")
+                    || id.starts_with("gemini-4")
+                {
+                    0
+                } else if id.starts_with("claude-")
+                    || id.starts_with("gpt-5")
+                    || id.starts_with("gemini-3")
+                    || id.starts_with("grok-")
+                {
+                    1
+                } else {
+                    2
+                }
+            });
         }
     }
     map
@@ -737,6 +757,146 @@ impl fmt::Display for ChatGptModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let id = self.api_name();
         if let Some(spec) = catalog_get_spec("chatgpt", id).or_else(|| resolve_any_catalog_spec(id))
+        {
+            write!(f, "{}", spec.display_name)
+        } else {
+            write!(f, "{id}")
+        }
+    }
+}
+
+pub const DEFAULT_COPILOT_MODEL: &str = "claude-sonnet-5.5";
+
+static COPILOT_ACCOUNT_MODELS_CACHE: std::sync::LazyLock<arc_swap::ArcSwap<Option<Vec<String>>>> =
+    std::sync::LazyLock::new(|| arc_swap::ArcSwap::from_pointee(None));
+
+fn is_selectable_copilot_slug(slug: &str) -> bool {
+    let trimmed = slug.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with("text-embedding")
+        || trimmed.contains("embedding")
+        || trimmed.contains("-image")
+        || trimmed.contains("-live")
+        || trimmed.contains("-realtime")
+        || trimmed.contains("-tts")
+        || trimmed.contains("deep-research")
+        || trimmed.contains("computer-use")
+    {
+        return false;
+    }
+    if let Some(spec) =
+        catalog_get_spec("copilot", trimmed).or_else(|| resolve_any_catalog_spec(trimmed))
+    {
+        return !spec.deprecated && spec.tools && spec.input.text;
+    }
+    true
+}
+
+/// Updates (or clears when `None`) the live GitHub Copilot subscription model list discovered
+/// from the signed-in account's `GET /models` catalogue.
+///
+/// When empty or `None`, [`CopilotModel::all`] falls back to [`Catalog::builtin`]'s `"copilot"` vendor.
+pub fn set_copilot_account_models(slugs: Option<Vec<String>>) {
+    let normalized = slugs.and_then(|raw| {
+        let mut seen = std::collections::HashSet::with_capacity(raw.len());
+        let mut out = Vec::with_capacity(raw.len());
+        for s in raw {
+            let trimmed = s.trim();
+            if is_selectable_copilot_slug(trimmed) && seen.insert(trimmed.to_owned()) {
+                out.push(trimmed.to_owned());
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    });
+    COPILOT_ACCOUNT_MODELS_CACHE.store(std::sync::Arc::new(normalized));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CopilotModel(pub String);
+
+#[allow(non_upper_case_globals)]
+impl CopilotModel {
+    pub const Default: Self = Self(String::new());
+
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn all() -> Vec<CopilotModel> {
+        if let Some(ref account_slugs) = **COPILOT_ACCOUNT_MODELS_CACHE.load()
+            && !account_slugs.is_empty()
+        {
+            return account_slugs
+                .iter()
+                .map(|slug| CopilotModel(slug.clone()))
+                .collect();
+        }
+        let models: Vec<CopilotModel> = catalog_models_for_vendor("copilot")
+            .into_iter()
+            .map(|spec| CopilotModel(spec.id.clone()))
+            .collect();
+        if models.is_empty() {
+            vec![CopilotModel::new(DEFAULT_COPILOT_MODEL)]
+        } else {
+            models
+        }
+    }
+
+    pub fn api_name(&self) -> &str {
+        if self.0.is_empty() {
+            DEFAULT_COPILOT_MODEL
+        } else {
+            self.0.as_str()
+        }
+    }
+
+    pub fn supports_thinking(&self) -> bool {
+        !self.available_thinking_levels().is_empty()
+    }
+
+    pub fn available_thinking_levels(&self) -> Vec<ThinkingLevel> {
+        let id = self.api_name();
+        if catalog_get_spec("copilot", id).is_some() {
+            catalog_thinking_levels("copilot", id)
+        } else {
+            catalog_thinking_levels_for_any_slug(id)
+        }
+    }
+
+    pub fn default_thinking_level(&self) -> Option<ThinkingLevel> {
+        let id = self.api_name();
+        if catalog_get_spec("copilot", id).is_some() {
+            return catalog_default_thinking_level("copilot", id);
+        }
+        let levels = self.available_thinking_levels();
+        if levels.is_empty() {
+            return None;
+        }
+        if let Some(spec) = resolve_any_catalog_spec(id)
+            && let Some(def_effort) = spec.reasoning.default_effort()
+        {
+            let mapped = effort_to_thinking_level(def_effort);
+            if levels.contains(&mapped) {
+                return Some(mapped);
+            }
+        }
+        if levels.contains(&ThinkingLevel::Medium) {
+            Some(ThinkingLevel::Medium)
+        } else if levels.contains(&ThinkingLevel::Low) {
+            Some(ThinkingLevel::Low)
+        } else {
+            levels.first().copied()
+        }
+    }
+}
+
+impl fmt::Display for CopilotModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let id = self.api_name();
+        if let Some(spec) = catalog_get_spec("copilot", id).or_else(|| resolve_any_catalog_spec(id))
         {
             write!(f, "{}", spec.display_name)
         } else {
@@ -1724,6 +1884,7 @@ impl<'de> Deserialize<'de> for OpenRouterConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModelProvider {
     ChatGpt(ChatGptModel, Option<ThinkingLevel>),
+    Copilot(CopilotModel, Option<ThinkingLevel>),
     Gemini(GeminiModel, Option<ThinkingLevel>),
     Ollama(String),
     Anthropic(AnthropicModel, Option<ThinkingLevel>),
@@ -1733,6 +1894,7 @@ pub enum ModelProvider {
     Moonshot(MoonshotModel, Option<ThinkingLevel>),
     Xai(XaiModel, Option<ThinkingLevel>),
     Zai(ZaiModel, Option<ThinkingLevel>),
+    ZaiCoding(ZaiModel, Option<ThinkingLevel>),
     Mistral(MistralModel, Option<ThinkingLevel>),
     MiniMax(MiniMaxModel, Option<ThinkingLevel>),
     Groq(GroqModel, Option<ThinkingLevel>),
@@ -1749,6 +1911,7 @@ impl ModelProvider {
     pub fn provider_name(&self) -> &str {
         match self {
             ModelProvider::ChatGpt(_, _) => "ChatGPT",
+            ModelProvider::Copilot(_, _) => "GitHub Copilot",
             ModelProvider::Gemini(_, _) => "Gemini",
             ModelProvider::Ollama(_) => "Ollama",
             ModelProvider::Anthropic(_, _) => "Anthropic",
@@ -1758,6 +1921,7 @@ impl ModelProvider {
             ModelProvider::Moonshot(_, _) => "Moonshot",
             ModelProvider::Xai(_, _) => "xAI",
             ModelProvider::Zai(_, _) => "Z.ai",
+            ModelProvider::ZaiCoding(_, _) => "Z.ai Coding Plan",
             ModelProvider::Mistral(_, _) => "Mistral",
             ModelProvider::MiniMax(_, _) => "MiniMax",
             ModelProvider::Groq(_, _) => "Groq",
@@ -1773,6 +1937,7 @@ impl ModelProvider {
     pub fn telemetry_provider_name(&self) -> &'static str {
         match self {
             ModelProvider::ChatGpt(_, _) => "ChatGPT",
+            ModelProvider::Copilot(_, _) => "GitHub Copilot",
             ModelProvider::Gemini(_, _) => "Gemini",
             ModelProvider::Ollama(_) => "Ollama",
             ModelProvider::Anthropic(_, _) => "Anthropic",
@@ -1782,6 +1947,7 @@ impl ModelProvider {
             ModelProvider::Moonshot(_, _) => "Moonshot",
             ModelProvider::Xai(_, _) => "xAI",
             ModelProvider::Zai(_, _) => "Z.ai",
+            ModelProvider::ZaiCoding(_, _) => "Z.ai Coding Plan",
             ModelProvider::Mistral(_, _) => "Mistral",
             ModelProvider::MiniMax(_, _) => "MiniMax",
             ModelProvider::Groq(_, _) => "Groq",
@@ -1794,6 +1960,7 @@ impl ModelProvider {
     pub fn api_model_name(&self) -> &str {
         match self {
             ModelProvider::ChatGpt(model, _) => model.api_name(),
+            ModelProvider::Copilot(model, _) => model.api_name(),
             ModelProvider::Gemini(model, _) => model.api_name(),
             ModelProvider::Ollama(model) => model.as_str(),
             ModelProvider::Anthropic(model, _) => model.api_name(),
@@ -1802,7 +1969,7 @@ impl ModelProvider {
             ModelProvider::DeepSeek(model) => model.api_name(),
             ModelProvider::Moonshot(model, _) => model.api_name(),
             ModelProvider::Xai(model, _) => model.api_name(),
-            ModelProvider::Zai(model, _) => model.api_name(),
+            ModelProvider::Zai(model, _) | ModelProvider::ZaiCoding(model, _) => model.api_name(),
             ModelProvider::Mistral(model, _) => model.api_name(),
             ModelProvider::MiniMax(model, _) => model.api_name(),
             ModelProvider::Groq(model, _) => model.api_name(),
@@ -1815,6 +1982,7 @@ impl ModelProvider {
     pub fn format_label(&self) -> String {
         match self {
             ModelProvider::ChatGpt(model, _) => format!("ChatGPT/{model}"),
+            ModelProvider::Copilot(model, _) => format!("GitHub Copilot/{model}"),
             ModelProvider::Gemini(model, _) => format!("Google/{}", model),
             ModelProvider::Ollama(model) => format!("Ollama/{}", model),
             ModelProvider::Anthropic(model, _) => format!("Anthropic/{}", model),
@@ -1824,6 +1992,7 @@ impl ModelProvider {
             ModelProvider::Moonshot(model, _) => format!("Moonshot/{}", model),
             ModelProvider::Xai(model, _) => format!("xAI/{}", model),
             ModelProvider::Zai(model, _) => format!("Z.ai/{}", model),
+            ModelProvider::ZaiCoding(model, _) => format!("Z.ai Coding Plan/{model}"),
             ModelProvider::Mistral(model, _) => format!("Mistral/{}", model),
             ModelProvider::MiniMax(model, _) => format!("MiniMax/{}", model),
             ModelProvider::Groq(model, _) => format!("Groq/{}", model),
@@ -1843,6 +2012,7 @@ impl ModelProvider {
     pub fn display_model_name(&self) -> String {
         match self {
             ModelProvider::ChatGpt(model, _) => model.to_string(),
+            ModelProvider::Copilot(model, _) => model.to_string(),
             ModelProvider::Gemini(model, _) => model.to_string(),
             ModelProvider::Ollama(model) => model.clone(),
             ModelProvider::OpenRouter(cfg) => cfg.model.clone(),
@@ -1851,7 +2021,7 @@ impl ModelProvider {
             ModelProvider::DeepSeek(model) => model.to_string(),
             ModelProvider::Moonshot(model, _) => model.to_string(),
             ModelProvider::Xai(model, _) => model.to_string(),
-            ModelProvider::Zai(model, _) => model.to_string(),
+            ModelProvider::Zai(model, _) | ModelProvider::ZaiCoding(model, _) => model.to_string(),
             ModelProvider::Mistral(model, _) => model.to_string(),
             ModelProvider::MiniMax(model, _) => model.to_string(),
             ModelProvider::Groq(model, _) => model.to_string(),
@@ -1867,12 +2037,15 @@ impl ModelProvider {
     pub fn effective_thinking_level(&self) -> Option<ThinkingLevel> {
         match self {
             ModelProvider::ChatGpt(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            ModelProvider::Copilot(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::Gemini(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::Anthropic(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::OpenAi(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::Moonshot(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::Xai(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Zai(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            ModelProvider::Zai(model, t) | ModelProvider::ZaiCoding(model, t) => {
+                (*t).or_else(|| model.default_thinking_level())
+            }
             ModelProvider::Mistral(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::MiniMax(model, t) => (*t).or_else(|| model.default_thinking_level()),
             ModelProvider::Groq(model, t) => (*t).or_else(|| model.default_thinking_level()),
@@ -2502,5 +2675,58 @@ mod tests {
             .expect("ChatGPT registered");
         assert!(chatgpt_entry.requires_api_key());
         assert!(chatgpt_entry.uses_oauth());
+        assert!(chatgpt_entry.is_subscription());
+    }
+
+    #[test]
+    fn test_copilot_zai_coding_and_subscription_classification() {
+        set_copilot_account_models(None);
+        let default_models = CopilotModel::all();
+        assert!(
+            default_models
+                .iter()
+                .any(|m| m.api_name() == DEFAULT_COPILOT_MODEL)
+        );
+
+        let copilot_prov =
+            ModelProvider::Copilot(CopilotModel::Default, Some(ThinkingLevel::Medium));
+        assert_eq!(copilot_prov.provider_name(), "GitHub Copilot");
+        assert_eq!(copilot_prov.telemetry_provider_name(), "GitHub Copilot");
+        assert!(!copilot_prov.supports_native_search());
+        assert!(!copilot_prov.supports_image_generation());
+        assert!(copilot_prov.format_label().starts_with("GitHub Copilot/"));
+
+        set_copilot_account_models(Some(vec![
+            "claude-sonnet-5.5".to_string(),
+            "text-embedding-3-small".to_string(),
+            "gpt-future-copilot".to_string(),
+            "claude-sonnet-5.5".to_string(),
+        ]));
+        let discovered = CopilotModel::all();
+        let slugs: Vec<&str> = discovered.iter().map(CopilotModel::api_name).collect();
+        assert_eq!(slugs, vec!["claude-sonnet-5.5", "gpt-future-copilot"]);
+        set_copilot_account_models(None);
+
+        let zai_coding = ModelProvider::ZaiCoding(ZaiModel::Glm5_3, Some(ThinkingLevel::High));
+        assert_eq!(zai_coding.provider_name(), "Z.ai Coding Plan");
+        assert_eq!(zai_coding.telemetry_provider_name(), "Z.ai Coding Plan");
+        assert_eq!(zai_coding.api_model_name(), "glm-5.3");
+        assert!(!zai_coding.supports_image_generation());
+
+        let providers = crate::registry::get_providers();
+        let check = |name: &str| {
+            providers
+                .iter()
+                .find(|p| p.name() == name)
+                .unwrap_or_else(|| panic!("{name} missing"))
+        };
+        assert!(check("GitHub Copilot").uses_oauth());
+        assert!(check("GitHub Copilot").is_subscription());
+        assert!(!check("OpenCode Go").uses_oauth());
+        assert!(check("OpenCode Go").is_subscription());
+        assert!(!check("Z.ai Coding Plan").uses_oauth());
+        assert!(check("Z.ai Coding Plan").is_subscription());
+        assert!(!check("Z.ai").is_subscription());
+        assert!(!check("OpenCode Zen").is_subscription());
     }
 }
