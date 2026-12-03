@@ -787,9 +787,27 @@ mod tests {
         fs::create_dir_all(&niko_dir).unwrap();
         fs::create_dir_all(&levi_dir).unwrap();
 
+        let niko_bundled_ver = parse_and_sanitize_manifest(
+            std::str::from_utf8(bundled_default_manifest("niko-una").unwrap()).unwrap(),
+            "niko-una",
+        )
+        .unwrap()
+        .package
+        .version;
+        let levi_bundled_ver = parse_and_sanitize_manifest(
+            std::str::from_utf8(bundled_default_manifest("levi-kujo").unwrap()).unwrap(),
+            "levi-kujo",
+        )
+        .unwrap()
+        .package
+        .version;
+
         let old_niko_manifest = std::str::from_utf8(bundled_default_manifest("niko-una").unwrap())
             .unwrap()
-            .replace("version = \"2.0.1\"", "version = \"2.0.0\"");
+            .replace(
+                &format!("version = \"{niko_bundled_ver}\""),
+                "version = \"2.0.0\"",
+            );
         let preserved_niko_toml = "id = \"11111111-2222-4333-8444-555555555555\"\ndisplay_name = \"Niko\"\ncolor = \"#8035D4\"\nduties = \"Custom Duties\"\npersonality = \"User-tweaked prompt\"\n";
         fs::write(niko_dir.join("manifest.toml"), old_niko_manifest).unwrap();
         fs::write(niko_dir.join("CHARACTER.toml"), preserved_niko_toml).unwrap();
@@ -802,7 +820,10 @@ mod tests {
 
         let old_levi_manifest = std::str::from_utf8(bundled_default_manifest("levi-kujo").unwrap())
             .unwrap()
-            .replace("version = \"2.0.1\"", "version = \"2.0.0\"");
+            .replace(
+                &format!("version = \"{levi_bundled_ver}\""),
+                "version = \"2.0.0\"",
+            );
         fs::write(levi_dir.join("manifest.toml"), old_levi_manifest).unwrap();
         fs::write(
             levi_dir.join("CHARACTER.toml"),
@@ -824,11 +845,15 @@ mod tests {
         assert_eq!(loaded.len(), 2);
         assert!(!base_dir.join("kuro").exists());
 
-        // 2. `niko-una` upgraded to 2.0.1 with new AVATAR.png while keeping UUID & CHARACTER.toml.
+        // 2. `niko-una` upgraded to bundled version with new AVATAR.png while keeping UUID & CHARACTER.toml.
         let niko = loaded.iter().find(|c| c.config.name == "niko-una").unwrap();
         assert_eq!(
-            niko.manifest.as_ref().unwrap().package.version.as_str(),
-            "2.0.1"
+            niko.manifest.as_ref().unwrap().package.version,
+            niko_bundled_ver
+        );
+        assert_eq!(
+            niko.manifest.as_ref().unwrap().package.universe.as_deref(),
+            Some("Boxxy Originals")
         );
         assert_eq!(niko.config.id, "11111111-2222-4333-8444-555555555555");
         assert_eq!(niko.config.personality, "User-tweaked prompt");
@@ -841,14 +866,18 @@ mod tests {
             preserved_niko_toml
         );
 
-        // 3. `levi-kujo` upgraded base AVATAR.png & manifest to 2.0.1 while keeping custom overrides.
+        // 3. `levi-kujo` upgraded base AVATAR.png & manifest while keeping custom overrides.
         let levi = loaded
             .iter()
             .find(|c| c.config.name == "levi-kujo")
             .unwrap();
         assert_eq!(
-            levi.manifest.as_ref().unwrap().package.version.as_str(),
-            "2.0.1"
+            levi.manifest.as_ref().unwrap().package.version,
+            levi_bundled_ver
+        );
+        assert_eq!(
+            levi.manifest.as_ref().unwrap().package.universe.as_deref(),
+            Some("Boxxy Originals")
         );
         assert_eq!(levi.config.color, "#12AB34");
         assert_eq!(levi.avatar_rel_path.as_deref(), Some("custom_avatar.png"));
@@ -860,7 +889,10 @@ mod tests {
         // 4. Newer on-disk version (e.g. `99.0.0`) is never downgraded by an older binary.
         let future_manifest = std::str::from_utf8(bundled_default_manifest("niko-una").unwrap())
             .unwrap()
-            .replace("version = \"2.0.1\"", "version = \"99.0.0\"");
+            .replace(
+                &format!("version = \"{niko_bundled_ver}\""),
+                "version = \"99.0.0\"",
+            );
         fs::write(niko_dir.join("manifest.toml"), future_manifest).unwrap();
         fs::write(niko_dir.join("AVATAR.png"), b"future-99-avatar").unwrap();
 

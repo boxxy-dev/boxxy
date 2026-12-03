@@ -58,6 +58,7 @@ version = "1.0.0"
 authors = ["your-handle"]
 description = "Calm Rust & kernel systems mentor."
 license = "CC-BY-4.0"
+universe = "Boxxy Originals" # optional — group related characters (e.g. anime/game/series)
 tags = ["rust", "systems"]
 
 [assets]

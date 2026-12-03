@@ -18,7 +18,7 @@ Follow these instructions **only** when the user wants to create, customize, or 
 
 ## 1. Quick Discovery Interview First
 If the user has not yet specified the character's core details (for example: *"let's create a new character"*), ask **one** concise, friendly message with these 4 questions before generating images or writing files:
-1. **Name** (e.g., `"Sora"` or `"Sora Takahashi"` — used to derive a lowercase kebab-case `<slug>` like `sora-takahashi`)
+1. **Name & Universe** (e.g., `"Sora"` or `"Sora Takahashi"` — used to derive a lowercase kebab-case `<slug>` like `sora-takahashi` — plus an optional universe/series name if they belong to a specific anime, game, or crew)
 2. **Role / Technical Specialty** (a punchy 1-line subtitle for `duties`, such as *"Systems & Kernel Mentor"*, *"Chaos SRE Firefighter"*, or *"Pixel-Perfect CSS Witch"*)
 3. **Personality, Voice & Quirks** (tone, speech habits, catchphrases, how they address the user)
 4. **Visual Style & Signature Color** (character appearance, art style such as anime / cel-shaded / cyberpunk / painterly, `#RRGGBB` hex vibe — or let them attach an `@image` / paste an image / say *"surprise me!"* for anything they leave open)
@@ -59,6 +59,7 @@ schema_version = 2
 version = "1.0.0"
 authors = ["Boxxy Claw"]
 description = "Concise one-sentence summary shown in tooltips and Preferences."
+universe = "Boxxy Originals"  # Optional: group related characters (e.g., anime/game/series name); omit for standalone
 tags = ["rust", "systems", "mentor"]
 
 [assets]

@@ -69,6 +69,7 @@ version = "1.0.0"
 authors = ["creator-handle"]
 description = "Concise one-line summary shown in tooltips and Preferences."
 license = "CC-BY-4.0"                         # optional
+universe = "Boxxy Originals"                  # optional (group characters by world/franchise/series)
 homepage = "https://example.com/character"    # optional
 tags = ["rust", "kernel", "mentor"]           # optional (indexed by Preferences search)
 min_boxxy_version = "0.1.0"                   # optional
