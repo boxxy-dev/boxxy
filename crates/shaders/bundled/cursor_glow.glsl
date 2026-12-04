@@ -35,6 +35,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         return;
     }
 
+    float eventTime = max(iTimeKeyPress, iTimeCursorChange);
+    float eventDt = iTime - eventTime;
+    if (eventDt < 0.0 || eventDt > 0.62) {
+        fragColor = vec4(0.0);
+        return;
+    }
+
     vec2 center = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
     vec2 halfSize = max(iCurrentCursor.zw * 0.5, vec2(1.0));
     float d = max(boxSdf(fragCoord - center, halfSize), 0.0);
@@ -44,7 +51,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float radius = max(uRadius * pulse, 4.0);
 
     float falloff = exp(-(d * d) / (radius * radius * 0.45));
-    float alpha = falloff * uIntensity;
+    float settleFade = 1.0 - smoothstep(0.28, 0.62, eventDt);
+    float alpha = falloff * uIntensity * settleFade;
 
     vec3 col = mix(iCurrentCursorColor.rgb, iBoxxyAccentColor.rgb, 0.45);
     fragColor = vec4(col, clamp(alpha, 0.0, 1.0));

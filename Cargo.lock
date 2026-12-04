@@ -827,6 +827,7 @@ version = "1.0.0"
 dependencies = [
  "boxxy-bookmarks",
  "boxxy-cli",
+ "boxxy-db",
  "boxxy-preferences",
  "boxxy-sys-utils",
  "boxxy-telemetry",

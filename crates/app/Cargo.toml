@@ -17,6 +17,7 @@ disable-self-update = [
 [dependencies]
 boxxy-bookmarks.workspace = true
 boxxy-cli.workspace = true
+boxxy-db = { path = "../db" }
 boxxy-preferences = { path = "../preferences" }
 boxxy-sys-utils.workspace = true
 boxxy-telemetry.workspace = true

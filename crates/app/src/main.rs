@@ -29,6 +29,10 @@ fn main() -> ExitCode {
     // wait for any exiting parent `boxxy-terminal` to release the session D-Bus name.
     restart_guard::wait_for_restarting_parent(launch_req.replace_existing);
 
+    // Cap UI async worker threads at 4 before initializing `runtime()` so high-core-count
+    // CPUs do not spawn 32+ per-thread glibc `malloc` arenas in the GTK process.
+    boxxy_sys_utils::set_max_runtime_workers(4);
+
     // Enter the global Tokio runtime context so `tokio::spawn` works everywhere on the main thread.
     let _rt_guard = boxxy_sys_utils::runtime().enter();
 

@@ -220,12 +220,31 @@ impl AppMenuComponent {
         include_open_in_files: bool,
         on_before_open: F,
     ) {
+        let menu = self.clone();
+        Self::bind_lazy_app_only_surface(
+            surface,
+            include_open_in_files,
+            move || Some(menu.clone()),
+            on_before_open,
+        );
+    }
+
+    /// Same as [`Self::bind_app_only_surface`], but defers constructing `AppMenuComponent`
+    /// until the user actually right-clicks `surface`.
+    pub fn bind_lazy_app_only_surface<M, F>(
+        surface: &impl IsA<gtk4::Widget>,
+        include_open_in_files: bool,
+        ensure_menu: M,
+        on_before_open: F,
+    ) where
+        M: Fn() -> Option<Self> + 'static,
+        F: Fn() + 'static,
+    {
         let gesture = gtk4::GestureClick::new();
         gesture.set_button(gdk::BUTTON_SECONDARY);
         gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
 
         let surface_weak = surface.upcast_ref().downgrade();
-        let menu = self.clone();
         gesture.connect_pressed(move |gesture, _n_press, x, y| {
             let Some(surface_widget) = surface_weak.upgrade() else {
                 return;
@@ -233,6 +252,9 @@ impl AppMenuComponent {
             if should_defer_secondary_click(&surface_widget, x, y) {
                 return;
             }
+            let Some(menu) = ensure_menu() else {
+                return;
+            };
             let Some(popover_parent) = menu.widget().parent() else {
                 return;
             };

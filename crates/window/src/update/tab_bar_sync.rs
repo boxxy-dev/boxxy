@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,6 +10,74 @@ use crate::application_detector::{
 };
 use crate::state::AppWindowInner;
 use crate::widgets::tab_overview::{shorten_home_path, thumbnail};
+
+/// Maximum number of offscreen background-tab `GdkTexture` previews kept in RAM.
+/// Older tabs render on demand via lock-free Tier 3 `snapshot_panes_fallback` when
+/// `BoxxyTabOverview` opens.
+pub const MAX_CACHED_TAB_THUMBNAILS: usize = 6;
+
+thread_local! {
+    static NEXT_THUMBNAIL_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+fn next_thumbnail_seq() -> u64 {
+    NEXT_THUMBNAIL_SEQ.with(|c| {
+        let next = c.get().wrapping_add(1);
+        c.set(next);
+        next
+    })
+}
+
+fn evict_lru_thumbnail_slots(
+    slots: &[(
+        &Cell<u64>,
+        &RefCell<Option<gdk::Paintable>>,
+        bool, // is_active_tab
+    )],
+    max_cached_background: usize,
+) {
+    loop {
+        let mut bg_cached_count = 0usize;
+        let mut oldest: Option<(u64, usize)> = None;
+        for (idx, (seq, thumb, is_active)) in slots.iter().enumerate() {
+            if *is_active || thumb.borrow().is_none() {
+                continue;
+            }
+            bg_cached_count += 1;
+            let s = seq.get();
+            if oldest.is_none_or(|(min_seq, _)| s < min_seq) {
+                oldest = Some((s, idx));
+            }
+        }
+        if bg_cached_count <= max_cached_background {
+            break;
+        }
+        let Some((_, evict_idx)) = oldest else {
+            break;
+        };
+        *slots[evict_idx].1.borrow_mut() = None;
+        slots[evict_idx].0.set(0);
+    }
+}
+
+fn enforce_tab_thumbnail_mru_cap(inner: &AppWindowInner, active_id: Option<&str>) {
+    let refs: Vec<(
+        &Cell<u64>,
+        &RefCell<Option<gdk::Paintable>>,
+        bool,
+    )> = inner
+        .tabs
+        .iter()
+        .map(|tc| {
+            (
+                tc.thumbnail_seq.as_ref(),
+                tc.cached_thumbnail.as_ref(),
+                active_id.is_some_and(|aid| aid == tc.id),
+            )
+        })
+        .collect();
+    evict_lru_thumbnail_slots(&refs, MAX_CACHED_TAB_THUMBNAILS);
+}
 
 #[must_use]
 pub fn resolve_terminal_bg_rgba(settings: &boxxy_preferences::Settings) -> gdk::RGBA {
@@ -40,7 +108,7 @@ fn capture_controller_thumbnail(
 }
 
 /// Snapshots the currently selected mapped terminal tab into `tc.cached_thumbnail`
-/// before switching tabs or opening `BoxxyTabOverview`.
+/// before switching tabs or opening `BoxxyTabOverview`, enforcing the MRU cap.
 pub fn capture_active_tab_thumbnail(inner: &AppWindowInner) {
     let Some(tc) = inner.active_tab() else {
         return;
@@ -48,7 +116,9 @@ pub fn capture_active_tab_thumbnail(inner: &AppWindowInner) {
     let bg = resolve_terminal_bg_rgba(&inner.current_settings);
     if let Some(paintable) = capture_controller_thumbnail(tc, bg) {
         *tc.cached_thumbnail.borrow_mut() = Some(paintable);
+        tc.thumbnail_seq.set(next_thumbnail_seq());
     }
+    enforce_tab_thumbnail_mru_cap(inner, None);
 }
 
 pub fn sync_tab_titles(inner: &mut AppWindowInner) {
@@ -190,11 +260,16 @@ fn sync_overview_card_details(
         && let Some(fresh) = capture_controller_thumbnail(tc, bg_rgba)
     {
         *tc.cached_thumbnail.borrow_mut() = Some(fresh);
+        tc.thumbnail_seq.set(next_thumbnail_seq());
     }
 
     let cached = tc.cached_thumbnail.borrow().clone();
     if let Some(ref paintable) = cached {
         card.set_thumbnail(Some(paintable), false);
+    } else if let Some(ref on_demand) = capture_controller_thumbnail(tc, bg_rgba) {
+        // Evicted background tabs render on demand via lock-free Tier 3 `snapshot_panes_fallback`
+        // without retaining extra `GdkTexture`s beyond `MAX_CACHED_TAB_THUMBNAILS`.
+        card.set_thumbnail(Some(on_demand), false);
     } else {
         let backdrop = thumbnail::solid_backdrop_paintable(bg_rgba);
         card.set_thumbnail(backdrop.as_ref(), true);
@@ -765,6 +840,47 @@ mod tests {
             assert_eq!(cur_svg.state(), 2);
             assert!(cur_svg.is_playing(), "must resume playback when visible");
             assert!(loop_resumed.get(), "must restart phase loop callback");
+        }
+    }
+
+    #[gtk4::test]
+    fn thumbnail_mru_evicts_oldest_background_tabs_and_preserves_six_most_recent() {
+        let make_slot = |seq: u64, active: bool| {
+            let paintable = thumbnail::solid_backdrop_paintable(gdk::RGBA::BLACK)
+                .expect("synthetic backdrop paintable");
+            (Cell::new(seq), RefCell::new(Some(paintable)), active)
+        };
+
+        // 9 background tabs (seq 10..=18) + 1 active tab (seq 1, active = true).
+        let owned = [
+            make_slot(1, true),
+            make_slot(10, false),
+            make_slot(11, false),
+            make_slot(12, false),
+            make_slot(13, false),
+            make_slot(14, false),
+            make_slot(15, false),
+            make_slot(16, false),
+            make_slot(17, false),
+            make_slot(18, false),
+        ];
+        let refs: Vec<(&Cell<u64>, &RefCell<Option<gdk::Paintable>>, bool)> = owned
+            .iter()
+            .map(|(s, t, a)| (s, t, *a))
+            .collect();
+
+        evict_lru_thumbnail_slots(&refs, MAX_CACHED_TAB_THUMBNAILS);
+
+        // Active tab stays untouched; oldest 3 background tabs (seq 10, 11, 12) are evicted;
+        // 6 most recent background tabs (seq 13..=18) remain cached.
+        assert!(owned[0].1.borrow().is_some(), "active tab must stay intact");
+        for evicted in &owned[1..=3] {
+            assert!(evicted.1.borrow().is_none());
+            assert_eq!(evicted.0.get(), 0);
+        }
+        for retained in &owned[4..=9] {
+            assert!(retained.1.borrow().is_some());
+            assert!(retained.0.get() >= 13);
         }
     }
 }

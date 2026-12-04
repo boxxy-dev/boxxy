@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
@@ -32,6 +33,50 @@ pub(crate) fn record_legacy_reset_backup(bak_path: PathBuf) {
 }
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 5;
+const UI_MAX_CONNECTIONS: u32 = 2;
+
+static USE_UI_POOL_PROFILE: AtomicBool = AtomicBool::new(false);
+
+/// Configures [`Db::new()`] in the calling process to use the lightweight UI pool profile
+/// (`max_connections = 2`, `min_connections = 0`, `idle_timeout = 30s`, `PRAGMA cache_size = -2000`
+/// = 2 MiB max per connection) instead of the 5-connection / 8 MiB daemon pool profile.
+///
+/// Must be called before the first [`Db::new()`] invocation in `boxxy-app`.
+pub fn set_ui_pool_profile() {
+    USE_UI_POOL_PROFILE.store(true, Ordering::Release);
+}
+
+#[derive(Clone, Copy)]
+struct PoolProfile {
+    max_connections: u32,
+    min_connections: u32,
+    idle_timeout: Option<Duration>,
+    cache_size_pragma: &'static str,
+}
+
+impl PoolProfile {
+    const DAEMON: Self = Self {
+        max_connections: DEFAULT_MAX_CONNECTIONS,
+        min_connections: 0,
+        idle_timeout: Some(Duration::from_secs(600)),
+        cache_size_pragma: "-8000",
+    };
+
+    const UI: Self = Self {
+        max_connections: UI_MAX_CONNECTIONS,
+        min_connections: 0,
+        idle_timeout: Some(Duration::from_secs(30)),
+        cache_size_pragma: "-2000",
+    };
+
+    fn current() -> Self {
+        if USE_UI_POOL_PROFILE.load(Ordering::Acquire) {
+            Self::UI
+        } else {
+            Self::DAEMON
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Db {
@@ -45,7 +90,7 @@ impl Db {
         let db = DB
             .get_or_try_init(|| async {
                 let db_path = Self::default_db_path();
-                Self::open_at_with_max_connections(&db_path, DEFAULT_MAX_CONNECTIONS).await
+                Self::open_at_with_profile(&db_path, PoolProfile::current()).await
             })
             .await?;
 
@@ -55,10 +100,15 @@ impl Db {
     /// Opens a file-backed `Db` at an explicit `db_path` without touching the process-wide
     /// `OnceCell` singleton. Useful for isolated disk/WAL/migration tests and headless tools.
     pub async fn open_at(db_path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_at_with_max_connections(db_path.as_ref(), DEFAULT_MAX_CONNECTIONS).await
+        Self::open_at_with_profile(db_path.as_ref(), PoolProfile::DAEMON).await
     }
 
-    async fn open_at_with_max_connections(db_path: &Path, max_connections: u32) -> Result<Self> {
+    /// Opens a file-backed `Db` using the lightweight UI connection and page-cache profile.
+    pub async fn open_at_ui_profile(db_path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_at_with_profile(db_path.as_ref(), PoolProfile::UI).await
+    }
+
+    async fn open_at_with_profile(db_path: &Path, profile: PoolProfile) -> Result<Self> {
         if let Some(parent) = db_path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -79,10 +129,12 @@ impl Db {
             .busy_timeout(Duration::from_secs(10))
             .foreign_keys(true)
             .pragma("temp_store", "MEMORY")
-            .pragma("cache_size", "-8000");
+            .pragma("cache_size", profile.cache_size_pragma);
 
         let pool = SqlitePoolOptions::new()
-            .max_connections(max_connections)
+            .min_connections(profile.min_connections)
+            .max_connections(profile.max_connections)
+            .idle_timeout(profile.idle_timeout)
             .connect_with(options)
             .await
             .context("Failed to connect to SQLite database")?;
@@ -210,5 +262,31 @@ mod tests {
             .unwrap()
             .expect("memory persisted across reopen");
         assert_eq!(loaded.content, "dark");
+    }
+
+    #[tokio::test]
+    async fn ui_pool_profile_enforces_2mib_cache_wal_and_crud() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("ui_profile.db");
+
+        let db = Db::open_at_ui_profile(&db_path).await.unwrap();
+        let cache_size: (i64,) = sqlx::query_as("PRAGMA cache_size")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(cache_size.0, -2000);
+
+        let journal_mode: (String,) = sqlx::query_as("PRAGMA journal_mode")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(journal_mode.0.to_ascii_lowercase(), "wal");
+
+        db.store().insert_msgbar_history("ls -la", "[]").await.unwrap();
+        let history = db.store().get_recent_msgbar_history(10).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].text, "ls -la");
+
+        db.pool().close().await;
     }
 }

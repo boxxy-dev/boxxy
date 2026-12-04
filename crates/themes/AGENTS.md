@@ -3,7 +3,7 @@
 ## Responsibilities
 Palette-driven terminal theme engine and modular Custom Boxxy App Theme engine (`app_theme/{mod,colors,oklch,community,cascade}.rs` + `color_dot.rs`).
 > **Full Specification:** See [`BOXXY_THEME_API.md`](./BOXXY_THEME_API.md) for the complete 4-layer CSS cascade, `Boxxy Dark` / `Boxxy Light` 3-color triad tables (`accent`, `secondary`, `highlight`), `@define-color` variable-to-component mapping, Shadow vs. Non-Shadow matrix, unified button geometry rules, and Community `.toml` Theme API.
-- **Terminal Palettes:** The terminal palette is the single source of truth for terminal foreground/background, ANSI 16 colors, `.terminal-header` / `.claw-drawer` CSS overrides, and GtkSourceView XML schemes generated at compile-time and cached at runtime.
+- **Terminal Palettes:** The terminal palette is the single source of truth for terminal foreground/background, ANSI 16 colors, `.terminal-header` / `.claw-drawer` CSS overrides, and GtkSourceView XML schemes formatted on demand only for the active palette.
 - **Custom Boxxy App Themes (`app_theme/`):** Styles the application chrome (Sidebars, Preferences, HeaderBars, Popovers, Dialogs, Buttons, Navigation pills, Tags, and Discovery Badges) independently of the terminal canvas using a 4-layer GTK `CssProvider` cascade:
   1. `resources/style.css` (`PRIORITY_APPLICATION` = 600) — Always-active geometry and Default GTK fallback (including native Adwaita `@define-color` fallbacks for `@boxxy_secondary_*`, `@boxxy_highlight_*`, and `@boxxy_search_match_*`).
   2. `resources/themes/boxxy_skeleton.css` + `resources/themes/boxxy/*.css` (`STYLE_PROVIDER_PRIORITY_USER` = 800) — Modular playful neo-brutalist Boxxy skeleton loaded via native GTK `@import` statements into a single `CssProvider` when `AppThemeMode::Boxxy` is active (`tokens.css`, `reset.css`, `chrome.css`, `tabs.css`, `sidebar.css`, `buttons.css`, `inputs.css`, `lists-cards.css`, `menus-popovers.css`, `scrollbars.css`, `claw.css`, `dialogs-widgets.css`). Auto-bundled into `resources/resources.gresource.xml` by `crates/app/build.rs`.
@@ -15,15 +15,13 @@ Palette-driven terminal theme engine and modular Custom Boxxy App Theme engine (
 ## Data Structures
 
 ### `PaletteVariantStatic`
-A statically allocated light-or-dark variant of a palette:
+A compact statically allocated light-or-dark variant of a palette:
 ```rust
 pub struct PaletteVariantStatic {
     pub background: &'static str,  // hex
     pub foreground: &'static str,
     pub cursor:     &'static str,
     pub colors:     [&'static str; 16],  // ANSI Color0–Color15
-    pub gtk_css:    &'static str,
-    pub sourceview_xml: &'static str,
 }
 ```
 
@@ -51,12 +49,12 @@ Loads a single palette by exact or normalized display name stored in settings (e
 "Adventure Time"). Returns `None` for "System" / "" (pure Adwaita, no custom palette).
 
 ### `apply_palette(palette: Option<&ParsedPaletteStatic>, dark_mode: bool)`
-Applies GTK/Libadwaita theming derived from the palette by loading the pre-generated CSS string.
+Applies GTK/Libadwaita theming derived from the active palette by formatting CSS on demand via `generate_gtk_css` when `(palette.id, dark_mode)` changes (`LAST_PALETTE_KEY`).
 - Manages a `thread_local!` `CssProvider` so old providers are removed before the new one is added.
 - Passing `None` clears the custom CSS provider.
 
 ### `apply_sourceview_palette(buffer: &sourceview5::Buffer, palette: Option<&ParsedPaletteStatic>, dark_mode: bool)`
-Writes the pre-generated GtkSourceView XML style scheme to `~/.config/boxxy-terminal/styles/{id}.xml`, and activates it on the buffer.
+Formats the active GtkSourceView XML style scheme on demand via `generate_sourceview_xml` (caching written `(id, dark_mode)` pairs in `WRITTEN_SCHEMES`), writes `~/.config/boxxy-terminal/styles/{id}.xml`, and activates it on the buffer.
 
 ### Background Image Helpers
 - `get_texture_from_path(path: &str) -> Option<gdk::Texture>`: Retrieves a texture from the global cache, loading it from disk if necessary.
@@ -75,10 +73,9 @@ black = '#21222c'
 ```
 
 ## Build Process (`build.rs`)
-To avoid expensive string parsing and CSS/XML generation at runtime, `build.rs` reads all TOML files in `resources/palettes/` during compilation. It generates `OUT_DIR/generated_themes.rs`, which contains a static `THEMES` array holding all `ParsedPaletteStatic` instances, complete with pre-calculated HSL-adjusted CSS and SourceView XML strings.
+`build.rs` parses all 889 TOML files in `resources/palettes/` at compile time and generates `OUT_DIR/generated_themes.rs` containing only compact `PaletteVariantStatic` hex color constants (deduplicating identical `light` and `dark` variants into a single `const`) and the static `THEMES` slice — keeping `.rodata` compact instead of baking 1,778 expanded CSS/XML string literals into the binary.
 
 ## Design Notes
-- No per-theme CSS/XML files shipped with the binary — everything is generated from TOML and baked directly into the static executable data.
-- HSL math helpers (`darken`, `lighten`, `transform_lightness`) are executed entirely within `build.rs`.
-- `thread_local! { CURRENT_PROVIDER }` tracks the active `gtk::CssProvider` for removal.
+- No per-theme CSS/XML files shipped with the binary — color tables are baked into compact static structs, while `generate_gtk_css` and `generate_sourceview_xml` format HSL-adjusted strings strictly for the 1 active palette on theme switch.
+- `thread_local! { CURRENT_PROVIDER, LAST_PALETTE_KEY }` tracks the active `gtk::CssProvider` for $O(1)$ no-op skips and clean provider replacement.
 

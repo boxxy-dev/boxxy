@@ -30,9 +30,12 @@ crates/db/
 ```
 
 ## Connection & Security Posture (`lib.rs`)
-- **Location**: Resolves via `boxxy_sys_utils::get_config_dir().join("boxxyclaw/boxxy.db")`. Use `Db::open_at(path)` for isolated file-backed tests and `Db::new_in_memory()` (`max_connections = 1`, `idle_timeout = None`, `max_lifetime = None`) for unit tests.
+- **Location**: Resolves via `boxxy_sys_utils::get_config_dir().join("boxxyclaw/boxxy.db")`. Use `Db::open_at(path)` / `Db::open_at_ui_profile(path)` for isolated file-backed tests and `Db::new_in_memory()` (`max_connections = 1`, `idle_timeout = None`, `max_lifetime = None`) for unit tests.
+- **Role-Specific Pool Profiles (`set_ui_pool_profile`)**:
+  - **Daemon profile (`boxxy-agent`, default):** `max_connections = 5`, `min_connections = 0`, `idle_timeout = 600s`, `PRAGMA cache_size = -8000` (8 MiB per connection) for concurrent swarm/FTS5/dreaming workloads.
+  - **UI profile (`boxxy-app`, via `boxxy_db::set_ui_pool_profile()`):** `max_connections = 2`, `min_connections = 0`, `idle_timeout = 30s`, `PRAGMA cache_size = -2000` (2 MiB per connection), reaping idle SQLite worker threads and capping UI page-cache memory at `<= 4 MiB`.
 - **Owner-Only Permissions**: On Unix, parent directories are restricted to `0700` and `boxxy.db` (plus `-wal`, `-shm`, `.bak`, and `.migrate.lock` sidecars) are restricted to `0600` without opening/closing existing files (preserving POSIX `fcntl` advisory locks).
-- **SQLite Pragmas**: Configured with `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 10s`, `foreign_keys = ON`, `temp_store = MEMORY`, and `cache_size = -8000` (8 MiB per connection).
+- **SQLite Pragmas**: Configured with `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 10s`, `foreign_keys = ON`, `temp_store = MEMORY`, and profile-scoped `cache_size`.
 
 ## Journaled Migration System (`migrations.rs` & `migrations/`)
 Boxxy uses an OpenCode-style `migration` journal table designed for continuous commit-based updates across Native Nightly, Flatpak, and Nix without sequential integer collisions across Git branches:

@@ -109,6 +109,94 @@ pub fn can_self_update() -> bool {
     )
 }
 
+/// Lightweight Linux `/proc/<pid>/smaps_rollup` + thread/FD footprint snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ProcessFootprint {
+    pub rss_kib: u64,
+    pub pss_kib: u64,
+    pub anonymous_kib: u64,
+    pub private_dirty_kib: u64,
+    pub thread_count: usize,
+    pub open_fds: usize,
+}
+
+impl ProcessFootprint {
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn format_human(&self) -> String {
+        let to_mib = |kib: u64| kib as f64 / 1024.0;
+        format!(
+            "RSS {:.1} MiB, PSS {:.1} MiB, Anon {:.1} MiB, PrivDirty {:.1} MiB, {} threads, {} FDs",
+            to_mib(self.rss_kib),
+            to_mib(self.pss_kib),
+            to_mib(self.anonymous_kib),
+            to_mib(self.private_dirty_kib),
+            self.thread_count,
+            self.open_fds
+        )
+    }
+}
+
+#[must_use]
+pub(crate) fn parse_smaps_rollup_kib(content: &str) -> Option<(u64, u64, u64, u64)> {
+    let mut rss = None;
+    let mut pss = None;
+    let mut anon = 0u64;
+    let mut priv_dirty = 0u64;
+
+    for line in content.lines() {
+        let Some((key, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let val = rest
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<u64>().ok());
+        let Some(kib) = val else {
+            continue;
+        };
+        match key.trim() {
+            "Rss" => rss = Some(kib),
+            "Pss" => pss = Some(kib),
+            "Anonymous" => anon = kib,
+            "Private_Dirty" => priv_dirty = kib,
+            _ => {}
+        }
+    }
+    Some((rss?, pss.unwrap_or(0), anon, priv_dirty))
+}
+
+/// Reads memory, thread, and open file-descriptor counts for `pid` from `/proc/<pid>`.
+///
+/// Returns `None` on non-Linux platforms or if `/proc/<pid>` is unreadable.
+#[must_use]
+pub fn read_process_footprint(pid: u32) -> Option<ProcessFootprint> {
+    #[cfg(target_os = "linux")]
+    {
+        let proc_root = PathBuf::from(format!("/proc/{pid}"));
+        let rollup_raw = std::fs::read_to_string(proc_root.join("smaps_rollup")).ok()?;
+        let (rss_kib, pss_kib, anonymous_kib, private_dirty_kib) =
+            parse_smaps_rollup_kib(&rollup_raw)?;
+        let thread_count = std::fs::read_dir(proc_root.join("task"))
+            .map_or(0, std::iter::Iterator::count);
+        let open_fds = std::fs::read_dir(proc_root.join("fd"))
+            .map_or(0, std::iter::Iterator::count);
+        Some(ProcessFootprint {
+            rss_kib,
+            pss_kib,
+            anonymous_kib,
+            private_dirty_kib,
+            thread_count,
+            open_fds,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +304,22 @@ mod tests {
         assert!(
             !can_self_update(),
             "Self-update must be disabled in dev mode"
+        );
+    }
+
+    #[test]
+    fn smaps_rollup_parser_extracts_rss_pss_anon_and_private_dirty() {
+        let sample = "\
+55a000000000-7ffd00000000 ---p 00000000 00:00 0                          [rollup]
+Rss:              184320 kB
+Pss:              152400 kB
+Anonymous:         61440 kB
+Private_Clean:      4096 kB
+Private_Dirty:     65536 kB
+";
+        assert_eq!(
+            parse_smaps_rollup_kib(sample),
+            Some((184_320, 152_400, 61_440, 65_536))
         );
     }
 }

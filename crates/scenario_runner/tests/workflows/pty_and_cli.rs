@@ -137,3 +137,100 @@ async fn cli_doctor_and_env_actions_succeed_against_isolated_config_dir() {
 
     ws.teardown().await;
 }
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn ten_tab_pty_and_registry_spawn_close_loop_leaves_zero_leaked_entries_or_buffers() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    let char_registry = boxxy_agent::claw::CharacterRegistry::load_or_default(&ws.db).await;
+    let first_char_id = char_registry
+        .snapshot()
+        .await
+        .catalog
+        .first()
+        .expect("seeded character catalog")
+        .config
+        .id
+        .clone();
+    let workspace_reg = boxxy_claw::registry::workspace::global_workspace().await;
+
+    let mut spawned_pids = Vec::with_capacity(10);
+    let mut pane_ids = Vec::with_capacity(10);
+
+    for idx in 0..10 {
+        let pane_id = format!("pane-scale-loop-{idx}");
+        let owner = format!(":1.scale_{idx}");
+
+        // 1. Spawn a real PTY + bash session and verify prompt readiness.
+        let pty = ws
+            .spawn_pty_bash(&pane_id, &owner)
+            .await
+            .expect("spawn loop PTY");
+        let pid = pty.pid();
+        pty.send_line(&format!("printf 'TAB_READY_%d\\n' {idx}"))
+            .expect("write ready marker");
+        pty.wait_for_output(&format!("TAB_READY_{idx}"), TIMEOUT)
+            .await
+            .expect("observe tab output");
+
+        // 2. Register in WorkspaceRegistry and claim + release a character on CharacterRegistry.
+        workspace_reg
+            .update_pane_state(
+                pane_id.clone(),
+                None,
+                None,
+                ws.path().to_string_lossy().into_owned(),
+                Some("printf".to_string()),
+                Some(format!("TAB_READY_{idx}")),
+            )
+            .await;
+        let claimed = char_registry
+            .try_claim(
+                pane_id.clone(),
+                boxxy_claw_protocol::characters::HolderKind::Pane,
+                first_char_id.clone(),
+                owner,
+            )
+            .await
+            .expect("claim character in loop");
+        assert!(!claimed.session_id.is_empty());
+
+        // 3. Close the pane cleanly (release claim, unregister workspace pane, remove PTY).
+        assert!(char_registry.release_holder(&pane_id).await.is_some());
+        workspace_reg.unregister_pane(pane_id.clone()).await;
+        drop(pty);
+        ws.agent_state.pty_registry.remove(pid).await;
+
+        spawned_pids.push(pid);
+        pane_ids.push(pane_id);
+    }
+
+    assert!(
+        workspace_reg.get_all_agents().await.is_empty(),
+        "WorkspaceRegistry must return to 0 panes after closing all 10 tabs"
+    );
+    assert!(
+        char_registry.snapshot().await.claims.is_empty(),
+        "CharacterRegistry must hold 0 claims after closing all 10 tabs"
+    );
+    assert!(
+        ws.agent_state.pty_registry.list_detached().await.is_empty(),
+        "PtyRegistry must retain 0 detached RingBuffers after closing all 10 tabs"
+    );
+    for (pane_id, pid) in pane_ids.iter().zip(spawned_pids) {
+        assert!(
+            ws.agent_state
+                .pty_registry
+                .find_pid_by_pane_id(pane_id)
+                .await
+                .is_none(),
+            "PtyRegistry must not leak closed pane {pane_id}"
+        );
+        assert!(
+            ws.agent_state.pty_registry.process_state(pid).await.is_none(),
+            "PtyRegistry must not retain removed pid {pid}"
+        );
+    }
+
+    ws.teardown().await;
+}

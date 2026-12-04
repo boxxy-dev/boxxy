@@ -4,9 +4,35 @@
 //! can `fork()`/`setsid()` cleanly before any Tokio worker threads are spawned.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::runtime::Runtime;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static MAX_RUNTIME_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets an upper bound on the number of async worker threads spawned when [`runtime()`]
+/// initializes for the first time (`0` leaves it uncapped).
+///
+/// Must be called before the first [`runtime()`] call in the process (`4` in `boxxy-app`,
+/// `8` in `boxxy-agent`) to prevent 32-thread CPUs from fragmenting glibc per-thread
+/// `malloc` arenas across idle worker threads. Explicit `TOKIO_WORKER_THREADS` overrides
+/// in the environment always take precedence.
+pub fn set_max_runtime_workers(max: usize) {
+    MAX_RUNTIME_WORKERS.store(max, Ordering::Release);
+}
+
+/// Computes the bounded Tokio worker thread count for `available` logical CPUs and `max_cap`.
+#[must_use]
+pub fn effective_worker_threads(available: usize, max_cap: usize) -> usize {
+    let base = available.max(2);
+    if max_cap == 0 {
+        base
+    } else if max_cap == 1 {
+        1
+    } else {
+        base.clamp(2, max_cap)
+    }
+}
 
 /// Returns a reference to the global multi-threaded Tokio runtime.
 ///
@@ -23,13 +49,20 @@ pub fn runtime() -> &'static Runtime {
         // capacity) and cap busy ticks at 64 (Tokio 1.54+) so bursts of PTY/D-Bus
         // readiness do not overflow a busy worker's local queue into the global
         // injection queue.
-        tokio::runtime::Builder::new_multi_thread()
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder
             .enable_all()
             .max_io_events_per_tick(256)
             .max_io_events_per_busy_tick(64)
-            .thread_name("boxxy-worker")
-            .build()
-            .expect("Failed to create Tokio runtime")
+            .thread_name("boxxy-worker");
+
+        let max_cap = MAX_RUNTIME_WORKERS.load(Ordering::Acquire);
+        if max_cap > 0 && std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+            let avail = std::thread::available_parallelism().map_or(4, usize::from);
+            builder.worker_threads(effective_worker_threads(avail, max_cap));
+        }
+
+        builder.build().expect("Failed to create Tokio runtime")
     })
 }
 
@@ -43,6 +76,16 @@ pub fn current_worker_index() -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_worker_threads_clamps_high_core_counts_and_preserves_minimum() {
+        assert_eq!(effective_worker_threads(1, 4), 2);
+        assert_eq!(effective_worker_threads(4, 4), 4);
+        assert_eq!(effective_worker_threads(32, 4), 4);
+        assert_eq!(effective_worker_threads(32, 8), 8);
+        assert_eq!(effective_worker_threads(16, 0), 16);
+        assert_eq!(effective_worker_threads(16, 1), 1);
+    }
 
     #[test]
     fn test_runtime_and_worker_index() {

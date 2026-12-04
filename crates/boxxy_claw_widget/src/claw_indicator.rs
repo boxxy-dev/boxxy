@@ -8,9 +8,21 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[derive(Clone)]
+struct DrawerPill {
+    hbox: gtk::Box,
+    revealer: gtk::Revealer,
+    spinner_svg: gtk::Svg,
+    spinner_playing: Rc<Cell<bool>>,
+    spinner: gtk::Image,
+    label: gtk::Label,
+    cancel_btn: gtk::Button,
+}
+
+#[derive(Clone)]
 pub struct ClawIndicator {
-    container: gtk::Box,       // Detailed thinking pill (inside drawer)
-    hbox: gtk::Box,            // Drawer pill container
+    container: gtk::Box, // Outer slot for the detailed thinking pill (inside drawer)
+    drawer_pill: Rc<RefCell<Option<DrawerPill>>>,
+    cancel_callbacks: Rc<RefCell<Vec<Box<dyn Fn()>>>>,
     badge_container: gtk::Box, // Floating top-right overlay (always over terminal)
     badge_box: gtk::Box,
     badge_label: gtk::Label,
@@ -25,12 +37,6 @@ pub struct ClawIndicator {
     sleep_icon: gtk::Image,
     vibe_icon: gtk::Image,
     lock_icon: gtk::Image,
-    revealer: gtk::Revealer,
-    spinner_svg: gtk::Svg,
-    spinner_playing: Rc<Cell<bool>>,
-    spinner: gtk::Image,
-    label: gtk::Label,
-    cancel_btn: gtk::Button,
     alert_type: Rc<Cell<u8>>, // 0 = none, 1 = lazy error, 2 = proactive diagnosis
     is_active: Rc<Cell<bool>>,
     is_evicted: Rc<Cell<bool>>,
@@ -83,9 +89,142 @@ impl ClawIndicator {
             .can_target(false)
             .build();
 
-        // 2. Detailed Thinking Indicator Widget (embedded inside the drawer's bottom row)
+        // 2. Outer container for the in-drawer thinking pill; inner widgets and
+        //    `boxxy-spinner.gpa` are constructed lazily on first `widget()` / `show_thinking()`.
         let container = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         container.set_valign(gtk::Align::Center);
+
+        // 3. Floating Lazy-Error / Proactive Diagnosis Alert Pill (over terminal corner)
+        let alert_revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::Crossfade)
+            .transition_duration(220)
+            .reveal_child(false)
+            .can_target(false)
+            .build();
+
+        let alert_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        alert_hbox.set_valign(gtk::Align::Center);
+        alert_hbox.add_css_class("claw-status-pill");
+
+        let alert_icon = gtk::Image::from_icon_name("boxxy-dialog-warning-symbolic");
+        alert_icon.set_pixel_size(13);
+        alert_hbox.append(&alert_icon);
+
+        let alert_label = gtk::Label::new(Some("Error Detected"));
+        alert_label.add_css_class("status-label");
+        alert_hbox.append(&alert_label);
+
+        let alert_action_btn = gtk::Button::builder()
+            .label("Diagnose")
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
+        alert_hbox.append(&alert_action_btn);
+
+        let alert_dismiss_btn = gtk::Button::builder()
+            .icon_name("boxxy-window-close-symbolic")
+            .css_classes(["flat", "circular"])
+            .tooltip_text("Dismiss")
+            .valign(gtk::Align::Center)
+            .build();
+        alert_hbox.append(&alert_dismiss_btn);
+
+        alert_revealer.set_child(Some(&alert_hbox));
+        badge_container.append(&alert_revealer);
+
+        // 4. Passive Floating Character Badge. Starts hidden — only surfaces once
+        //    the daemon sends an Identity event with a real agent name.
+        let badge_revealer = gtk::Revealer::new();
+        badge_revealer.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+        badge_revealer.set_transition_duration(280);
+        badge_revealer.set_reveal_child(false);
+        badge_revealer.set_can_target(false);
+
+        let badge_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        badge_box.add_css_class("badge-label");
+        badge_box.set_valign(gtk::Align::Center);
+        badge_box.set_height_request(20);
+        badge_box.set_can_target(false);
+
+        let badge_label = gtk::Label::builder().valign(gtk::Align::Center).build();
+        badge_box.append(&badge_label);
+
+        let clock_icon = gtk::Image::builder()
+            .icon_name("boxxy-timer-symbolic")
+            .visible(false)
+            .build();
+        badge_box.append(&clock_icon);
+
+        let sleep_icon = gtk::Image::builder()
+            .icon_name("boxxy-bedtime-symbolic")
+            .visible(false)
+            .css_classes(["warning"])
+            .build();
+        badge_box.append(&sleep_icon);
+
+        let vibe_icon = gtk::Image::builder()
+            .icon_name("boxxy-vibe-symbolic")
+            .visible(false)
+            .build();
+        badge_box.append(&vibe_icon);
+
+        let lock_icon = gtk::Image::builder()
+            .icon_name("boxxy-lock-symbolic")
+            .visible(false)
+            .build();
+        badge_box.append(&lock_icon);
+
+        badge_revealer.set_child(Some(&badge_box));
+        badge_container.append(&badge_revealer);
+
+        let ind = Self {
+            container,
+            drawer_pill: Rc::new(RefCell::new(None)),
+            cancel_callbacks: Rc::new(RefCell::new(Vec::new())),
+            badge_container,
+            badge_box,
+            badge_label,
+            badge_revealer,
+            alert_revealer,
+            alert_hbox,
+            alert_icon,
+            alert_label,
+            alert_action_btn,
+            alert_dismiss_btn,
+            clock_icon,
+            sleep_icon,
+            vibe_icon,
+            lock_icon,
+            alert_type: Rc::new(Cell::new(0)),
+            is_active: Rc::new(Cell::new(false)),
+            is_evicted: Rc::new(Cell::new(false)),
+            is_off: Rc::new(Cell::new(false)),
+            has_tasks: Rc::new(Cell::new(false)),
+            host_display_name: Rc::new(RefCell::new(String::new())),
+            host_slug: Rc::new(RefCell::new(String::new())),
+            host_character_id: Rc::new(RefCell::new(String::new())),
+            active_badge_class: Rc::new(RefCell::new(String::new())),
+            active_pill_class: Rc::new(RefCell::new(String::new())),
+            is_drawer_open: Rc::new(Cell::new(false)),
+            is_claw_active: Rc::new(Cell::new(false)),
+            is_busy_hidden: Rc::new(Cell::new(false)),
+            hide_character_badge: Rc::new(Cell::new(false)),
+        };
+
+        {
+            let ind_dismiss = ind.clone();
+            ind.alert_dismiss_btn.connect_clicked(move |_| {
+                ind_dismiss.dismiss_alert();
+            });
+        }
+
+        ind
+    }
+
+    fn ensure_drawer_pill(&self) -> DrawerPill {
+        if let Some(existing) = self.drawer_pill.borrow().clone() {
+            return existing;
+        }
 
         let revealer = gtk::Revealer::new();
         revealer.set_transition_type(gtk::RevealerTransitionType::SlideRight);
@@ -94,6 +233,12 @@ impl ClawIndicator {
         let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         hbox.set_valign(gtk::Align::Center);
         hbox.add_css_class("claw-status-pill");
+        {
+            let cur_cls = self.active_pill_class.borrow();
+            if !cur_cls.is_empty() {
+                hbox.add_css_class(&cur_cls);
+            }
+        }
 
         let spinner_svg =
             gtk::Svg::from_resource("/dev/boxxy/BoxxyTerminal/icons/boxxy-spinner.gpa");
@@ -182,147 +327,53 @@ impl ClawIndicator {
             .tooltip_text("Cancel")
             .valign(gtk::Align::Center)
             .build();
+        {
+            let callbacks = self.cancel_callbacks.clone();
+            cancel_btn.connect_clicked(move |_| {
+                let len = callbacks.borrow().len();
+                for idx in 0..len {
+                    let cb_ptr = callbacks
+                        .borrow()
+                        .get(idx)
+                        .map(|cb| std::ptr::from_ref::<dyn Fn()>(cb.as_ref()));
+                    if let Some(ptr) = cb_ptr {
+                        // SAFETY: `callbacks` lives on the GTK main thread and is never
+                        // shrunk/removed; indexing by position avoids holding a `RefCell`
+                        // borrow while user callbacks run.
+                        unsafe { (*ptr)() };
+                    }
+                }
+            });
+        }
         hbox.append(&cancel_btn);
 
         revealer.set_child(Some(&hbox));
-        container.append(&revealer);
+        self.container.append(&revealer);
 
-        // 3. Floating Lazy-Error / Proactive Diagnosis Alert Pill (over terminal corner)
-        let alert_revealer = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::Crossfade)
-            .transition_duration(220)
-            .reveal_child(false)
-            .can_target(false)
-            .build();
-
-        let alert_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        alert_hbox.set_valign(gtk::Align::Center);
-        alert_hbox.add_css_class("claw-status-pill");
-
-        let alert_icon = gtk::Image::from_icon_name("boxxy-dialog-warning-symbolic");
-        alert_icon.set_pixel_size(13);
-        alert_hbox.append(&alert_icon);
-
-        let alert_label = gtk::Label::new(Some("Error Detected"));
-        alert_label.add_css_class("status-label");
-        alert_hbox.append(&alert_label);
-
-        let alert_action_btn = gtk::Button::builder()
-            .label("Diagnose")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .build();
-        alert_hbox.append(&alert_action_btn);
-
-        let alert_dismiss_btn = gtk::Button::builder()
-            .icon_name("boxxy-window-close-symbolic")
-            .css_classes(["flat", "circular"])
-            .tooltip_text("Dismiss")
-            .valign(gtk::Align::Center)
-            .build();
-        alert_hbox.append(&alert_dismiss_btn);
-
-        alert_revealer.set_child(Some(&alert_hbox));
-        badge_container.append(&alert_revealer);
-
-        // 4. Passive Floating Character Badge. Starts hidden — only surfaces once
-        //    the daemon sends an Identity event with a real agent name.
-        let badge_revealer = gtk::Revealer::new();
-        badge_revealer.set_transition_type(gtk::RevealerTransitionType::Crossfade);
-        badge_revealer.set_transition_duration(280);
-        badge_revealer.set_reveal_child(false);
-        badge_revealer.set_can_target(false);
-
-        let badge_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        badge_box.add_css_class("badge-label");
-        badge_box.set_valign(gtk::Align::Center);
-        badge_box.set_height_request(20);
-        badge_box.set_can_target(false);
-
-        let badge_label = gtk::Label::builder().valign(gtk::Align::Center).build();
-        badge_box.append(&badge_label);
-
-        let clock_icon = gtk::Image::builder()
-            .icon_name("boxxy-timer-symbolic")
-            .visible(false)
-            .build();
-        badge_box.append(&clock_icon);
-
-        let sleep_icon = gtk::Image::builder()
-            .icon_name("boxxy-bedtime-symbolic")
-            .visible(false)
-            .css_classes(["warning"])
-            .build();
-        badge_box.append(&sleep_icon);
-
-        let vibe_icon = gtk::Image::builder()
-            .icon_name("boxxy-vibe-symbolic")
-            .visible(false)
-            .build();
-        badge_box.append(&vibe_icon);
-
-        let lock_icon = gtk::Image::builder()
-            .icon_name("boxxy-lock-symbolic")
-            .visible(false)
-            .build();
-        badge_box.append(&lock_icon);
-
-        badge_revealer.set_child(Some(&badge_box));
-        badge_container.append(&badge_revealer);
-
-        let ind = Self {
-            container,
+        let pill = DrawerPill {
             hbox,
-            badge_container,
-            badge_box,
-            badge_label,
-            badge_revealer,
-            alert_revealer,
-            alert_hbox,
-            alert_icon,
-            alert_label,
-            alert_action_btn,
-            alert_dismiss_btn,
-            clock_icon,
-            sleep_icon,
-            vibe_icon,
-            lock_icon,
             revealer,
             spinner_svg,
             spinner_playing,
             spinner,
             label,
             cancel_btn,
-            alert_type: Rc::new(Cell::new(0)),
-            is_active: Rc::new(Cell::new(false)),
-            is_evicted: Rc::new(Cell::new(false)),
-            is_off: Rc::new(Cell::new(false)),
-            has_tasks: Rc::new(Cell::new(false)),
-            host_display_name: Rc::new(RefCell::new(String::new())),
-            host_slug: Rc::new(RefCell::new(String::new())),
-            host_character_id: Rc::new(RefCell::new(String::new())),
-            active_badge_class: Rc::new(RefCell::new(String::new())),
-            active_pill_class: Rc::new(RefCell::new(String::new())),
-            is_drawer_open: Rc::new(Cell::new(false)),
-            is_claw_active: Rc::new(Cell::new(false)),
-            is_busy_hidden: Rc::new(Cell::new(false)),
-            hide_character_badge: Rc::new(Cell::new(false)),
         };
-
-        {
-            let ind_dismiss = ind.clone();
-            ind.alert_dismiss_btn.connect_clicked(move |_| {
-                ind_dismiss.dismiss_alert();
-            });
-        }
-
-        ind
+        *self.drawer_pill.borrow_mut() = Some(pill.clone());
+        pill
     }
 
-    /// Detailed thinking indicator for the Drawer.
+    /// Detailed thinking indicator for the Drawer (lazily constructs spinner & controls).
     #[must_use]
-    pub const fn widget(&self) -> &gtk::Box {
+    pub fn widget(&self) -> &gtk::Box {
+        let _ = self.ensure_drawer_pill();
         &self.container
+    }
+
+    /// Returns `true` once the in-drawer spinner pill (`boxxy-spinner.gpa`) has been constructed.
+    #[must_use]
+    pub fn is_drawer_pill_mounted(&self) -> bool {
+        self.drawer_pill.borrow().is_some()
     }
 
     /// Persistent floating badge & lazy-error pill for the Terminal Overlay.
@@ -343,10 +394,10 @@ impl ClawIndicator {
         on_proactive_click: F3,
     ) {
         let ind_cancel = self.clone();
-        self.cancel_btn.connect_clicked(move |_| {
+        self.cancel_callbacks.borrow_mut().push(Box::new(move || {
             ind_cancel.hide();
             on_cancel();
-        });
+        }));
 
         let ind_action = self.clone();
         self.alert_action_btn.connect_clicked(move |_| {
@@ -361,17 +412,35 @@ impl ClawIndicator {
     }
 
     pub fn trigger_cancel(&self) {
-        self.cancel_btn.emit_clicked();
+        if let Some(pill) = self.drawer_pill.borrow().clone() {
+            pill.cancel_btn.emit_clicked();
+        } else {
+            let len = self.cancel_callbacks.borrow().len();
+            for idx in 0..len {
+                let cb_ptr = self
+                    .cancel_callbacks
+                    .borrow()
+                    .get(idx)
+                    .map(|cb| std::ptr::from_ref::<dyn Fn()>(cb.as_ref()));
+                if let Some(ptr) = cb_ptr {
+                    // SAFETY: `cancel_callbacks` is append-only on the GTK main thread.
+                    unsafe { (*ptr)() };
+                }
+            }
+        }
     }
 
     pub fn connect_cancelled<F: Fn() + 'static>(&self, f: F) {
-        self.cancel_btn.connect_clicked(move |_| {
-            f();
-        });
+        self.cancel_callbacks.borrow_mut().push(Box::new(f));
     }
 
     pub fn grab_cancel_focus(&self) -> bool {
-        self.cancel_btn.grab_focus()
+        let maybe_btn = self
+            .drawer_pill
+            .borrow()
+            .as_ref()
+            .map(|p| p.cancel_btn.clone());
+        maybe_btn.is_some_and(|btn| btn.grab_focus())
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -482,6 +551,7 @@ impl ClawIndicator {
     }
 
     pub fn show_thinking(&self, agent_name: &str, tool_name: Option<&str>) {
+        let pill = self.ensure_drawer_pill();
         self.dismiss_alert();
         self.is_active.set(true);
         self.container.set_visible(true);
@@ -500,14 +570,14 @@ impl ClawIndicator {
             (false, None) => "Drinking Water..".to_string(),
         };
 
-        self.label.set_label(&label_text);
-        self.revealer.set_reveal_child(true);
-        self.spinner.set_visible(true);
-        self.spinner_playing.set(true);
-        if is_spinner_surface_animating(&self.spinner) {
-            self.spinner_svg.play();
+        pill.label.set_label(&label_text);
+        pill.revealer.set_reveal_child(true);
+        pill.spinner.set_visible(true);
+        pill.spinner_playing.set(true);
+        if is_spinner_surface_animating(&pill.spinner) {
+            pill.spinner_svg.play();
         } else {
-            self.spinner_svg.pause();
+            pill.spinner_svg.pause();
         }
 
         let registry = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
@@ -535,10 +605,12 @@ impl ClawIndicator {
         let next_cls = claw_pill_spinner_color_class(raw_color);
         let mut cur = self.active_pill_class.borrow_mut();
         if *cur != next_cls {
-            if !cur.is_empty() {
-                self.hbox.remove_css_class(&cur);
+            if let Some(ref pill) = *self.drawer_pill.borrow() {
+                if !cur.is_empty() {
+                    pill.hbox.remove_css_class(&cur);
+                }
+                pill.hbox.add_css_class(&next_cls);
             }
-            self.hbox.add_css_class(&next_cls);
             *cur = next_cls;
         }
     }
@@ -616,6 +688,8 @@ impl ClawIndicator {
     }
 
     pub fn show_lazy_error(&self) {
+        // Note: `show_lazy_error` surfaces on passive User-typed command failures even
+        // when Claw is active or idle without constructing `drawer_pill`.
         self.alert_type.set(1);
         self.alert_label.set_label("Error Detected");
         self.alert_action_btn.set_label("Diagnose");
@@ -630,9 +704,11 @@ impl ClawIndicator {
 
     pub fn hide(&self) {
         self.is_active.set(false);
-        self.spinner_playing.set(false);
-        self.spinner_svg.pause();
-        self.revealer.set_reveal_child(false);
+        if let Some(ref pill) = *self.drawer_pill.borrow() {
+            pill.spinner_playing.set(false);
+            pill.spinner_svg.pause();
+            pill.revealer.set_reveal_child(false);
+        }
         self.clock_icon.set_visible(self.has_tasks.get());
         self.sync_badge_revealer();
     }

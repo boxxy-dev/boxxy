@@ -116,7 +116,9 @@ pub(super) fn build_msg_bar(
             } else {
                 None
             };
-            inner_arc.borrow().msg_bar.entry.grab_focus();
+            if let Some(ref mb) = inner_arc.borrow().msg_bar {
+                mb.entry.grab_focus();
+            }
 
             if !is_claw_active_for_msg.get() {
                 is_claw_active_for_msg.set(true);
@@ -126,12 +128,14 @@ pub(super) fn build_msg_bar(
                 if let Some(ind) = &inner_arc.borrow().claw_indicator {
                     ind.set_visible(true);
                 }
-                inner_arc.borrow().msg_bar.update_ui(
-                    session_status_for_msg.borrow().clone(),
-                    is_pinned_for_msg.get(),
-                    is_web_search_for_msg.get(),
-                    is_vibe_for_msg.get(),
-                );
+                if let Some(ref mb) = inner_arc.borrow().msg_bar {
+                    mb.update_ui(
+                        session_status_for_msg.borrow().clone(),
+                        is_pinned_for_msg.get(),
+                        is_web_search_for_msg.get(),
+                        is_vibe_for_msg.get(),
+                    );
+                }
                 cb_msg(PaneOutput::ClawStateChanged(
                     id_msg.clone(),
                     true,
@@ -354,7 +358,9 @@ pub(super) fn build_msg_bar(
                         *pending_char_for_toggle.borrow_mut() = String::new();
                         session_usage_for_active.set(SessionUsage::default());
                         pending_tasks_for_active.borrow_mut().clear();
-                        inner_arc.borrow().msg_bar.clear_character();
+                        if let Some(ref mb) = inner_arc.borrow().msg_bar {
+                            mb.clear_character();
+                        }
                         if let Some(popover) = &inner_arc.borrow().claw_popover {
                             popover.reset_for_exit();
                         }
@@ -363,12 +369,14 @@ pub(super) fn build_msg_bar(
                         pane.grab_focus();
                     }
 
-                    inner_arc.borrow().msg_bar.update_ui(
-                        status,
-                        is_pinned_for_active.get(),
-                        is_web_search_for_active.get(),
-                        is_vibe_for_active.get(),
-                    );
+                    if let Some(ref mb) = inner_arc.borrow().msg_bar {
+                        mb.update_ui(
+                            status,
+                            is_pinned_for_active.get(),
+                            is_web_search_for_active.get(),
+                            is_vibe_for_active.get(),
+                        );
+                    }
                     if let Some(ind) = &inner_arc.borrow().claw_indicator {
                         if !active {
                             ind.set_identity("", "");
@@ -455,8 +463,9 @@ pub(super) fn build_msg_bar(
                     .borrow()
                     .as_ref()
                     .and_then(Weak::upgrade)
+                    && let Some(ref mb) = inner_arc.borrow().msg_bar
                 {
-                    inner_arc.borrow().msg_bar.update_ui(
+                    mb.update_ui(
                         new_status,
                         is_pinned_for_sleep.get(),
                         is_web_search_for_sleep.get(),
@@ -479,8 +488,9 @@ pub(super) fn build_msg_bar(
                 is_pinned_for_pin.set(pin);
                 if let Some(inner_arc) =
                     inner_weak_for_pin.borrow().as_ref().and_then(Weak::upgrade)
+                    && let Some(ref mb) = inner_arc.borrow().msg_bar
                 {
-                    inner_arc.borrow().msg_bar.update_ui(
+                    mb.update_ui(
                         session_status_for_pin.borrow().clone(),
                         pin,
                         is_web_search_for_pin.get(),
@@ -504,8 +514,9 @@ pub(super) fn build_msg_bar(
                     .borrow()
                     .as_ref()
                     .and_then(Weak::upgrade)
+                    && let Some(ref mb) = inner_arc.borrow().msg_bar
                 {
-                    inner_arc.borrow().msg_bar.update_ui(
+                    mb.update_ui(
                         session_status_for_web_search.borrow().clone(),
                         is_pinned_for_web_search.get(),
                         web,
@@ -602,12 +613,14 @@ fn set_pane_vibe_enabled(
     is_vibe.set(enabled);
     {
         let inner_b = inner_arc.borrow();
-        inner_b.msg_bar.update_ui(
-            session_status.borrow().clone(),
-            is_pinned.get(),
-            is_web_search.get(),
-            enabled,
-        );
+        if let Some(ref mb) = inner_b.msg_bar {
+            mb.update_ui(
+                session_status.borrow().clone(),
+                is_pinned.get(),
+                is_web_search.get(),
+                enabled,
+            );
+        }
         if let Some(ind) = &inner_b.claw_indicator {
             ind.set_vibe(enabled);
         }
@@ -763,12 +776,22 @@ impl TerminalPaneComponent {
         };
         *self.session_status.borrow_mut() = status.clone();
 
-        self.msg_bar.update_ui(
-            status,
-            self.is_pinned.get(),
-            self.is_web_search.get(),
-            self.is_vibe.get(),
-        );
+        if active {
+            let (_, msg_bar) = self.ensure_claw_ui_mounted();
+            msg_bar.update_ui(
+                status,
+                self.is_pinned.get(),
+                self.is_web_search.get(),
+                self.is_vibe.get(),
+            );
+        } else if let Some(ui) = self.claw_ui.borrow().as_ref() {
+            ui.msg_bar.update_ui(
+                status,
+                self.is_pinned.get(),
+                self.is_web_search.get(),
+                self.is_vibe.get(),
+            );
+        }
 
         let tx = self.claw_sender.clone();
         if active {
@@ -813,10 +836,11 @@ impl TerminalPaneComponent {
             chosen.config.display_name.clone()
         };
 
+        let (claw_popover, msg_bar) = self.ensure_claw_ui_mounted();
         self.is_claw_active.set(true);
         *self.session_status.borrow_mut() = AgentStatus::Waiting;
         self.claw_indicator.set_visible(true);
-        self.msg_bar.update_ui(
+        msg_bar.update_ui(
             AgentStatus::Waiting,
             self.is_pinned.get(),
             self.is_web_search.get(),
@@ -826,9 +850,9 @@ impl TerminalPaneComponent {
 
         let terminal = self.terminal();
         terminal.set_focusable(false);
-        self.claw_popover.show_chat_only(&display_name);
-        self.claw_popover.enter_waiting_state();
-        self.claw_popover.grab_input_focus();
+        claw_popover.show_chat_only(&display_name);
+        claw_popover.enter_waiting_state();
+        claw_popover.grab_input_focus();
 
         let tx = self.claw_sender.clone();
         glib::spawn_future_local(async move {
@@ -908,6 +932,8 @@ impl TerminalPaneComponent {
             return;
         }
 
+        let (claw_popover, msg_bar) = self.ensure_claw_ui_mounted();
+
         if !self.is_claw_active.get() {
             self.is_claw_active.set(true);
             let mut status = self.session_status.borrow().clone();
@@ -916,7 +942,7 @@ impl TerminalPaneComponent {
                 *self.session_status.borrow_mut() = status.clone();
             }
             self.claw_indicator.set_visible(true);
-            self.msg_bar.update_ui(
+            msg_bar.update_ui(
                 status.clone(),
                 self.is_pinned.get(),
                 self.is_web_search.get(),
@@ -934,9 +960,7 @@ impl TerminalPaneComponent {
         }
 
         let tx = self.claw_sender.clone();
-        let claw_popover = self.claw_popover.clone();
         let agent_name_rc = self.agent_name.clone();
-        let msg_bar = self.msg_bar.clone();
         let terminal = self.terminal();
 
         glib::spawn_future_local(async move {
@@ -1037,11 +1061,12 @@ impl TerminalPaneComponent {
             (query.clone(), query)
         };
 
+        let (claw_popover, msg_bar) = self.ensure_claw_ui_mounted();
         *self.agent_name.borrow_mut() = display_name.clone();
         self.is_claw_active.set(true);
         *self.session_status.borrow_mut() = AgentStatus::Waiting;
         self.claw_indicator.set_visible(true);
-        self.msg_bar.update_ui(
+        msg_bar.update_ui(
             AgentStatus::Waiting,
             self.is_pinned.get(),
             self.is_web_search.get(),
@@ -1049,11 +1074,10 @@ impl TerminalPaneComponent {
         );
         let terminal = self.terminal();
         terminal.set_focusable(false);
-        self.claw_popover.show_input_only(&display_name);
-        self.claw_popover.grab_input_focus();
+        claw_popover.show_input_only(&display_name);
+        claw_popover.grab_input_focus();
         cb(PaneOutput::ClawStateChanged(pane_id.clone(), true, false));
 
-        let claw_popover = self.claw_popover.clone();
         let claw_indicator = self.claw_indicator.clone();
         let is_claw_active = self.is_claw_active.clone();
         let session_status = self.session_status.clone();
@@ -1061,7 +1085,6 @@ impl TerminalPaneComponent {
         let is_web_search = self.is_web_search.clone();
         let is_vibe = self.is_vibe.clone();
         let agent_name_rc = self.agent_name.clone();
-        let msg_bar = self.msg_bar.clone();
         let inner_weak = std::rc::Rc::downgrade(&self.inner);
 
         glib::spawn_future_local(async move {

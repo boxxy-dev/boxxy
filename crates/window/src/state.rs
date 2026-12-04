@@ -209,7 +209,7 @@ pub enum AppInput {
     RefreshMaintenanceStatus(String, bool),
     RefreshMcpStatuses(Vec<(String, bool)>),
     WindowAnimationStateChanged,
-    PrewarmDeferredUi,
+    PreferencesClosed,
 }
 
 pub struct AppWindowInner {
@@ -300,9 +300,8 @@ impl AppWindowInner {
                 },
             );
             let tx_pref_close = self.tx.clone();
-            use libadwaita::prelude::AdwDialogExt;
-            preferences.widget().connect_closed(move |_| {
-                let _ = tx_pref_close.send_blocking(AppInput::FocusActiveTerminal);
+            preferences.connect_closed(move || {
+                let _ = tx_pref_close.send_blocking(AppInput::PreferencesClosed);
             });
             preferences.sync_settings(&self.current_settings);
             self.preferences = Some(preferences);

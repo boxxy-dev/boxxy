@@ -130,7 +130,9 @@ pub(super) fn wire_terminal_events(
         if let Some(inner_rc) = inner_for_cwd.upgrade() {
             let mut inner_mut = inner_rc.borrow_mut();
             inner_mut.working_dir = Some(dir.clone());
-            inner_mut.msg_bar.set_working_dir(Some(dir.clone()));
+            if let Some(ref mb) = inner_mut.msg_bar {
+                mb.set_working_dir(Some(dir.clone()));
+            }
         }
         let pane_id = id_clone.clone();
         let cwd_for_agent = dir.clone();

@@ -996,16 +996,11 @@ impl AppWindow {
             crate::update::window_state::maybe_notify_broken_default_model(&mut inner);
         }
 
-        // Hydrate Command Palette bookmarks asynchronously off the UI thread and pre-warm
-        // deferred dialogs/models right after the window has presented on screen.
+        // Hydrate Command Palette bookmarks asynchronously off the UI thread after
+        // the window has presented on screen.
         let cp_initial = command_palette;
         gtk::glib::spawn_future_local(async move {
             sync_bookmarks_to_palette(&cp_initial).await;
-        });
-
-        let tx_prewarm = tx;
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
-            let _ = tx_prewarm.send_blocking(AppInput::PrewarmDeferredUi);
         });
 
         gtk::glib::spawn_future_local({

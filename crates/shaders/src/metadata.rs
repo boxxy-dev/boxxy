@@ -37,6 +37,10 @@ impl ShaderDefaults {
     }
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Optional TOML metadata parsed from a `/*! boxxy-shader ... */` header comment.
 ///
 /// Plain Ghostty and Shadertoy `.glsl` files without this header load seamlessly
@@ -52,6 +56,8 @@ pub struct ShaderMetadata {
     pub mode: Option<ShaderMode>,
     pub animation: Option<AnimationKind>,
     pub settle_seconds: f32,
+    #[serde(default = "default_true")]
+    pub passthrough_when_settled: bool,
     pub premultiplied: Option<bool>,
     pub transparent_backdrop: bool,
     pub badges: Vec<SafetyBadge>,
@@ -69,6 +75,7 @@ impl Default for ShaderMetadata {
             mode: None,
             animation: None,
             settle_seconds: 0.85,
+            passthrough_when_settled: true,
             premultiplied: None,
             transparent_backdrop: false,
             badges: Vec::new(),

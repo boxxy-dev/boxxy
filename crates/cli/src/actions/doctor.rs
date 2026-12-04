@@ -649,6 +649,12 @@ fn check_agent_daemon(ctx: &ActionContext, expected_config_dir: &Path) -> Diagno
                 status.active_claw_panes,
                 status.detached_shells
             )];
+            if let Some(ref fp) = status.daemon_footprint {
+                details.push(format!("Daemon Footprint: {}", fp.format_human()));
+            }
+            if let Some(ref ui_fp) = status.ui_footprint {
+                details.push(format!("UI Footprint: {}", ui_fp.format_human()));
+            }
 
             let mut level = CheckLevel::Ok;
             if status.version != expected_ver {

@@ -28,6 +28,20 @@ pub struct DaemonStatusReport {
     pub dream_cycle: String,
     pub active_claw_panes: usize,
     pub detached_shells: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daemon_footprint: Option<boxxy_sys_utils::ProcessFootprint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_footprint: Option<boxxy_sys_utils::ProcessFootprint>,
+}
+
+async fn query_bus_owner_footprint(
+    conn: &zbus::Connection,
+    well_known_name: &str,
+) -> Option<boxxy_sys_utils::ProcessFootprint> {
+    let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let bus_name = zbus::names::BusName::try_from(well_known_name).ok()?;
+    let pid = dbus.get_connection_unix_process_id(bus_name).await.ok()?;
+    boxxy_sys_utils::read_process_footprint(pid)
 }
 
 /// Queries the active `boxxy-agent` instance on the session D-Bus.
@@ -47,7 +61,15 @@ pub async fn query_status() -> Result<DaemonStatusReport> {
         .get_version()
         .await
         .map_err(|e| map_daemon_call_error(e, &bus_name))?;
-    let (config_dir, dream_cycle, on_battery, claw_sessions, detached_ptys) = tokio::join!(
+    let (
+        config_dir,
+        dream_cycle,
+        on_battery,
+        claw_sessions,
+        detached_ptys,
+        daemon_footprint,
+        ui_footprint,
+    ) = tokio::join!(
         async { agent_proxy.get_config_dir().await.unwrap_or_default() },
         async {
             maint_proxy
@@ -63,6 +85,8 @@ pub async fn query_status() -> Result<DaemonStatusReport> {
                 .await
                 .unwrap_or_default()
         },
+        query_bus_owner_footprint(&conn, &bus_name),
+        query_bus_owner_footprint(&conn, boxxy_sys_utils::gtk_app_id()),
     );
 
     Ok(DaemonStatusReport {
@@ -74,6 +98,8 @@ pub async fn query_status() -> Result<DaemonStatusReport> {
         dream_cycle,
         active_claw_panes: claw_sessions.len(),
         detached_shells: detached_ptys.len(),
+        daemon_footprint,
+        ui_footprint,
     })
 }
 
@@ -126,6 +152,12 @@ pub fn print_status_human(report: &DaemonStatusReport) {
     println!("  Dream Cycle:       {}", report.dream_cycle);
     println!("  Active Claw Panes: {}", report.active_claw_panes);
     println!("  Detached Shells:   {}", report.detached_shells);
+    if let Some(ref fp) = report.daemon_footprint {
+        println!("  Daemon Footprint:  {}", fp.format_human());
+    }
+    if let Some(ref ui_fp) = report.ui_footprint {
+        println!("  UI Footprint:      {}", ui_fp.format_human());
+    }
 }
 
 /// Formats and prints detached PTY sessions for human terminal output.

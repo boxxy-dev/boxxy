@@ -497,9 +497,11 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         AppInput::WindowAnimationStateChanged => {
             tab_bar_sync::sync_tab_running_icons(&inner);
         }
-        AppInput::PrewarmDeferredUi => {
-            let _ = inner.ensure_preferences();
-            inner.theme_selector.ensure_populated();
+        AppInput::PreferencesClosed => {
+            inner.preferences = None;
+            if let Some(tc) = inner.active_tab() {
+                tc.grab_focus();
+            }
         }
         AppInput::ReattachDetachedSession(pid, cwd) => {
             detached_sessions::reattach_session(&mut inner, pid, cwd);

@@ -1,3 +1,4 @@
+use super::MountedClawUi;
 use super::app_menu::{AppMenuComponent, AppMenuContext};
 use crate::PaneOutput;
 use crate::search_bar::SearchBarComponent;
@@ -42,23 +43,15 @@ pub(crate) fn export_and_open_scrollback(terminal: &TerminalWidget) {
     });
 }
 
-pub(super) fn setup_gestures(
-    pane_overlay: &gtk::Overlay,
+/// Lazily constructs the `"term"` `SimpleActionGroup` and `AppMenuComponent` for a pane
+/// on the first right-click so untouched tabs/splits allocate zero context menu GObjects.
+pub(super) fn ensure_pane_app_menu(
     terminal: &TerminalWidget,
-    inner: &Rc<RefCell<super::PaneInner>>,
-    search_bar: &Rc<SearchBarComponent>,
-    callback: std::sync::Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>,
-    id: String,
+    slot: &Rc<RefCell<Option<AppMenuComponent>>>,
 ) -> AppMenuComponent {
-    // Track focus across the entire pane (`gtk::Overlay`) rather than only `TerminalWidget`
-    // so focusing the Claw overlay drawer, input bar, cancel button, or search bar updates
-    // `active_pane_id`, inactive-pane dimming, and sidebar state across splits.
-    let focus_ctrl = gtk::EventControllerFocus::new();
-    let cb_clone = callback.clone();
-    focus_ctrl.connect_enter(move |_| {
-        cb_clone(PaneOutput::Focused(id.clone()));
-    });
-    pane_overlay.add_controller(focus_ctrl);
+    if let Some(existing) = slot.borrow().clone() {
+        return existing;
+    }
 
     let action_group = gio::SimpleActionGroup::new();
     let copy_action = gio::SimpleAction::new("copy", None);
@@ -137,19 +130,6 @@ pub(super) fn setup_gestures(
 
     terminal.insert_action_group("term", Some(&action_group));
 
-    let search_bar_clone_ev = search_bar.clone();
-    let ev_ctrl_search = gtk::EventControllerKey::new();
-    ev_ctrl_search.set_propagation_phase(gtk::PropagationPhase::Capture);
-    ev_ctrl_search.connect_key_pressed(move |_, keyval, _, _| {
-        if keyval == gtk::gdk::Key::Escape && search_bar_clone_ev.is_visible() {
-            search_bar_clone_ev.hide();
-            gtk::glib::Propagation::Stop
-        } else {
-            gtk::glib::Propagation::Proceed
-        }
-    });
-    terminal.add_controller(ev_ctrl_search);
-
     let app_menu = AppMenuComponent::new();
     app_menu.widget().set_parent(terminal);
 
@@ -157,6 +137,49 @@ pub(super) fn setup_gestures(
     terminal.connect_destroy(move |_| {
         app_menu_destroy.unparent();
     });
+
+    *slot.borrow_mut() = Some(app_menu.clone());
+    app_menu
+}
+
+pub(super) fn setup_gestures(
+    pane_overlay: &gtk::Overlay,
+    terminal: &TerminalWidget,
+    inner: &Rc<RefCell<super::PaneInner>>,
+    search_bar_slot: &Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
+    app_menu_slot: &Rc<RefCell<Option<AppMenuComponent>>>,
+    callback: std::sync::Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>,
+    id: String,
+) {
+    // Track focus across the entire pane (`gtk::Overlay`) rather than only `TerminalWidget`
+    // so focusing the Claw overlay drawer, input bar, cancel button, or search bar updates
+    // `active_pane_id`, inactive-pane dimming, and sidebar state across splits.
+    let focus_ctrl = gtk::EventControllerFocus::new();
+    let cb_clone = callback.clone();
+    focus_ctrl.connect_enter(move |_| {
+        cb_clone(PaneOutput::Focused(id.clone()));
+    });
+    pane_overlay.add_controller(focus_ctrl);
+
+    let search_bar_for_ev = search_bar_slot.clone();
+    let ev_ctrl_search = gtk::EventControllerKey::new();
+    ev_ctrl_search.set_propagation_phase(gtk::PropagationPhase::Capture);
+    ev_ctrl_search.connect_key_pressed(move |_, keyval, _, _| {
+        let sb_opt = search_bar_for_ev
+            .borrow()
+            .as_ref()
+            .filter(|sb| sb.is_visible())
+            .cloned();
+        if keyval == gtk::gdk::Key::Escape
+            && let Some(sb) = sb_opt
+        {
+            sb.hide();
+            gtk::glib::Propagation::Stop
+        } else {
+            gtk::glib::Propagation::Proceed
+        }
+    });
+    terminal.add_controller(ev_ctrl_search);
 
     let middle_gesture = gtk::GestureClick::new();
     middle_gesture.set_button(gdk::BUTTON_MIDDLE);
@@ -172,16 +195,17 @@ pub(super) fn setup_gestures(
     terminal.add_controller(middle_gesture);
 
     // Right-click context menu is driven by the terminal engine's ownership
-    // decision (inside boxxy-vte's click_gesture).  When the engine decides
-    // the terminal owns the right-click (no mouse-reporting mode active, or
-    // Shift is held), it calls this callback instead of forwarding to the PTY.
+    // decision (inside boxxy-vte's click_gesture). When the engine decides
+    // the terminal owns the right-click, `ensure_pane_app_menu` lazily initializes
+    // the menu and action group on first use.
     let term_for_menu = terminal.downgrade();
     let inner_for_menu = Rc::downgrade(inner);
-    let app_menu_clone = app_menu.clone();
+    let menu_slot = app_menu_slot.clone();
     terminal.on_context_menu(move |x, y| {
         let Some(term_for_menu) = term_for_menu.upgrade() else {
             return;
         };
+        let app_menu = ensure_pane_app_menu(&term_for_menu, &menu_slot);
         let mut path_to_copy = None;
 
         if let Some(hyperlink) = term_for_menu.check_hyperlink_at(x, y) {
@@ -255,20 +279,19 @@ pub(super) fn setup_gestures(
             chromeless,
         };
 
-        app_menu_clone.show(rect, ctx);
+        app_menu.show(rect, ctx);
     });
 
     terminal.set_allow_hyperlink(true);
 
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     let term_scroll = terminal.downgrade();
-    let cb_scroll = callback.clone();
+    let cb_scroll = callback;
     scroll_ctrl.connect_scroll(move |scroll_ctrl, _, y| {
         let state = scroll_ctrl.current_event_state();
         let is_ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 
         // If Ctrl is held, we always zoom, even if mouse mode is active in the TUI.
-        // This is standard behavior in most terminal emulators to allow zooming out of a TUI.
         if is_ctrl {
             if y < 0.0 {
                 cb_scroll(PaneOutput::ZoomIn);
@@ -278,7 +301,6 @@ pub(super) fn setup_gestures(
             return gtk::glib::Propagation::Stop;
         }
 
-        // Otherwise, if mouse mode is active, the TUI might want the scroll event.
         if let Some(term) = term_scroll.upgrade()
             && term.is_mouse_mode()
         {
@@ -288,8 +310,6 @@ pub(super) fn setup_gestures(
         gtk::glib::Propagation::Proceed
     });
     terminal.add_controller(scroll_ctrl);
-
-    app_menu
 }
 
 /// Dedicated in-process GType for pane split drag-and-drop so external file or
@@ -341,8 +361,8 @@ pub(super) fn setup_split_drag_and_drop(
     drop_overlay: &gtk::DrawingArea,
     drag_lane: &gtk::Box,
     drag_handle: &gtk::Box,
-    search_bar: &Rc<SearchBarComponent>,
-    claw_popover: &boxxy_claw_widget::TerminalOverlay,
+    search_bar_slot: &Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
+    claw_ui_slot: &Rc<RefCell<Option<MountedClawUi>>>,
     callback: std::sync::Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>,
     pane_id: String,
     drag_handle_allowed: Rc<std::cell::Cell<bool>>,
@@ -377,16 +397,21 @@ pub(super) fn setup_split_drag_and_drop(
         let drag_handle_allowed = drag_handle_allowed.clone();
         let drag_lane_w = drag_lane.downgrade();
         let drag_handle_w = drag_handle.downgrade();
-        let search_bar = search_bar.clone();
-        let claw_popover = claw_popover.clone();
+        let search_bar_slot = search_bar_slot.clone();
+        let claw_ui_slot = claw_ui_slot.clone();
         let hide_lane_c = hide_lane.clone();
 
         hover_motion.connect_motion(move |ctrl, _x, y| {
-            if !drag_handle_allowed.get()
-                || is_dragging.get()
-                || claw_popover.is_visible()
-                || search_bar.is_visible()
-            {
+            let claw_visible = claw_ui_slot
+                .borrow()
+                .as_ref()
+                .is_some_and(|ui| ui.popover.is_visible());
+            let sb_visible = search_bar_slot
+                .borrow()
+                .as_ref()
+                .is_some_and(|sb| sb.is_visible());
+
+            if !drag_handle_allowed.get() || is_dragging.get() || claw_visible || sb_visible {
                 hide_lane_c();
                 return;
             }
@@ -429,20 +454,21 @@ pub(super) fn setup_split_drag_and_drop(
     }
     pane_overlay.add_controller(hover_motion);
 
-    // Clicking anywhere on a pane whose Claw drawer is open (conversation area, picker,
-    // disabled input while working, or the exposed bottom terminal margin) ensures focus
-    // lands inside this pane's Claw overlay rather than staying stranded in another split.
+    // Clicking anywhere on a pane whose Claw drawer is open ensures focus lands inside
+    // this pane's Claw overlay rather than staying stranded in another split.
     let overlay_click = gtk::GestureClick::new();
     overlay_click.set_button(gdk::BUTTON_PRIMARY);
     overlay_click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let claw_popover_click = claw_popover.clone();
+    let claw_ui_click = claw_ui_slot.clone();
     overlay_click.connect_released(move |_, _, _, _| {
-        claw_popover_click.handle_pane_click_release();
+        let pop_opt = claw_ui_click.borrow().as_ref().map(|ui| ui.popover.clone());
+        if let Some(pop) = pop_opt {
+            pop.handle_pane_click_release();
+        }
     });
     pane_overlay.add_controller(overlay_click);
 
-    // DragSource is attached strictly to the centered three-dots handle,
-    // never to the full horizontal line.
+    // DragSource is attached strictly to the centered three-dots handle.
     let drag_source = gtk::DragSource::new();
     drag_source.set_actions(gdk::DragAction::MOVE);
     {
@@ -513,9 +539,6 @@ pub(super) fn setup_split_drag_and_drop(
     }
     drag_handle.add_controller(drag_source);
 
-    // DropTarget on the pane overlay to accept dragged panes and preview the split half.
-    // Using `PaneDragPayload::static_type()` ensures external file/text drags never match
-    // at GDK format negotiation time and never flash the split overlay during async preload.
     let drop_target = gtk::DropTarget::new(PaneDragPayload::static_type(), gdk::DragAction::MOVE);
     drop_target.set_preload(true);
     {

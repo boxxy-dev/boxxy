@@ -197,6 +197,7 @@ fn new_tab_internal(
         working_anim_source: Rc::new(RefCell::new(None)),
         live_paintable: gtk4::WidgetPaintable::new(Some(widget)),
         cached_thumbnail: Rc::new(RefCell::new(None)),
+        thumbnail_seq: Rc::new(std::cell::Cell::new(0)),
         tab_color,
         custom_title,
     };

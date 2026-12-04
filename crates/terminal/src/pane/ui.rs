@@ -1,8 +1,6 @@
-use crate::search_bar::SearchBarComponent;
 use boxxy_vte::terminal::TerminalWidget;
 use gtk4 as gtk;
 use gtk4::prelude::*;
-use std::rc::Rc;
 
 pub(super) struct PaneUiWidgets {
     pub widget: gtk::Overlay,
@@ -13,7 +11,6 @@ pub(super) struct PaneUiWidgets {
     pub size_label: gtk::Label,
     pub vi_mode_revealer: gtk::Revealer,
     pub vi_mode_label: gtk::Label,
-    pub search_bar: Rc<SearchBarComponent>,
     pub progress_bar: gtk::ProgressBar,
     pub drop_overlay: gtk::DrawingArea,
     pub drag_lane: gtk::Box,
@@ -111,12 +108,6 @@ pub(super) fn build_ui() -> PaneUiWidgets {
     vi_mode_revealer.set_can_target(false);
     widget.add_overlay(&vi_mode_revealer);
 
-    let search_bar = SearchBarComponent::new();
-    search_bar.set_terminal(&terminal);
-    widget.add_overlay(search_bar.widget());
-
-    let search_bar_rc = Rc::new(search_bar);
-
     let progress_bar = gtk::ProgressBar::new();
     progress_bar.set_valign(gtk::Align::Start);
     progress_bar.set_halign(gtk::Align::Fill);
@@ -127,7 +118,7 @@ pub(super) fn build_ui() -> PaneUiWidgets {
     progress_bar.set_can_target(false);
     progress_bar.set_visible(false);
 
-    // We add it to the overlay so it sits on top of the terminal
+    // Sits on top of the terminal; SearchBarComponent and Claw drawer mount lazily on demand.
     widget.add_overlay(&progress_bar);
 
     PaneUiWidgets {
@@ -139,7 +130,6 @@ pub(super) fn build_ui() -> PaneUiWidgets {
         size_label,
         vi_mode_revealer,
         vi_mode_label,
-        search_bar: search_bar_rc,
         progress_bar,
         drop_overlay,
         drag_lane,

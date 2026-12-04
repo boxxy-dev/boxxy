@@ -118,7 +118,7 @@ impl TerminalPaneComponent {
         let is_pinned_cell = self.is_pinned.clone();
         let is_web_search_cell = self.is_web_search.clone();
         let is_vibe_cell = self.is_vibe.clone();
-        let claw_popover_reattach = self.claw_popover.clone();
+        let pane_for_reattach = self.clone();
         let agent_name_reattach = self.agent_name.clone();
 
         glib::spawn_future_local(async move {
@@ -159,28 +159,28 @@ impl TerminalPaneComponent {
                             .reattach_holder_by_pid_with_sender(pid, id.clone(), event_tx)
                             .await
                         {
+                            let (pop, msg_bar) = pane_for_reattach.ensure_claw_ui_mounted();
                             *claw_sub_ref.lock() = Some(sub_guard);
                             *session_id_ref.lock().await = Some(sid);
                             is_claw_active_cell.set(true);
                             *session_status_cell.borrow_mut() = AgentStatus::Waiting;
+                            msg_bar.update_ui(
+                                AgentStatus::Waiting,
+                                is_pinned_cell.get(),
+                                is_web_search_cell.get(),
+                                is_vibe_cell.get(),
+                            );
                             {
                                 let inner = inner_rc.borrow();
                                 if let Some(ind) = &inner.claw_indicator {
                                     ind.set_visible(true);
                                 }
-                                inner.msg_bar.update_ui(
-                                    AgentStatus::Waiting,
-                                    is_pinned_cell.get(),
-                                    is_web_search_cell.get(),
-                                    is_vibe_cell.get(),
-                                );
                                 (inner.callback)(PaneOutput::ClawStateChanged(
                                     id.clone(),
                                     true,
                                     false,
                                 ));
                             }
-                            let pop = claw_popover_reattach.clone();
                             let aname = agent_name_reattach.clone();
                             glib::timeout_add_local_once(
                                 std::time::Duration::from_millis(60),
@@ -208,7 +208,9 @@ impl TerminalPaneComponent {
                             let cb = {
                                 let mut inner = inner_rc.borrow_mut();
                                 inner.working_dir = Some(cwd.clone());
-                                inner.msg_bar.set_working_dir(Some(cwd.clone()));
+                                if let Some(ref mb) = inner.msg_bar {
+                                    mb.set_working_dir(Some(cwd.clone()));
+                                }
                                 inner.callback.clone()
                             };
                             cb(PaneOutput::DirectoryChanged(id.clone(), cwd.clone()));
@@ -423,7 +425,9 @@ impl TerminalPaneComponent {
                                 let mut inner = inner_rc.borrow_mut();
                                 if inner.working_dir.is_none() && !effective_cwd.is_empty() {
                                     inner.working_dir = Some(effective_cwd.clone());
-                                    inner.msg_bar.set_working_dir(Some(effective_cwd.clone()));
+                                    if let Some(ref mb) = inner.msg_bar {
+                                        mb.set_working_dir(Some(effective_cwd.clone()));
+                                    }
                                 }
                             }
                             if !effective_cwd.is_empty() {

@@ -24,9 +24,14 @@ pub use dev_mode::{
     instance_id, is_dev_instance, is_ephemeral_mode, prepare_dev_environment,
     sanitize_instance_slug, seed_config_tree_from, should_sync_settings,
 };
-pub use platform::{can_self_update, classify_package_type, detect_package_type, is_flatpak};
+pub use platform::{
+    ProcessFootprint, can_self_update, classify_package_type, detect_package_type, is_flatpak,
+    read_process_footprint,
+};
 pub use remote::{
     LocationContext, fetch_exchange_rates, fetch_location_context, get_exchange_rate,
     get_location_context,
 };
-pub use runtime::{current_worker_index, runtime};
+pub use runtime::{
+    current_worker_index, effective_worker_threads, runtime, set_max_runtime_workers,
+};

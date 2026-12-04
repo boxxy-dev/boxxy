@@ -34,6 +34,7 @@ pub struct TerminalController {
     pub working_anim_source: std::rc::Rc<std::cell::RefCell<Option<gtk4::glib::SourceId>>>,
     pub live_paintable: gtk4::WidgetPaintable,
     pub cached_thumbnail: std::rc::Rc<std::cell::RefCell<Option<gtk4::gdk::Paintable>>>,
+    pub thumbnail_seq: std::rc::Rc<std::cell::Cell<u64>>,
     pub tab_color: TabColor,
     pub custom_title: Option<String>,
 }
@@ -69,6 +70,7 @@ impl TerminalController {
         }
         self.live_paintable.set_widget(None::<&gtk4::Widget>);
         *self.cached_thumbnail.borrow_mut() = None;
+        self.thumbnail_seq.set(0);
     }
 
     pub fn cancel_task_by_id(&self, pane_id: &str, task_id: uuid::Uuid) -> bool {

@@ -90,7 +90,7 @@ fn main() -> Result<()> {
     if let Some(cmd) = &cli.command {
         match cmd {
             Commands::Stop => {
-                return run_async(async {
+                return run_async(2, async {
                     info!(
                         "Requesting daemon stop ({})...",
                         boxxy_sys_utils::agent_bus_name()
@@ -99,7 +99,7 @@ fn main() -> Result<()> {
                 });
             }
             Commands::Restart => {
-                return run_async(async {
+                return run_async(2, async {
                     info!(
                         "Requesting daemon restart ({})...",
                         boxxy_sys_utils::agent_bus_name()
@@ -108,14 +108,14 @@ fn main() -> Result<()> {
                 });
             }
             Commands::ListSessions => {
-                return run_async(async {
+                return run_async(2, async {
                     let sessions = cli_ops::query_detached_sessions().await?;
                     cli_ops::print_sessions_human(&sessions);
                     Ok(())
                 });
             }
             Commands::Status => {
-                return run_async(async {
+                return run_async(2, async {
                     let report = cli_ops::query_status().await?;
                     cli_ops::print_status_human(&report);
                     Ok(())
@@ -139,7 +139,8 @@ fn main() -> Result<()> {
     boxxy_preferences::Settings::init();
 
     // Start the async runtime ONLY in the final daemon process (after any fork).
-    run_async(async move {
+    boxxy_sys_utils::set_max_runtime_workers(8);
+    run_async(8, async move {
         let resolved_config_dir = boxxy_sys_utils::get_config_dir();
         info!(
             "Boxxy Agent starting (v{}, bus={})...",
@@ -169,14 +170,18 @@ fn main() -> Result<()> {
 }
 
 /// Helper to run a future to completion using a dedicated Tokio runtime.
-fn run_async<F: std::future::Future<Output = Result<()>>>(f: F) -> Result<()> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
+fn run_async<F: std::future::Future<Output = Result<()>>>(max_workers: usize, f: F) -> Result<()> {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder
         .enable_all()
         .max_io_events_per_tick(256)
         .max_io_events_per_busy_tick(64)
-        .thread_name("boxxy-agent-worker")
-        .build()
-        .context("Failed to build Tokio runtime")?;
+        .thread_name("boxxy-agent-worker");
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        let avail = std::thread::available_parallelism().map_or(4, usize::from);
+        builder.worker_threads(boxxy_sys_utils::effective_worker_threads(avail, max_workers));
+    }
+    let rt = builder.build().context("Failed to build Tokio runtime")?;
     rt.block_on(f)
 }
 

@@ -1,9 +1,8 @@
 //! Primary GUI instance initialization (`connect_startup`), `GResource` registration,
-//! environment API-key hydration, and non-blocking background telemetry/audio prewarm.
+//! environment API-key hydration, and non-blocking background telemetry sync.
 
 use gtk4::gio;
 use std::path::Path;
-use std::time::Duration;
 use tokio::task::JoinSet;
 
 /// Deduplicated environment variable lookup target mapping a single `ENV_VAR` name
@@ -20,6 +19,7 @@ struct EnvKeySpec {
 /// and `app.launch` telemetry.
 pub(crate) fn on_startup() {
     boxxy_sys_utils::prepare_dev_environment();
+    boxxy_db::set_ui_pool_profile();
 
     register_resources();
     gtk4::Window::set_default_icon_name(boxxy_sys_utils::STABLE_GTK_APP_ID);
@@ -178,11 +178,6 @@ async fn run_post_startup_tasks(is_flatpak: bool, missing_host_specs: Vec<EnvKey
     {
         log::warn!("Failed to sync initial credentials to boxxy-agent: {e}");
     }
-
-    // Defer GStreamer plugin initialization until after Frame 1 settles, and run it
-    // on `spawn_blocking` so cold-cache shared-library scanning never stalls Tokio I/O.
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let _ = tokio::task::spawn_blocking(boxxy_window::sound::ensure_gstreamer_init).await;
 
     if !should_record_launch_telemetry(&settings) {
         return;
@@ -389,5 +384,50 @@ ID=synthetic
                 "GResource '{required_path}' must not be empty"
             );
         }
+    }
+
+    #[gtk4::test]
+    fn lazy_pane_claw_drawer_and_popover_mount_cleanly_on_demand() {
+        register_resources();
+        let pane = boxxy_terminal::pane::TerminalPaneComponent::new(
+            boxxy_terminal::PaneInit {
+                id: "synthetic-app-pane".to_string(),
+                working_dir: None,
+                spawn_intent: None,
+                reattach_pid: None,
+                layout_tag: None,
+                command: None,
+                hold: false,
+            },
+            |_| {},
+        );
+
+        assert!(!pane.is_claw_ui_mounted());
+        assert!(!pane.is_search_bar_mounted());
+        assert!(!pane.is_app_menu_mounted());
+
+        pane.show_lazy_error();
+        assert!(
+            !pane.is_claw_ui_mounted(),
+            "passive lazy-error pill must not mount Claw drawer"
+        );
+
+        pane.open_claw_msgbar();
+        assert!(
+            pane.is_claw_ui_mounted(),
+            "open_claw_msgbar must lazily mount TerminalOverlay and MsgBarComponent"
+        );
+
+        pane.show_claw_popover(
+            "Diagnostic",
+            "Check file permissions",
+            boxxy_terminal::TerminalProposal::None,
+        );
+        assert!(pane.is_claw_ui_mounted());
+
+        pane.toggle_search();
+        assert!(pane.is_search_bar_mounted());
+
+        pane.mark_closed_offline();
     }
 }

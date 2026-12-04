@@ -33,6 +33,12 @@ pub(crate) use claw_host::PaneClawHost;
 pub type PendingDiagnosis = Rc<RefCell<Option<(String, crate::TerminalProposal)>>>;
 type PaneCallback = std::sync::Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>;
 
+#[derive(Clone)]
+pub(super) struct MountedClawUi {
+    pub popover: TerminalOverlay,
+    pub msg_bar: Rc<MsgBarComponent>,
+}
+
 const fn is_actionable_claw_msg(msg: &ClawMessage) -> bool {
     matches!(
         msg,
@@ -49,8 +55,11 @@ const fn is_actionable_claw_msg(msg: &ClawMessage) -> bool {
 pub struct TerminalPaneComponent {
     widget: gtk::Overlay,
     pub(super) inner: Rc<RefCell<PaneInner>>,
-    _search_bar: Rc<SearchBarComponent>,
-    pub(super) claw_popover: TerminalOverlay,
+    search_bar: Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
+    app_menu: Rc<RefCell<Option<app_menu::AppMenuComponent>>>,
+    pub(super) claw_ui: Rc<RefCell<Option<MountedClawUi>>>,
+    mounted_event_tx: Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>>,
+    pending_character: Rc<RefCell<String>>,
     pub(super) claw_indicator: ClawIndicator,
 
     pending_sleep_diagnosis: PendingDiagnosis,
@@ -62,7 +71,6 @@ pub struct TerminalPaneComponent {
     pub(super) is_web_search: Rc<Cell<bool>>,
     pub(super) is_vibe: Rc<Cell<bool>>,
     pub(super) agent_name: Rc<RefCell<String>>,
-    pub(super) msg_bar: Rc<MsgBarComponent>,
     pub session_usage: Rc<Cell<SessionUsage>>,
     pending_tasks: Rc<RefCell<Vec<ScheduledTask>>>,
 }
@@ -73,6 +81,9 @@ impl Drop for PaneInner {
         // Close per-pane channels immediately so `spawn_dispatch` and the
         // UI-to-agent forwarder task exit right away.
         self.claw_event_tx.close();
+        if let Some(ref tx) = *self.mounted_event_tx.borrow() {
+            tx.close();
+        }
         self.claw_msg_tx.close();
         self.process_subscriptions.clear();
         *self.claw_subscription.lock() = None;
@@ -168,13 +179,15 @@ pub(crate) struct PaneInner {
     pub(super) already_handled_close: bool,
     pub session_id: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
     pub(super) claw_event_tx: async_channel::Sender<boxxy_claw_protocol::ClawEngineEvent>,
+    pub(super) mounted_event_tx:
+        Rc<RefCell<Option<async_channel::Sender<boxxy_claw_protocol::ClawEngineEvent>>>>,
     pub(super) claw_msg_tx: async_channel::Sender<boxxy_claw_protocol::ClawMessage>,
     pub(super) process_subscriptions: Vec<crate::agent_manager::SubscriptionGuard>,
     pub(super) claw_subscription:
         std::sync::Arc<parking_lot::Mutex<Option<crate::agent_manager::SubscriptionGuard>>>,
     pub(super) claw_indicator: Option<ClawIndicator>,
     pub(super) claw_popover: Option<TerminalOverlay>,
-    pub(super) msg_bar: Rc<MsgBarComponent>,
+    pub(super) msg_bar: Option<Rc<MsgBarComponent>>,
     pub(super) callback: PaneCallback,
     pub(super) callback_slot: std::sync::Arc<parking_lot::RwLock<PaneCallback>>,
 }
@@ -191,6 +204,14 @@ impl PaneInner {
         snap
     }
 
+    pub(super) fn close_event_streams(&self) {
+        self.claw_event_tx.close();
+        if let Some(ref tx) = *self.mounted_event_tx.borrow() {
+            tx.close();
+        }
+        self.claw_msg_tx.close();
+    }
+
     pub(super) fn mark_pty_exited(
         &mut self,
     ) -> Option<std::sync::Arc<tokio::sync::Mutex<Option<String>>>> {
@@ -200,8 +221,7 @@ impl PaneInner {
         self.already_handled_close = true;
         self.pid = None;
         self.foreground_process = None;
-        self.claw_event_tx.close();
-        self.claw_msg_tx.close();
+        self.close_event_streams();
         self.process_subscriptions.clear();
         *self.claw_subscription.lock() = None;
         // When `--hold` is active, let VTE's `EventLoop` finish draining the PTY up to
@@ -239,8 +259,7 @@ impl TerminalPaneComponent {
     pub fn mark_closed_offline(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.already_handled_close = true;
-        inner.claw_event_tx.close();
-        inner.claw_msg_tx.close();
+        inner.close_event_streams();
         inner.process_subscriptions.clear();
         *inner.claw_subscription.lock() = None;
         inner.terminal.detach_pty();
@@ -250,8 +269,7 @@ impl TerminalPaneComponent {
         let (pid, snapshot) = {
             let mut inner = self.inner.borrow_mut();
             inner.already_handled_close = true;
-            inner.claw_event_tx.close();
-            inner.claw_msg_tx.close();
+            inner.close_event_streams();
             inner.process_subscriptions.clear();
             *inner.claw_subscription.lock() = None;
             let snap = inner.export_snapshot_with_title();
@@ -283,8 +301,7 @@ impl TerminalPaneComponent {
             let mut inner = self.inner.borrow_mut();
             inner.already_handled_close = true;
             inner.force_terminate_on_close = true;
-            inner.claw_event_tx.close();
-            inner.claw_msg_tx.close();
+            inner.close_event_streams();
             inner.process_subscriptions.clear();
             *inner.claw_subscription.lock() = None;
             inner.terminal.detach_pty();
@@ -348,28 +365,22 @@ impl TerminalPaneComponent {
             size_label,
             vi_mode_revealer,
             vi_mode_label,
-            search_bar: search_bar_rc,
             progress_bar,
             drop_overlay,
             drag_lane,
             drag_handle,
         } = ui::build_ui();
 
-        let (claw_event_tx, claw_rx_from_agent) = async_channel::unbounded();
-        let (tx_to_agent, rx_from_ui) =
+        let (claw_event_tx, claw_rx) = async_channel::unbounded();
+        let (claw_sender, rx_from_ui) =
             async_channel::unbounded::<boxxy_claw_protocol::ClawMessage>();
         let session_id_arc: std::sync::Arc<tokio::sync::Mutex<Option<String>>> =
             std::sync::Arc::new(tokio::sync::Mutex::new(None));
         let session_id_for_init = session_id_arc.clone();
         let session_id_for_inner = session_id_arc;
 
-        let claw_sender_clone = claw_event_tx.clone();
-        let claw_event_tx_for_inner = claw_event_tx;
-        let event_sender_for_first_msg = claw_sender_clone.clone();
-
+        let claw_event_tx_for_inner = claw_event_tx.clone();
         let pending_character: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
-        let pending_char_for_msgbar = pending_character.clone();
-        let pending_char_for_overlay = pending_character;
 
         // Forward messages from the UI to the daemon's Claw session. If an
         // actionable message arrives while `create_claw_session_with_sender` is
@@ -398,9 +409,6 @@ impl TerminalPaneComponent {
             });
         });
 
-        let claw_rx = claw_rx_from_agent;
-        let claw_sender = tx_to_agent;
-
         let is_claw_active = Rc::new(Cell::new(false));
         let session_status = Rc::new(RefCell::new(AgentStatus::Off));
         let is_pinned = Rc::new(Cell::new(false));
@@ -411,26 +419,14 @@ impl TerminalPaneComponent {
         let session_usage = Rc::new(Cell::new(SessionUsage::default()));
         let pending_tasks: Rc<RefCell<Vec<ScheduledTask>>> = Rc::new(RefCell::new(Vec::new()));
 
-        let inner_weak_ref: session::DeferredInnerWeak = Rc::new(RefCell::new(None));
-        let msg_bar = session::build_msg_bar(
-            &id,
-            &claw_sender,
-            event_sender_for_first_msg,
-            &callback,
-            &inner_weak_ref,
-            pending_char_for_msgbar,
-            &is_claw_active,
-            &session_status,
-            &is_pinned,
-            &is_web_search,
-            &is_vibe,
-            &agent_name,
-            &session_usage,
-            &pending_tasks,
-        );
-
-        msg_bar.set_web_search_visible(settings.enable_web_search);
-        msg_bar.set_working_dir(init.working_dir.clone());
+        let search_bar_slot: Rc<RefCell<Option<Rc<SearchBarComponent>>>> =
+            Rc::new(RefCell::new(None));
+        let app_menu_slot: Rc<RefCell<Option<app_menu::AppMenuComponent>>> =
+            Rc::new(RefCell::new(None));
+        let claw_ui_slot: Rc<RefCell<Option<MountedClawUi>>> = Rc::new(RefCell::new(None));
+        let mounted_event_tx: Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>> =
+            Rc::new(RefCell::new(None));
+        let pending_sleep_diagnosis: PendingDiagnosis = Rc::new(RefCell::new(None));
 
         let drag_handle_allowed = Rc::new(Cell::new(settings.pane_move_handle.should_show(false)));
 
@@ -462,17 +458,17 @@ impl TerminalPaneComponent {
             already_handled_close: false,
             session_id: session_id_for_inner,
             claw_event_tx: claw_event_tx_for_inner,
+            mounted_event_tx: mounted_event_tx.clone(),
             claw_msg_tx: claw_sender.clone(),
             process_subscriptions: Vec::new(),
             claw_subscription: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            claw_indicator: None,
+            claw_indicator: Some(claw_indicator.clone()),
             claw_popover: None,
-            msg_bar: msg_bar.clone(),
+            msg_bar: None,
             callback: callback.clone(),
             callback_slot,
         }));
 
-        *inner_weak_ref.borrow_mut() = Some(Rc::downgrade(&inner));
         crate::register_live_pane(id.clone(), Rc::downgrade(&inner));
 
         shaders::wire_pane_shaders(
@@ -484,11 +480,12 @@ impl TerminalPaneComponent {
             &session_status,
         );
 
-        let app_menu = gestures::setup_gestures(
+        gestures::setup_gestures(
             &widget,
             &terminal,
             &inner,
-            &search_bar_rc,
+            &search_bar_slot,
+            &app_menu_slot,
             callback.clone(),
             id.clone(),
         );
@@ -504,42 +501,138 @@ impl TerminalPaneComponent {
             id.clone(),
         );
 
-        let (claw_popover, pending_sleep_diagnosis) = claw::setup_claw(
-            &widget,
-            &inner,
-            id.clone(),
-            claw_sender.clone(),
-            claw_sender_clone,
-            claw_rx,
-            msg_bar.clone(),
-            callback.clone(),
-            init.spawn_intent,
-            is_claw_active.clone(),
-            session_usage.clone(),
-            is_pinned.clone(),
-            is_web_search.clone(),
-            is_vibe.clone(),
-            session_status.clone(),
-            agent_name.clone(),
-            &claw_indicator,
-            pending_char_for_overlay,
-            pending_tasks.clone(),
-        );
-
-        // Badge must be added AFTER the drawer overlay so it renders on top.
         widget.add_overlay(claw_indicator.badge());
-
-        claw_popover.set_bottom_gap(settings.overlay_bottom_gap);
         claw_indicator.update_settings(settings.hide_character_badge);
 
-        inner.borrow_mut().claw_indicator = Some(claw_indicator.clone());
-        inner.borrow_mut().claw_popover = Some(claw_popover.clone());
+        // Weak-backed lazy mounter shared across indicator callbacks, Vi `a` handoff,
+        // and the pre-mount `claw_rx` event router without retaining `PaneInner`.
+        let lazy_mounter: Rc<dyn Fn() -> Option<MountedClawUi>> = {
+            let widget_weak = widget.downgrade();
+            let inner_weak = Rc::downgrade(&inner);
+            let claw_ui_slot = claw_ui_slot.clone();
+            let mounted_event_tx = mounted_event_tx.clone();
+            let app_menu_slot = app_menu_slot.clone();
+            let pending_character = pending_character.clone();
+            let claw_indicator = claw_indicator.clone();
+            let claw_sender = claw_sender.clone();
+            let is_claw_active = is_claw_active.clone();
+            let session_status = session_status.clone();
+            let is_pinned = is_pinned.clone();
+            let is_web_search = is_web_search.clone();
+            let is_vibe = is_vibe.clone();
+            let agent_name = agent_name.clone();
+            let session_usage = session_usage.clone();
+            let pending_tasks = pending_tasks.clone();
+
+            Rc::new(move || {
+                let widget = widget_weak.upgrade()?;
+                let inner_rc = inner_weak.upgrade()?;
+                Some(mount_claw_ui_into_slots(
+                    &widget,
+                    &inner_rc,
+                    &claw_ui_slot,
+                    &mounted_event_tx,
+                    &app_menu_slot,
+                    &pending_character,
+                    &claw_indicator,
+                    &claw_sender,
+                    &is_claw_active,
+                    &session_status,
+                    &is_pinned,
+                    &is_web_search,
+                    &is_vibe,
+                    &agent_name,
+                    &session_usage,
+                    &pending_tasks,
+                ))
+            })
+        };
+
+        // Wire indicator callbacks once; `Diagnose` and `View` lazily mount the drawer on click.
+        {
+            let claw_ui_for_cancel = claw_ui_slot.clone();
+            let tx_cancel = claw_sender.clone();
+            let mounter_lazy = lazy_mounter.clone();
+            let tx_lazy = claw_sender.clone();
+            let mounter_proactive = lazy_mounter.clone();
+            let pending_diag = pending_sleep_diagnosis.clone();
+            claw_indicator.set_callbacks(
+                move || {
+                    if let Some(ref ui) = *claw_ui_for_cancel.borrow() {
+                        ui.popover.set_state(boxxy_claw_widget::OverlayState::Idle);
+                    }
+                    let tx = tx_cancel.clone();
+                    glib::spawn_future_local(async move {
+                        let _ = tx.send(ClawMessage::Abort).await;
+                    });
+                },
+                move || {
+                    let _ = mounter_lazy();
+                    let tx = tx_lazy.clone();
+                    glib::spawn_future_local(async move {
+                        let _ = tx.send(ClawMessage::RequestLazyDiagnosis).await;
+                    });
+                },
+                move || {
+                    if let Some((diag, proposal)) = pending_diag.borrow_mut().take()
+                        && let Some(ui) = mounter_proactive()
+                    {
+                        ui.popover.show(
+                            OverlayMode::Claw,
+                            "Boxxy-Claw",
+                            None,
+                            &diag,
+                            proposal.into(),
+                        );
+                    }
+                },
+            );
+        }
+
+        // Lightweight pre-mount event router: handles passive `LazyErrorIndicator` events on
+        // the corner pill without constructing the Claw drawer, and lazily mounts + forwards
+        // in strict FIFO order the moment any drawer-requiring `ClawEngineEvent` arrives.
+        {
+            let mounted_tx_slot = mounted_event_tx.clone();
+            let mounter_rx = lazy_mounter.clone();
+            let ind_rx = claw_indicator.clone();
+            let inner_rx = Rc::downgrade(&inner);
+            glib::spawn_future_local(async move {
+                while let Ok(event) = claw_rx.recv().await {
+                    let existing_tx = mounted_tx_slot.borrow().clone();
+                    if let Some(tx) = existing_tx {
+                        let _ = tx.send(event).await;
+                        continue;
+                    }
+                    if matches!(event, ClawEngineEvent::LazyErrorIndicator { .. }) {
+                        ind_rx.show_lazy_error();
+                        if let Some(rc) = inner_rx.upgrade() {
+                            let (cb, pid) = {
+                                let b = rc.borrow();
+                                (b.callback.clone(), b.id.clone())
+                            };
+                            cb(PaneOutput::ClawEvent(pid, event));
+                        }
+                        continue;
+                    }
+                    if mounter_rx().is_some() {
+                        let tx_opt = mounted_tx_slot.borrow().clone();
+                        if let Some(tx) = tx_opt {
+                            let _ = tx.send(event).await;
+                        }
+                    }
+                }
+                if let Some(ref tx) = *mounted_tx_slot.borrow() {
+                    tx.close();
+                }
+            });
+        }
 
         // Wire Vi/Copy Mode OSD pill, `/` & `?` search handoff, and `a` Ask-Claw bridge.
         {
             let rev = vi_mode_revealer.downgrade();
             let lbl = vi_mode_label.downgrade();
-            let sb_for_exit = Rc::downgrade(&search_bar_rc);
+            let sb_for_exit = search_bar_slot.clone();
             let term_for_exit = terminal.downgrade();
             terminal.on_vi_mode_changed(move |status| {
                 let (Some(rev), Some(lbl)) = (rev.upgrade(), lbl.upgrade()) else {
@@ -555,7 +648,7 @@ impl TerminalPaneComponent {
                     rev.set_reveal_child(true);
                 } else {
                     rev.set_reveal_child(false);
-                    if sb_for_exit.upgrade().is_none_or(|sb| !sb.is_visible())
+                    if sb_for_exit.borrow().as_ref().is_none_or(|sb| !sb.is_visible())
                         && let Some(t) = term_for_exit.upgrade()
                     {
                         t.clear_search_highlight();
@@ -563,45 +656,44 @@ impl TerminalPaneComponent {
                 }
             });
 
-            let sb = Rc::downgrade(&search_bar_rc);
+            let widget_for_search = widget.downgrade();
+            let term_for_search = terminal.downgrade();
+            let sb_for_search = search_bar_slot.clone();
+            let ind_for_search = claw_indicator.clone();
             terminal.on_vi_search(move |forward| {
-                if let Some(sb) = sb.upgrade() {
+                if let (Some(w), Some(t)) = (widget_for_search.upgrade(), term_for_search.upgrade())
+                {
+                    let sb = ensure_search_bar_into_slot(&w, &t, &sb_for_search, &ind_for_search);
                     sb.reveal_for_vi(forward);
                 }
             });
 
             let term_weak_claw = terminal.downgrade();
-            let msg_bar_claw = msg_bar.clone();
-            let popover_claw = claw_popover.clone();
+            let mounter_vi = lazy_mounter;
             let status_claw = session_status.clone();
             let pinned_claw = is_pinned.clone();
             let web_claw = is_web_search.clone();
             let vibe_claw = is_vibe.clone();
             let agent_name_claw = agent_name.clone();
             terminal.on_vi_ask_claw(move |text| {
+                let Some(ui) = mounter_vi() else {
+                    return;
+                };
                 if let Some(t) = term_weak_claw.upgrade() {
                     t.set_focusable(false);
                 }
-                msg_bar_claw.update_ui(
+                ui.msg_bar.update_ui(
                     status_claw.borrow().clone(),
                     pinned_claw.get(),
                     web_claw.get(),
                     vibe_claw.get(),
                 );
                 let aname = agent_name_claw.borrow().clone();
-                popover_claw.show_input_only(&aname);
+                ui.popover.show_input_only(&aname);
                 let trimmed = text.trim_end();
                 if !trimmed.is_empty() {
-                    msg_bar_claw.insert_pasted_text(trimmed);
+                    ui.msg_bar.insert_pasted_text(trimmed);
                 }
-            });
-        }
-
-        {
-            let cb_for_menu = callback.clone();
-            let id_for_menu = id.clone();
-            app_menu.bind_app_only_surface(claw_popover.widget(), true, move || {
-                cb_for_menu(PaneOutput::Focused(id_for_menu.clone()));
             });
         }
 
@@ -611,10 +703,10 @@ impl TerminalPaneComponent {
             &drop_overlay,
             &drag_lane,
             &drag_handle,
-            &search_bar_rc,
-            &claw_popover,
-            callback,
-            id,
+            &search_bar_slot,
+            &claw_ui_slot,
+            callback.clone(),
+            id.clone(),
             drag_handle_allowed,
         );
         inner.borrow_mut().hide_drag_lane = Some(hide_drag_lane);
@@ -680,24 +772,91 @@ impl TerminalPaneComponent {
         });
         widget.add_overlay(&resize_detector);
 
-        Self {
+        let pane_component = Self {
             widget,
-            inner,
-            _search_bar: search_bar_rc,
-            claw_popover,
-            claw_indicator,
+            inner: inner.clone(),
+            search_bar: search_bar_slot,
+            app_menu: app_menu_slot,
+            claw_ui: claw_ui_slot,
+            mounted_event_tx,
+            pending_character,
+            claw_indicator: claw_indicator.clone(),
             pending_sleep_diagnosis,
-            claw_sender,
-            is_claw_active,
-            session_status,
-            is_pinned,
-            is_web_search,
-            is_vibe,
+            claw_sender: claw_sender.clone(),
+            is_claw_active: is_claw_active.clone(),
+            session_status: session_status.clone(),
+            is_pinned: is_pinned.clone(),
+            is_web_search: is_web_search.clone(),
+            is_vibe: is_vibe.clone(),
             agent_name,
-            msg_bar,
             session_usage,
             pending_tasks,
+        };
+
+        // If spawned with an initial peer agent intent, mount the Claw drawer immediately
+        // and kick off character claiming once the PTY PID arrives.
+        if let Some(intent) = init.spawn_intent.filter(|s| !s.trim().is_empty()) {
+            let (_, msg_bar) = pane_component.ensure_claw_ui_mounted();
+            claw::spawn_intent_bootstrap(
+                &inner,
+                id,
+                claw_sender,
+                claw_event_tx,
+                msg_bar,
+                callback,
+                intent,
+                is_claw_active,
+                is_pinned,
+                is_web_search,
+                is_vibe,
+                session_status,
+                claw_indicator,
+            );
         }
+
+        pane_component
+    }
+
+    pub(super) fn ensure_claw_ui_mounted(&self) -> (TerminalOverlay, Rc<MsgBarComponent>) {
+        let mounted = mount_claw_ui_into_slots(
+            &self.widget,
+            &self.inner,
+            &self.claw_ui,
+            &self.mounted_event_tx,
+            &self.app_menu,
+            &self.pending_character,
+            &self.claw_indicator,
+            &self.claw_sender,
+            &self.is_claw_active,
+            &self.session_status,
+            &self.is_pinned,
+            &self.is_web_search,
+            &self.is_vibe,
+            &self.agent_name,
+            &self.session_usage,
+            &self.pending_tasks,
+        );
+        (mounted.popover, mounted.msg_bar)
+    }
+
+    fn ensure_search_bar(&self) -> Rc<SearchBarComponent> {
+        let term = self.inner.borrow().terminal.clone();
+        ensure_search_bar_into_slot(&self.widget, &term, &self.search_bar, &self.claw_indicator)
+    }
+
+    #[must_use]
+    pub fn is_claw_ui_mounted(&self) -> bool {
+        self.claw_ui.borrow().is_some()
+    }
+
+    #[must_use]
+    pub fn is_search_bar_mounted(&self) -> bool {
+        self.search_bar.borrow().is_some()
+    }
+
+    #[must_use]
+    pub fn is_app_menu_mounted(&self) -> bool {
+        self.app_menu.borrow().is_some()
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -752,13 +911,19 @@ impl TerminalPaneComponent {
 
     pub fn reveal_claw_chat(&self) {
         let aname = self.agent_name.borrow().clone();
-        if !aname.is_empty() && !self.claw_popover.is_visible() {
-            self.claw_popover.show_chat_only(&aname);
+        if !aname.is_empty() {
+            let (popover, _) = self.ensure_claw_ui_mounted();
+            if !popover.is_visible() {
+                popover.show_chat_only(&aname);
+            }
         }
     }
 
     pub fn is_claw_drawer_visible(&self) -> bool {
-        self.claw_popover.is_visible()
+        self.claw_ui
+            .borrow()
+            .as_ref()
+            .is_some_and(|ui| ui.popover.is_visible())
     }
 
     pub fn send_claw_message(&self, msg: ClawMessage) {
@@ -800,9 +965,9 @@ impl TerminalPaneComponent {
     }
 
     pub fn show_claw_popover(&self, title: &str, message: &str, proposal: crate::TerminalProposal) {
+        let (popover, _) = self.ensure_claw_ui_mounted();
         self.claw_indicator.hide();
-        self.claw_popover
-            .show(OverlayMode::Claw, title, None, message, proposal.into());
+        popover.show(OverlayMode::Claw, title, None, message, proposal.into());
     }
 
     pub fn show_bookmark_proposal(
@@ -811,12 +976,15 @@ impl TerminalPaneComponent {
         message: &str,
         proposal: crate::TerminalProposal,
     ) {
-        self.claw_popover
-            .show(OverlayMode::Bookmark, title, None, message, proposal.into());
+        let (popover, _) = self.ensure_claw_ui_mounted();
+        popover.show(OverlayMode::Bookmark, title, None, message, proposal.into());
     }
 
     pub fn hide_claw_popover(&self) {
-        self.claw_popover.hide();
+        let pop_opt = self.claw_ui.borrow().as_ref().map(|ui| ui.popover.clone());
+        if let Some(popover) = pop_opt {
+            popover.hide();
+        }
     }
 
     pub fn show_lazy_error(&self) {
@@ -925,10 +1093,11 @@ impl TerminalPaneComponent {
     }
 
     pub fn toggle_search(&self) {
-        if !self._search_bar.is_visible() {
-            self._search_bar.reveal();
+        let sb = self.ensure_search_bar();
+        if !sb.is_visible() {
+            sb.reveal();
         } else {
-            self._search_bar.hide();
+            sb.hide();
         }
     }
 
@@ -971,29 +1140,31 @@ impl TerminalPaneComponent {
 
     /// Reveals the Claw drawer (never hides it) and focuses the merged message input bar.
     pub fn open_claw_msgbar(&self) {
+        let (popover, msg_bar) = self.ensure_claw_ui_mounted();
         let term = self.inner.borrow().terminal.clone();
         term.set_focusable(false);
-        self.msg_bar.update_ui(
+        msg_bar.update_ui(
             self.session_status.borrow().clone(),
             self.is_pinned.get(),
             self.is_web_search.get(),
             self.is_vibe.get(),
         );
         let aname = self.agent_name.borrow().clone();
-        self.claw_popover.show_input_only(&aname);
+        popover.show_input_only(&aname);
     }
 
     /// Opens the ephemeral `/btw` side-question dialog for this pane.
     pub fn open_claw_btw(&self) {
+        let (popover, msg_bar) = self.ensure_claw_ui_mounted();
         let term = self.inner.borrow().terminal.clone();
         term.set_focusable(false);
-        self.msg_bar.update_ui(
+        msg_bar.update_ui(
             self.session_status.borrow().clone(),
             self.is_pinned.get(),
             self.is_web_search.get(),
             self.is_vibe.get(),
         );
-        self.claw_popover.open_btw_dialog();
+        popover.open_btw_dialog();
     }
 
     pub fn inject_keystrokes(&self, keys: &str) {
@@ -1022,8 +1193,14 @@ impl TerminalPaneComponent {
     }
 
     pub fn grab_focus(&self) {
-        if self.claw_popover.is_visible() {
-            self.claw_popover.grab_input_focus();
+        let pop_opt = self
+            .claw_ui
+            .borrow()
+            .as_ref()
+            .filter(|ui| ui.popover.is_visible())
+            .map(|ui| ui.popover.clone());
+        if let Some(pop) = pop_opt {
+            pop.grab_input_focus();
         } else {
             self.inner.borrow().terminal.grab_focus();
         }
@@ -1039,7 +1216,9 @@ impl TerminalPaneComponent {
 
     pub fn set_session_status(&self, status: AgentStatus) {
         *self.session_status.borrow_mut() = status.clone();
-        self.msg_bar.set_status(status.clone());
+        if let Some(ui) = self.claw_ui.borrow().as_ref() {
+            ui.msg_bar.set_status(status.clone());
+        }
         self.claw_indicator.set_mode(status.clone());
         let (comp, settings_opt) = {
             let inner = self.inner.borrow();
@@ -1061,7 +1240,9 @@ impl TerminalPaneComponent {
     }
 
     pub fn soft_clear_claw_history(&self) {
-        self.claw_popover.clear_visible_history();
+        if let Some(ui) = self.claw_ui.borrow().as_ref() {
+            ui.popover.clear_visible_history();
+        }
     }
 
     pub fn notify_settings_invalidated(&self) {
@@ -1123,10 +1304,13 @@ impl TerminalPaneComponent {
         let mut needs_frosted_glass = true;
         let mut needs_cursor_blink = true;
         let mut needs_mouse_autohide = true;
+        let mounted_claw_ui = self.claw_ui.borrow().clone();
         if let Some(ref p) = inner.current_settings {
             if p.enable_web_search != settings.enable_web_search {
-                self.msg_bar
-                    .set_web_search_visible(settings.enable_web_search);
+                if let Some(ref ui) = mounted_claw_ui {
+                    ui.msg_bar
+                        .set_web_search_visible(settings.enable_web_search);
+                }
 
                 if !settings.enable_web_search {
                     self.is_web_search.set(false);
@@ -1135,12 +1319,14 @@ impl TerminalPaneComponent {
                             .claw_sender
                             .try_send(ClawMessage::ToggleWebSearch(false));
                     }
-                    self.msg_bar.update_ui(
-                        self.session_status.borrow().clone(),
-                        self.is_pinned.get(),
-                        false,
-                        self.is_vibe.get(),
-                    );
+                    if let Some(ref ui) = mounted_claw_ui {
+                        ui.msg_bar.update_ui(
+                            self.session_status.borrow().clone(),
+                            self.is_pinned.get(),
+                            false,
+                            self.is_vibe.get(),
+                        );
+                    }
                 } else if self.is_claw_active.get() {
                     let _ = self
                         .claw_sender
@@ -1166,8 +1352,9 @@ impl TerminalPaneComponent {
             needs_frosted_glass = prev_effective_frosted != next_effective_frosted;
         }
 
-        self.claw_popover
-            .set_bottom_gap(settings.overlay_bottom_gap);
+        if let Some(ref ui) = mounted_claw_ui {
+            ui.popover.set_bottom_gap(settings.overlay_bottom_gap);
+        }
 
         inner.hide_scrollbars = settings.hide_scrollbars;
         inner
@@ -1198,7 +1385,9 @@ impl TerminalPaneComponent {
                 settings.font_name, settings.font_size
             ));
             inner.terminal.set_font(Some(&font_desc));
-            self.msg_bar.apply_font(&font_desc);
+            if let Some(ref ui) = mounted_claw_ui {
+                ui.msg_bar.apply_font(&font_desc);
+            }
         }
 
         if needs_padding {
@@ -1284,5 +1473,213 @@ impl TerminalPaneComponent {
             inner.is_in_split = in_split;
             inner.sync_drag_handle_allowed();
         }
+    }
+}
+
+fn ensure_search_bar_into_slot(
+    widget: &gtk::Overlay,
+    terminal: &TerminalWidget,
+    slot: &Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
+    claw_indicator: &ClawIndicator,
+) -> Rc<SearchBarComponent> {
+    if let Some(existing) = slot.borrow().clone() {
+        return existing;
+    }
+
+    let search_bar = Rc::new(SearchBarComponent::new());
+    search_bar.set_terminal(terminal);
+
+    // Keep the top-right Claw badge stacked above the search bar overlay.
+    let badge = claw_indicator.badge();
+    if gtk::prelude::WidgetExt::parent(badge).is_some() {
+        widget.remove_overlay(badge);
+    }
+    widget.add_overlay(search_bar.widget());
+    widget.add_overlay(badge);
+
+    *slot.borrow_mut() = Some(search_bar.clone());
+    search_bar
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mount_claw_ui_into_slots(
+    widget: &gtk::Overlay,
+    inner_rc: &Rc<RefCell<PaneInner>>,
+    claw_ui_slot: &Rc<RefCell<Option<MountedClawUi>>>,
+    mounted_event_tx_slot: &Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>>,
+    app_menu_slot: &Rc<RefCell<Option<app_menu::AppMenuComponent>>>,
+    pending_character: &Rc<RefCell<String>>,
+    claw_indicator: &ClawIndicator,
+    claw_sender: &async_channel::Sender<ClawMessage>,
+    is_claw_active: &Rc<Cell<bool>>,
+    session_status: &Rc<RefCell<AgentStatus>>,
+    is_pinned: &Rc<Cell<bool>>,
+    is_web_search: &Rc<Cell<bool>>,
+    is_vibe: &Rc<Cell<bool>>,
+    agent_name: &Rc<RefCell<String>>,
+    session_usage: &Rc<Cell<SessionUsage>>,
+    pending_tasks: &Rc<RefCell<Vec<ScheduledTask>>>,
+) -> MountedClawUi {
+    if let Some(existing) = claw_ui_slot.borrow().clone() {
+        return existing;
+    }
+
+    let (id, event_tx, cb, working_dir, settings_opt, terminal) = {
+        let b = inner_rc.borrow();
+        (
+            b.id.clone(),
+            b.claw_event_tx.clone(),
+            b.callback.clone(),
+            b.working_dir.clone(),
+            b.current_settings.clone(),
+            b.terminal.clone(),
+        )
+    };
+
+    let eff_settings = settings_opt.unwrap_or_else(|| (*Settings::load()).clone());
+    let inner_weak_ref: session::DeferredInnerWeak =
+        Rc::new(RefCell::new(Some(Rc::downgrade(inner_rc))));
+
+    let msg_bar = session::build_msg_bar(
+        &id,
+        claw_sender,
+        event_tx.clone(),
+        &cb,
+        &inner_weak_ref,
+        pending_character.clone(),
+        is_claw_active,
+        session_status,
+        is_pinned,
+        is_web_search,
+        is_vibe,
+        agent_name,
+        session_usage,
+        pending_tasks,
+    );
+
+    msg_bar.set_web_search_visible(eff_settings.enable_web_search);
+    msg_bar.set_working_dir(working_dir);
+    let font_desc = pango::FontDescription::from_string(&format!(
+        "{} {}",
+        eff_settings.font_name, eff_settings.font_size
+    ));
+    msg_bar.apply_font(&font_desc);
+    msg_bar.update_ui(
+        session_status.borrow().clone(),
+        is_pinned.get(),
+        is_web_search.get(),
+        is_vibe.get(),
+    );
+
+    let (mounted_tx, mounted_rx) = async_channel::unbounded();
+    let host: Rc<dyn crate::ClawHost> = Rc::new(PaneClawHost {
+        id: id.clone(),
+        inner_weak: Rc::downgrade(inner_rc),
+        claw_sender: claw_sender.clone(),
+        event_sender: event_tx,
+        callback: cb,
+    });
+
+    let popover = claw::mount_claw_drawer(
+        widget,
+        host,
+        id,
+        mounted_rx,
+        msg_bar.clone(),
+        session_usage.clone(),
+        is_pinned.clone(),
+        is_web_search.clone(),
+        is_vibe.clone(),
+        session_status.clone(),
+        agent_name.clone(),
+        claw_indicator,
+        pending_character.clone(),
+        pending_tasks.clone(),
+    );
+    popover.set_bottom_gap(eff_settings.overlay_bottom_gap);
+    if widget.height() > 0 {
+        popover.update_pane_height(widget.height());
+    }
+
+    let term_for_menu = terminal.downgrade();
+    let menu_slot = app_menu_slot.clone();
+    let inner_for_focus = Rc::downgrade(inner_rc);
+    app_menu::AppMenuComponent::bind_lazy_app_only_surface(
+        popover.widget(),
+        true,
+        move || {
+            let term = term_for_menu.upgrade()?;
+            Some(gestures::ensure_pane_app_menu(&term, &menu_slot))
+        },
+        move || {
+            if let Some(rc) = inner_for_focus.upgrade() {
+                let (cb_now, pid) = {
+                    let b = rc.borrow();
+                    (b.callback.clone(), b.id.clone())
+                };
+                cb_now(PaneOutput::Focused(pid));
+            }
+        },
+    );
+
+    {
+        let mut b = inner_rc.borrow_mut();
+        b.claw_popover = Some(popover.clone());
+        b.msg_bar = Some(msg_bar.clone());
+    }
+    *mounted_event_tx_slot.borrow_mut() = Some(mounted_tx);
+
+    let mounted = MountedClawUi { popover, msg_bar };
+    *claw_ui_slot.borrow_mut() = Some(mounted.clone());
+    mounted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gtk4::test]
+    fn empty_pane_defers_claw_drawer_search_bar_and_context_menu_until_needed() {
+        let pane = TerminalPaneComponent::new(
+            PaneInit {
+                id: "synthetic-pane-1".to_string(),
+                working_dir: None,
+                spawn_intent: None,
+                reattach_pid: None,
+                layout_tag: None,
+                command: None,
+                hold: false,
+            },
+            |_| {},
+        );
+
+        assert!(
+            !pane.is_claw_ui_mounted(),
+            "empty shell pane must not mount TerminalOverlay or MsgBarComponent"
+        );
+        assert!(
+            !pane.claw_indicator.is_drawer_pill_mounted(),
+            "empty shell pane must not parse boxxy-spinner.gpa"
+        );
+        assert!(
+            !pane.is_search_bar_mounted(),
+            "empty shell pane must not mount SearchBarComponent"
+        );
+        assert!(
+            !pane.is_app_menu_mounted(),
+            "empty shell pane must not mount AppMenuComponent"
+        );
+
+        // Showing the passive user-command lazy-error pill must NOT mount the Claw drawer.
+        pane.show_lazy_error();
+        assert!(!pane.is_claw_ui_mounted());
+        assert!(!pane.claw_indicator.is_drawer_pill_mounted());
+
+        // Toggling search mounts SearchBarComponent while keeping Claw UI unmounted.
+        pane.toggle_search();
+        assert!(pane.is_search_bar_mounted());
+        assert!(!pane.is_claw_ui_mounted());
+
+        pane.mark_closed_offline();
     }
 }

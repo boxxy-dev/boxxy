@@ -3,7 +3,7 @@ use crate::ui_utils::{PageFilter, PageSync, SubpageHeader};
 use adw::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Canonical `(page_name, header_title)` list for the 13 top-level Preferences categories.
@@ -42,7 +42,17 @@ pub struct PreferencesComponent {
     reset_subpages: Rc<dyn Fn()>,
     sync_hooks: Vec<PageSync>,
     handle_escape: Rc<dyn Fn()>,
-    bound_parent_ptr: Cell<usize>,
+    bound_parent_ctrl: RefCell<Option<(gtk::glib::WeakRef<gtk::Window>, gtk::EventControllerKey)>>,
+}
+
+impl Drop for PreferencesComponent {
+    fn drop(&mut self) {
+        if let Some((win_weak, ctrl)) = self.bound_parent_ctrl.borrow_mut().take()
+            && let Some(win) = win_weak.upgrade()
+        {
+            win.remove_controller(&ctrl);
+        }
+    }
 }
 
 impl std::fmt::Debug for PreferencesComponent {
@@ -310,15 +320,24 @@ impl PreferencesComponent {
             reset_subpages,
             sync_hooks,
             handle_escape,
-            bound_parent_ptr: Cell::new(0),
+            bound_parent_ctrl: RefCell::new(None),
         }
     }
 
     pub fn show(&self, parent: &impl IsA<gtk::Window>) {
         let parent_win: &gtk::Window = parent.upcast_ref();
-        let parent_ptr = parent_win.as_ptr() as usize;
-        if self.bound_parent_ptr.get() != parent_ptr {
-            self.bound_parent_ptr.set(parent_ptr);
+        let already_bound = self
+            .bound_parent_ctrl
+            .borrow()
+            .as_ref()
+            .and_then(|(w, _)| w.upgrade())
+            .is_some_and(|w| &w == parent_win);
+        if !already_bound {
+            if let Some((old_win_w, old_ctrl)) = self.bound_parent_ctrl.borrow_mut().take()
+                && let Some(old_win) = old_win_w.upgrade()
+            {
+                old_win.remove_controller(&old_ctrl);
+            }
             // Fallback Capture-phase Escape handler on the host GtkWindow so Escape
             // always closes Preferences even if internal focus becomes `None`.
             let win_esc = gtk::EventControllerKey::new();
@@ -357,7 +376,8 @@ impl PreferencesComponent {
                 handle_escape();
                 gtk::glib::Propagation::Stop
             });
-            parent_win.add_controller(win_esc);
+            parent_win.add_controller(win_esc.clone());
+            *self.bound_parent_ctrl.borrow_mut() = Some((parent_win.downgrade(), win_esc));
         }
 
         (self.reset_subpages)();
@@ -387,6 +407,12 @@ impl PreferencesComponent {
     #[must_use]
     pub const fn widget(&self) -> &adw::Dialog {
         &self.dialog
+    }
+
+    pub fn connect_closed<F: Fn() + 'static>(&self, f: F) {
+        self.dialog.connect_closed(move |_| {
+            f();
+        });
     }
 
     pub fn show_page(&self, page_name: &str) {

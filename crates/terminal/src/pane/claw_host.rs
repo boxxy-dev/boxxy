@@ -192,9 +192,8 @@ impl ClawHost for PaneClawHost {
                     let b = inner_rc.borrow();
                     let cid = b
                         .msg_bar
-                        .character_id
-                        .borrow()
-                        .clone()
+                        .as_ref()
+                        .and_then(|mb| mb.character_id.borrow().clone())
                         .filter(|s| !s.is_empty());
                     (b.session_id.clone(), b.claw_subscription.clone(), cid)
                 };

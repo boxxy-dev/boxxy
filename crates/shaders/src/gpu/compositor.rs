@@ -176,9 +176,10 @@ mod imp {
         pub(super) state_sync_cb: RefCell<Option<StateSyncCallback>>,
         pub(super) cached_globals: RefCell<GlobalsUbo>,
         pub(super) last_palette_epoch: Cell<Option<(u64, u64)>>,
+        pub(super) last_synced_state: Cell<Option<(bool, bool)>>,
         pub(super) start_instant: Cell<Instant>,
         pub(super) last_frame_instant: Cell<Option<Instant>>,
-        pub(super) last_activity_instant: Cell<Instant>,
+        pub(super) last_activity_instant: Cell<Option<Instant>>,
         pub(super) last_claw_state: Cell<(u8, f32)>,
         pub(super) frame_counter: Cell<i32>,
         pub(super) tick_id: RefCell<Option<gtk4::TickCallbackId>>,
@@ -202,9 +203,10 @@ mod imp {
                 state_sync_cb: RefCell::new(None),
                 cached_globals: RefCell::new(GlobalsUbo::default()),
                 last_palette_epoch: Cell::new(None),
+                last_synced_state: Cell::new(None),
                 start_instant: Cell::new(now),
                 last_frame_instant: Cell::new(None),
-                last_activity_instant: Cell::new(now),
+                last_activity_instant: Cell::new(None),
                 last_claw_state: Cell::new((0, 0.0)),
                 frame_counter: Cell::new(0),
                 tick_id: RefCell::new(None),
@@ -247,13 +249,11 @@ mod imp {
 
         fn unmap(&self) {
             self.stop_tick();
-            if let Some(ref mut rt) = *self.gl_runtime.borrow_mut() {
-                rt.gl_ctx.make_current();
-                rt.main_pool.trim_for_unmap(&rt.gl);
-                rt.cursor_pool.trim_for_unmap(&rt.gl);
-                rt.bridge.trim_for_unmap(&rt.gl);
-                gdk::GLContext::clear_current();
-            }
+            // Tear down the per-pane `GlRuntime` (`gdk::GLContext`, FBO pools, channel
+            // textures, and Stage 2 bridge holder) on unmap so background tabs retain
+            // zero OpenGL contexts or driver FDs. `COMPILED_SHADER_CACHE` keeps parsed
+            // GLSL in RAM so re-mapping rebuilds pipelines in ~1 ms when needed.
+            self.destroy_gl_runtime();
             self.parent_unmap();
         }
 
@@ -279,18 +279,7 @@ mod imp {
             // Strict GTK4 teardown order: make GLContext current, release all GdkGLTextures,
             // delete all GL programs/VAOs/UBOs/FBOs/textures, clear current, drop GLContext,
             // and only then chain up to `parent_unrealize()`.
-            if let Some(mut rt) = self.gl_runtime.borrow_mut().take() {
-                rt.gl_ctx.make_current();
-                rt.main_pool.destroy(&rt.gl);
-                rt.cursor_pool.destroy(&rt.gl);
-                rt.textures.destroy(&rt.gl);
-                rt.bridge.destroy(&rt.gl);
-                rt.pipeline.destroy(&rt.gl);
-                if gdk::GLContext::current().as_ref() == Some(&rt.gl_ctx) {
-                    gdk::GLContext::clear_current();
-                }
-                drop(rt);
-            }
+            self.destroy_gl_runtime();
             self.gl_init_failed.set(false);
             self.parent_unrealize();
         }
@@ -326,18 +315,31 @@ impl ShaderCompositor {
     /// Registers a callback `(transparent_terminal_bg, hide_native_cursor)` invoked whenever
     /// the active shader stages change so the host terminal updates its flags immediately.
     pub fn set_terminal_state_sync<F: Fn(bool, bool) + 'static>(&self, f: F) {
-        self.imp().state_sync_cb.replace(Some(Box::new(f)));
+        let imp = self.imp();
+        imp.last_synced_state.set(None);
+        imp.state_sync_cb.replace(Some(Box::new(f)));
+        imp.emit_terminal_state_sync();
     }
 
     /// Wakes `AnimationKind::OnEvent` shaders (cursor trails, keypress ripples, command glitches)
     /// and resets their automatic settle-to-0Hz countdown.
     pub fn notify_event_activity(&self) {
         let imp = self.imp();
-        imp.last_activity_instant.set(Instant::now());
+        imp.last_activity_instant.set(Some(Instant::now()));
+        let state_changed = imp.emit_terminal_state_sync();
         imp.sync_tick_schedule(self);
-        if imp.has_active_passes() && imp::ShaderCompositor::is_surface_awake(self) {
+        if imp.has_active_passes()
+            && imp::ShaderCompositor::is_surface_awake(self)
+            && (state_changed || imp.any_pass_needs_gpu_now())
+        {
             self.queue_draw();
         }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn has_gl_runtime(&self) -> bool {
+        self.imp().gl_runtime.borrow().is_some()
     }
 
     /// Applies updated shader configuration, loading any uncached user `.glsl` files off-thread.
@@ -362,7 +364,8 @@ impl ShaderCompositor {
             imp.resolved_cursor.replace(None);
             imp.diagnostics.borrow_mut().clear();
             imp.stop_tick();
-            imp.emit_terminal_state_sync();
+            imp.destroy_gl_runtime();
+            let _ = imp.emit_terminal_state_sync();
             self.queue_draw();
             return;
         }
@@ -429,6 +432,24 @@ impl ShaderCompositor {
 }
 
 impl imp::ShaderCompositor {
+    fn destroy_gl_runtime(&self) {
+        if let Some(mut rt) = self.gl_runtime.borrow_mut().take() {
+            rt.gl_ctx.make_current();
+            rt.main_pool.destroy(&rt.gl);
+            rt.cursor_pool.destroy(&rt.gl);
+            rt.textures.destroy(&rt.gl);
+            rt.bridge.destroy(&rt.gl);
+            rt.pipeline.destroy(&rt.gl);
+            if gdk::GLContext::current().as_ref() == Some(&rt.gl_ctx) {
+                gdk::GLContext::clear_current();
+            }
+            drop(rt);
+        }
+        // Reset palette epoch so a future `GlShaderPipeline` recreated on re-map
+        // uploads the full 256-entry `iPalette` UBO span on its first frame.
+        self.last_palette_epoch.set(None);
+    }
+
     fn apply_resolved(
         &self,
         obj: &super::ShaderCompositor,
@@ -439,8 +460,7 @@ impl imp::ShaderCompositor {
         self.resolved_bg.replace(bg);
         self.resolved_cursor.replace(cursor);
         self.diagnostics.replace(diags);
-        self.last_activity_instant.set(Instant::now());
-        self.emit_terminal_state_sync();
+        let _ = self.emit_terminal_state_sync();
         self.sync_tick_schedule(obj);
         obj.queue_draw();
     }
@@ -451,31 +471,84 @@ impl imp::ShaderCompositor {
             && !self.gl_init_failed.get()
     }
 
-    fn is_stage2_full_content(&self) -> bool {
-        self.resolved_bg
+    fn sample_telemetry_or_idle(&self) -> ShaderFrameTelemetry {
+        self.telemetry_provider
             .borrow()
-            .iter()
-            .any(|p| p.mode == ShaderMode::FullContent)
+            .as_ref()
+            .map_or_else(idle_telemetry_fallback, |f| f())
     }
 
-    fn emit_terminal_state_sync(&self) {
-        let active = self.has_active_passes();
-        let bg_passes = self.resolved_bg.borrow();
-        let transparent_bg = active
-            && !bg_passes.is_empty()
-            && (!self.is_stage2_full_content()
-                || bg_passes
-                    .first()
-                    .is_some_and(|p| p.compiled.metadata.transparent_backdrop));
+    fn any_pass_needs_gpu_now(&self) -> bool {
+        if !self.has_active_passes() {
+            return false;
+        }
+        let now = Instant::now();
+        let last_act = self.last_activity_instant.get();
         let cfg = self.config.borrow();
-        let hide_cursor =
-            active && cfg.cursor_hides_native && self.resolved_cursor.borrow().is_some();
-        drop(cfg);
-        drop(bg_passes);
+        let tel = self.sample_telemetry_or_idle();
+        if self
+            .resolved_bg
+            .borrow()
+            .iter()
+            .any(|p| pass_needs_gpu_now(p, &cfg, &tel, last_act, now))
+        {
+            return true;
+        }
+        if let Some(ref c) = *self.resolved_cursor.borrow()
+            && !(cfg.cursor_disable_in_alt_screen && tel.is_alt_screen)
+        {
+            return pass_needs_gpu_now(c, &cfg, &tel, last_act, now);
+        }
+        false
+    }
 
+    fn emit_terminal_state_sync(&self) -> bool {
+        let active = self.has_active_passes();
+        let now = Instant::now();
+        let last_act = self.last_activity_instant.get();
+        let cfg = self.config.borrow();
+        let tel = self.sample_telemetry_or_idle();
+
+        let (transparent_bg, hide_cursor) = if active {
+            let bg_passes = self.resolved_bg.borrow();
+            let mut any_bg_gpu = false;
+            let mut any_stage2_gpu = false;
+            let mut first_active_transparent = false;
+            for p in bg_passes.iter() {
+                if pass_needs_gpu_now(p, &cfg, &tel, last_act, now) {
+                    if !any_bg_gpu {
+                        first_active_transparent = p.compiled.metadata.transparent_backdrop;
+                    }
+                    any_bg_gpu = true;
+                    if p.mode == ShaderMode::FullContent {
+                        any_stage2_gpu = true;
+                    }
+                }
+            }
+            let transparent = any_bg_gpu && (!any_stage2_gpu || first_active_transparent);
+
+            let cursor_gpu = self
+                .resolved_cursor
+                .borrow()
+                .as_ref()
+                .filter(|_| !(cfg.cursor_disable_in_alt_screen && tel.is_alt_screen))
+                .is_some_and(|c| pass_needs_gpu_now(c, &cfg, &tel, last_act, now));
+            let hide = cfg.cursor_hides_native && cursor_gpu;
+            (transparent, hide)
+        } else {
+            (false, false)
+        };
+        drop(cfg);
+
+        let next_state = (transparent_bg, hide_cursor);
+        if self.last_synced_state.get() == Some(next_state) {
+            return false;
+        }
+        self.last_synced_state.set(Some(next_state));
         if let Some(ref cb) = *self.state_sync_cb.borrow() {
             cb(transparent_bg, hide_cursor);
         }
+        true
     }
 
     fn is_surface_awake(obj: &super::ShaderCompositor) -> bool {
@@ -492,21 +565,6 @@ impl imp::ShaderCompositor {
         true
     }
 
-    fn max_settle_duration(&self) -> Duration {
-        let mut secs = 0.0f32;
-        for p in self.resolved_bg.borrow().iter() {
-            if p.animation == AnimationKind::OnEvent {
-                secs = secs.max(p.compiled.metadata.settle_seconds);
-            }
-        }
-        if let Some(ref c) = *self.resolved_cursor.borrow()
-            && c.animation == AnimationKind::OnEvent
-        {
-            secs = secs.max(c.compiled.metadata.settle_seconds);
-        }
-        Duration::from_secs_f32(secs.max(0.25))
-    }
-
     fn wants_tick(&self, obj: &super::ShaderCompositor) -> bool {
         if !self.has_active_passes() || !Self::is_surface_awake(obj) {
             return false;
@@ -515,44 +573,40 @@ impl imp::ShaderCompositor {
         if cfg.paused_on_battery || cfg.animation_mode == ShaderAnimationMode::Static {
             return false;
         }
-        let (pane_focused, is_alt) = self
-            .telemetry_provider
-            .borrow()
-            .as_ref()
-            .map_or((true, false), |f| {
-                let t = f();
-                (t.pane_focused, t.is_alt_screen)
-            });
+        let tel = self.sample_telemetry_or_idle();
 
-        if cfg.animation_mode == ShaderAnimationMode::FocusedOnly && !pane_focused {
+        if cfg.animation_mode == ShaderAnimationMode::FocusedOnly && !tel.pane_focused {
             return false;
         }
 
-        let mut any_continuous = false;
-        let mut any_on_event = false;
+        let now = Instant::now();
+        let last_act = self.last_activity_instant.get();
+
         for p in self.resolved_bg.borrow().iter() {
             match p.animation {
-                AnimationKind::Continuous => any_continuous = true,
-                AnimationKind::OnEvent => any_on_event = true,
+                AnimationKind::Continuous => return true,
+                AnimationKind::OnEvent => {
+                    if pass_is_event_active_now(p, &tel, last_act, now) {
+                        return true;
+                    }
+                }
                 AnimationKind::Static => {}
             }
         }
         if let Some(ref c) = *self.resolved_cursor.borrow()
-            && !(cfg.cursor_disable_in_alt_screen && is_alt)
+            && !(cfg.cursor_disable_in_alt_screen && tel.is_alt_screen)
         {
             match c.animation {
-                AnimationKind::Continuous => any_continuous = true,
-                AnimationKind::OnEvent => any_on_event = true,
+                AnimationKind::Continuous => return true,
+                AnimationKind::OnEvent => {
+                    if pass_is_event_active_now(c, &tel, last_act, now) {
+                        return true;
+                    }
+                }
                 AnimationKind::Static => {}
             }
         }
 
-        if any_continuous {
-            return true;
-        }
-        if any_on_event {
-            return self.last_activity_instant.get().elapsed() <= self.max_settle_duration();
-        }
         false
     }
 
@@ -568,6 +622,11 @@ impl imp::ShaderCompositor {
             let imp = widget.imp();
             if !imp.wants_tick(widget) {
                 let _ = imp.tick_id.borrow_mut().take();
+                imp.last_frame_instant.set(None);
+                // Queue one final native GSK draw as soon as an `OnEvent` burst settles
+                // so the pane cleanly drops back to 0-GL passthrough.
+                let _ = imp.emit_terminal_state_sync();
+                widget.queue_draw();
                 return glib::ControlFlow::Break;
             }
             widget.queue_draw();
@@ -621,14 +680,14 @@ impl imp::ShaderCompositor {
                     log::warn!("ShaderCompositor pipeline init failed: {e}");
                     gdk::GLContext::clear_current();
                     self.gl_init_failed.set(true);
-                    self.emit_terminal_state_sync();
+                    let _ = self.emit_terminal_state_sync();
                     false
                 }
             },
             Err(e) => {
                 log::warn!("ShaderCompositor GL context unavailable: {e}");
                 self.gl_init_failed.set(true);
-                self.emit_terminal_state_sync();
+                let _ = self.emit_terminal_state_sync();
                 false
             }
         }
@@ -647,7 +706,7 @@ impl imp::ShaderCompositor {
         }
 
         let (logical_w, logical_h) = (obj.width() as f32, obj.height() as f32);
-        if logical_w <= 1.0 || logical_h <= 1.0 || !self.ensure_gl_initialized(&obj) {
+        if logical_w <= 1.0 || logical_h <= 1.0 {
             obj.snapshot_child(&child, snapshot);
             return;
         }
@@ -657,14 +716,42 @@ impl imp::ShaderCompositor {
             return;
         };
 
+        let now = Instant::now();
+        let last_act = self.last_activity_instant.get();
         let cfg = self.config.borrow().clone();
-        let bg_passes = self.resolved_bg.borrow().clone();
-        let cursor_pass = self.resolved_cursor.borrow().clone().filter(|_| {
-            !(cfg.cursor_disable_in_alt_screen && telemetry.is_alt_screen)
-        });
+
+        let active_bg_passes: Vec<ResolvedPass> = self
+            .resolved_bg
+            .borrow()
+            .iter()
+            .filter(|p| pass_needs_gpu_now(p, &cfg, &telemetry, last_act, now))
+            .cloned()
+            .collect();
+        let active_cursor_pass = self
+            .resolved_cursor
+            .borrow()
+            .as_ref()
+            .filter(|_| !(cfg.cursor_disable_in_alt_screen && telemetry.is_alt_screen))
+            .filter(|c| pass_needs_gpu_now(c, &cfg, &telemetry, last_act, now))
+            .cloned();
+
+        // Zero-GL fast path when all configured passes are settled `OnEvent` shaders
+        // (e.g. `bundled:command_glitch` or `bundled:cursor_blaze` at rest): delegate
+        // directly to native GSK child rendering BEFORE initializing `gdk::GLContext`!
+        if active_bg_passes.is_empty() && active_cursor_pass.is_none() {
+            obj.snapshot_child(&child, snapshot);
+            return;
+        }
+
+        if !self.ensure_gl_initialized(&obj) {
+            obj.snapshot_child(&child, snapshot);
+            return;
+        }
 
         let scale = telemetry.scale.max(1.0);
-        let stage2 = bg_passes.iter().any(|p| p.mode == ShaderMode::FullContent);
+        let stage2 = active_bg_passes
+            .iter()
+            .any(|p| p.mode == ShaderMode::FullContent);
 
         // In Stage 2, snapshot the child widget into an offscreen `RenderNode` ONLY when
         // needed (always clearing GTK's child redraw flag while skipping `GLRenderer` on
@@ -682,8 +769,8 @@ impl imp::ShaderCompositor {
             &cfg,
             &telemetry,
             scale,
-            &bg_passes,
-            cursor_pass.as_ref(),
+            &active_bg_passes,
+            active_cursor_pass.as_ref(),
             stage2,
             stage2_child_node.as_ref(),
         );
@@ -1246,6 +1333,106 @@ fn error_to_diag(err: &ShaderError) -> ShaderDiagnostic {
     }
 }
 
+fn pass_is_event_active_now(
+    pass: &ResolvedPass,
+    tel: &ShaderFrameTelemetry,
+    last_activity_instant: Option<Instant>,
+    now: Instant,
+) -> bool {
+    let settle = Duration::from_secs_f32(pass.compiled.metadata.settle_seconds.max(0.05));
+    let caps = &pass.compiled.capabilities;
+    let within = |inst: Option<Instant>| inst.is_some_and(|t| now.saturating_duration_since(t) <= settle);
+
+    let has_specific_event_uniform = caps.uses_command_state
+        || caps.uses_cursor_time
+        || caps.uses_keypress_time
+        || caps.uses_focus_time;
+
+    if !has_specific_event_uniform {
+        return within(last_activity_instant);
+    }
+
+    if caps.uses_command_state {
+        let (st, _, cmd_inst) = tel.osc133_command;
+        let min_st = if pass.compiled.id == "bundled:command_glitch" {
+            3
+        } else {
+            2
+        };
+        if st >= min_st && within(cmd_inst) {
+            return true;
+        }
+    }
+    if caps.uses_cursor_time && within(tel.last_cursor_change) {
+        return true;
+    }
+    if caps.uses_keypress_time && within(tel.last_keystroke) {
+        return true;
+    }
+    if caps.uses_focus_time && within(tel.last_focus_change) {
+        return true;
+    }
+    false
+}
+
+fn pass_needs_gpu_now(
+    pass: &ResolvedPass,
+    cfg: &ShaderRuntimeConfig,
+    tel: &ShaderFrameTelemetry,
+    last_activity_instant: Option<Instant>,
+    now: Instant,
+) -> bool {
+    match pass.animation {
+        AnimationKind::Continuous | AnimationKind::Static => true,
+        AnimationKind::OnEvent => {
+            if !pass.compiled.metadata.passthrough_when_settled {
+                return true;
+            }
+            if cfg.paused_on_battery || cfg.animation_mode == ShaderAnimationMode::Static {
+                return false;
+            }
+            if cfg.animation_mode == ShaderAnimationMode::FocusedOnly && !tel.pane_focused {
+                return false;
+            }
+            pass_is_event_active_now(pass, tel, last_activity_instant, now)
+        }
+    }
+}
+
+const fn idle_telemetry_fallback() -> ShaderFrameTelemetry {
+    ShaderFrameTelemetry {
+        capture_token: 0,
+        logical_width: 800.0,
+        logical_height: 600.0,
+        scale: 1.0,
+        current_cursor_rect: [0.0; 4],
+        previous_cursor_rect: [0.0; 4],
+        current_cursor_color: [1.0; 4],
+        previous_cursor_color: [1.0; 4],
+        current_cursor_style: 0,
+        previous_cursor_style: 0,
+        cursor_visible: true,
+        last_cursor_change: None,
+        last_keystroke: None,
+        last_focus_change: None,
+        pane_focused: true,
+        background_color: [0.05, 0.05, 0.06, 1.0],
+        foreground_color: [0.9, 0.9, 0.9, 1.0],
+        configured_cursor_color: [0.9, 0.9, 0.9, 1.0],
+        cursor_text_color: [0.05, 0.05, 0.06, 1.0],
+        selection_fg_color: [1.0; 4],
+        selection_bg_color: [0.2, 0.4, 0.6, 0.5],
+        palette_epoch: (0, 0),
+        mouse_pos: None,
+        mouse_click_pos: None,
+        mouse_pressed: false,
+        scroll_metrics: [0.0, 24.0, 0.0, 0.0],
+        osc133_command: (0, 0, None),
+        osc9_progress: (0, 0),
+        is_alt_screen: false,
+    }
+}
+
 fn current_local_idate() -> [f32; 4] {
     // Zero-allocation POSIX wall-clock `iDate` (`[year, month(0..11), day(1..31), secs_in_day]`).
     let now = std::time::SystemTime::now()
@@ -1267,5 +1454,151 @@ fn current_local_idate() -> [f32; 4] {
             tm.tm_mday as f32,
             day_secs,
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::compile_shader_source;
+
+    #[test]
+    fn on_event_bundled_shaders_stay_zero_gl_at_startup_wake_on_matching_event_and_settle() {
+        let cfg = ShaderRuntimeConfig {
+            enabled: true,
+            ..ShaderRuntimeConfig::default()
+        };
+        let now = Instant::now();
+
+        let glitch = resolve_single_pass(
+            &ShaderPassConfig {
+                id: "bundled:command_glitch".to_string(),
+                ..ShaderPassConfig::default()
+            },
+            false,
+        )
+        .expect("resolve command_glitch");
+        let blaze = resolve_single_pass(
+            &ShaderPassConfig {
+                id: "bundled:cursor_blaze".to_string(),
+                ..ShaderPassConfig::default()
+            },
+            true,
+        )
+        .expect("resolve cursor_blaze");
+        let glow = resolve_single_pass(
+            &ShaderPassConfig {
+                id: "bundled:cursor_glow".to_string(),
+                ..ShaderPassConfig::default()
+            },
+            true,
+        )
+        .expect("resolve cursor_glow");
+        let ripple = resolve_single_pass(
+            &ShaderPassConfig {
+                id: "bundled:cursor_ripple".to_string(),
+                ..ShaderPassConfig::default()
+            },
+            true,
+        )
+        .expect("resolve cursor_ripple");
+
+        // 1. Cold startup: all 4 OnEvent presets report `needs_gpu_now == false`.
+        let idle_tel = idle_telemetry_fallback();
+        for pass in [&glitch, &blaze, &glow, &ripple] {
+            assert!(
+                !pass_needs_gpu_now(pass, &cfg, &idle_tel, None, now),
+                "{} must not require GPU at startup",
+                pass.compiled.id
+            );
+        }
+
+        // 2. Typing/cursor movement wakes cursor OnEvent shaders, while Stage 2 command_glitch
+        //    remains 0-GL passthrough (and exit code 0 `st == 2` also keeps command_glitch idle).
+        let mut typing_tel = idle_tel;
+        typing_tel.last_cursor_change = Some(now);
+        typing_tel.last_keystroke = Some(now);
+        typing_tel.osc133_command = (2, 0, Some(now));
+        assert!(!pass_needs_gpu_now(
+            &glitch,
+            &cfg,
+            &typing_tel,
+            Some(now),
+            now
+        ));
+        assert!(pass_needs_gpu_now(&blaze, &cfg, &typing_tel, Some(now), now));
+        assert!(pass_needs_gpu_now(&glow, &cfg, &typing_tel, Some(now), now));
+        assert!(pass_needs_gpu_now(&ripple, &cfg, &typing_tel, Some(now), now));
+
+        // 3. Non-zero command exit (`st == 3`) wakes `command_glitch`.
+        let mut error_tel = idle_tel;
+        error_tel.osc133_command = (3, 1, Some(now));
+        assert!(pass_needs_gpu_now(&glitch, &cfg, &error_tel, Some(now), now));
+
+        // 4. Once `elapsed > settle_seconds`, all 4 return to `needs_gpu_now == false`.
+        let after_settle = now + Duration::from_secs(2);
+        let mut active_all = typing_tel;
+        active_all.osc133_command = (3, 1, Some(now));
+        for pass in [&glitch, &blaze, &glow, &ripple] {
+            assert!(
+                !pass_needs_gpu_now(pass, &cfg, &active_all, Some(now), after_settle),
+                "{} must return to passthrough once settled",
+                pass.compiled.id
+            );
+        }
+
+        // 5. Custom OnEvent shader opting into `passthrough_when_settled = false` stays active.
+        let custom_src = r#"/*! boxxy-shader
+name = "Persistent Tint"
+animation = "on_event"
+passthrough_when_settled = false
+*/
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    float dt = max(iTime - iTimeKeyPress, 0.0);
+    fragColor = vec4(vec3(0.1 + 0.2 * exp(-dt)), 1.0);
+}
+"#;
+        let custom_compiled = Arc::new(
+            compile_shader_source("custom_persistent.glsl", custom_src, false)
+                .expect("compile custom OnEvent shader"),
+        );
+        let custom_pass = ResolvedPass {
+            config: ShaderPassConfig::default(),
+            packed_controls: UserControlsUbo::default(),
+            mode: ShaderMode::Background,
+            animation: AnimationKind::OnEvent,
+            compiled: custom_compiled,
+        };
+        assert!(pass_needs_gpu_now(&custom_pass, &cfg, &idle_tel, None, now));
+    }
+
+    #[gtk4::test]
+    fn shader_compositor_skips_gl_init_for_idle_command_glitch_and_clears_gl_on_unmap() {
+        let child = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        child.set_size_request(320, 200);
+        let comp = ShaderCompositor::new(&child);
+        comp.set_telemetry_provider(idle_telemetry_fallback);
+        comp.set_runtime_config(ShaderRuntimeConfig {
+            enabled: true,
+            background_chain: vec![ShaderPassConfig {
+                id: "bundled:command_glitch".to_string(),
+                ..ShaderPassConfig::default()
+            }],
+            cursor_shader: Some(ShaderPassConfig {
+                id: "bundled:cursor_blaze".to_string(),
+                ..ShaderPassConfig::default()
+            }),
+            ..ShaderRuntimeConfig::default()
+        });
+
+        let snap = gtk4::Snapshot::new();
+        comp.imp().paint_composited(&snap);
+        assert!(
+            !comp.has_gl_runtime(),
+            "settled OnEvent shaders must not allocate a GLContext during snapshot"
+        );
+
+        comp.imp().unmap();
+        assert!(!comp.has_gl_runtime());
     }
 }
