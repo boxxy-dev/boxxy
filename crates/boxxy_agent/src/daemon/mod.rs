@@ -131,7 +131,7 @@ impl DaemonCore {
         // Dream cycle: niceness-19, battery-gated, ghost-gated,
         // setting-gated. Owns its own status cell; we hand it ours so
         // `MaintenanceSubsystem::get_maintenance_status()` reads the same state.
-        dreaming::spawn_with_status(&core, conn.clone());
+        let dream_handle = dreaming::spawn_with_status(&core, conn.clone());
 
         // MCP background health monitor: warms up configured MCP servers at startup,
         // periodically checks local/active MCP server liveness while any UI window is attached,
@@ -188,17 +188,27 @@ impl DaemonCore {
                         .await;
                 }
 
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                tokio::select! {
+                    () = conn_for_mcp.closed() => break,
+                    () = tokio::time::sleep(std::time::Duration::from_secs(3)) => {}
+                }
             }
         });
 
         let db_for_telemetry = db.clone();
+        let conn_for_telemetry = conn.clone();
         tokio::spawn(async move {
             boxxy_telemetry::init_with_db(db_for_telemetry);
             boxxy_telemetry::init();
 
             // Drain any leftover events from an earlier abrupt power-off after a brief warm-up.
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            tokio::select! {
+                () = conn_for_telemetry.closed() => return,
+                () = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
+            }
+            if conn_for_telemetry.is_closed() {
+                return;
+            }
             boxxy_telemetry::flush_journal().await;
 
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
@@ -206,7 +216,13 @@ impl DaemonCore {
             // (and immediately when a UI client disconnects).
             tick.tick().await;
             loop {
-                tick.tick().await;
+                tokio::select! {
+                    () = conn_for_telemetry.closed() => break,
+                    _ = tick.tick() => {}
+                }
+                if conn_for_telemetry.is_closed() {
+                    break;
+                }
                 boxxy_telemetry::flush_journal().await;
             }
         });
@@ -344,6 +360,7 @@ impl DaemonCore {
         // orphaned in the background after the session bus goes away.
         conn.closed().await;
         log::info!("Session D-Bus connection closed; completing graceful daemon shutdown...");
+        dream_handle.shutdown().await;
         session_manager_for_close.lock().await.shutdown_all();
         pty_registry_for_close.terminate_all().await;
         boxxy_telemetry::flush_journal().await;
