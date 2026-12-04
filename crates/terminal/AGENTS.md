@@ -24,7 +24,7 @@ The leaf component representing a single terminal instance. Modularized into:
 - **`claw_proposal.rs`** (crate root): `From<TerminalProposal> for boxxy_claw_widget::Proposal`. The single type-boundary conversion. The enum itself lives in the widget crate; the `From` impl stays here because `TerminalProposal` is local.
 
 ### `TerminalComponent` (`component/` module)
-The container component representing a single Tab, split into `component/mod.rs` (tab state, single `Weak`-backed `PaneOutput` event pump, async background image loading, and active-pane delegation) and `component/split_tree.rs` (recursive `gtk::Paned` split-tree geometry, directional neighbor lookup via `compute_point`, focus/swap, maximization, and intra-/cross-tab pane reparenting).
+The container component representing a single Tab, split into `component/mod.rs` (tab state, single `Weak`-backed `PaneOutput` event pump, per-pane/tab active Claw & PID queries, async background image loading, and active-pane delegation) and `component/split_tree.rs` (recursive `gtk::Paned` split-tree geometry, `detach_pane_from_split_tree` / `close_pane_sync` split teardown, directional neighbor lookup via `compute_point`, focus/swap, maximization, and intra-/cross-tab pane reparenting).
 - Uses a `gtk::Overlay` as its root widget to layer a `gtk::Picture` (for tab-wide background images) underneath a `gtk::Stack` (the split-pane tree).
 
 ## Key Features

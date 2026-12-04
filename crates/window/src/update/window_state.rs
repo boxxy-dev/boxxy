@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::close_dialog::{CloseDecision, prompt_close_active_work};
+use super::close_dialog::{CloseFlowGuard, CloseScope, ResolvedCloseAction, resolve_close_action};
 use crate::init::AppInit;
 use crate::state::{AppInput, AppWindowInner};
 use crate::ui::AppWindow;
@@ -17,117 +17,68 @@ pub fn save_window_state(inner: &mut AppWindowInner, width: i32, height: i32, is
     inner.app_state.save();
 }
 
-fn finalize_window_close(inner_ref: &Rc<RefCell<AppWindowInner>>) {
-    let window = {
-        let mut inner = inner_ref.borrow_mut();
-        inner.force_close.set(true);
-        super::broadcast::teardown_active_toast_programmatically(&mut inner);
-        inner.command_palette.unparent();
-        inner.window.clone()
-    };
+fn prepare_window_close(inner: &mut AppWindowInner) -> libadwaita::ApplicationWindow {
+    inner.force_close.set(true);
+    super::broadcast::teardown_active_toast_programmatically(inner);
+    inner.command_palette.unparent();
+    inner.window.clone()
+}
+
+fn close_and_destroy_window(window: &libadwaita::ApplicationWindow) {
     window.close();
     // Also call `destroy()` so Libadwaita's internal `AdwDialogHost` cannot
     // swallow `close-request` while an `AdwAlertDialog` is still animating closed.
     window.destroy();
 }
 
+fn finalize_window_close(inner_ref: &Rc<RefCell<AppWindowInner>>) {
+    let window = {
+        let mut inner = inner_ref.borrow_mut();
+        prepare_window_close(&mut inner)
+    };
+    close_and_destroy_window(&window);
+}
+
 pub fn handle_close_request(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut AppWindowInner) {
+    if inner.close_in_flight.get() {
+        return;
+    }
+
     let mut pids = Vec::new();
     let mut window_pane_ids = HashSet::new();
     let mut active_claw_panes = Vec::new();
     for tab in &inner.tabs {
         pids.extend(tab.controller.get_pids());
-        for pid_str in tab.controller.get_pane_ids() {
-            window_pane_ids.insert(pid_str);
-        }
+        window_pane_ids.extend(tab.controller.get_pane_ids());
         active_claw_panes.extend(tab.controller.get_active_claw_panes());
     }
 
-    if pids.is_empty() && active_claw_panes.is_empty() {
-        finalize_window_close(inner_ref);
+    if pids.is_empty() && window_pane_ids.is_empty() && active_claw_panes.is_empty() {
+        let window = prepare_window_close(inner);
+        close_and_destroy_window(&window);
         return;
     }
 
+    let Some(guard) = CloseFlowGuard::try_acquire(&inner.close_in_flight) else {
+        return;
+    };
+
+    let window = inner.window.clone();
+    let tx = inner.tx.clone();
     let inner_clone = inner_ref.clone();
     gtk4::glib::spawn_future_local(async move {
-        let agent = boxxy_terminal::get_agent().await;
-
-        // If `boxxy-agent` has already stopped (e.g. "Stop Agent" in the desktop
-        // companion extension), no background detach is possible — close immediately.
-        if !agent.is_daemon_alive().await {
-            finalize_window_close(&inner_clone);
-            return;
-        }
-
-        let mut running_apps = Vec::new();
-        for pid in &pids {
-            log::debug!("handle_close_request: Querying running processes for PID {pid}");
-            if let Ok(Ok(mut procs)) = tokio::time::timeout(
-                std::time::Duration::from_millis(500),
-                agent.get_running_processes(*pid),
-            )
-            .await
-            {
-                running_apps.append(&mut procs);
-            } else {
-                log::warn!(
-                    "handle_close_request: Timeout or error querying processes for PID {pid}"
-                );
-            }
-        }
-
-        let pending_tasks: Vec<_> = agent
-            .get_pending_tasks()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|t| !t.is_detached && window_pane_ids.contains(&t.pane_id))
-            .collect();
-
-        if running_apps.is_empty() && pending_tasks.is_empty() && active_claw_panes.is_empty() {
-            let tabs: Vec<_> = inner_clone
-                .borrow()
-                .tabs
-                .iter()
-                .map(|t| t.controller.clone())
-                .collect();
-            for tab in tabs {
-                tab.terminate_on_close_sync().await;
-            }
-
-            finalize_window_close(&inner_clone);
-            return;
-        }
-
-        if Settings::load().pty_persistence {
-            let tabs: Vec<_> = inner_clone
-                .borrow()
-                .tabs
-                .iter()
-                .map(|t| t.controller.clone())
-                .collect();
-            for tab in tabs {
-                tab.detach_on_close_sync().await;
-            }
-
-            finalize_window_close(&inner_clone);
-            return;
-        }
-
-        let window = inner_clone.borrow().window.clone();
-        let decision = prompt_close_active_work(
+        let _guard = guard;
+        let action = resolve_close_action(
             &window,
-            "Close Window?",
-            "Put active sessions in the background to continue them later without needing to resume, or terminate them.",
-            "Terminate All",
-            running_apps,
-            pending_tasks,
+            CloseScope::Window,
+            &pids,
+            &window_pane_ids,
             active_claw_panes,
         )
         .await;
 
-        match decision {
-            CloseDecision::RunInBackground => {
+        match action {
+            ResolvedCloseAction::DetachToBackground => {
                 let tabs: Vec<_> = inner_clone
                     .borrow()
                     .tabs
@@ -139,7 +90,7 @@ pub fn handle_close_request(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut
                 }
                 finalize_window_close(&inner_clone);
             }
-            CloseDecision::Terminate => {
+            ResolvedCloseAction::Terminate { daemon_alive } => {
                 let tabs: Vec<_> = inner_clone
                     .borrow()
                     .tabs
@@ -147,12 +98,15 @@ pub fn handle_close_request(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut
                     .map(|t| t.controller.clone())
                     .collect();
                 for tab in tabs {
-                    tab.terminate_on_close_sync().await;
+                    if daemon_alive {
+                        tab.terminate_on_close_sync().await;
+                    } else {
+                        tab.mark_closed_offline();
+                    }
                 }
                 finalize_window_close(&inner_clone);
             }
-            CloseDecision::Cancel => {
-                let tx = inner_clone.borrow().tx.clone();
+            ResolvedCloseAction::Cancel => {
                 let _ = tx.send_blocking(AppInput::FocusActiveTerminal);
             }
         }
@@ -430,7 +384,9 @@ pub fn sync_headerbar_chrome(
         widgets.split_view.set_show_sidebar(false);
         widgets.split_view.set_sidebar(None::<&gtk4::Widget>);
         widgets.split_view.set_pin_sidebar(false);
-        widgets.floating_sidebar.set_card(Some(widgets.sidebar_overlay));
+        widgets
+            .floating_sidebar
+            .set_card(Some(widgets.sidebar_overlay));
         *sidebar_visible = false;
     } else if !hide_headerbar && in_floating {
         // Leaving chromeless mode: detach from `FloatingSidebar` and re-dock into
@@ -441,9 +397,7 @@ pub fn sync_headerbar_chrome(
             .split_view
             .set_sidebar(Some(widgets.sidebar_overlay));
         widgets.sidebar_overlay.set_visible(docked_sidebar_visible);
-        widgets
-            .split_view
-            .set_show_sidebar(docked_sidebar_visible);
+        widgets.split_view.set_show_sidebar(docked_sidebar_visible);
         widgets.split_view.set_pin_sidebar(false);
         *sidebar_visible = docked_sidebar_visible;
     }
@@ -577,9 +531,7 @@ pub fn show_themes_sidebar(inner: &mut AppWindowInner) {
 }
 
 pub fn show_claw_sidebar(inner: &mut AppWindowInner) {
-    if is_sidebar_shown(inner)
-        && inner.view_stack.visible_child_name().as_deref() == Some("claw")
-    {
+    if is_sidebar_shown(inner) && inner.view_stack.visible_child_name().as_deref() == Some("claw") {
         set_sidebar_shown(inner, false);
     } else {
         inner.view_stack.set_visible_child_name("claw");

@@ -1,4 +1,9 @@
-use crate::state::AppWindowInner;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use super::close_dialog::{CloseFlowGuard, CloseScope, ResolvedCloseAction, resolve_close_action};
+use crate::state::{AppInput, AppWindowInner};
 
 pub fn split_vertical(inner: &mut AppWindowInner) {
     if let Some(tab) = inner.active_tab() {
@@ -12,10 +17,87 @@ pub fn split_horizontal(inner: &mut AppWindowInner) {
     }
 }
 
-pub fn close_split(inner: &mut AppWindowInner) {
-    if let Some(tab) = inner.active_tab() {
-        tab.controller.close_split();
+pub fn close_split(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut AppWindowInner) {
+    if inner.close_in_flight.get() {
+        return;
     }
+
+    let Some(tab) = inner.active_tab() else {
+        return;
+    };
+
+    // Closing the sole pane in a tab delegates to `AdwTabView::close_page` so it
+    // follows the exact same close-protection and last-tab window-close pipeline.
+    if tab.controller.pane_count() <= 1 {
+        let page = inner.tab_view.page(tab.controller.widget());
+        inner.tab_view.close_page(&page);
+        return;
+    }
+
+    let Some(guard) = CloseFlowGuard::try_acquire(&inner.close_in_flight) else {
+        return;
+    };
+
+    let tab_id = tab.id.clone();
+    let controller = tab.controller.clone();
+    let pane_id = controller.active_pane_id();
+    let pids: Vec<u32> = controller.get_pane_pid(&pane_id).into_iter().collect();
+    let pane_ids = HashSet::from([pane_id.clone()]);
+    let active_claw_panes: Vec<_> = controller
+        .get_active_claw_for_pane(&pane_id)
+        .into_iter()
+        .collect();
+    let window = inner.window.clone();
+    let tx = inner.tx.clone();
+    let inner_clone = inner_ref.clone();
+
+    gtk4::glib::spawn_future_local(async move {
+        let _guard = guard;
+        let action = resolve_close_action(
+            &window,
+            CloseScope::Pane,
+            &pids,
+            &pane_ids,
+            active_claw_panes,
+        )
+        .await;
+
+        if action == ResolvedCloseAction::Cancel || !controller.has_pane(&pane_id) {
+            let _ = tx.send_blocking(AppInput::FocusActiveTerminal);
+            return;
+        }
+
+        let (detach, daemon_alive) = match action {
+            ResolvedCloseAction::DetachToBackground => (true, true),
+            ResolvedCloseAction::Terminate { daemon_alive } => (false, daemon_alive),
+            ResolvedCloseAction::Cancel => unreachable!(),
+        };
+
+        // If sibling split panes exited while the confirmation dialog was open,
+        // closing this remaining pane finishes closing the enclosing tab.
+        if controller.pane_count() <= 1 {
+            if detach {
+                controller.detach_on_close_sync().await;
+            } else if daemon_alive {
+                controller.terminate_on_close_sync().await;
+            } else {
+                controller.mark_closed_offline();
+            }
+            super::tabs::close_tab(&mut inner_clone.borrow_mut(), tab_id);
+            if detach {
+                let _ = tx.send(AppInput::RefreshDetachedSessions).await;
+            }
+            return;
+        }
+
+        if controller
+            .close_pane_sync(&pane_id, detach, daemon_alive)
+            .await
+            && detach
+        {
+            let _ = tx.send(AppInput::RefreshDetachedSessions).await;
+        }
+    });
 }
 
 pub fn toggle_maximize(inner: &mut AppWindowInner) {

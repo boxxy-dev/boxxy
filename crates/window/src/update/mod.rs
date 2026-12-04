@@ -323,7 +323,7 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             split::split_horizontal(&mut inner);
         }
         AppInput::CloseSplit => {
-            split::close_split(&mut inner);
+            split::close_split(inner_ref, &mut inner);
         }
         AppInput::ToggleMaximize => {
             split::toggle_maximize(&mut inner);

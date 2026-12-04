@@ -100,9 +100,8 @@ fn trigger_background_tab_bell(inner: &mut AppWindowInner, pos: usize) {
     let bell_svg = tc.bell_svg.clone();
     let bell_timer_rc = tc.bell_timer_source.clone();
 
-    let src = gtk4::glib::timeout_add_local_once(
-        std::time::Duration::from_millis(1800),
-        move || {
+    let src =
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(1800), move || {
             let _ = bell_timer_rc.borrow_mut().take();
             // Settle the ringing bell down to static state 0 (`200ms` transition),
             // then pause the frame clock so idle unread tabs consume 0% CPU.
@@ -119,8 +118,7 @@ fn trigger_background_tab_bell(inner: &mut AppWindowInner, pos: usize) {
                     },
                 );
             }
-        },
-    );
+        });
     *tc.bell_timer_source.borrow_mut() = Some(src);
     super::tab_bar_sync::sync_tab_running_icons(inner);
 }
@@ -348,6 +346,7 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
             inner.tabs[pos].raw_title = inner.tabs[pos].controller.last_title();
             inner.tabs[pos].foreground_process = inner.tabs[pos].controller.foreground_process();
             super::tab_bar_sync::sync_tab_titles(inner);
+            super::tab_bar_sync::sync_tab_running_icons(inner);
             sync_selected_claw_sidebar(inner, pos);
         }
         TerminalEventKind::FocusClawSidebar => {
@@ -359,8 +358,8 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
             }
         }
         TerminalEventKind::ClawEvent(p_id, claw_event) => {
-            let is_active_pane = is_tab_selected(inner, pos)
-                && inner.tabs[pos].controller.active_pane_id() == p_id;
+            let is_active_pane =
+                is_tab_selected(inner, pos) && inner.tabs[pos].controller.active_pane_id() == p_id;
 
             match claw_event {
                 ClawEngineEvent::SessionStateChanged { status, .. } => {

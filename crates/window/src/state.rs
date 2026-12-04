@@ -252,6 +252,7 @@ pub struct AppWindowInner {
     pub last_effective_keys: std::collections::HashMap<String, String>,
     pub initial_launch: Option<TabLaunchSpec>,
     pub force_close: Rc<Cell<bool>>,
+    pub close_in_flight: Rc<Cell<bool>>,
     pub tx: async_channel::Sender<AppInput>,
 }
 

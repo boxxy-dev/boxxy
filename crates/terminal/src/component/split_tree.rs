@@ -94,26 +94,37 @@ impl TerminalComponent {
     }
 
     pub fn close_pane_by_id(&self, id: &str) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        if !inner.panes.contains_key(id) {
-            return false;
-        }
-
-        let was_active = inner.active_pane_id.clone();
-        inner.active_pane_id = id.to_string();
-        drop(inner);
-        self.close_split();
-
-        let mut inner = self.inner.borrow_mut();
-        if was_active != id && inner.panes.contains_key(&was_active) {
-            inner.active_pane_id = was_active.clone();
-            if let Some(pane) = inner.panes.get(&was_active) {
-                pane.controller.grab_focus();
+        let is_last_pane = {
+            let inner = self.inner.borrow();
+            if !inner.panes.contains_key(id) {
+                return false;
             }
+            inner.panes.len() == 1
+        };
+
+        if is_last_pane {
+            let term_id = {
+                let inner = self.inner.borrow();
+                if let Some(pane) = inner.panes.get(id) {
+                    pane.controller.set_force_terminate_on_close(true);
+                }
+                inner.id.clone()
+            };
+            let _ = TERMINAL_EVENT_BUS.send(TerminalEvent {
+                id: term_id,
+                kind: TerminalEventKind::Exited(0),
+            });
+            return true;
         }
 
-        drop(inner);
-        self.update_dimming();
+        let Some(controller) = self.detach_pane_from_split_tree(id) else {
+            return false;
+        };
+        controller.set_force_terminate_on_close(true);
+        controller.terminal().detach_pty();
+        gtk::glib::spawn_future_local(async move {
+            controller.terminate_on_close_sync().await;
+        });
         true
     }
 
@@ -227,54 +238,71 @@ impl TerminalComponent {
         new_id
     }
 
-    pub fn close_split(&self) {
+    /// Removes `pane_id` from a multi-pane split tree (`panes.len() > 1`), restoring
+    /// maximized layout and focusing the next remaining pane if `pane_id` was active.
+    pub(super) fn detach_pane_from_split_tree(
+        &self,
+        pane_id: &str,
+    ) -> Option<TerminalPaneComponent> {
         let mut inner = self.inner.borrow_mut();
-
-        if inner.panes.len() == 1 {
-            let term_id = inner.id.clone();
-            let _ = TERMINAL_EVENT_BUS.send(TerminalEvent {
-                id: term_id,
-                kind: TerminalEventKind::Exited(0),
-            });
-            return;
+        if inner.panes.len() <= 1 || !inner.panes.contains_key(pane_id) {
+            return None;
         }
 
-        if inner.is_maximized {
+        // Unmaximize if the maximized pane itself is closing or if only one pane will remain.
+        if inner.is_maximized && (inner.active_pane_id == pane_id || inner.panes.len() <= 2) {
             drop(inner);
             self.toggle_maximize();
             inner = self.inner.borrow_mut();
+            if inner.panes.len() <= 1 {
+                return None;
+            }
         }
 
-        let active_id = inner.active_pane_id.clone();
-        if let Some(active_data) = inner.panes.remove(&active_id) {
-            active_data.controller.set_force_terminate_on_close(true);
-            active_data.controller.terminal().detach_pty();
-            let ctrl_for_close = active_data.controller.clone();
-            gtk::glib::spawn_future_local(async move {
-                ctrl_for_close.terminate_on_close_sync().await;
-            });
+        let removed = inner.panes.remove(pane_id)?;
+        Self::detach_wrapper_from_tree(&removed.wrapper);
 
-            Self::detach_wrapper_from_tree(&active_data.wrapper);
-
-            let next_id_opt = inner.panes.keys().next().cloned();
-            let term_id = inner.id.clone();
-            if let Some(id) = next_id_opt {
-                inner.active_pane_id = id.clone();
+        let term_id = inner.id.clone();
+        if inner.active_pane_id == pane_id {
+            if let Some(next_id) = inner.panes.keys().next().cloned() {
+                inner.active_pane_id = next_id.clone();
                 inner.working_dir = inner
                     .panes
-                    .get(&id)
+                    .get(&next_id)
                     .and_then(|p| p.controller.working_dir());
-                if let Some(next_pane) = inner.panes.get(&id) {
+                if let Some(next_pane) = inner.panes.get(&next_id) {
                     next_pane.controller.grab_focus();
                 }
                 let _ = TERMINAL_EVENT_BUS.send(TerminalEvent {
                     id: term_id,
-                    kind: TerminalEventKind::PaneFocused(id),
+                    kind: TerminalEventKind::PaneFocused(next_id),
                 });
             }
+        } else {
+            let active_id = inner.active_pane_id.clone();
+            let _ = TERMINAL_EVENT_BUS.send(TerminalEvent {
+                id: term_id,
+                kind: TerminalEventKind::PaneFocused(active_id),
+            });
         }
+
         drop(inner);
         self.update_dimming();
+        Some(removed.controller)
+    }
+
+    pub async fn close_pane_sync(&self, pane_id: &str, detach: bool, daemon_alive: bool) -> bool {
+        let Some(controller) = self.detach_pane_from_split_tree(pane_id) else {
+            return false;
+        };
+        if detach {
+            controller.detach_on_close_sync().await;
+        } else if daemon_alive {
+            controller.terminate_on_close_sync().await;
+        } else {
+            controller.mark_closed_offline();
+        }
+        true
     }
 
     pub fn toggle_maximize(&self) {
@@ -433,9 +461,8 @@ impl TerminalComponent {
             paned.height()
         };
         if span > 0 {
-            let target_pos =
-                (i64::from(span) * i64::try_from(start_leaves).unwrap_or(1)
-                    / i64::try_from(total_leaves).unwrap_or(2)) as i32;
+            let target_pos = (i64::from(span) * i64::try_from(start_leaves).unwrap_or(1)
+                / i64::try_from(total_leaves).unwrap_or(2)) as i32;
             paned.set_position(target_pos);
         }
         if let Some(s) = paned.start_child() {

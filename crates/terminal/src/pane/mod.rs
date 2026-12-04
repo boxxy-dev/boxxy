@@ -219,9 +219,7 @@ impl PaneInner {
             .map_or_else(|| Settings::load().pane_move_handle, |s| s.pane_move_handle);
         let allowed = mode.should_show(self.is_in_split);
         self.drag_handle_allowed.set(allowed);
-        if !allowed
-            && let Some(ref hide) = self.hide_drag_lane
-        {
+        if !allowed && let Some(ref hide) = self.hide_drag_lane {
             hide();
         }
     }
@@ -236,6 +234,16 @@ impl std::fmt::Debug for TerminalPaneComponent {
 impl TerminalPaneComponent {
     pub fn set_force_terminate_on_close(&self, force: bool) {
         self.inner.borrow_mut().force_terminate_on_close = force;
+    }
+
+    pub fn mark_closed_offline(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.already_handled_close = true;
+        inner.claw_event_tx.close();
+        inner.claw_msg_tx.close();
+        inner.process_subscriptions.clear();
+        *inner.claw_subscription.lock() = None;
+        inner.terminal.detach_pty();
     }
 
     pub async fn detach_on_close_sync(&self) {
@@ -1035,15 +1043,13 @@ impl TerminalPaneComponent {
         self.claw_indicator.set_mode(status.clone());
         let (comp, settings_opt) = {
             let inner = self.inner.borrow();
-            (inner.shader_compositor.clone(), inner.current_settings.clone())
+            (
+                inner.shader_compositor.clone(),
+                inner.current_settings.clone(),
+            )
         };
         if let Some(ref s) = settings_opt {
-            shaders::apply_settings_to_pane_shaders(
-                &comp,
-                s,
-                &self.agent_name.borrow(),
-                &status,
-            );
+            shaders::apply_settings_to_pane_shaders(&comp, s, &self.agent_name.borrow(), &status);
         }
     }
 

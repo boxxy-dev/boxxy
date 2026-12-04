@@ -7,7 +7,7 @@ use std::rc::Rc;
 use boxxy_terminal::{TerminalComponent, TerminalInit};
 use boxxy_themes::load_palette;
 
-use super::close_dialog::{CloseDecision, prompt_close_active_work};
+use super::close_dialog::{CloseFlowGuard, CloseScope, ResolvedCloseAction, resolve_close_action};
 use super::tab_bar_sync::{sync_tab_colors, sync_tab_titles};
 use crate::init::{AppInit, ORPHAN_TABS, TabLaunchSpec, TerminalController};
 use crate::state::{AppInput, AppWindowInner, TabColor};
@@ -261,12 +261,22 @@ pub fn close_tab_request(
         return;
     };
 
+    if inner.close_in_flight.get() {
+        inner.tab_view.close_page_finish(&page, false);
+        return;
+    }
+
     let unpinned_count = inner.tab_view.n_pages() - inner.tab_view.n_pinned_pages();
     if unpinned_count <= 1 && !page.is_pinned() {
         inner.tab_view.close_page_finish(&page, false);
         inner.window.close();
         return;
     }
+
+    let Some(guard) = CloseFlowGuard::try_acquire(&inner.close_in_flight) else {
+        inner.tab_view.close_page_finish(&page, false);
+        return;
+    };
 
     let pids = inner.tabs[pos].controller.get_pids();
     let pane_ids: HashSet<String> = inner.tabs[pos]
@@ -275,119 +285,52 @@ pub fn close_tab_request(
         .into_iter()
         .collect();
     let active_claw_panes = inner.tabs[pos].controller.get_active_claw_panes();
+    let window = inner.window.clone();
+    let tx = inner.tx.clone();
     let inner_clone = inner_ref.clone();
     gtk4::glib::spawn_future_local(async move {
-        let agent = boxxy_terminal::get_agent().await;
-        let daemon_alive = agent.is_daemon_alive().await;
-        let mut running_apps = Vec::new();
-        if daemon_alive {
-            for pid in &pids {
-                if let Ok(Ok(mut procs)) = tokio::time::timeout(
-                    std::time::Duration::from_millis(500),
-                    agent.get_running_processes(*pid),
-                )
-                .await
-                {
-                    running_apps.append(&mut procs);
-                }
-            }
-        }
-
-        let tab_pending_tasks: Vec<_> = if daemon_alive {
-            agent
-                .get_pending_tasks()
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| pane_ids.contains(&t.pane_id))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        // Idle shell prompt with no active processes, reminders, or AI sessions:
-        // terminate cleanly even when `pty_persistence` is on.
-        if !daemon_alive
-            || (running_apps.is_empty()
-                && tab_pending_tasks.is_empty()
-                && active_claw_panes.is_empty())
-        {
-            let controller_opt = inner_clone
-                .borrow()
-                .tab_by_widget_key(key)
-                .map(|c| c.controller.clone());
-            if let Some(controller) = controller_opt
-                && daemon_alive
-            {
-                controller.terminate_on_close_sync().await;
-            }
-            remove_tab_by_widget_key(&mut inner_clone.borrow_mut(), key);
-            inner_clone.borrow().tab_view.close_page_finish(&page, true);
-            return;
-        }
-
-        if boxxy_preferences::Settings::load().pty_persistence {
-            let (controller_opt, tx) = {
-                let inner = inner_clone.borrow();
-                (
-                    inner.tab_by_widget_key(key).map(|c| c.controller.clone()),
-                    inner.tx.clone(),
-                )
-            };
-            if let Some(controller) = controller_opt {
-                controller.detach_on_close_sync().await;
-            }
-            remove_tab_by_widget_key(&mut inner_clone.borrow_mut(), key);
-            inner_clone.borrow().tab_view.close_page_finish(&page, true);
-            let _ = tx.send(AppInput::RefreshDetachedSessions).await;
-            return;
-        }
-
-        let window = inner_clone.borrow().window.clone();
-        let decision = prompt_close_active_work(
+        let _guard = guard;
+        let action = resolve_close_action(
             &window,
-            "Close Tab?",
-            "Put this session in the background to continue it later without needing to resume, or terminate it.",
-            "Terminate",
-            running_apps,
-            tab_pending_tasks,
+            CloseScope::Tab,
+            &pids,
+            &pane_ids,
             active_claw_panes,
         )
         .await;
 
-        match decision {
-            CloseDecision::RunInBackground => {
-                let (controller_opt, tx) = {
-                    let inner = inner_clone.borrow();
-                    (
-                        inner.tab_by_widget_key(key).map(|c| c.controller.clone()),
-                        inner.tx.clone(),
-                    )
-                };
-                if let Some(controller) = controller_opt {
-                    controller.detach_on_close_sync().await;
-                }
+        let controller_opt = inner_clone
+            .borrow()
+            .tab_by_widget_key(key)
+            .map(|c| c.controller.clone());
+
+        // If the tab's shell exited on its own while the dialog was open, finish closing.
+        let Some(controller) = controller_opt else {
+            inner_clone.borrow().tab_view.close_page_finish(&page, true);
+            return;
+        };
+
+        match action {
+            ResolvedCloseAction::DetachToBackground => {
+                controller.detach_on_close_sync().await;
                 remove_tab_by_widget_key(&mut inner_clone.borrow_mut(), key);
                 inner_clone.borrow().tab_view.close_page_finish(&page, true);
                 let _ = tx.send(AppInput::RefreshDetachedSessions).await;
             }
-            CloseDecision::Terminate => {
-                let controller_opt = inner_clone
-                    .borrow()
-                    .tab_by_widget_key(key)
-                    .map(|c| c.controller.clone());
-                if let Some(controller) = controller_opt {
+            ResolvedCloseAction::Terminate { daemon_alive } => {
+                if daemon_alive {
                     controller.terminate_on_close_sync().await;
+                } else {
+                    controller.mark_closed_offline();
                 }
                 remove_tab_by_widget_key(&mut inner_clone.borrow_mut(), key);
                 inner_clone.borrow().tab_view.close_page_finish(&page, true);
             }
-            CloseDecision::Cancel => {
-                let tx = {
-                    let inner = inner_clone.borrow();
-                    inner.tab_view.close_page_finish(&page, false);
-                    inner.tx.clone()
-                };
+            ResolvedCloseAction::Cancel => {
+                inner_clone
+                    .borrow()
+                    .tab_view
+                    .close_page_finish(&page, false);
                 let _ = tx.send_blocking(AppInput::FocusActiveTerminal);
             }
         }

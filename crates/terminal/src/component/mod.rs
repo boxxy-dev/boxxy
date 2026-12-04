@@ -199,6 +199,14 @@ impl TerminalComponent {
             .collect()
     }
 
+    pub fn get_pane_pid(&self, pane_id: &str) -> Option<u32> {
+        self.inner
+            .borrow()
+            .panes
+            .get(pane_id)
+            .and_then(|p| p.controller.get_pid())
+    }
+
     pub fn get_pane_ids(&self) -> Vec<String> {
         self.inner.borrow().panes.keys().cloned().collect()
     }
@@ -314,31 +322,21 @@ impl TerminalComponent {
                 }
             }
             PaneOutput::Exited(id, code) => {
-                let mut inner = self.inner.borrow_mut();
-                if !inner.panes.contains_key(&id) {
-                    return;
-                }
-                if inner.panes.len() == 1 {
-                    let term_id = inner.id.clone();
+                let is_last_pane = {
+                    let inner = self.inner.borrow();
+                    if !inner.panes.contains_key(&id) {
+                        return;
+                    }
+                    inner.panes.len() == 1
+                };
+                if is_last_pane {
+                    let term_id = self.inner.borrow().id.clone();
                     let _ = TERMINAL_EVENT_BUS.send(TerminalEvent {
                         id: term_id,
                         kind: TerminalEventKind::Exited(code),
                     });
                 } else {
-                    let was_active = inner.active_pane_id.clone();
-                    inner.active_pane_id = id.clone();
-                    drop(inner);
-                    self.close_split();
-
-                    let mut inner = self.inner.borrow_mut();
-                    if was_active != id && inner.panes.contains_key(&was_active) {
-                        inner.active_pane_id = was_active.clone();
-                        if let Some(pane) = inner.panes.get(&was_active) {
-                            pane.controller.grab_focus();
-                        }
-                    }
-                    drop(inner);
-                    self.update_dimming();
+                    let _ = self.detach_pane_from_split_tree(&id);
                 }
             }
             PaneOutput::TitleChanged(id, title) => {
@@ -931,52 +929,70 @@ impl TerminalComponent {
             .is_some_and(|p| p.controller.activate_character(character_id))
     }
 
+    fn active_claw_entry_for_pane(
+        pane_id: &str,
+        controller: &TerminalPaneComponent,
+        claims: &[boxxy_claw_protocol::characters::CharacterClaim],
+        catalog: &[boxxy_claw_protocol::characters::CharacterInfo],
+    ) -> Option<(String, String)> {
+        controller.get_pid()?;
+        let claim_opt = claims.iter().find(|c| c.holder_id == pane_id);
+        if claim_opt.is_some_and(|c| {
+            boxxy_claw_protocol::characters::is_incognito_character(&c.character_id)
+        }) || boxxy_claw_protocol::characters::is_incognito_character(&controller.agent_name())
+        {
+            return None;
+        }
+        if !controller.is_claw_active() && claim_opt.is_none() {
+            return None;
+        }
+        let mut name = controller.agent_name();
+        if name.trim().is_empty()
+            && let Some(claim) = claim_opt
+            && let Some(info) = catalog.iter().find(|c| c.config.id == claim.character_id)
+        {
+            name = info.config.display_name.clone();
+        }
+        let formatted = name
+            .split_whitespace()
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().collect::<String>() + chars.as_str()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let display = if formatted.is_empty() {
+            "AI Agent".to_string()
+        } else {
+            formatted
+        };
+        Some((pane_id.to_string(), display))
+    }
+
+    /// Returns `(pane_id, formatted_agent_name)` if `pane_id` currently has an active Claw session.
+    pub fn get_active_claw_for_pane(&self, pane_id: &str) -> Option<(String, String)> {
+        let inner = self.inner.borrow();
+        let data = inner.panes.get(pane_id)?;
+        let claims = boxxy_claw_protocol::characters::CLAIMS_CACHE.load();
+        let catalog = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
+        Self::active_claw_entry_for_pane(pane_id, &data.controller, &claims, &catalog)
+    }
+
     /// Returns `(pane_id, formatted_agent_name)` for every pane in this tab that
     /// currently has an active Claw agent session.
     pub fn get_active_claw_panes(&self) -> Vec<(String, String)> {
         let inner = self.inner.borrow();
         let claims = boxxy_claw_protocol::characters::CLAIMS_CACHE.load();
         let catalog = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
-        let mut out = Vec::new();
-        for (pane_id, data) in &inner.panes {
-            if data.controller.get_pid().is_none() {
-                continue;
-            }
-            let claim_opt = claims.iter().find(|c| &c.holder_id == pane_id);
-            if claim_opt.is_some_and(|c| {
-                boxxy_claw_protocol::characters::is_incognito_character(&c.character_id)
-            }) || boxxy_claw_protocol::characters::is_incognito_character(
-                &data.controller.agent_name(),
-            ) {
-                continue;
-            }
-            if data.controller.is_claw_active() || claim_opt.is_some() {
-                let mut name = data.controller.agent_name();
-                if name.trim().is_empty()
-                    && let Some(claim) = claim_opt
-                    && let Some(info) = catalog.iter().find(|c| c.config.id == claim.character_id)
-                {
-                    name = info.config.display_name.clone();
-                }
-                let formatted = name
-                    .split_whitespace()
-                    .map(|word| {
-                        let mut chars = word.chars();
-                        chars.next().map_or_else(String::new, |first| {
-                            first.to_uppercase().collect::<String>() + chars.as_str()
-                        })
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let display = if formatted.is_empty() {
-                    "AI Agent".to_string()
-                } else {
-                    formatted
-                };
-                out.push((pane_id.clone(), display));
-            }
-        }
-        out
+        inner
+            .panes
+            .iter()
+            .filter_map(|(pane_id, data)| {
+                Self::active_claw_entry_for_pane(pane_id, &data.controller, &claims, &catalog)
+            })
+            .collect()
     }
 
     pub fn get_total_tokens(&self) -> u64 {
@@ -1078,6 +1094,13 @@ impl TerminalComponent {
         };
         for controller in panes {
             controller.terminate_on_close_sync().await;
+        }
+    }
+
+    pub fn mark_closed_offline(&self) {
+        let inner = self.inner.borrow();
+        for pane in inner.panes.values() {
+            pane.controller.mark_closed_offline();
         }
     }
 

@@ -457,7 +457,11 @@ impl AppWindow {
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                if tx_broadcast.send(AppInput::CheckPendingBroadcast).await.is_err() {
+                if tx_broadcast
+                    .send(AppInput::CheckPendingBroadcast)
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -507,6 +511,7 @@ impl AppWindow {
                 title: init.initial_title.clone(),
             }),
             force_close,
+            close_in_flight: Rc::new(Cell::new(false)),
             tx: tx.clone(),
         };
 
@@ -545,8 +550,7 @@ impl AppWindow {
                 if !fs.is_open() {
                     return gtk::glib::Propagation::Proceed;
                 }
-                if ov_esc.upgrade().is_some_and(|ov| ov.is_open()) || cp_esc.widget().is_visible()
-                {
+                if ov_esc.upgrade().is_some_and(|ov| ov.is_open()) || cp_esc.widget().is_visible() {
                     return gtk::glib::Propagation::Proceed;
                 }
                 if let Some(win) = ctrl
@@ -1231,10 +1235,13 @@ impl AppWindow {
                 }
                 let hover_clear = hover_enter.clone();
                 let tx_open = tx_hover_ov.clone();
-                let src = glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || {
-                    *hover_clear.borrow_mut() = None;
-                    let _ = tx_open.send_blocking(AppInput::OpenTabOverview);
-                });
+                let src = glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(350),
+                    move || {
+                        *hover_clear.borrow_mut() = None;
+                        let _ = tx_open.send_blocking(AppInput::OpenTabOverview);
+                    },
+                );
                 *hover_enter.borrow_mut() = Some(src);
             });
             drop_motion.connect_leave(move |_| {
