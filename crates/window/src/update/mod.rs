@@ -48,6 +48,7 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             if n > 1
                 && let Some(cur) = inner.tab_view.selected_page()
             {
+                tab_bar_sync::capture_active_tab_thumbnail(&inner);
                 let pos = inner.tab_view.page_position(&cur);
                 let next = inner.tab_view.nth_page((pos + 1) % n);
                 inner.tab_view.set_selected_page(&next);
@@ -58,13 +59,39 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             if n > 1
                 && let Some(cur) = inner.tab_view.selected_page()
             {
+                tab_bar_sync::capture_active_tab_thumbnail(&inner);
                 let pos = inner.tab_view.page_position(&cur);
                 let prev = inner.tab_view.nth_page((pos + n - 1) % n);
                 inner.tab_view.set_selected_page(&prev);
             }
         }
+        AppInput::ToggleTabOverview => {
+            if inner.tab_overview.is_open() {
+                inner.tab_overview.close();
+            } else {
+                tab_bar_sync::capture_active_tab_thumbnail(&inner);
+                inner.tab_overview.open();
+                tab_bar_sync::sync_tab_titles(&mut inner);
+            }
+        }
+        AppInput::OpenTabOverview => {
+            if !inner.tab_overview.is_open() {
+                tab_bar_sync::capture_active_tab_thumbnail(&inner);
+                inner.tab_overview.open();
+                tab_bar_sync::sync_tab_titles(&mut inner);
+            }
+        }
+        AppInput::CloseTabOverview => {
+            if inner.tab_overview.is_open() {
+                inner.tab_overview.close();
+            }
+        }
         AppInput::SelectTabIndex(idx) => {
             if idx >= 0 && idx < inner.tab_view.n_pages() {
+                tab_bar_sync::capture_active_tab_thumbnail(&inner);
+                if inner.tab_overview.is_open() {
+                    inner.tab_overview.close();
+                }
                 let page = inner.tab_view.nth_page(idx);
                 inner.tab_view.set_selected_page(&page);
             }

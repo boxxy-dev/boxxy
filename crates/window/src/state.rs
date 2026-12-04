@@ -72,6 +72,22 @@ impl TabColor {
             TabColor::Slate => Some("tab-slate"),
         }
     }
+
+    #[must_use]
+    pub fn search_keyword(&self) -> &'static str {
+        match self {
+            TabColor::Default => "",
+            TabColor::Blue => "blue",
+            TabColor::Teal => "teal",
+            TabColor::Green => "green",
+            TabColor::Yellow => "yellow",
+            TabColor::Orange => "orange",
+            TabColor::Red => "red",
+            TabColor::Pink => "pink",
+            TabColor::Purple => "purple",
+            TabColor::Slate => "slate",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +96,9 @@ pub enum AppInput {
     NewTab,
     NextTab,
     PrevTab,
+    ToggleTabOverview,
+    OpenTabOverview,
+    CloseTabOverview,
     SelectTabIndex(i32),
     EnsureInitialTab,
     NewTabLaunch(TabLaunchSpec),
@@ -196,6 +215,7 @@ pub struct AppWindowInner {
     pub tabs: Vec<TerminalController>,
     pub tab_view: adw::TabView,
     pub tab_bar: crate::widgets::tab_bar::BoxxyTabBar,
+    pub tab_overview: crate::widgets::tab_overview::BoxxyTabOverview,
     pub content_header: adw::HeaderBar,
     pub split_view: adw::OverlaySplitView,
     pub sidebar_overlay: gtk::Overlay,
@@ -295,7 +315,8 @@ impl AppWindowInner {
     }
 
     pub fn has_modal_or_popover_open(&self) -> bool {
-        self.command_palette.widget().is_visible()
+        self.tab_overview.is_open()
+            || self.command_palette.widget().is_visible()
             || self.claw.is_options_popover_open()
             || Self::is_dialog_or_popover_open(&self.window)
     }

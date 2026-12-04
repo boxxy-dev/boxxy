@@ -195,9 +195,14 @@ fn new_tab_internal(
         category_svg: Rc::new(RefCell::new(None)),
         indicator_svg: Rc::new(RefCell::new(None)),
         working_anim_source: Rc::new(RefCell::new(None)),
+        cached_thumbnail: Rc::new(RefCell::new(None)),
         tab_color,
         custom_title,
     };
+    super::tab_bar_sync::capture_active_tab_thumbnail(inner);
+    if inner.tab_overview.is_open() {
+        inner.tab_overview.close();
+    }
     inner.tabs.push(tc);
     sync_tab_titles(inner);
 
@@ -524,6 +529,11 @@ pub fn focus_active_terminal(inner: &mut AppWindowInner) {
             let tc = &inner.tabs[pos];
             if !modal_open {
                 tc.controller.grab_focus();
+            } else if inner.tab_overview.is_open()
+                && !inner.command_palette.widget().is_visible()
+                && !AppWindowInner::is_dialog_or_popover_open(&inner.window)
+            {
+                inner.tab_overview.restore_focus();
             }
 
             let tab_is_claw_active = tc.controller.is_claw_active();
@@ -546,6 +556,10 @@ pub fn focus_active_terminal(inner: &mut AppWindowInner) {
 }
 
 pub fn open_bookmarks(inner: &mut AppWindowInner) {
+    super::tab_bar_sync::capture_active_tab_thumbnail(inner);
+    if inner.tab_overview.is_open() {
+        inner.tab_overview.close();
+    }
     if let Some(page) = &inner.bookmarks_page {
         inner.tab_view.set_selected_page(page);
     } else {

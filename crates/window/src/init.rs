@@ -32,6 +32,7 @@ pub struct TerminalController {
         std::cell::RefCell<Option<(crate::application_detector::TabIndicatorKind, gtk4::Svg)>>,
     >,
     pub working_anim_source: std::rc::Rc<std::cell::RefCell<Option<gtk4::glib::SourceId>>>,
+    pub cached_thumbnail: std::rc::Rc<std::cell::RefCell<Option<gtk4::gdk::Paintable>>>,
     pub tab_color: TabColor,
     pub custom_title: Option<String>,
 }
@@ -65,6 +66,7 @@ impl TerminalController {
         if let Some(svg) = self.bell_svg.borrow_mut().take() {
             svg.pause();
         }
+        *self.cached_thumbnail.borrow_mut() = None;
     }
 
     pub fn cancel_task_by_id(&self, pane_id: &str, task_id: uuid::Uuid) -> bool {

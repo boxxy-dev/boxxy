@@ -17,7 +17,7 @@ pub struct ActionSpec {
     pub keywords: &'static [&'static str],
 }
 
-pub const ACTION_SPECS: [ActionSpec; 51] = [
+pub const ACTION_SPECS: [ActionSpec; 52] = [
     // ── General ──────────────────────────────────────────────────────────────
     ActionSpec {
         id: ShortcutId::NewWindow,
@@ -440,6 +440,16 @@ pub const ACTION_SPECS: [ActionSpec; 51] = [
         default_triggers: &["Ctrl+Shift+Tab", "Ctrl+PageUp"],
         implicit_aliases: &["<Control>KP_Page_Up"],
         keywords: &["switch tab", "cycle"],
+    },
+    ActionSpec {
+        id: ShortcutId::TabOverview,
+        category: ShortcutCategory::Tabs,
+        scope: ActionScope::GlobalWindow,
+        title: "Tab Overview",
+        action_name: "win.tab-overview",
+        default_triggers: &["Ctrl+Shift+G"],
+        implicit_aliases: &[],
+        keywords: &["overview", "grid", "all tabs", "expose", "switcher"],
     },
     ActionSpec {
         id: ShortcutId::SwitchTab1,

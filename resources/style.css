@@ -101,25 +101,198 @@ tab > separator {
 	opacity: 0;
 }
 
-tabbar tab .tab-color-dot {
+tabbar tab .tab-color-dot,
+taboverviewcard .tab-color-dot {
 	min-width: 8px;
 	min-height: 8px;
 	border-radius: 9999px;
 	border: 1.5px solid rgba(0, 0, 0, 0.38);
 }
 
-tabbar tab.tab-blue .tab-color-dot { background-color: #3584e4; }
-tabbar tab.tab-teal .tab-color-dot { background-color: #2190a4; }
-tabbar tab.tab-green .tab-color-dot { background-color: #3a944a; }
-tabbar tab.tab-yellow .tab-color-dot { background-color: #c88800; }
-tabbar tab.tab-orange .tab-color-dot { background-color: #ed5b00; }
-tabbar tab.tab-red .tab-color-dot { background-color: #e62d42; }
-tabbar tab.tab-pink .tab-color-dot { background-color: #d56199; }
-tabbar tab.tab-purple .tab-color-dot { background-color: #9141ac; }
-tabbar tab.tab-slate .tab-color-dot { background-color: #6f8396; }
+tabbar tab.tab-blue .tab-color-dot,
+taboverviewcard.tab-blue .tab-color-dot { background-color: #3584e4; }
+tabbar tab.tab-teal .tab-color-dot,
+taboverviewcard.tab-teal .tab-color-dot { background-color: #2190a4; }
+tabbar tab.tab-green .tab-color-dot,
+taboverviewcard.tab-green .tab-color-dot { background-color: #3a944a; }
+tabbar tab.tab-yellow .tab-color-dot,
+taboverviewcard.tab-yellow .tab-color-dot { background-color: #c88800; }
+tabbar tab.tab-orange .tab-color-dot,
+taboverviewcard.tab-orange .tab-color-dot { background-color: #ed5b00; }
+tabbar tab.tab-red .tab-color-dot,
+taboverviewcard.tab-red .tab-color-dot { background-color: #e62d42; }
+tabbar tab.tab-pink .tab-color-dot,
+taboverviewcard.tab-pink .tab-color-dot { background-color: #d56199; }
+tabbar tab.tab-purple .tab-color-dot,
+taboverviewcard.tab-purple .tab-color-dot { background-color: #9141ac; }
+tabbar tab.tab-slate .tab-color-dot,
+taboverviewcard.tab-slate .tab-color-dot { background-color: #6f8396; }
 
-tabbar tab image.tab-bell-icon {
+tabbar tab image.tab-bell-icon,
+taboverviewcard image.tab-bell-icon {
 	color: @warning_color;
+}
+
+/* --- Tabs Overview (Layer 1 Geometry & Default Adwaita Styling) --- */
+taboverview.boxxy-tab-overview {
+    background: transparent;
+    background-color: transparent;
+    color: @window_fg_color;
+}
+
+taboverview.boxxy-tab-overview .overview-backdrop {
+    background-color: @window_bg_color;
+}
+
+window.frosted-glass-active taboverview.boxxy-tab-overview .overview-backdrop {
+    background-color: alpha(@window_bg_color, 0.86);
+}
+
+taboverview.boxxy-tab-overview .overview-header-chrome,
+taboverview.boxxy-tab-overview .overview-top-bar,
+taboverview.boxxy-tab-overview scrolledwindow {
+    background: transparent;
+    background-color: transparent;
+}
+
+taboverview.boxxy-tab-overview .overview-top-bar {
+    min-height: 44px;
+    padding: 6px 8px 2px 10px;
+}
+
+taboverview.boxxy-tab-overview .overview-title-label {
+    font-size: 0.98em;
+    font-weight: 700;
+}
+
+taboverview.boxxy-tab-overview .overview-search-entry {
+    min-height: 34px;
+    border-radius: 9999px;
+}
+
+taboverview.boxxy-tab-overview button.pill.overview-new-tab-btn {
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+}
+
+taboverview.boxxy-tab-overview .overview-flow-child {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+}
+
+taboverviewcard {
+    padding: 10px;
+    border-radius: 12px;
+    background-color: @card_bg_color;
+    color: @card_fg_color;
+    border: 1px solid alpha(currentColor, 0.12);
+    transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 140ms ease-out;
+}
+
+taboverviewcard:hover:not(:selected) {
+    background-color: color-mix(in srgb, @card_bg_color 90%, currentColor 10%);
+    border-color: alpha(currentColor, 0.24);
+}
+
+taboverviewcard:selected,
+taboverviewcard.selected-card {
+    border-color: @accent_bg_color;
+    outline: 2px solid @accent_bg_color;
+    outline-offset: -1px;
+}
+
+taboverviewcard:focus-visible {
+    outline: 2px solid @accent_color;
+    outline-offset: 2px;
+}
+
+taboverviewcard.dragging-card {
+    opacity: 0.45;
+}
+
+taboverviewcard .overview-card-header {
+    min-height: 24px;
+}
+
+taboverviewcard .overview-card-title {
+    font-size: 0.94em;
+    font-weight: 600;
+}
+
+taboverviewcard:selected .overview-card-title {
+    font-weight: 700;
+}
+
+taboverviewcard button.overview-close-btn,
+taboverviewpinned button.overview-close-btn {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
+    margin: 0;
+    border-radius: 9999px;
+    opacity: 0.72;
+    transition: opacity 140ms ease-in-out, background-color 140ms ease-in-out;
+}
+
+taboverviewcard:hover button.overview-close-btn,
+taboverviewcard:selected button.overview-close-btn,
+taboverviewcard button.overview-close-btn:hover,
+taboverviewpinned:hover button.overview-close-btn,
+taboverviewpinned button.overview-close-btn:hover {
+    opacity: 1;
+}
+
+taboverviewpreview {
+    border-radius: 8px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background-color: rgba(0, 0, 0, 0.22);
+}
+
+taboverviewcard .overview-placeholder-icon {
+    opacity: 0.28;
+}
+
+taboverviewcard .overview-meta-pill {
+    padding: 2px 8px;
+    border-radius: 9999px;
+    font-size: 0.78em;
+    font-weight: 600;
+    background-color: alpha(@window_bg_color, 0.86);
+    color: @window_fg_color;
+    border: 1px solid alpha(currentColor, 0.16);
+}
+
+taboverviewcard .overview-claw-dot {
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 9999px;
+    background-color: @accent_bg_color;
+}
+
+taboverviewcard .overview-card-cwd {
+    font-size: 0.8em;
+    min-height: 16px;
+    padding: 0 2px;
+}
+
+taboverviewpinned {
+    padding: 4px 8px 4px 10px;
+    border-radius: 9999px;
+    background-color: @card_bg_color;
+    color: @card_fg_color;
+    border: 1px solid alpha(currentColor, 0.14);
+}
+
+taboverviewpinned:hover:not(:selected) {
+    background-color: color-mix(in srgb, @card_bg_color 90%, currentColor 10%);
+}
+
+taboverviewpinned:selected,
+taboverviewpinned.selected-card {
+    background-color: alpha(@accent_bg_color, 0.2);
+    border-color: @accent_bg_color;
 }
 
 /* Start and End elements in headerbar */
@@ -786,6 +959,7 @@ tabbox separator {
 /* Terminal Transparency Support */
 window.main-window,
 window.main-window > contents,
+.workspace-overlay,
 .main-split-view,
 .main-split-view > contents,
 .main-split-view overlay,

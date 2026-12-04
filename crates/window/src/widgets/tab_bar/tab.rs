@@ -23,12 +23,14 @@ pub struct TabDragPayload {
 pub(super) type ContextMenuCallback = Rc<dyn Fn(&BoxxyTab, &adw::TabPage)>;
 pub(super) type PaneDropCallback = Rc<dyn Fn(String, usize)>;
 pub(super) type DetachTabCallback = Rc<dyn Fn(usize)>;
+pub(super) type BeforeSelectCallback = Rc<dyn Fn(&adw::TabPage)>;
 
 #[derive(Clone)]
 pub(super) struct TabCallbacks {
     pub on_context_menu: ContextMenuCallback,
     pub on_pane_drop: PaneDropCallback,
     pub on_detach_to_new_window: DetachTabCallback,
+    pub on_before_select: BeforeSelectCallback,
 }
 
 const APP_ICON_SIZE: i32 = 16;
@@ -465,9 +467,13 @@ impl BoxxyTab {
             primary.set_button(gdk::BUTTON_PRIMARY);
             let tv_weak = tab_view.downgrade();
             let page_weak = page.downgrade();
+            let on_before_sel = callbacks.on_before_select.clone();
             primary.connect_pressed(move |gesture, _, _, _| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 if let (Some(tv), Some(p)) = (tv_weak.upgrade(), page_weak.upgrade()) {
+                    if tv.selected_page().as_ref() != Some(&p) {
+                        on_before_sel(&p);
+                    }
                     tv.set_selected_page(&p);
                 }
             });
@@ -529,6 +535,7 @@ impl BoxxyTab {
             let tab_weak = self.downgrade();
             let tv_weak = tab_view.downgrade();
             let page_weak = page.downgrade();
+            let on_before_sel = callbacks.on_before_select.clone();
             drop_motion.connect_enter(move |ctrl, _, _| {
                 let is_pane_drag = ctrl.drop().is_some_and(|d| {
                     d.formats()
@@ -546,6 +553,7 @@ impl BoxxyTab {
                 let tab_for_cb = tab.downgrade();
                 let tv_for_cb = tv_weak.clone();
                 let page_for_cb = page_weak.clone();
+                let on_before_cb = on_before_sel.clone();
                 let src = glib::timeout_add_local_once(Duration::from_millis(350), move || {
                     if let Some(t) = tab_for_cb.upgrade() {
                         t.imp().hover_switch_source.set(None);
@@ -553,6 +561,9 @@ impl BoxxyTab {
                     if let (Some(tv), Some(p)) = (tv_for_cb.upgrade(), page_for_cb.upgrade())
                         && !p.is_pinned()
                     {
+                        if tv.selected_page().as_ref() != Some(&p) {
+                            on_before_cb(&p);
+                        }
                         tv.set_selected_page(&p);
                     }
                 });

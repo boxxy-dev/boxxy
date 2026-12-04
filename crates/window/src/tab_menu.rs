@@ -7,7 +7,6 @@ use gtk4::gio;
 use gtk4::prelude::*;
 
 use crate::state::TabColor;
-use crate::widgets::tab_bar::BoxxyTabBar;
 
 const SWATCH_COLORS: [(TabColor, &str); 10] = [
     (TabColor::Default, "rgba(255,255,255,0.1)"),
@@ -58,13 +57,29 @@ pub struct TabContextCallbacks {
     pub on_menu_closed: Box<dyn Fn()>,
 }
 
-pub struct TabContextMenu {
+struct TabMenuInner {
     popover: gtk4::Popover,
+    host_weak: gtk4::glib::WeakRef<gtk4::Widget>,
+    tv_weak: gtk4::glib::WeakRef<libadwaita::TabView>,
+    current_page: Rc<RefCell<Option<libadwaita::TabPage>>>,
+    close_btn: gtk4::Button,
+    move_btn: gtk4::Button,
+    title_entry: gtk4::Entry,
+    color_box: gtk4::Box,
+    get_custom_title: TabPageLookup,
+    get_cwd: TabPageLookup,
+}
+
+#[derive(Clone)]
+pub struct TabContextMenu {
+    inner: Rc<TabMenuInner>,
 }
 
 impl TabContextMenu {
+    /// Parents the context popover to `host` (typically `workspace_overlay`, which stays
+    /// mapped across both normal headerbar mode, `BoxxyTabOverview`, and future headerless mode).
     pub fn new(
-        tab_bar: &BoxxyTabBar,
+        host: &impl IsA<gtk4::Widget>,
         tab_view: &libadwaita::TabView,
         callbacks: TabContextCallbacks,
     ) -> Self {
@@ -90,7 +105,8 @@ impl TabContextMenu {
             .build();
 
         popover.add_css_class("menu");
-        popover.set_parent(tab_bar);
+        let host_widget: &gtk4::Widget = host.upcast_ref();
+        popover.set_parent(host_widget);
 
         popover.connect_closed(move |_| {
             on_menu_closed();
@@ -211,53 +227,67 @@ impl TabContextMenu {
             pop_clone2.popdown();
         });
 
-        let pop_for_ctx = popover.clone();
-        let tb_weak = tab_bar.downgrade();
-        let tv_weak = tab_view.downgrade();
-        tab_bar.set_on_context_menu(move |tab_widget, page| {
-            let (Some(tb), Some(tv)) = (tb_weak.upgrade(), tv_weak.upgrade()) else {
-                return;
-            };
-            *current_page.borrow_mut() = Some(page.clone());
+        Self {
+            inner: Rc::new(TabMenuInner {
+                popover,
+                host_weak: host_widget.downgrade(),
+                tv_weak: tab_view.downgrade(),
+                current_page,
+                close_btn,
+                move_btn,
+                title_entry,
+                color_box,
+                get_custom_title,
+                get_cwd,
+            }),
+        }
+    }
 
-            let is_pinned = page.is_pinned();
-            let is_terminal =
-                !page.child().has_css_class("non-terminal-tab") && page.title() != "Bookmarks";
-            let can_move = !is_pinned && (tv.n_pages() - tv.n_pinned_pages()) > 1;
+    pub fn popup_for_widget(&self, anchor: &impl IsA<gtk4::Widget>, page: &libadwaita::TabPage) {
+        let inner = &self.inner;
+        let (Some(host), Some(tv)) = (inner.host_weak.upgrade(), inner.tv_weak.upgrade()) else {
+            return;
+        };
+        *inner.current_page.borrow_mut() = Some(page.clone());
 
-            close_btn.set_sensitive(true);
-            move_btn.set_sensitive(can_move);
-            title_entry.set_sensitive(is_terminal);
-            color_box.set_sensitive(is_terminal);
+        let is_pinned = page.is_pinned();
+        let is_terminal =
+            !page.child().has_css_class("non-terminal-tab") && page.title() != "Bookmarks";
+        let can_move = !is_pinned && (tv.n_pages() - tv.n_pinned_pages()) > 1;
 
-            if let Some(custom) = get_custom_title(page) {
-                title_entry.set_text(&custom);
-            } else {
-                title_entry.set_text("");
-            }
-            let cwd = get_cwd(page);
-            title_entry.set_tooltip_text(cwd.as_deref());
+        inner.close_btn.set_sensitive(true);
+        inner.move_btn.set_sensitive(can_move);
+        inner.title_entry.set_sensitive(is_terminal);
+        inner.color_box.set_sensitive(is_terminal);
 
-            let rect = if let Some(bounds) = tab_widget.compute_bounds(&tb) {
-                gtk4::gdk::Rectangle::new(
-                    (bounds.x() + bounds.width() * 0.5) as i32,
-                    (bounds.y() + bounds.height()) as i32,
-                    1,
-                    1,
-                )
-            } else {
-                gtk4::gdk::Rectangle::new(0, tb.height(), 1, 1)
-            };
-            pop_for_ctx.set_pointing_to(Some(&rect));
-            pop_for_ctx.popup();
-        });
+        if let Some(custom) = (inner.get_custom_title)(page) {
+            inner.title_entry.set_text(&custom);
+        } else {
+            inner.title_entry.set_text("");
+        }
+        let cwd = (inner.get_cwd)(page);
+        inner.title_entry.set_tooltip_text(cwd.as_deref());
 
-        Self { popover }
+        let anchor_widget: &gtk4::Widget = anchor.upcast_ref();
+        let rect = if let Some(bounds) = anchor_widget.compute_bounds(&host) {
+            // Anchor right below the tab strip or overview card header bar (~36px)
+            let target_y = (bounds.y() + bounds.height().min(36.0)) as i32;
+            gtk4::gdk::Rectangle::new(
+                (bounds.x() + bounds.width() * 0.5) as i32,
+                target_y,
+                1,
+                1,
+            )
+        } else {
+            gtk4::gdk::Rectangle::new(host.width() / 2, 36, 1, 1)
+        };
+        inner.popover.set_pointing_to(Some(&rect));
+        inner.popover.popup();
     }
 
     pub fn unparent(&self) {
-        if self.popover.parent().is_some() {
-            self.popover.unparent();
+        if self.inner.popover.parent().is_some() {
+            self.inner.popover.unparent();
         }
     }
 }

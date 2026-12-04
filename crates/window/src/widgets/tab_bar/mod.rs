@@ -39,6 +39,7 @@ mod imp {
         pub on_context_menu: RefCell<Option<tab::ContextMenuCallback>>,
         pub on_pane_drop: RefCell<Option<tab::PaneDropCallback>>,
         pub on_detach_to_new_window: RefCell<Option<tab::DetachTabCallback>>,
+        pub on_before_select: RefCell<Option<tab::BeforeSelectCallback>>,
     }
 
     impl Default for BoxxyTabBar {
@@ -53,6 +54,7 @@ mod imp {
                 on_context_menu: RefCell::new(None),
                 on_pane_drop: RefCell::new(None),
                 on_detach_to_new_window: RefCell::new(None),
+                on_before_select: RefCell::new(None),
             }
         }
     }
@@ -271,6 +273,10 @@ impl BoxxyTabBar {
         *self.imp().on_detach_to_new_window.borrow_mut() = Some(Rc::new(cb));
     }
 
+    pub fn set_on_before_select(&self, cb: impl Fn(&adw::TabPage) + 'static) {
+        *self.imp().on_before_select.borrow_mut() = Some(Rc::new(cb));
+    }
+
     /// Prevents ancestor `GtkWindowHandle`s (`AdwHeaderBar` and `AdwToolbarView`) from stealing
     /// pointer drags initiated on a tab or button, while keeping empty headerbar space draggable
     /// and resetting child gestures after Wayland `xdg_toplevel_move`.
@@ -331,6 +337,7 @@ impl BoxxyTabBar {
         let bar_ctx = self.downgrade();
         let bar_pane = self.downgrade();
         let bar_detach = self.downgrade();
+        let bar_before_sel = self.downgrade();
         TabCallbacks {
             on_context_menu: Rc::new(move |tab, page| {
                 if let Some(bar) = bar_ctx.upgrade()
@@ -351,6 +358,13 @@ impl BoxxyTabBar {
                     && let Some(ref cb) = *bar.imp().on_detach_to_new_window.borrow()
                 {
                     cb(page_key);
+                }
+            }),
+            on_before_select: Rc::new(move |next_page| {
+                if let Some(bar) = bar_before_sel.upgrade()
+                    && let Some(ref cb) = *bar.imp().on_before_select.borrow()
+                {
+                    cb(next_page);
                 }
             }),
         }

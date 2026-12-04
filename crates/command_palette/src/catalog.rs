@@ -394,6 +394,7 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
     items.push(cmd_for_id(&km, Id::NewWindow, None));
     items.push(cmd_for_id(&km, Id::NewTab, None));
     items.push(cmd_for_id(&km, Id::CloseTab, None));
+    items.push(cmd_for_id(&km, Id::TabOverview, None));
     items.push(cmd_for_id(&km, Id::NextTab, None));
     items.push(cmd_for_id(&km, Id::PrevTab, None));
     items.push(cmd_for_id(&km, Id::DetachedSessions, Some("Detached Shells")));

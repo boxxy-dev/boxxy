@@ -105,6 +105,7 @@ pub enum ShortcutId {
     CloseTab,
     NextTab,
     PrevTab,
+    TabOverview,
     SwitchTab1,
     SwitchTab2,
     SwitchTab3,
@@ -118,7 +119,7 @@ pub enum ShortcutId {
 }
 
 impl ShortcutId {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::NewWindow,
         Self::CommandPalette,
         Self::ToggleSidebar,
@@ -160,6 +161,7 @@ impl ShortcutId {
         Self::CloseTab,
         Self::NextTab,
         Self::PrevTab,
+        Self::TabOverview,
         Self::SwitchTab1,
         Self::SwitchTab2,
         Self::SwitchTab3,
@@ -217,6 +219,7 @@ impl ShortcutId {
             Self::CloseTab => "close-tab",
             Self::NextTab => "next-tab",
             Self::PrevTab => "prev-tab",
+            Self::TabOverview => "tab-overview",
             Self::SwitchTab1 => "tab-1",
             Self::SwitchTab2 => "tab-2",
             Self::SwitchTab3 => "tab-3",
@@ -274,6 +277,7 @@ impl FromStr for ShortcutId {
             "split-vertical" => Ok(Self::SplitRight),
             "close-split" => Ok(Self::ClosePane),
             "previous-tab" => Ok(Self::PrevTab),
+            "tabs-overview" | "overview" => Ok(Self::TabOverview),
             "previous-prompt" => Ok(Self::PrevPrompt),
             "vi-mode" | "vim-mode" | "copy-mode" => Ok(Self::ToggleViMode),
             _ => Err(UnknownShortcutIdError(normalized.to_string())),

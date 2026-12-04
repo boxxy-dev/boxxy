@@ -38,6 +38,11 @@ pub fn refresh_detached_sessions(inner: &AppWindowInner) {
 }
 
 pub fn update_badge(inner: &AppWindowInner, sessions: &[boxxy_terminal::DetachedSessionInfo]) {
+    let any_waiting = sessions.iter().any(|s| s.waiting_for_input);
+    inner
+        .tab_overview
+        .update_detached_badge(sessions.len(), any_waiting);
+
     if sessions.is_empty() {
         inner.detached_btn.set_visible(false);
         inner.detached_btn.remove_css_class("warning");
@@ -48,7 +53,7 @@ pub fn update_badge(inner: &AppWindowInner, sessions: &[boxxy_terminal::Detached
         .detached_count_lbl
         .set_label(&sessions.len().to_string());
     inner.detached_btn.set_visible(true);
-    if sessions.iter().any(|s| s.waiting_for_input) {
+    if any_waiting {
         inner.detached_btn.add_css_class("warning");
     } else {
         inner.detached_btn.remove_css_class("warning");

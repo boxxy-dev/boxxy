@@ -36,6 +36,7 @@ headerbar button.maximize > image {
    here — keeping specificity low (`<= (0, 3, 2)`) so `.pill`, `.compact-btn`,
    `.image-button`, and component-specific button classes override cleanly below! */
 headerbar button:not(.flat):not(.circular),
+taboverview button:not(.flat):not(.circular),
 windowcontrols > button,
 .sidebar-toolbar headerbar button.toggle,
 headerbar.model-assignment-header button.toggle,
@@ -62,6 +63,7 @@ popover.terminal-menu box.linked > button {
 
 /* Base Tactile Button Surface, Border & Shadow */
 headerbar button:not(.flat):not(.circular),
+taboverview button:not(.flat):not(.circular),
 windowcontrols > button,
 .content-header button.toggle,
 .claw-drawer button:not(.flat):not(.circular):not(.character-btn),
@@ -80,6 +82,7 @@ statuspage button:not(.flat):not(.circular) {
 }
 
 headerbar button:not(.flat):not(.circular):hover,
+taboverview button:not(.flat):not(.circular):hover,
 windowcontrols > button:hover,
 .content-header button.toggle:hover,
 .claw-drawer button:not(.flat):not(.circular):not(.character-btn):hover,
@@ -94,6 +97,8 @@ statuspage button:not(.flat):not(.circular):hover {
 
 headerbar button:not(.flat):not(.circular):hover label,
 headerbar button:not(.flat):not(.circular):hover image,
+taboverview button:not(.flat):not(.circular):hover label,
+taboverview button:not(.flat):not(.circular):hover image,
 windowcontrols > button:hover image,
 .content-header button.toggle:hover label,
 .content-header button.toggle:hover image,
@@ -114,6 +119,8 @@ statuspage button:not(.flat):not(.circular):hover image {
 
 headerbar button:not(.flat):not(.circular):active,
 headerbar button:not(.flat):not(.circular):checked,
+taboverview button:not(.flat):not(.circular):active,
+taboverview button:not(.flat):not(.circular):checked,
 windowcontrols > button:active,
 .content-header button.toggle:active,
 .content-header button.toggle:checked,
@@ -135,6 +142,8 @@ statuspage button:not(.flat):not(.circular):checked {
     box-shadow: 1px 1px 0px @boxxy_shadow;
 }
 
+taboverview button:not(.flat):not(.circular):checked label,
+taboverview button:not(.flat):not(.circular):checked image,
 dialog button:not(.flat):not(.circular):not(.color-dot-btn):checked label,
 dialog button:not(.flat):not(.circular):not(.color-dot-btn):checked image {
     color: @accent_fg_color;
@@ -431,8 +440,10 @@ popover button.compact-btn:not(.flat):not(.model):not(.circular),
    as well as Dialog / Preferences HeaderBar close buttons).
    `min-height: 24px; padding: 4px 8px;` produces an exact 32x32px square. */
 headerbar button.image-button:not(.flat):not(.circular):not(.color-dot-btn):not(.pill),
+taboverview button.image-button:not(.flat):not(.circular):not(.color-dot-btn):not(.pill),
 dialog headerbar button.image-button:not(.flat):not(.circular):not(.color-dot-btn):not(.pill),
 headerbar windowcontrols > button:not(.flat):not(.circular),
+taboverview windowcontrols > button:not(.flat):not(.circular),
 dialog headerbar windowcontrols > button:not(.flat):not(.circular) {
     min-width: var(--boxxy-icon-btn-size);
     min-height: var(--boxxy-icon-btn-size);
@@ -460,6 +471,7 @@ dialog preferencesgroup button.image-button:not(.flat):not(.circular):not(.color
    Cancel/Close). Styled as bold, structured Boxxy banner CTAs (border-radius: 10px)
    rather than round Adwaita capsules. */
 button.pill:not(.flat):not(.circular),
+taboverview button.pill:not(.flat):not(.circular),
 dialog button.pill:not(.flat):not(.circular):not(.color-dot-btn),
 preferencespage button.pill:not(.flat):not(.circular):not(.color-dot-btn),
 popover button.pill:not(.flat):not(.model):not(.circular),
@@ -487,6 +499,7 @@ popover button.destructive-action.pill:not(.flat):not(.model):not(.circular) {
 /* Strip Libadwaita's extra inner `.pill > label` horizontal margins so text-only
    and icon+text `.pill` buttons have identical 22px left/right padding. */
 button.pill > label,
+taboverview button.pill > label,
 dialog button.pill > label,
 preferencespage button.pill > label,
 popover button.pill > label,
@@ -498,6 +511,7 @@ statuspage button.pill > label {
 }
 
 button.pill:not(.flat):not(.circular):hover:not(:disabled),
+taboverview button.pill:not(.flat):not(.circular):hover:not(:disabled),
 dialog button.pill:not(.flat):not(.circular):not(.color-dot-btn):hover:not(:disabled),
 preferencespage button.pill:not(.flat):not(.circular):not(.color-dot-btn):hover:not(:disabled),
 popover button.pill:not(.flat):not(.model):not(.circular):hover:not(:disabled),
@@ -516,6 +530,7 @@ popover button.destructive-action.pill:not(.flat):not(.model):not(.circular):hov
 }
 
 button.pill:not(.flat):not(.circular):active:not(:disabled),
+taboverview button.pill:not(.flat):not(.circular):active:not(:disabled),
 dialog button.pill:not(.flat):not(.circular):not(.color-dot-btn):active:not(:disabled),
 preferencespage button.pill:not(.flat):not(.circular):not(.color-dot-btn):active:not(:disabled),
 popover button.pill:not(.flat):not(.model):not(.circular):active:not(:disabled),

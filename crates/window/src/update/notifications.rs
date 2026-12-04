@@ -489,14 +489,21 @@ pub fn focus_pane_by_id(inner: &mut AppWindowInner, pane_id: &str) {
     if pane_id.is_empty() {
         return;
     }
-    for tab in &inner.tabs {
-        if tab.controller.get_pane_ids().iter().any(|id| id == pane_id) {
-            inner.window.present();
-            let page = inner.tab_view.page(tab.controller.widget());
-            inner.tab_view.set_selected_page(&page);
-            let _ = tab.controller.focus_pane_by_id(pane_id);
-            return;
+    let matching_widget = inner
+        .tabs
+        .iter()
+        .find(|t| t.controller.get_pane_ids().iter().any(|id| id == pane_id))
+        .map(|t| (t.controller.widget().clone(), t.controller.clone()));
+    if let Some((widget, controller)) = matching_widget {
+        super::tab_bar_sync::capture_active_tab_thumbnail(inner);
+        if inner.tab_overview.is_open() {
+            inner.tab_overview.close();
         }
+        inner.window.present();
+        let page = inner.tab_view.page(&widget);
+        inner.tab_view.set_selected_page(&page);
+        let _ = controller.focus_pane_by_id(pane_id);
+        return;
     }
 
     // If the target pane was detached into the background daemon, ask `boxxy-agent`

@@ -9,6 +9,35 @@ use crate::application_detector::{
     ApplicationCategory, BELL_GPA_RESOURCE_PATH, TabIndicatorKind,
 };
 use crate::state::AppWindowInner;
+use crate::widgets::tab_overview::{shorten_home_path, thumbnail};
+
+#[must_use]
+pub fn resolve_terminal_bg_rgba(settings: &boxxy_preferences::Settings) -> gdk::RGBA {
+    let is_dark = libadwaita::StyleManager::default().is_dark();
+    let fallback = if is_dark {
+        gdk::RGBA::new(0.08, 0.08, 0.1, 1.0)
+    } else {
+        gdk::RGBA::new(0.98, 0.98, 0.99, 1.0)
+    };
+    if let Some(palette) = boxxy_themes::load_palette(settings.theme.as_str()) {
+        let variant = if is_dark { palette.dark } else { palette.light };
+        gdk::RGBA::parse(variant.background).unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+/// Snapshots the currently selected mapped terminal tab into `tc.cached_thumbnail`
+/// before switching tabs or opening `BoxxyTabOverview`.
+pub fn capture_active_tab_thumbnail(inner: &AppWindowInner) {
+    let Some(tc) = inner.active_tab() else {
+        return;
+    };
+    let bg = resolve_terminal_bg_rgba(&inner.current_settings);
+    if let Some(paintable) = thumbnail::capture_widget_thumbnail(tc.widget(), bg) {
+        *tc.cached_thumbnail.borrow_mut() = Some(paintable);
+    }
+}
 
 pub fn sync_tab_titles(inner: &mut AppWindowInner) {
     let inputs: Vec<crate::tab_title::TabTitleInput> = inner
@@ -110,23 +139,111 @@ fn start_celestial_phase_timer(
 }
 
 pub fn sync_tab_colors(inner: &mut AppWindowInner) {
+    let overview_open = inner.tab_overview.is_open();
+    let bg_rgba = overview_open.then(|| resolve_terminal_bg_rgba(&inner.current_settings));
+    let active_widget = overview_open
+        .then(|| inner.tab_view.selected_page().map(|p| p.child()))
+        .flatten();
+
     for tc in &inner.tabs {
         let page = inner.tab_view.page(tc.controller.widget());
         if let Some(tab) = inner.tab_bar.tab_for_page(&page) {
             tab.set_tab_color(tc.tab_color);
         }
+        if overview_open
+            && let Some(card) = inner.tab_overview.card_for_page(&page)
+        {
+            card.set_tab_color(tc.tab_color);
+            sync_overview_card_details(
+                tc,
+                &card,
+                bg_rgba.unwrap_or(gdk::RGBA::BLACK),
+                active_widget.as_ref() == Some(tc.widget()),
+            );
+        }
+    }
+    if overview_open {
+        inner.tab_overview.apply_search_filter();
     }
     sync_tab_running_icons(inner);
+}
+
+fn sync_overview_card_details(
+    tc: &crate::init::TerminalController,
+    card: &crate::widgets::tab_overview::OverviewTabCard,
+    bg_rgba: gdk::RGBA,
+    is_active_page: bool,
+) {
+    if is_active_page
+        && tc.cached_thumbnail.borrow().is_none()
+        && let Some(fresh) = thumbnail::capture_widget_thumbnail(tc.widget(), bg_rgba)
+    {
+        *tc.cached_thumbnail.borrow_mut() = Some(fresh);
+    }
+
+    let cached = tc.cached_thumbnail.borrow().clone();
+    if let Some(ref paintable) = cached {
+        card.set_thumbnail(Some(paintable), false);
+    } else {
+        let backdrop = thumbnail::solid_backdrop_paintable(bg_rgba);
+        card.set_thumbnail(backdrop.as_ref(), true);
+    }
+
+    let raw_cwd = tc
+        .cwd
+        .clone()
+        .or_else(|| tc.controller.working_dir())
+        .unwrap_or_else(|| "~".to_string());
+    let cwd_display = shorten_home_path(&raw_cwd);
+    let pane_count = tc.controller.pane_count();
+
+    let claw_panes = tc.controller.get_active_claw_panes();
+    let claw_names: Vec<&str> = claw_panes.iter().map(|(_, n)| n.as_str()).collect();
+    let claw_summary = match claw_names.as_slice() {
+        [] => None,
+        [single] => Some((*single).to_string()),
+        [first, rest @ ..] => Some(format!("{first} +{}", rest.len())),
+    };
+
+    let proc_kw = tc
+        .foreground_process
+        .as_deref()
+        .or(tc.app_state.foreground_process.as_deref())
+        .unwrap_or("");
+    let custom_kw = tc.custom_title.as_deref().unwrap_or("");
+    let cat_kw = format!("{:?}", tc.app_state.application_category);
+    let color_kw = tc.tab_color.search_keyword();
+    let claw_kw = claw_names.join(" ");
+    let extra = format!("{raw_cwd} {proc_kw} {custom_kw} {cat_kw} {color_kw} {claw_kw}");
+
+    card.set_metadata(&cwd_display, pane_count, claw_summary.as_deref(), &extra);
 }
 
 pub fn sync_tab_running_icons(inner: &AppWindowInner) {
     let can_animate = is_window_animating(inner);
     let win_upcast: gtk4::Window = inner.window.clone().upcast();
-    let fallback_clock = inner.tab_bar.frame_clock();
+    let fallback_clock = inner.window.frame_clock();
+    let overview_open = inner.tab_overview.is_open();
 
     for tc in &inner.tabs {
         let page = inner.tab_view.page(tc.controller.widget());
-        let Some(tab_widget) = inner.tab_bar.tab_for_page(&page) else {
+        let tab_opt = inner.tab_bar.tab_for_page(&page);
+        let card_opt = overview_open
+            .then(|| inner.tab_overview.card_for_page(&page))
+            .flatten();
+
+        let Some(primary_cat_img) = tab_opt
+            .as_ref()
+            .map(|t| t.category_image())
+            .or_else(|| card_opt.as_ref().map(|c| c.category_image()))
+        else {
+            continue;
+        };
+        let Some(primary_ind_img) = tab_opt
+            .as_ref()
+            .map(|t| t.indicator_image())
+            .or_else(|| card_opt.as_ref().map(|c| c.indicator_image()))
+        else {
             continue;
         };
 
@@ -143,7 +260,7 @@ pub fn sync_tab_running_icons(inner: &AppWindowInner) {
         sync_slotted_gpa(
             &win_upcast,
             fallback_clock.as_ref(),
-            tab_widget.category_image(),
+            primary_cat_img,
             &tc.category_svg,
             category.gpa_resource_path().map(|p| (category, p)),
             ApplicationCategory::Idle,
@@ -172,7 +289,7 @@ pub fn sync_tab_running_icons(inner: &AppWindowInner) {
         sync_slotted_gpa(
             &win_upcast,
             fallback_clock.as_ref(),
-            tab_widget.indicator_image(),
+            primary_ind_img,
             &tc.indicator_svg,
             ind_kind.gpa_resource_path().map(|p| (ind_kind, p)),
             TabIndicatorKind::None,
@@ -183,7 +300,47 @@ pub fn sync_tab_running_icons(inner: &AppWindowInner) {
             |_, _| {},
         );
 
-        sync_bell_gpa(inner, tc, &tab_widget, can_animate);
+        if let Some(ref tab_widget) = tab_opt {
+            sync_bell_gpa(inner, tc, tab_widget, can_animate);
+        }
+
+        if let Some(ref card) = card_opt {
+            mirror_gpa_to_overview_card(tc, card, category != ApplicationCategory::Idle, ind_kind != TabIndicatorKind::None);
+        }
+    }
+}
+
+fn mirror_gpa_to_overview_card(
+    tc: &crate::init::TerminalController,
+    card: &crate::widgets::tab_overview::OverviewTabCard,
+    has_category: bool,
+    has_indicator: bool,
+) {
+    let cat_svg = tc.category_svg.borrow().as_ref().map(|(_, s)| s.clone());
+    if has_category && let Some(ref svg) = cat_svg {
+        card.category_image().set_paintable(Some(svg));
+        card.category_image().set_visible(true);
+    } else {
+        card.category_image().set_visible(false);
+        card.category_image().set_paintable(None::<&gdk::Paintable>);
+    }
+
+    let ind_svg = tc.indicator_svg.borrow().as_ref().map(|(_, s)| s.clone());
+    if has_indicator && let Some(ref svg) = ind_svg {
+        card.indicator_image().set_paintable(Some(svg));
+        card.indicator_image().set_visible(true);
+    } else {
+        card.indicator_image().set_visible(false);
+        card.indicator_image().set_paintable(None::<&gdk::Paintable>);
+    }
+
+    let bell_svg = tc.bell_svg.borrow().clone();
+    if tc.unread_bell && let Some(ref svg) = bell_svg {
+        card.bell_image().set_paintable(Some(svg));
+        card.bell_image().set_visible(true);
+    } else {
+        card.bell_image().set_visible(false);
+        card.bell_image().set_paintable(None::<&gdk::Paintable>);
     }
 }
 
@@ -389,7 +546,7 @@ fn sync_bell_gpa(
             if tc.bell_ringing.get() && can_animate {
                 if let Some(clock) = bell_img
                     .frame_clock()
-                    .or_else(|| inner.tab_bar.frame_clock())
+                    .or_else(|| inner.window.frame_clock())
                 {
                     bell_svg.set_frame_clock(&clock);
                 }

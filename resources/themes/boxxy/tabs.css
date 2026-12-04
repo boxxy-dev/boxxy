@@ -95,3 +95,123 @@ tabbar tab button.tab-close-btn:hover image,
 tabbar tab button.flat:hover image {
     color: @window_fg_color;
 }
+
+/* ============================================================================
+ * Tabs Overview (`BoxxyTabOverview` / `taboverviewcard`)
+ * ============================================================================ */
+
+taboverview.boxxy-tab-overview .overview-search-entry {
+    border-radius: var(--boxxy-radius-input);
+}
+
+taboverviewcard .tab-color-dot {
+    border: 1.5px solid @boxxy_ink;
+}
+
+taboverviewcard {
+    background-color: @card_bg_color;
+    color: @card_fg_color;
+    border-radius: var(--boxxy-radius-lg);
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    outline: none;
+    box-shadow: 3px 4px 0px @boxxy_shadow;
+    transition: none;
+}
+
+taboverviewcard:hover:not(:selected) {
+    background-color: @boxxy_surface_hover;
+    color: @accent_fg_color;
+    border-color: @boxxy_ink;
+    transform: var(--boxxy-lift-translate);
+    box-shadow: 4px 5px 0px @boxxy_shadow;
+}
+
+taboverviewcard:hover:not(:selected) .overview-card-title,
+taboverviewcard:hover:not(:selected) .overview-card-cwd,
+taboverviewcard:hover:not(:selected) .overview-card-header image {
+    color: @accent_fg_color;
+}
+
+taboverviewcard:selected,
+taboverviewcard.selected-card {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    outline: none;
+    box-shadow: 3px 4px 0px @boxxy_shadow;
+}
+
+taboverviewcard:selected .overview-card-title,
+taboverviewcard:selected .overview-card-cwd,
+taboverviewcard:selected .overview-card-header image {
+    color: @accent_fg_color;
+}
+
+taboverviewcard:focus-visible {
+    outline: var(--boxxy-border-width) solid @boxxy_highlight_bg_color;
+    outline-offset: 2px;
+}
+
+taboverviewpreview {
+    border-radius: var(--boxxy-radius-md);
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+}
+
+taboverviewcard .overview-meta-pill {
+    background-color: @boxxy_secondary_bg_color;
+    color: @boxxy_secondary_fg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-pill);
+    box-shadow: none;
+}
+
+taboverviewcard .overview-claw-dot {
+    background-color: @boxxy_highlight_bg_color;
+    border: 1px solid @boxxy_ink;
+}
+
+taboverviewcard button.overview-close-btn,
+taboverviewpinned button.overview-close-btn {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: var(--boxxy-radius-pill);
+    box-shadow: none;
+}
+
+taboverviewcard button.overview-close-btn:hover,
+taboverviewcard button.overview-close-btn:active,
+taboverviewpinned button.overview-close-btn:hover,
+taboverviewpinned button.overview-close-btn:active {
+    background: @window_bg_color;
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+    box-shadow: none;
+}
+
+taboverviewcard button.overview-close-btn:hover image,
+taboverviewpinned button.overview-close-btn:hover image {
+    color: @window_fg_color;
+}
+
+taboverviewpinned {
+    background-color: @card_bg_color;
+    color: @card_fg_color;
+    border-radius: var(--boxxy-radius-pill);
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    box-shadow: 2px 3px 0px @boxxy_shadow;
+    transition: none;
+}
+
+taboverviewpinned:hover:not(:selected) {
+    background-color: @boxxy_surface_hover;
+    color: @accent_fg_color;
+}
+
+taboverviewpinned:selected,
+taboverviewpinned.selected-card {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    border-color: @boxxy_ink;
+}

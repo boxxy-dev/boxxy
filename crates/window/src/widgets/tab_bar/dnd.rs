@@ -41,6 +41,7 @@ fn setup_clicks(strip: &TabStrip, tab_view: &adw::TabView, callbacks: &TabCallba
         let strip_weak = strip.downgrade();
         let tv_weak = tab_view.downgrade();
         let on_ctx = callbacks.on_context_menu.clone();
+        let on_before_sel = callbacks.on_before_select.clone();
         let mid_slot = middle_pressed.clone();
         click.connect_pressed(move |gesture, _, x, y| {
             let (Some(strip), Some(tv)) = (strip_weak.upgrade(), tv_weak.upgrade()) else {
@@ -77,6 +78,9 @@ fn setup_clicks(strip: &TabStrip, tab_view: &adw::TabView, callbacks: &TabCallba
             } else if btn == gdk::BUTTON_PRIMARY {
                 // Select immediately on press (matching AdwTabBar), but do NOT claim the sequence
                 // here so `GestureDrag` can seamlessly take over if the pointer moves!
+                if tv.selected_page().as_ref() != Some(&page) {
+                    on_before_sel(&page);
+                }
                 tv.set_selected_page(&page);
             } else {
                 gesture.set_state(gtk::EventSequenceState::Denied);

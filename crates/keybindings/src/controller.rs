@@ -18,6 +18,8 @@ pub enum FocusContext {
     TerminalSearchBar,
     /// Focus is inside the Claw overlay drawer (`claw-drawer`).
     ClawOverlay { in_text_input: bool },
+    /// Focus is inside the full-window `BoxxyTabOverview` (`boxxy-tab-overview`).
+    TabOverview { in_text_input: bool },
     /// Focus is inside an open `GtkPopover` (`CommandPalette`, `Autocomplete`, menu).
     Popover,
     /// Focus is elsewhere in the window chrome (Sidebar, `TabBar`, Bookmarks tab).
@@ -62,6 +64,7 @@ pub fn classify_window_focus(
 
     let mut cur = Some(focused);
     let mut in_popover = false;
+    let mut in_tab_overview = false;
     let mut in_claw_drawer = false;
     let mut in_search_bar = false;
     let mut in_terminal_pane = false;
@@ -69,6 +72,9 @@ pub fn classify_window_focus(
     while let Some(w) = cur {
         if w.is::<gtk::Popover>() {
             in_popover = true;
+        }
+        if w.has_css_class("boxxy-tab-overview") {
+            in_tab_overview = true;
         }
         if w.has_css_class("claw-drawer") {
             in_claw_drawer = true;
@@ -85,6 +91,9 @@ pub fn classify_window_focus(
     // Popovers (Command Palette, @file Autocomplete, context menus) own their own navigation.
     if in_popover {
         return FocusContext::Popover;
+    }
+    if in_tab_overview {
+        return FocusContext::TabOverview { in_text_input };
     }
     if in_search_bar {
         return FocusContext::TerminalSearchBar;
@@ -140,6 +149,15 @@ pub fn is_binding_eligible(id: ShortcutId, scope: ActionScope, chord: Chord, foc
         }
         FocusContext::ClawOverlay { in_text_input } => {
             if scope == ActionScope::TerminalFocused {
+                return false;
+            }
+            if in_text_input && conflicts_with_text_entry(chord) {
+                return false;
+            }
+            true
+        }
+        FocusContext::TabOverview { in_text_input } => {
+            if scope != ActionScope::GlobalWindow {
                 return false;
             }
             if in_text_input && conflicts_with_text_entry(chord) {
@@ -340,6 +358,52 @@ mod tests {
             ActionScope::TerminalFocused,
             paste,
             FocusContext::TerminalSearchBar,
+        ));
+    }
+
+    #[test]
+    fn tab_overview_allows_global_shortcuts_and_protects_grid_and_search_navigation() {
+        let toggle_overview = Chord::parse("Ctrl+Shift+G").unwrap();
+        let new_tab = Chord::parse("Ctrl+Shift+T").unwrap();
+        let split_right = Chord::parse("Ctrl+Shift+O").unwrap();
+        let zoom_in = Chord::parse("Ctrl++").unwrap();
+        let plain_enter = Chord::parse("Return").unwrap();
+
+        for in_text_input in [false, true] {
+            let ctx = FocusContext::TabOverview { in_text_input };
+            assert!(is_binding_eligible(
+                ShortcutId::TabOverview,
+                ActionScope::GlobalWindow,
+                toggle_overview,
+                ctx,
+            ));
+            assert!(is_binding_eligible(
+                ShortcutId::NewTab,
+                ActionScope::GlobalWindow,
+                new_tab,
+                ctx,
+            ));
+            assert!(!is_binding_eligible(
+                ShortcutId::SplitRight,
+                ActionScope::PaneOrOverlay,
+                split_right,
+                ctx,
+            ));
+            assert!(!is_binding_eligible(
+                ShortcutId::ZoomIn,
+                ActionScope::PaneOrOverlay,
+                zoom_in,
+                ctx,
+            ));
+        }
+
+        assert!(!is_binding_eligible(
+            ShortcutId::NewTab,
+            ActionScope::GlobalWindow,
+            plain_enter,
+            FocusContext::TabOverview {
+                in_text_input: true
+            },
         ));
     }
 }

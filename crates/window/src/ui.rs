@@ -18,6 +18,7 @@ use crate::init::AppInit;
 use crate::state::{AppInput, AppWindowInner};
 use crate::tab_menu::{TabContextCallbacks, TabContextMenu};
 use crate::widgets::tab_bar::BoxxyTabBar;
+use crate::widgets::tab_overview::BoxxyTabOverview;
 
 async fn sync_bookmarks_to_palette(cp: &CommandPaletteComponent) {
     let loaded = boxxy_sys_utils::runtime()
@@ -335,8 +336,32 @@ impl AppWindow {
         overlay.set_child(Some(&content_toolbar));
         split_view.set_content(Some(&overlay));
 
+        let tab_overview = BoxxyTabOverview::new(&tab_view);
+        {
+            let tx_ov_drop = tx.clone();
+            tab_overview.set_on_pane_drop(move |source_pane_id, target_page_key| {
+                let _ = tx_ov_drop.send_blocking(AppInput::DropPaneOnTab {
+                    source_pane_id,
+                    target_page_key,
+                });
+            });
+            let tx_ov_detach = tx.clone();
+            tab_overview.set_on_detach_to_new_window(move |page_key| {
+                let _ = tx_ov_detach.send_blocking(AppInput::MoveTabToNewWindowRequest(page_key));
+            });
+            let tx_ov_closed = tx.clone();
+            tab_overview.set_on_closed(move || {
+                let _ = tx_ov_closed.send_blocking(AppInput::FocusActiveTerminal);
+            });
+        }
+
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.add_css_class("workspace-overlay");
+        workspace_overlay.set_child(Some(&split_view));
+        workspace_overlay.add_overlay(&tab_overview);
+
         let frosted_container = crate::widgets::frosted_glass::FrostedGlassContainer::new();
-        frosted_container.set_child(Some(&split_view));
+        frosted_container.set_child(Some(&workspace_overlay));
         frosted_container.set_frosted_glass(current_settings.frosted_glass);
         frosted_container.set_opacity(current_settings.opacity);
 
@@ -426,6 +451,7 @@ impl AppWindow {
             tabs: Vec::new(),
             tab_view,
             tab_bar: tab_bar.clone(),
+            tab_overview: tab_overview.clone(),
             content_header,
             split_view,
             sidebar_overlay,
@@ -491,17 +517,38 @@ impl AppWindow {
             }
         });
 
+        // Snapshot the outgoing mapped terminal right before user-initiated tab switches.
+        {
+            let inner_before_bar = Rc::downgrade(&inner_ref);
+            tab_bar.set_on_before_select(move |_| {
+                if let Some(rc) = inner_before_bar.upgrade()
+                    && let Ok(inner) = rc.try_borrow()
+                {
+                    crate::update::tab_bar_sync::capture_active_tab_thumbnail(&inner);
+                }
+            });
+            let inner_before_ov = Rc::downgrade(&inner_ref);
+            tab_overview.set_on_before_select(move |_| {
+                if let Some(rc) = inner_before_ov.upgrade()
+                    && let Ok(inner) = rc.try_borrow()
+                {
+                    crate::update::tab_bar_sync::capture_active_tab_thumbnail(&inner);
+                }
+            });
+        }
+
         let tv_weak = inner_ref.borrow().tab_view.downgrade();
         let tx_move = tx.clone();
         let tx_color = tx.clone();
         let tx_title = tx.clone();
         let tx_menu_focus = tx.clone();
+        let ov_for_menu_close = tab_overview.downgrade();
         let inner_for_menu = Rc::downgrade(&inner_ref);
         let inner_for_menu_cwd = Rc::downgrade(&inner_ref);
         let context_tab_bar = inner_ref.borrow().tab_bar.clone();
         let context_tab_view = inner_ref.borrow().tab_view.clone();
         let tab_menu = TabContextMenu::new(
-            &context_tab_bar,
+            &workspace_overlay,
             &context_tab_view,
             TabContextCallbacks {
                 on_close_page: Box::new(move |page| {
@@ -538,10 +585,26 @@ impl AppWindow {
                         .and_then(|t| t.cwd.clone().or_else(|| t.controller.working_dir()))
                 }),
                 on_menu_closed: Box::new(move || {
-                    let _ = tx_menu_focus.send_blocking(AppInput::FocusActiveTerminal);
+                    if let Some(ov) = ov_for_menu_close.upgrade()
+                        && ov.is_open()
+                    {
+                        ov.restore_focus();
+                    } else {
+                        let _ = tx_menu_focus.send_blocking(AppInput::FocusActiveTerminal);
+                    }
                 }),
             },
         );
+        {
+            let menu_for_bar = tab_menu.clone();
+            context_tab_bar.set_on_context_menu(move |tab_widget, page| {
+                menu_for_bar.popup_for_widget(tab_widget, page);
+            });
+            let menu_for_ov = tab_menu.clone();
+            tab_overview.set_on_context_menu(move |anchor_widget, page| {
+                menu_for_ov.popup_for_widget(anchor_widget, page);
+            });
+        }
         inner_ref.borrow_mut().tab_menu = Some(tab_menu);
 
         // Close `rx` and unparent custom popovers on window destruction so the
@@ -996,6 +1059,48 @@ impl AppWindow {
             .action_name("win.toggle-sidebar")
             .build();
         content_header.pack_start(&toggle_sidebar_btn);
+
+        let tab_overview_btn = gtk::Button::builder()
+            .icon_name("boxxy-tab-overview-symbolic")
+            .css_classes(["image-button", "tab-overview-btn"])
+            .tooltip_text("Tab Overview")
+            .focus_on_click(false)
+            .action_name("win.tab-overview")
+            .build();
+        {
+            // Hovering a dragged split pane over the Tab Overview button auto-opens the
+            // overview after 350ms so panes can be dropped onto any tab card.
+            let hover_src: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+            let drop_motion = gtk::DropControllerMotion::new();
+            let hover_enter = hover_src.clone();
+            let tx_hover_ov = tx.clone();
+            drop_motion.connect_enter(move |ctrl, _, _| {
+                let is_pane_drag = ctrl.drop().is_some_and(|d| {
+                    d.formats()
+                        .contains_type(boxxy_terminal::PaneDragPayload::static_type())
+                });
+                if !is_pane_drag {
+                    return;
+                }
+                if let Some(prev) = hover_enter.borrow_mut().take() {
+                    prev.remove();
+                }
+                let hover_clear = hover_enter.clone();
+                let tx_open = tx_hover_ov.clone();
+                let src = glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || {
+                    *hover_clear.borrow_mut() = None;
+                    let _ = tx_open.send_blocking(AppInput::OpenTabOverview);
+                });
+                *hover_enter.borrow_mut() = Some(src);
+            });
+            drop_motion.connect_leave(move |_| {
+                if let Some(prev) = hover_src.borrow_mut().take() {
+                    prev.remove();
+                }
+            });
+            tab_overview_btn.add_controller(drop_motion);
+        }
+        content_header.pack_end(&tab_overview_btn);
 
         // Slim status indicator pill for detached Background Shells
         let badge_content = gtk::Box::new(gtk::Orientation::Horizontal, 4);

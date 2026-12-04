@@ -52,6 +52,7 @@ pub fn setup_actions(
     add_action!("new-tab", AppInput::NewTab);
     add_action!("next-tab", AppInput::NextTab);
     add_action!("prev-tab", AppInput::PrevTab);
+    add_action!("tab-overview", AppInput::ToggleTabOverview);
     for idx in 0..10i32 {
         let name = format!("select-tab-{}", idx + 1);
         add_action!(&name, AppInput::SelectTabIndex(idx));
