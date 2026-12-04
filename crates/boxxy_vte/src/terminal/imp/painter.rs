@@ -195,7 +195,7 @@ fn paint_underline_span(
 }
 
 impl super::TerminalWidget {
-    pub(super) fn paint_snapshot(&self, snapshot: &gtk4::Snapshot) {
+    pub(in crate::terminal) fn paint_snapshot(&self, snapshot: &gtk4::Snapshot) {
         let (width, height, padding) = (
             self.obj().width() as f32,
             self.obj().height() as f32,

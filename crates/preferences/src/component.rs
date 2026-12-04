@@ -460,6 +460,22 @@ mod tests {
             );
         }
 
+        let hide_headerbar_row: adw::SwitchRow = builder
+            .object("hide_headerbar_row")
+            .expect("hide_headerbar_row must exist in preferences.ui");
+        assert_eq!(hide_headerbar_row.title().as_str(), "Hide Header Bar");
+
+        let (sync_appearance, filter_appearance) =
+            crate::appearance::setup_appearance_page(&builder, std::rc::Rc::new(|| {}));
+        let s_chrome = Settings {
+            hide_headerbar: true,
+            ..Default::default()
+        };
+        sync_appearance(&s_chrome);
+        assert!(hide_headerbar_row.is_active());
+        assert!(filter_appearance("chromeless"));
+        assert!(filter_appearance("hide header bar"));
+
         let shaders_stack: gtk::Stack = builder
             .object("shaders_stack")
             .expect("shaders_stack must exist in preferences.ui");

@@ -7,6 +7,7 @@ pub struct AppMenuContext {
     pub is_maximized: bool,
     pub path_to_copy: Option<String>,
     pub has_selection: bool,
+    pub chromeless: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,15 @@ fn menu_item(label: &str, action: &str) -> gio::MenuItem {
     i
 }
 
+fn append_chromeless_nav_section(menu_model: &gio::Menu, include_open_sidebar: bool) {
+    let nav_section = gio::Menu::new();
+    if include_open_sidebar {
+        nav_section.append_item(&menu_item("Open Sidebar", "win.open-sidebar"));
+    }
+    nav_section.append_item(&menu_item("Tabs Overview", "win.tab-overview"));
+    menu_model.append_section(None, &nav_section);
+}
+
 fn append_app_section(menu_model: &gio::Menu, include_open_in_files: bool) {
     let app_section = gio::Menu::new();
     if include_open_in_files {
@@ -30,8 +40,11 @@ fn append_app_section(menu_model: &gio::Menu, include_open_in_files: bool) {
     menu_model.append_section(None, &app_section);
 }
 
-fn build_app_only_menu_model(include_open_in_files: bool) -> gio::Menu {
+fn build_app_only_menu_model(include_open_in_files: bool, chromeless: bool) -> gio::Menu {
     let menu_model = gio::Menu::new();
+    if chromeless {
+        append_chromeless_nav_section(&menu_model, include_open_in_files);
+    }
     append_app_section(&menu_model, include_open_in_files);
     menu_model
 }
@@ -110,7 +123,12 @@ fn build_menu_model(ctx: &AppMenuContext) -> gio::Menu {
         .set_attribute_value("display-hint", Some(&"horizontal-buttons".to_variant()));
     menu_model.append_item(&split_section_item);
 
-    // ── Section 4: App & Meta Actions ────────────────────────────────────────
+    // ── Section 4 (Chromeless Mode): Sidebar & Tabs Overview ─────────────────
+    if ctx.chromeless {
+        append_chromeless_nav_section(&menu_model, true);
+    }
+
+    // ── Section 5: App & Meta Actions ────────────────────────────────────────
     append_app_section(&menu_model, true);
 
     menu_model
@@ -176,7 +194,11 @@ impl AppMenuComponent {
     }
 
     pub fn show_app_only(&self, rect: gdk::Rectangle, include_open_in_files: bool) {
-        self.popup_with_model(rect, &build_app_only_menu_model(include_open_in_files));
+        let chromeless = boxxy_preferences::Settings::load().hide_headerbar;
+        self.popup_with_model(
+            rect,
+            &build_app_only_menu_model(include_open_in_files, chromeless),
+        );
     }
 
     fn popup_with_model(&self, rect: gdk::Rectangle, menu_model: &gio::Menu) {
@@ -264,6 +286,7 @@ mod tests {
             is_maximized: false,
             path_to_copy: Some("https://example.com".to_string()),
             has_selection: true,
+            chromeless: false,
         });
         assert_eq!(menu.n_items(), 4);
 
@@ -308,6 +331,61 @@ mod tests {
     }
 
     #[test]
+    fn chromeless_context_menu_inserts_sidebar_and_tabs_overview_after_split_controls() {
+        let menu = build_menu_model(&AppMenuContext {
+            has_splits: true,
+            is_maximized: false,
+            path_to_copy: None,
+            has_selection: false,
+            chromeless: true,
+        });
+        assert_eq!(menu.n_items(), 5);
+
+        let split_section = menu
+            .item_link(2, gio::MENU_LINK_SECTION)
+            .expect("split section");
+        assert_eq!(split_section.n_items(), 4);
+
+        let nav_section = menu
+            .item_link(3, gio::MENU_LINK_SECTION)
+            .expect("chromeless navigation section");
+        assert_eq!(
+            section_items(&nav_section),
+            vec![
+                (
+                    Some("Open Sidebar".to_string()),
+                    Some("win.open-sidebar".to_string()),
+                ),
+                (
+                    Some("Tabs Overview".to_string()),
+                    Some("win.tab-overview".to_string()),
+                ),
+            ]
+        );
+
+        let app_section = menu
+            .item_link(4, gio::MENU_LINK_SECTION)
+            .expect("app section");
+        assert_eq!(
+            section_items(&app_section),
+            vec![
+                (
+                    Some("Open in Files".to_string()),
+                    Some("win.open-in-files".to_string()),
+                ),
+                (
+                    Some("Command Palette".to_string()),
+                    Some("win.command-palette".to_string()),
+                ),
+                (
+                    Some("Preferences".to_string()),
+                    Some("win.preferences".to_string()),
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn maximize_button_reflects_split_and_maximized_state() {
         let max_item_attrs = |has_splits: bool, is_maximized: bool| {
             let menu = build_menu_model(&AppMenuContext {
@@ -315,6 +393,7 @@ mod tests {
                 is_maximized,
                 path_to_copy: None,
                 has_selection: false,
+                chromeless: false,
             });
             let split_section = menu
                 .item_link(2, gio::MENU_LINK_SECTION)
@@ -352,8 +431,8 @@ mod tests {
     }
 
     #[test]
-    fn app_only_context_menu_respects_open_in_files_flag() {
-        let overlay_menu = build_app_only_menu_model(true);
+    fn app_only_context_menu_respects_open_in_files_and_chromeless_flags() {
+        let overlay_menu = build_app_only_menu_model(true, false);
         assert_eq!(overlay_menu.n_items(), 1);
         let overlay_section = overlay_menu
             .item_link(0, gio::MENU_LINK_SECTION)
@@ -376,7 +455,7 @@ mod tests {
             ]
         );
 
-        let sidebar_menu = build_app_only_menu_model(false);
+        let sidebar_menu = build_app_only_menu_model(false, false);
         assert_eq!(sidebar_menu.n_items(), 1);
         let sidebar_section = sidebar_menu
             .item_link(0, gio::MENU_LINK_SECTION)
@@ -393,6 +472,38 @@ mod tests {
                     Some("win.preferences".to_string()),
                 ),
             ]
+        );
+
+        let chromeless_overlay_menu = build_app_only_menu_model(true, true);
+        assert_eq!(chromeless_overlay_menu.n_items(), 2);
+        let chromeless_nav = chromeless_overlay_menu
+            .item_link(0, gio::MENU_LINK_SECTION)
+            .expect("chromeless nav section");
+        assert_eq!(
+            section_items(&chromeless_nav),
+            vec![
+                (
+                    Some("Open Sidebar".to_string()),
+                    Some("win.open-sidebar".to_string()),
+                ),
+                (
+                    Some("Tabs Overview".to_string()),
+                    Some("win.tab-overview".to_string()),
+                ),
+            ]
+        );
+
+        let chromeless_sidebar_menu = build_app_only_menu_model(false, true);
+        assert_eq!(chromeless_sidebar_menu.n_items(), 2);
+        let chromeless_sidebar_nav = chromeless_sidebar_menu
+            .item_link(0, gio::MENU_LINK_SECTION)
+            .expect("chromeless sidebar nav section");
+        assert_eq!(
+            section_items(&chromeless_sidebar_nav),
+            vec![(
+                Some("Tabs Overview".to_string()),
+                Some("win.tab-overview".to_string()),
+            )]
         );
     }
 }

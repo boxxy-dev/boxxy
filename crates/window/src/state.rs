@@ -110,7 +110,9 @@ pub enum AppInput {
     CloseActiveTab,
     HandleTerminalEvent(Box<TerminalEvent>),
     AdoptOrphanTabs,
+    ToggleHeaderBar,
     ToggleSidebar,
+    OpenSidebar,
     SidebarVisibleChanged(bool),
     SidebarPageChanged(String),
     OpenPreferences,
@@ -218,12 +220,15 @@ pub struct AppWindowInner {
     pub tab_overview: crate::widgets::tab_overview::BoxxyTabOverview,
     pub content_header: adw::HeaderBar,
     pub split_view: adw::OverlaySplitView,
+    pub floating_sidebar: crate::widgets::floating_sidebar::FloatingSidebar,
     pub sidebar_overlay: gtk::Overlay,
     pub sidebar_toolbar: adw::ToolbarView,
+    pub sidebar_header: adw::HeaderBar,
     pub detached_btn: gtk::Button,
     pub detached_count_lbl: gtk::Label,
     pub view_stack: adw::ViewStack,
     pub sidebar_visible: bool,
+    pub docked_sidebar_visible: bool,
     pub preferences: Option<PreferencesComponent>,
     pub tab_menu: Option<TabContextMenu>,
     pub sidebar_menu: boxxy_terminal::AppMenuComponent,
@@ -316,6 +321,7 @@ impl AppWindowInner {
 
     pub fn has_modal_or_popover_open(&self) -> bool {
         self.tab_overview.is_open()
+            || self.floating_sidebar.is_open()
             || self.command_palette.widget().is_visible()
             || self.claw.is_options_popover_open()
             || Self::is_dialog_or_popover_open(&self.window)

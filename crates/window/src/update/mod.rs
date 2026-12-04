@@ -69,6 +69,10 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             if inner.tab_overview.is_open() {
                 inner.tab_overview.close();
             } else {
+                if inner.floating_sidebar.is_open() {
+                    inner.floating_sidebar.close_immediate();
+                    inner.sidebar_visible = false;
+                }
                 tab_bar_sync::capture_active_tab_thumbnail(&inner);
                 inner.tab_overview.open();
                 tab_bar_sync::sync_tab_titles(&mut inner);
@@ -76,6 +80,10 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         }
         AppInput::OpenTabOverview => {
             if !inner.tab_overview.is_open() {
+                if inner.floating_sidebar.is_open() {
+                    inner.floating_sidebar.close_immediate();
+                    inner.sidebar_visible = false;
+                }
                 tab_bar_sync::capture_active_tab_thumbnail(&inner);
                 inner.tab_overview.open();
                 tab_bar_sync::sync_tab_titles(&mut inner);
@@ -139,8 +147,27 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         AppInput::TabPageDetached(key) => {
             tabs::tab_page_detached(&mut inner, key);
         }
+        AppInput::ToggleHeaderBar => {
+            let settings = boxxy_preferences::Settings::update(|s| {
+                s.hide_headerbar = !s.hide_headerbar;
+            });
+            let hidden = settings.hide_headerbar;
+            window_state::settings_changed(&mut inner, (*settings).clone());
+            let toast_msg = if hidden {
+                "Header bar hidden — press Ctrl+Shift+G or right-click for Tabs Overview"
+            } else {
+                "Header bar visible"
+            };
+            let toast = adw::Toast::new(toast_msg);
+            toast.set_use_markup(false);
+            toast.set_timeout(2);
+            inner.toast_overlay.add_toast(toast);
+        }
         AppInput::ToggleSidebar => {
             window_state::toggle_sidebar(&mut inner);
+        }
+        AppInput::OpenSidebar => {
+            window_state::open_sidebar(&mut inner);
         }
         AppInput::SidebarVisibleChanged(visible) => {
             window_state::sidebar_visible_changed(&mut inner, visible);

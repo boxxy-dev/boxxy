@@ -197,6 +197,7 @@ fn only_ui_chrome_changed(prev: &Settings, next: &Settings) -> bool {
         .clone_from(&next.custom_accent_color);
     probe.color_scheme = next.color_scheme;
     probe.smart_tab_naming = next.smart_tab_naming;
+    probe.hide_headerbar = next.hide_headerbar;
     probe.colored_tabs = next.colored_tabs;
     probe.dim_inactive_panes = next.dim_inactive_panes;
     probe.pane_move_handle = next.pane_move_handle;
@@ -352,6 +353,10 @@ pub fn settings_changed(inner: &mut AppWindowInner, settings: Settings) {
         super::tab_bar_sync::sync_tab_titles(inner);
     }
 
+    if prev.hide_headerbar != settings.hide_headerbar {
+        apply_headerbar_visibility(inner);
+    }
+
     if prev.enable_broadcasts && !settings.enable_broadcasts {
         super::broadcast::teardown_active_toast_programmatically(inner);
     } else if !prev.enable_broadcasts && settings.enable_broadcasts {
@@ -384,11 +389,132 @@ pub fn theme_selected(inner: &mut AppWindowInner, palette: boxxy_themes::ParsedP
     boxxy_themes::apply_palette(Some(&palette), is_dark);
 }
 
-pub fn sidebar_visible_changed(inner: &mut AppWindowInner, visible: bool) {
+pub struct HeaderbarChromeWidgets<'a> {
+    pub window: &'a libadwaita::ApplicationWindow,
+    pub content_header: &'a libadwaita::HeaderBar,
+    pub split_view: &'a libadwaita::OverlaySplitView,
+    pub floating_sidebar: &'a crate::widgets::floating_sidebar::FloatingSidebar,
+    pub sidebar_overlay: &'a gtk4::Overlay,
+    pub sidebar_header: &'a libadwaita::HeaderBar,
+}
+
+pub fn sync_headerbar_chrome(
+    widgets: HeaderbarChromeWidgets<'_>,
+    hide_headerbar: bool,
+    is_non_terminal_page: bool,
+    docked_sidebar_visible: bool,
+    sidebar_visible: &mut bool,
+) {
+    let show_header = !hide_headerbar || is_non_terminal_page;
+    widgets.content_header.set_visible(show_header);
+
+    if hide_headerbar {
+        widgets.window.add_css_class("headerless-mode");
+    } else {
+        widgets.window.remove_css_class("headerless-mode");
+    }
+
+    widgets
+        .sidebar_header
+        .set_show_start_title_buttons(!hide_headerbar);
+    widgets
+        .sidebar_header
+        .set_show_end_title_buttons(!hide_headerbar);
+
+    let in_floating = widgets.floating_sidebar.has_card();
+    if hide_headerbar && !in_floating {
+        // Entering chromeless mode: detach `sidebar_overlay` from `AdwOverlaySplitView`
+        // and mount it inside `FloatingSidebar` so it pops open with a dialog-style
+        // animation (zero `AdwOverlaySplitView` grey backing box or terminal dim scrim).
+        widgets.split_view.set_pin_sidebar(true);
+        widgets.split_view.set_show_sidebar(false);
+        widgets.split_view.set_sidebar(None::<&gtk4::Widget>);
+        widgets.split_view.set_pin_sidebar(false);
+        widgets.floating_sidebar.set_card(Some(widgets.sidebar_overlay));
+        *sidebar_visible = false;
+    } else if !hide_headerbar && in_floating {
+        // Leaving chromeless mode: detach from `FloatingSidebar` and re-dock into
+        // `AdwOverlaySplitView`, restoring the user's last docked sidebar visibility.
+        let _ = widgets.floating_sidebar.take_card();
+        widgets.split_view.set_pin_sidebar(true);
+        widgets
+            .split_view
+            .set_sidebar(Some(widgets.sidebar_overlay));
+        widgets.sidebar_overlay.set_visible(docked_sidebar_visible);
+        widgets
+            .split_view
+            .set_show_sidebar(docked_sidebar_visible);
+        widgets.split_view.set_pin_sidebar(false);
+        *sidebar_visible = docked_sidebar_visible;
+    }
+}
+
+pub fn apply_headerbar_visibility(inner: &mut AppWindowInner) {
+    let hide = inner.current_settings.hide_headerbar;
+    let is_non_terminal_page =
+        inner.tab_view.selected_page().is_some() && inner.active_tab().is_none();
+    let docked_sidebar_visible = inner.docked_sidebar_visible;
+    let mut sidebar_visible = inner.sidebar_visible;
+
+    if (hide && !inner.floating_sidebar.has_card()) || (!hide && inner.floating_sidebar.has_card())
+    {
+        inner.sidebar_menu.widget().popdown();
+    }
+
+    sync_headerbar_chrome(
+        HeaderbarChromeWidgets {
+            window: &inner.window,
+            content_header: &inner.content_header,
+            split_view: &inner.split_view,
+            floating_sidebar: &inner.floating_sidebar,
+            sidebar_overlay: &inner.sidebar_overlay,
+            sidebar_header: &inner.sidebar_header,
+        },
+        hide,
+        is_non_terminal_page,
+        docked_sidebar_visible,
+        &mut sidebar_visible,
+    );
+    inner.sidebar_visible = sidebar_visible;
+}
+
+fn is_sidebar_shown(inner: &AppWindowInner) -> bool {
+    if inner.current_settings.hide_headerbar {
+        inner.floating_sidebar.is_open()
+    } else {
+        inner.split_view.shows_sidebar()
+    }
+}
+
+fn set_sidebar_shown(inner: &mut AppWindowInner, show: bool) {
+    if inner.current_settings.hide_headerbar {
+        if show {
+            inner.sidebar_visible = true;
+            inner.floating_sidebar.open();
+            if inner.view_stack.visible_child_name().as_deref() == Some("themes") {
+                inner.theme_selector.ensure_populated();
+            }
+        } else {
+            inner.sidebar_visible = false;
+            inner.floating_sidebar.close();
+        }
+    } else {
+        if show {
+            inner.sidebar_overlay.set_visible(true);
+        }
+        inner.split_view.set_show_sidebar(show);
+    }
+}
+
+pub fn sidebar_visible_changed(inner: &mut AppWindowInner, _reported_visible: bool) {
+    let visible = is_sidebar_shown(inner);
     inner.sidebar_visible = visible;
-    inner.app_state.sidebar_visible = visible;
-    inner.app_state.save();
-    inner.sidebar_overlay.set_visible(visible);
+    if !inner.current_settings.hide_headerbar {
+        inner.docked_sidebar_visible = visible;
+        inner.app_state.sidebar_visible = visible;
+        inner.app_state.save();
+        inner.sidebar_overlay.set_visible(visible);
+    }
     if visible && inner.view_stack.visible_child_name().as_deref() == Some("themes") {
         inner.theme_selector.ensure_populated();
     }
@@ -432,42 +558,233 @@ pub fn sidebar_width_changed(inner: &mut AppWindowInner, width: i32) {
 }
 
 pub fn toggle_sidebar(inner: &mut AppWindowInner) {
-    let is_visible = inner.split_view.shows_sidebar();
-    if !is_visible {
-        inner.sidebar_overlay.set_visible(true);
+    let shown = is_sidebar_shown(inner);
+    set_sidebar_shown(inner, !shown);
+}
+
+pub fn open_sidebar(inner: &mut AppWindowInner) {
+    if !is_sidebar_shown(inner) {
+        set_sidebar_shown(inner, true);
     }
-    inner.split_view.set_show_sidebar(!is_visible);
 }
 
 pub fn show_themes_sidebar(inner: &mut AppWindowInner) {
     inner.theme_selector.ensure_populated();
-    if !inner.sidebar_visible {
-        inner.sidebar_overlay.set_visible(true);
-        inner.split_view.set_show_sidebar(true);
-    }
     inner.view_stack.set_visible_child_name("themes");
+    if !is_sidebar_shown(inner) {
+        set_sidebar_shown(inner, true);
+    }
 }
 
 pub fn show_claw_sidebar(inner: &mut AppWindowInner) {
-    if inner.split_view.shows_sidebar()
+    if is_sidebar_shown(inner)
         && inner.view_stack.visible_child_name().as_deref() == Some("claw")
     {
-        inner.split_view.set_show_sidebar(false);
+        set_sidebar_shown(inner, false);
     } else {
-        if !inner.sidebar_visible {
-            inner.sidebar_overlay.set_visible(true);
-            inner.split_view.set_show_sidebar(true);
-        }
         inner.view_stack.set_visible_child_name("claw");
+        if !is_sidebar_shown(inner) {
+            set_sidebar_shown(inner, true);
+        }
         refresh_claw_maintenance_status(inner.tx.clone());
         inner.claw.refresh_past_sessions();
     }
 }
 
 pub fn show_bookmarks_sidebar(inner: &mut AppWindowInner) {
-    if !inner.sidebar_visible {
-        inner.sidebar_overlay.set_visible(true);
-        inner.split_view.set_show_sidebar(true);
-    }
     inner.view_stack.set_visible_child_name("bookmarks");
+    if !is_sidebar_shown(inner) {
+        set_sidebar_shown(inner, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk4 as gtk;
+    use libadwaita as adw;
+
+    #[test]
+    fn only_ui_chrome_changed_recognizes_hide_headerbar() {
+        let base = Settings::default();
+        let mut next = base.clone();
+        next.hide_headerbar = true;
+        assert!(only_ui_chrome_changed(&base, &next));
+    }
+
+    #[gtk::test]
+    fn hide_headerbar_mounts_floating_sidebar_hides_duplicate_csd_and_preserves_docked_state() {
+        let _ = adw::init();
+        let window = adw::ApplicationWindow::builder().build();
+        let content_header = adw::HeaderBar::new();
+        let sidebar_header = adw::HeaderBar::new();
+        let floating_sidebar = crate::widgets::floating_sidebar::FloatingSidebar::new();
+
+        let sidebar_overlay = gtk::Overlay::new();
+        sidebar_overlay.set_visible(false);
+        let sidebar_popover = gtk::PopoverMenu::builder().build();
+        sidebar_popover.set_parent(&sidebar_overlay);
+
+        let split_view = adw::OverlaySplitView::builder().show_sidebar(false).build();
+        split_view.set_sidebar(Some(&sidebar_overlay));
+        split_view.set_content(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.set_child(Some(&split_view));
+        workspace_overlay.add_overlay(&floating_sidebar);
+        window.set_content(Some(&workspace_overlay));
+
+        let mut sidebar_visible = false;
+
+        // Enable chromeless mode (`hide_headerbar = true`) on a terminal tab
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            true,
+            false,
+            false,
+            &mut sidebar_visible,
+        );
+
+        assert!(!content_header.is_visible());
+        assert!(split_view.sidebar().is_none());
+        assert!(floating_sidebar.has_card());
+        assert!(!floating_sidebar.is_open());
+        assert!(window.has_css_class("headerless-mode"));
+        assert!(!sidebar_header.shows_start_title_buttons());
+        assert!(!sidebar_header.shows_end_title_buttons());
+
+        // Disable chromeless mode (`hide_headerbar = false`) when docked sidebar was closed:
+        // must re-dock into `split_view` without surprise-opening a closed sidebar.
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            false,
+            false,
+            false,
+            &mut sidebar_visible,
+        );
+
+        assert!(content_header.is_visible());
+        assert!(split_view.sidebar().is_some());
+        assert!(!floating_sidebar.has_card());
+        assert!(!split_view.shows_sidebar());
+        assert!(!sidebar_visible);
+        assert!(!window.has_css_class("headerless-mode"));
+        assert!(sidebar_header.shows_start_title_buttons());
+        assert!(sidebar_header.shows_end_title_buttons());
+
+        sidebar_popover.unparent();
+        window.destroy();
+    }
+
+    #[gtk::test]
+    fn non_terminal_tab_auto_reveals_headerbar_and_rehides_on_terminal_return() {
+        let _ = adw::init();
+        let window = adw::ApplicationWindow::builder().build();
+        let content_header = adw::HeaderBar::new();
+        let sidebar_header = adw::HeaderBar::new();
+        let floating_sidebar = crate::widgets::floating_sidebar::FloatingSidebar::new();
+        let sidebar_overlay = gtk::Overlay::new();
+        let split_view = adw::OverlaySplitView::new();
+        split_view.set_sidebar(Some(&sidebar_overlay));
+        split_view.set_content(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.set_child(Some(&split_view));
+        workspace_overlay.add_overlay(&floating_sidebar);
+        window.set_content(Some(&workspace_overlay));
+
+        let mut sidebar_visible = true;
+
+        // Start in chromeless mode on a terminal tab (`is_non_terminal_page = false`)
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            true,
+            false,
+            true,
+            &mut sidebar_visible,
+        );
+        assert!(!content_header.is_visible());
+        assert!(floating_sidebar.has_card());
+        assert!(!sidebar_visible);
+
+        // Switch to non-terminal `Bookmarks` page (`is_non_terminal_page = true`):
+        // headerbar reveals so tab navigation out of `Bookmarks` remains accessible.
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            true,
+            true,
+            true,
+            &mut sidebar_visible,
+        );
+        assert!(content_header.is_visible());
+        assert!(window.has_css_class("headerless-mode"));
+
+        // Switch back to any terminal tab (`is_non_terminal_page = false`):
+        // headerbar hides cleanly again.
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            true,
+            false,
+            true,
+            &mut sidebar_visible,
+        );
+        assert!(!content_header.is_visible());
+
+        // Restore normal mode when `docked_sidebar_visible = true`: docked sidebar returns.
+        sync_headerbar_chrome(
+            HeaderbarChromeWidgets {
+                window: &window,
+                content_header: &content_header,
+                split_view: &split_view,
+                floating_sidebar: &floating_sidebar,
+                sidebar_overlay: &sidebar_overlay,
+                sidebar_header: &sidebar_header,
+            },
+            false,
+            false,
+            true,
+            &mut sidebar_visible,
+        );
+        assert!(content_header.is_visible());
+        assert!(split_view.sidebar().is_some());
+        assert!(!floating_sidebar.has_card());
+        assert!(split_view.shows_sidebar());
+        assert!(sidebar_visible);
+
+        window.destroy();
+    }
 }

@@ -237,12 +237,22 @@ pub(super) fn setup_gestures(
             current = parent.parent();
         }
 
+        let chromeless = inner_for_menu
+            .upgrade()
+            .and_then(|i| {
+                i.try_borrow()
+                    .ok()
+                    .and_then(|b| b.current_settings.as_ref().map(|s| s.hide_headerbar))
+            })
+            .unwrap_or_else(|| boxxy_preferences::Settings::load().hide_headerbar);
+
         let rect = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         let ctx = AppMenuContext {
             has_splits,
             is_maximized,
             path_to_copy,
             has_selection: term_for_menu.has_selection(),
+            chromeless,
         };
 
         app_menu_clone.show(rect, ctx);

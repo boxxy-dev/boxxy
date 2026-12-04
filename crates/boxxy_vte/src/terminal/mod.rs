@@ -107,6 +107,14 @@ impl TerminalWidget {
             .attach_pty_with_replay(master_fd.into(), replay_bytes);
     }
 
+    /// Snapshots the current lock-free terminal viewport directly into `snapshot`
+    /// without relying on GTK's cached widget `GskRenderNode` (which is cleared to
+    /// `None` whenever `queue_draw()` is pending between VSync frames, e.g. during
+    /// continuous TUI redraws like `top` or cursor blinks).
+    pub fn snapshot_terminal_content(&self, snapshot: &gtk4::Snapshot) {
+        self.imp().paint_snapshot(snapshot);
+    }
+
     /// Immediately shuts down the background PTY `EventLoop` task and closes
     /// this widget's `master_fd` handle so a closed or detached pane never
     /// continues reading from the PTY.

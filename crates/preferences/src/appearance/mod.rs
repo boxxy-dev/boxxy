@@ -41,6 +41,7 @@ pub(crate) fn setup_appearance_page(
         builder.object("pane_move_handle_toggle").unwrap();
     let smart_tab_naming_switch: adw::SwitchRow =
         builder.object("smart_tab_naming_switch").unwrap();
+    let hide_headerbar_row: adw::SwitchRow = builder.object("hide_headerbar_row").unwrap();
     let colored_tabs_switch: adw::SwitchRow = builder.object("colored_tabs_switch").unwrap();
 
     let group_appearance: adw::PreferencesGroup = builder.object("group_appearance").unwrap();
@@ -333,6 +334,7 @@ pub(crate) fn setup_appearance_page(
     bind_bool_switch!(invert_scroll_switch, invert_scroll);
     bind_bool_switch!(dim_inactive_switch, dim_inactive_panes);
     bind_bool_switch!(smart_tab_naming_switch, smart_tab_naming);
+    bind_bool_switch!(hide_headerbar_row, hide_headerbar);
     bind_bool_switch!(colored_tabs_switch, colored_tabs);
     bind_bool_switch!(cursor_blinking_switch, cursor_blinking);
     bind_bool_switch!(mouse_autohide_switch, mouse_autohide);
@@ -438,6 +440,10 @@ pub(crate) fn setup_appearance_page(
         "display move handle handler drag bar split panes rearrange always never",
     );
     let s_smart_tabs = SearchRow::new(&smart_tab_naming_switch, "smart tab naming basename");
+    let s_hide_headerbar = SearchRow::new(
+        &hide_headerbar_row,
+        "hide header bar headerbar chromeless chrome-less titlebar minimal zen tabs floating sidebar",
+    );
 
     let sync = Box::new(move |s: &Settings| {
         is_syncing.set(true);
@@ -478,6 +484,7 @@ pub(crate) fn setup_appearance_page(
             pane_move_handle_toggle.set_active_name(Some(target_move_handle));
         }
         smart_tab_naming_switch.set_active(s.smart_tab_naming);
+        hide_headerbar_row.set_active(s.hide_headerbar);
         colored_tabs_switch.set_active(s.colored_tabs);
         cursor_blinking_switch.set_active(s.cursor_blinking);
         mouse_autohide_switch.set_active(s.mouse_autohide);
@@ -513,7 +520,8 @@ pub(crate) fn setup_appearance_page(
             | s_inv.apply(query)
             | s_dim.apply(query)
             | s_move_handle.apply(query)
-            | s_smart_tabs.apply(query);
+            | s_smart_tabs.apply(query)
+            | s_hide_headerbar.apply(query);
 
         group_appearance.set_visible(a);
         group_terminal.set_visible(t);

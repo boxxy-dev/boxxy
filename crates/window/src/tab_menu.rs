@@ -290,4 +290,19 @@ impl TabContextMenu {
             self.inner.popover.unparent();
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn popover(&self) -> &gtk4::Popover {
+        &self.inner.popover
+    }
+
+    #[cfg(test)]
+    pub(crate) fn title_entry(&self) -> &gtk4::Entry {
+        &self.inner.title_entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn color_box(&self) -> &gtk4::Box {
+        &self.inner.color_box
+    }
 }

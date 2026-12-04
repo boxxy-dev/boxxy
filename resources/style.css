@@ -308,8 +308,12 @@ taboverviewpinned.selected-card {
 	margin: 6px 2px;
 }
 
-/* HeaderBar Background Shells Status Indicator Pill (Layer 1 Adwaita Fallback & Geometry) */
+/* HeaderBar & TabOverview Background Shells Status Indicator Pill (Layer 1 Adwaita Fallback & Geometry) */
+headerbar button.flat.detached-shells-pill,
+taboverview button.flat.detached-shells-pill,
+button.flat.detached-shells-pill,
 headerbar button.detached-shells-pill,
+taboverview button.detached-shells-pill,
 button.detached-shells-pill {
     min-height: 20px;
     min-width: 0;
@@ -323,14 +327,22 @@ button.detached-shells-pill {
     box-shadow: none;
 }
 
+headerbar button.flat.detached-shells-pill:hover,
+taboverview button.flat.detached-shells-pill:hover,
+button.flat.detached-shells-pill:hover,
 headerbar button.detached-shells-pill:hover,
+taboverview button.detached-shells-pill:hover,
 button.detached-shells-pill:hover {
     background-color: alpha(@boxxy_secondary_bg_color, 0.26);
     background-image: none;
     color: @boxxy_secondary_color;
 }
 
+headerbar button.flat.detached-shells-pill.warning,
+taboverview button.flat.detached-shells-pill.warning,
+button.flat.detached-shells-pill.warning,
 headerbar button.detached-shells-pill.warning,
+taboverview button.detached-shells-pill.warning,
 button.detached-shells-pill.warning {
     background-color: @boxxy_highlight_subtle;
     color: @boxxy_highlight_color;
@@ -1005,6 +1017,29 @@ window:not(.frosted-glass-active) .terminal-header {
 .sidebar-toolbar > contents,
 .main-split-view > .sidebar-pane {
     background-color: @sidebar_bg_color;
+}
+
+/* Headerless ("Terminal-Only") Floating Card Sidebar — Layer 1 Geometry & Adwaita Styling */
+floatingsidebar.floating-sidebar-backdrop,
+window.main-window.headerless-mode .sidebar-shell {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.main-window.headerless-mode .sidebar-toolbar {
+    background-color: @sidebar_bg_color;
+    color: @sidebar_fg_color;
+    border-radius: 12px;
+    border: 1px solid alpha(currentColor, 0.14);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+}
+
+window.main-window.headerless-mode .sidebar-toolbar > contents {
+    background-color: @sidebar_bg_color;
+    border-radius: 11px;
 }
 
 /* Restore opaque background for non-terminal tabs (bookmarks, apps).

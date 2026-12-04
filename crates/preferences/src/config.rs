@@ -409,6 +409,8 @@ pub struct Settings {
     pub pane_move_handle: PaneMoveHandleMode,
     #[serde(default = "default_smart_tab_naming")]
     pub smart_tab_naming: bool,
+    #[serde(default)]
+    pub hide_headerbar: bool,
     pub api_keys: HashMap<String, String>,
     pub ollama_base_url: String,
     pub login_shell: bool,
@@ -524,6 +526,7 @@ impl Default for Settings {
             dim_inactive_panes: true,
             pane_move_handle: PaneMoveHandleMode::SplitPanesOnly,
             smart_tab_naming: default_smart_tab_naming(),
+            hide_headerbar: false,
             api_keys: HashMap::new(),
             ollama_base_url: "http://localhost:11434".to_string(),
             login_shell: true,
@@ -2142,5 +2145,23 @@ mod tests {
             .expect("write commit marker");
         seed_first_boot_pending_if_fresh_in(existing_tmp.path());
         assert!(!take_first_boot_pending_in(existing_tmp.path()));
+    }
+
+    #[test]
+    fn hide_headerbar_defaults_to_false_and_roundtrips_json() {
+        let def = Settings::default();
+        assert!(!def.hide_headerbar);
+
+        // Missing field in legacy `settings.json` must deserialize as `false`.
+        let from_empty: Settings = serde_json::from_str("{}").expect("deserialize empty settings");
+        assert!(!from_empty.hide_headerbar);
+
+        let enabled = Settings {
+            hide_headerbar: true,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&enabled).expect("serialize settings");
+        let decoded: Settings = serde_json::from_str(&json).expect("deserialize settings");
+        assert!(decoded.hide_headerbar);
     }
 }

@@ -195,6 +195,7 @@ fn new_tab_internal(
         category_svg: Rc::new(RefCell::new(None)),
         indicator_svg: Rc::new(RefCell::new(None)),
         working_anim_source: Rc::new(RefCell::new(None)),
+        live_paintable: gtk4::WidgetPaintable::new(Some(widget)),
         cached_thumbnail: Rc::new(RefCell::new(None)),
         tab_color,
         custom_title,
@@ -207,6 +208,7 @@ fn new_tab_internal(
     sync_tab_titles(inner);
 
     inner.tab_view.set_selected_page(&page);
+    super::window_state::apply_headerbar_visibility(inner);
 
     controller
 }
@@ -487,8 +489,21 @@ pub fn tab_page_attached(inner: &mut AppWindowInner, key: usize) {
 }
 
 pub fn focus_active_terminal(inner: &mut AppWindowInner) {
+    super::window_state::apply_headerbar_visibility(inner);
     if inner.tab_view.selected_page().is_some() {
         let active_pos = inner.active_tab_pos();
+        // Attach `live_paintable` strictly to the active tab so it tracks live frames
+        // across `queue_draw()` invalidations, while detaching background tabs so they
+        // never retain full-window `GskRenderNode`s or 4K shader FBOs in VRAM.
+        for (idx, tab) in inner.tabs.iter().enumerate() {
+            if Some(idx) == active_pos {
+                if tab.live_paintable.widget().as_ref() != Some(tab.widget()) {
+                    tab.live_paintable.set_widget(Some(tab.widget()));
+                }
+            } else if tab.live_paintable.widget().is_some() {
+                tab.live_paintable.set_widget(None::<&gtk4::Widget>);
+            }
+        }
         if let Some(pos) = active_pos
             && inner.tabs[pos].unread_bell
         {
@@ -580,4 +595,5 @@ pub fn open_bookmarks(inner: &mut AppWindowInner) {
         inner.bookmarks_page = Some(page.clone());
         inner.tab_view.set_selected_page(&page);
     }
+    super::window_state::apply_headerbar_visibility(inner);
 }

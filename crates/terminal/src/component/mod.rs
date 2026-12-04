@@ -271,6 +271,28 @@ impl TerminalComponent {
         pane.get_text_snapshot(max_lines, offset_lines).await
     }
 
+    /// Fallback GSK snapshot of all visible panes in tab-local coordinates when GTK's
+    /// `WidgetPaintable` render node is temporarily invalidated by `queue_draw()`
+    /// (for example while running `top`, `btop`, or between cursor blink frames).
+    pub fn snapshot_panes_fallback(&self, snapshot: &gtk::Snapshot) {
+        let inner = self.inner.borrow();
+        if inner.background_picture.is_visible()
+            && let Some(paintable) = inner.background_picture.paintable()
+        {
+            let w = f64::from(self.widget.width().max(1));
+            let h = f64::from(self.widget.height().max(1));
+            gdk::prelude::PaintableExt::snapshot(&paintable, snapshot, w, h);
+        }
+        for (id, pane_data) in &inner.panes {
+            if inner.is_maximized && id != &inner.active_pane_id {
+                continue;
+            }
+            pane_data
+                .controller
+                .snapshot_terminal_into(&self.widget, snapshot);
+        }
+    }
+
     fn handle_pane_output(&self, msg: PaneOutput) {
         match msg {
             PaneOutput::Focused(id) => {

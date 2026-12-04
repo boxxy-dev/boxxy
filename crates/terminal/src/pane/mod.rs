@@ -841,6 +841,29 @@ impl TerminalPaneComponent {
         terminal.get_text_snapshot(max_lines, offset_lines).await
     }
 
+    /// Snapshots this pane's `TerminalWidget` directly into `snapshot` in `tab_root` coordinates.
+    pub fn snapshot_terminal_into(
+        &self,
+        tab_root: &impl gtk::prelude::IsA<gtk::Widget>,
+        snapshot: &gtk::Snapshot,
+    ) {
+        let terminal = self.terminal();
+        if !terminal.is_visible() {
+            return;
+        }
+        if let Some(bounds) = terminal.compute_bounds(tab_root)
+            && bounds.width() > 1.0
+            && bounds.height() > 1.0
+        {
+            snapshot.save();
+            snapshot.push_clip(&bounds);
+            snapshot.translate(&bounds.top_left());
+            terminal.snapshot_terminal_content(snapshot);
+            snapshot.pop();
+            snapshot.restore();
+        }
+    }
+
     pub fn inject_text(&self, text: &str) {
         self.inner
             .borrow()

@@ -351,8 +351,11 @@ mod imp {
             new_tab_content.append(&new_tab_lbl);
 
             self.new_tab_btn.set_child(Some(&new_tab_content));
-            self.new_tab_btn
-                .set_css_classes(&["pill", "overview-new-tab-btn"]);
+            self.new_tab_btn.set_css_classes(&[
+                "pill",
+                "suggested-action",
+                "overview-new-tab-btn",
+            ]);
             self.new_tab_btn.set_tooltip_text(Some("New Tab"));
             self.new_tab_btn.set_focus_on_click(false);
             self.new_tab_btn.set_cursor_from_name(Some("pointer"));
@@ -1542,8 +1545,24 @@ mod tests {
         );
 
         let bg = gdk::RGBA::new(0.10, 0.12, 0.16, 0.45);
-        let captured = thumbnail::capture_widget_thumbnail(&child, bg)
-            .expect("allocated widget produces thumbnail paintable");
+        // Unpainted empty widget with no fallback must return `None` rather than overwriting
+        // cached thumbnails with a blank solid-background box when `queue_draw()` is pending.
+        assert!(thumbnail::capture_widget_thumbnail(&child, bg).is_none());
+
+        // When `WidgetPaintable` is invalidated between VSync frames (e.g. `top` redraws),
+        // the direct GSK fallback snapshot produces a crisp 16:10 opaque thumbnail.
+        let captured = thumbnail::capture_widget_thumbnail_with_fallback(
+            &child,
+            None,
+            |snap| {
+                snap.append_color(
+                    &gdk::RGBA::new(0.35, 0.85, 0.55, 1.0),
+                    &gtk::graphene::Rect::new(0.0, 0.0, 200.0, 40.0),
+                );
+            },
+            bg,
+        )
+        .expect("fallback snapshot produces thumbnail paintable");
         assert_eq!(
             gdk::prelude::PaintableExt::intrinsic_width(&captured),
             thumbnail::THUMBNAIL_LOGICAL_WIDTH as i32
@@ -1552,5 +1571,132 @@ mod tests {
             gdk::prelude::PaintableExt::intrinsic_height(&captured),
             thumbnail::THUMBNAIL_LOGICAL_HEIGHT as i32
         );
+    }
+
+    #[gtk::test]
+    fn overview_and_tab_context_menu_work_when_headerbar_is_hidden() {
+        let _ = adw::init();
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+
+        let tab_view = adw::TabView::new();
+        let c1 = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        c1.allocate(640, 400, -1, None);
+        let p1 = tab_view.append(&c1);
+        p1.set_title("alpha");
+
+        let c2 = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        c2.allocate(640, 400, -1, None);
+        let p2 = tab_view.append(&c2);
+        p2.set_title("beta");
+
+        // Build chromeless workspace hierarchy with hidden `content_header`
+        let content_header = adw::HeaderBar::new();
+        content_header.set_visible(false);
+        let content_toolbar = adw::ToolbarView::new();
+        content_toolbar.add_top_bar(&content_header);
+        content_toolbar.set_content(Some(&tab_view));
+
+        let overview = BoxxyTabOverview::new(&tab_view);
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.set_child(Some(&content_toolbar));
+        workspace_overlay.add_overlay(&overview);
+
+        let win = gtk::Window::builder()
+            .default_width(1024)
+            .default_height(680)
+            .child(&workspace_overlay)
+            .build();
+        win.set_visible(true);
+
+        type RenamedSlot = Option<(adw::TabPage, Option<String>)>;
+        type RecoloredSlot = Option<(adw::TabPage, crate::state::TabColor)>;
+        let renamed: Rc<RefCell<RenamedSlot>> = Rc::new(RefCell::new(None));
+        let recolored: Rc<RefCell<RecoloredSlot>> = Rc::new(RefCell::new(None));
+
+        let renamed_cb = renamed.clone();
+        let recolored_cb = recolored.clone();
+        let tab_menu = crate::tab_menu::TabContextMenu::new(
+            &workspace_overlay,
+            &tab_view,
+            crate::tab_menu::TabContextCallbacks {
+                on_close_page: Box::new(|_| {}),
+                on_move_to_new_window: Box::new(|_| {}),
+                on_set_color: Box::new(move |page, color| {
+                    *recolored_cb.borrow_mut() = Some((page, color));
+                }),
+                on_set_title: Box::new(move |page, title| {
+                    *renamed_cb.borrow_mut() = Some((page, title));
+                }),
+                get_custom_title: Box::new(|_| None),
+                get_cwd: Box::new(|_| Some("/workspace/synthetic".to_string())),
+                on_menu_closed: Box::new(|| {}),
+            },
+        );
+        {
+            let menu_for_ov = tab_menu.clone();
+            overview.set_on_context_menu(move |anchor, page| {
+                menu_for_ov.popup_for_widget(anchor, page);
+            });
+        }
+
+        assert!(!content_header.is_visible());
+        overview.open();
+        assert!(overview.is_open());
+        assert_eq!(overview.visible_ordered_cards().len(), 2);
+        assert!(overview.imp().new_tab_btn.is_visible());
+        assert!(
+            overview.imp().new_tab_btn.has_css_class("suggested-action"),
+            "New Tab button in overview must carry suggested-action accent class"
+        );
+
+        overview.update_detached_badge(2, false);
+        assert!(overview.imp().detached_btn.is_visible());
+        assert_eq!(overview.imp().detached_count_lbl.text().as_str(), "2");
+
+        let card1 = overview.card_for_page(&p1).expect("card 1");
+        let thumb = thumbnail::capture_widget_thumbnail_with_fallback(
+            &c1,
+            None,
+            |snap| {
+                snap.append_color(
+                    &gdk::RGBA::new(0.25, 0.70, 0.90, 1.0),
+                    &gtk::graphene::Rect::new(0.0, 0.0, 180.0, 32.0),
+                );
+            },
+            gdk::RGBA::new(0.1, 0.1, 0.12, 1.0),
+        )
+        .expect("thumbnail");
+        card1.set_thumbnail(Some(thumb.upcast_ref()), false);
+        assert!(card1.imp().preview_picture.paintable().is_some());
+
+        // Right-click `TabContextMenu` works parented to `workspace_overlay` while headerbar is hidden
+        tab_menu.popup_for_widget(&card1, &p1);
+        assert!(tab_menu.popover().is_visible());
+
+        tab_menu.title_entry().set_text("custom-shell");
+        tab_menu.title_entry().emit_activate();
+        assert_eq!(
+            *renamed.borrow(),
+            Some((p1.clone(), Some("custom-shell".to_string())))
+        );
+
+        // Pop open again and click the Blue swatch (index 1 after Default)
+        tab_menu.popup_for_widget(&card1, &p1);
+        let blue_swatch = tab_menu
+            .color_box()
+            .first_child()
+            .and_then(|w| w.next_sibling())
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+            .expect("blue color swatch button");
+        blue_swatch.emit_clicked();
+        assert_eq!(
+            *recolored.borrow(),
+            Some((p1, crate::state::TabColor::Blue))
+        );
+
+        tab_menu.unparent();
+        win.destroy();
     }
 }

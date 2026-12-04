@@ -61,6 +61,7 @@ pub enum ShortcutId {
     NewWindow,
     CommandPalette,
     ToggleSidebar,
+    ToggleHeaderBar,
     AskClaw,
     ClawBtw,
     ToggleClawCodeBlocks,
@@ -119,10 +120,11 @@ pub enum ShortcutId {
 }
 
 impl ShortcutId {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::NewWindow,
         Self::CommandPalette,
         Self::ToggleSidebar,
+        Self::ToggleHeaderBar,
         Self::AskClaw,
         Self::ClawBtw,
         Self::ToggleClawCodeBlocks,
@@ -181,6 +183,7 @@ impl ShortcutId {
             Self::NewWindow => "new-window",
             Self::CommandPalette => "command-palette",
             Self::ToggleSidebar => "toggle-sidebar",
+            Self::ToggleHeaderBar => "toggle-headerbar",
             Self::AskClaw => "ask-claw",
             Self::ClawBtw => "claw-btw",
             Self::ToggleClawCodeBlocks => "toggle-claw-code-blocks",
@@ -273,6 +276,9 @@ impl FromStr for ShortcutId {
         // Accept friendly aliases when users hand-edit `keybindings.toml`.
         match normalized.to_ascii_lowercase().as_str() {
             "message-bar" | "claw-msgbar" => Ok(Self::AskClaw),
+            "hide-headerbar" | "headerbar" | "chromeless" | "chromeless-mode" => {
+                Ok(Self::ToggleHeaderBar)
+            }
             "split-horizontal" => Ok(Self::SplitDown),
             "split-vertical" => Ok(Self::SplitRight),
             "close-split" => Ok(Self::ClosePane),

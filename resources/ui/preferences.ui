@@ -505,6 +505,12 @@
                                     <property name="subtitle" translatable="yes">Show concise directory or command names in tabs and the full path on hover</property>
                                   </object>
                                 </child>
+                                <child>
+                                  <object class="AdwSwitchRow" id="hide_headerbar_row">
+                                    <property name="title" translatable="yes">Hide Header Bar</property>
+                                    <property name="subtitle" translatable="yes">Maximize terminal space; manage tabs via Tab Overview or right-click menu and open the sidebar as a floating card</property>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                             <child>

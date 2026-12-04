@@ -72,7 +72,9 @@ pub fn setup_actions(
 
     add_action!("detached-sessions", AppInput::ShowDetachedSessions);
     add_action!("close-tab", AppInput::CloseActiveTab);
+    add_action!("toggle-headerbar", AppInput::ToggleHeaderBar);
     add_action!("toggle-sidebar", AppInput::ToggleSidebar);
+    add_action!("open-sidebar", AppInput::OpenSidebar);
     add_action!("preferences", AppInput::OpenPreferences);
     add_action!("open-apis", AppInput::OpenApisPreferences);
     add_action!("open-mcp", AppInput::OpenMcpPreferences);

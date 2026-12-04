@@ -27,6 +27,18 @@ pub fn resolve_terminal_bg_rgba(settings: &boxxy_preferences::Settings) -> gdk::
     }
 }
 
+fn capture_controller_thumbnail(
+    tc: &crate::init::TerminalController,
+    bg_rgba: gdk::RGBA,
+) -> Option<gdk::Paintable> {
+    thumbnail::capture_widget_thumbnail_with_fallback(
+        tc.widget(),
+        Some(&tc.live_paintable),
+        |snap| tc.controller.snapshot_panes_fallback(snap),
+        bg_rgba,
+    )
+}
+
 /// Snapshots the currently selected mapped terminal tab into `tc.cached_thumbnail`
 /// before switching tabs or opening `BoxxyTabOverview`.
 pub fn capture_active_tab_thumbnail(inner: &AppWindowInner) {
@@ -34,7 +46,7 @@ pub fn capture_active_tab_thumbnail(inner: &AppWindowInner) {
         return;
     };
     let bg = resolve_terminal_bg_rgba(&inner.current_settings);
-    if let Some(paintable) = thumbnail::capture_widget_thumbnail(tc.widget(), bg) {
+    if let Some(paintable) = capture_controller_thumbnail(tc, bg) {
         *tc.cached_thumbnail.borrow_mut() = Some(paintable);
     }
 }
@@ -175,8 +187,7 @@ fn sync_overview_card_details(
     is_active_page: bool,
 ) {
     if is_active_page
-        && tc.cached_thumbnail.borrow().is_none()
-        && let Some(fresh) = thumbnail::capture_widget_thumbnail(tc.widget(), bg_rgba)
+        && let Some(fresh) = capture_controller_thumbnail(tc, bg_rgba)
     {
         *tc.cached_thumbnail.borrow_mut() = Some(fresh);
     }

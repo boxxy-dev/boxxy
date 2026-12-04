@@ -31,6 +31,30 @@ overlay-split-view > .sidebar-pane,
     box-shadow: none;
 }
 
+/* Headerless ("Terminal-Only") Floating Card Sidebar in Boxxy Theme */
+floatingsidebar.floating-sidebar-backdrop,
+window.main-window.headerless-mode .sidebar-shell {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.main-window.headerless-mode .sidebar-toolbar {
+    background-color: @sidebar_bg_color;
+    color: @sidebar_fg_color;
+    border-radius: var(--boxxy-radius-xl);
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    box-shadow: 4px 5px 0px @boxxy_shadow;
+}
+
+window.main-window.headerless-mode .sidebar-toolbar > contents {
+    background-color: @sidebar_bg_color;
+    color: @sidebar_fg_color;
+    border-radius: var(--boxxy-radius-lg);
+}
+
 /* Strip duplicate borders/shadows on headerbars inside split-view sidebars */
 navigation-split-view > .sidebar-pane headerbar,
 navigation-split-view > .sidebar-pane .top-bar,
@@ -71,13 +95,18 @@ navigation-split-view > .content-pane headerbar {
     box-shadow: none;
 }
 
-/* HeaderBar Detached Background Shells Status Pill:
+/* HeaderBar & TabOverview Detached Background Shells Status Pill:
    Styled as a compact, shadowless status indicator capsule (matching Pending Tasks /
-   Phase pills) rather than a 32x32 3D window-chrome button. */
+   Phase pills) rather than a 32x32 3D window-chrome button. Includes `.flat.detached-shells-pill`
+   (`>= (0, 2, 1)`) so `button.flat` (`(0, 1, 1)`) in `buttons.css` never strips its fill
+   when rendered inside chromeless `taboverview`. */
 headerbar button.flat.detached-shells-pill,
 headerbar.content-header button.flat.detached-shells-pill,
+taboverview button.flat.detached-shells-pill,
 headerbar button.detached-shells-pill,
 headerbar.content-header button.detached-shells-pill,
+taboverview button.detached-shells-pill,
+button.flat.detached-shells-pill,
 button.detached-shells-pill {
     min-height: 20px;
     min-width: 0;
@@ -95,8 +124,14 @@ button.detached-shells-pill {
 
 headerbar button.flat.detached-shells-pill > box > label,
 headerbar button.flat.detached-shells-pill > box > image,
+taboverview button.flat.detached-shells-pill > box > label,
+taboverview button.flat.detached-shells-pill > box > image,
 headerbar button.detached-shells-pill label,
 headerbar button.detached-shells-pill image,
+taboverview button.detached-shells-pill label,
+taboverview button.detached-shells-pill image,
+button.flat.detached-shells-pill label,
+button.flat.detached-shells-pill image,
 button.detached-shells-pill label,
 button.detached-shells-pill image {
     color: @boxxy_secondary_fg_color;
@@ -104,8 +139,15 @@ button.detached-shells-pill image {
 
 headerbar button.flat.detached-shells-pill:hover:not(:disabled),
 headerbar.content-header button.flat.detached-shells-pill:hover:not(:disabled),
+taboverview button.flat.detached-shells-pill:hover:not(:disabled),
 headerbar button.detached-shells-pill:hover:not(:disabled),
-button.detached-shells-pill:hover:not(:disabled) {
+taboverview button.detached-shells-pill:hover:not(:disabled),
+button.flat.detached-shells-pill:hover:not(:disabled),
+button.detached-shells-pill:hover:not(:disabled),
+headerbar button.flat.detached-shells-pill:active:not(:disabled),
+headerbar.content-header button.flat.detached-shells-pill:active:not(:disabled),
+taboverview button.flat.detached-shells-pill:active:not(:disabled),
+button.flat.detached-shells-pill:active:not(:disabled) {
     background: color-mix(in srgb, @boxxy_secondary_bg_color 84%, white 16%);
     background-color: color-mix(in srgb, @boxxy_secondary_bg_color 84%, white 16%);
     background-image: none;
@@ -116,7 +158,10 @@ button.detached-shells-pill:hover:not(:disabled) {
 }
 
 headerbar button.flat.detached-shells-pill.warning,
+taboverview button.flat.detached-shells-pill.warning,
 headerbar button.detached-shells-pill.warning,
+taboverview button.detached-shells-pill.warning,
+button.flat.detached-shells-pill.warning,
 button.detached-shells-pill.warning {
     background: @boxxy_highlight_bg_color;
     background-color: @boxxy_highlight_bg_color;
@@ -126,8 +171,14 @@ button.detached-shells-pill.warning {
 
 headerbar button.flat.detached-shells-pill.warning > box > label,
 headerbar button.flat.detached-shells-pill.warning > box > image,
+taboverview button.flat.detached-shells-pill.warning > box > label,
+taboverview button.flat.detached-shells-pill.warning > box > image,
 headerbar button.detached-shells-pill.warning label,
 headerbar button.detached-shells-pill.warning image,
+taboverview button.detached-shells-pill.warning label,
+taboverview button.detached-shells-pill.warning image,
+button.flat.detached-shells-pill.warning label,
+button.flat.detached-shells-pill.warning image,
 button.detached-shells-pill.warning label,
 button.detached-shells-pill.warning image {
     color: @boxxy_highlight_fg_color;
@@ -135,8 +186,14 @@ button.detached-shells-pill.warning image {
 
 headerbar button.flat.detached-shells-pill.warning:hover:not(:disabled),
 headerbar.content-header button.flat.detached-shells-pill.warning:hover:not(:disabled),
+taboverview button.flat.detached-shells-pill.warning:hover:not(:disabled),
 headerbar button.detached-shells-pill.warning:hover:not(:disabled),
-button.detached-shells-pill.warning:hover:not(:disabled) {
+taboverview button.detached-shells-pill.warning:hover:not(:disabled),
+button.flat.detached-shells-pill.warning:hover:not(:disabled),
+button.detached-shells-pill.warning:hover:not(:disabled),
+headerbar button.flat.detached-shells-pill.warning:active:not(:disabled),
+taboverview button.flat.detached-shells-pill.warning:active:not(:disabled),
+button.flat.detached-shells-pill.warning:active:not(:disabled) {
     background: color-mix(in srgb, @boxxy_highlight_bg_color 84%, white 16%);
     background-color: color-mix(in srgb, @boxxy_highlight_bg_color 84%, white 16%);
     color: @boxxy_highlight_fg_color;

@@ -30,6 +30,7 @@ pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 13] = [
             "layout",
             "previews",
             "smart tab naming",
+            "hide_headerbar",
         ],
     },
     PreferencesCategorySpec {
@@ -395,6 +396,7 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
     items.push(cmd_for_id(&km, Id::NewTab, None));
     items.push(cmd_for_id(&km, Id::CloseTab, None));
     items.push(cmd_for_id(&km, Id::TabOverview, None));
+    items.push(cmd_for_id(&km, Id::ToggleHeaderBar, Some("Toggle Header Bar")));
     items.push(cmd_for_id(&km, Id::NextTab, None));
     items.push(cmd_for_id(&km, Id::PrevTab, None));
     items.push(cmd_for_id(&km, Id::DetachedSessions, Some("Detached Shells")));
@@ -599,5 +601,31 @@ mod tests {
         }
 
         assert_eq!(pref_cat_count, PREFERENCES_CATEGORIES.len());
+    }
+
+    #[test]
+    fn toggle_headerbar_command_matches_chromeless_and_header_queries() {
+        use crate::search::{IndexedEntry, score_entries};
+
+        let entries: Vec<IndexedEntry> = builtin_commands()
+            .into_iter()
+            .map(IndexedEntry::new)
+            .collect();
+        let mut scores = Vec::new();
+
+        for query in ["chromeless", "chrome-less", "hide header", "toggle header"] {
+            score_entries(&entries, query, &mut scores);
+            let best_idx = scores
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, sc)| sc.map(|s| (idx, s)))
+                .max_by(|(idx_a, sa), (idx_b, sb)| sa.cmp(sb).then_with(|| idx_b.cmp(idx_a)))
+                .map(|(idx, _)| idx)
+                .expect("expected matching command");
+            assert_eq!(
+                entries[best_idx].item.action, "win.toggle-headerbar",
+                "query '{query}' should rank Toggle Header Bar first"
+            );
+        }
     }
 }

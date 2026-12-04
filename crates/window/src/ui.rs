@@ -300,8 +300,11 @@ impl AppWindow {
             }
         });
 
+        let docked_sidebar_visible = app_state.sidebar_visible;
+        let initial_show_sidebar = !current_settings.hide_headerbar && docked_sidebar_visible;
+
         let split_view = adw::OverlaySplitView::builder()
-            .show_sidebar(app_state.sidebar_visible)
+            .show_sidebar(initial_show_sidebar)
             .build();
         split_view.add_css_class("main-split-view");
 
@@ -310,7 +313,7 @@ impl AppWindow {
             let _ = tx_sidebar.send_blocking(AppInput::SidebarVisibleChanged(view.shows_sidebar()));
         });
 
-        let (sidebar_overlay, sidebar_toolbar, view_stack) = Self::build_sidebar(
+        let (sidebar_overlay, sidebar_toolbar, sidebar_header, view_stack) = Self::build_sidebar(
             &tx,
             &claw,
             &bookmarks_sidebar,
@@ -318,7 +321,7 @@ impl AppWindow {
             &app_state,
             &current_settings,
         );
-        sidebar_overlay.set_visible(app_state.sidebar_visible);
+        sidebar_overlay.set_visible(initial_show_sidebar);
         let sidebar_menu = boxxy_terminal::AppMenuComponent::new();
         sidebar_menu.widget().set_parent(&sidebar_overlay);
         {
@@ -328,7 +331,20 @@ impl AppWindow {
             });
         }
         sidebar_menu.bind_app_only_surface(&sidebar_overlay, false, || {});
-        split_view.set_sidebar(Some(&sidebar_overlay));
+
+        let floating_sidebar = crate::widgets::floating_sidebar::FloatingSidebar::new();
+        {
+            let tx_fs_closed = tx.clone();
+            floating_sidebar.set_on_closed(move || {
+                let _ = tx_fs_closed.send_blocking(AppInput::SidebarVisibleChanged(false));
+            });
+        }
+        if current_settings.hide_headerbar {
+            floating_sidebar.set_card(Some(&sidebar_overlay));
+        } else {
+            split_view.set_sidebar(Some(&sidebar_overlay));
+        }
+
         let (content_toolbar, content_header, detached_btn, detached_count_lbl, tab_bar) =
             Self::build_content_area(&tx, &tab_view, &current_settings);
 
@@ -358,6 +374,7 @@ impl AppWindow {
         let workspace_overlay = gtk::Overlay::new();
         workspace_overlay.add_css_class("workspace-overlay");
         workspace_overlay.set_child(Some(&split_view));
+        workspace_overlay.add_overlay(&floating_sidebar);
         workspace_overlay.add_overlay(&tab_overview);
 
         let frosted_container = crate::widgets::frosted_glass::FrostedGlassContainer::new();
@@ -454,12 +471,15 @@ impl AppWindow {
             tab_overview: tab_overview.clone(),
             content_header,
             split_view,
+            floating_sidebar: floating_sidebar.clone(),
             sidebar_overlay,
             sidebar_toolbar,
+            sidebar_header,
             detached_btn,
             detached_count_lbl,
             view_stack,
-            sidebar_visible: app_state.sidebar_visible,
+            sidebar_visible: initial_show_sidebar,
+            docked_sidebar_visible,
             preferences: None,
             tab_menu: None,
             sidebar_menu,
@@ -507,6 +527,56 @@ impl AppWindow {
             }),
         );
 
+        // Dismiss the chromeless floating sidebar card on `Escape` even if keyboard focus
+        // stayed on the terminal, while deferring to dialogs, popovers, and non-empty inputs.
+        {
+            let fs_esc = floating_sidebar.downgrade();
+            let ov_esc = tab_overview.downgrade();
+            let cp_esc = command_palette.clone();
+            let win_esc = gtk::EventControllerKey::new();
+            win_esc.set_propagation_phase(gtk::PropagationPhase::Capture);
+            win_esc.connect_key_pressed(move |ctrl, keyval, _, _| {
+                if keyval != gtk::gdk::Key::Escape {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                let Some(fs) = fs_esc.upgrade() else {
+                    return gtk::glib::Propagation::Proceed;
+                };
+                if !fs.is_open() {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                if ov_esc.upgrade().is_some_and(|ov| ov.is_open()) || cp_esc.widget().is_visible()
+                {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                if let Some(win) = ctrl
+                    .widget()
+                    .and_then(|w| w.downcast::<adw::ApplicationWindow>().ok())
+                {
+                    if AppWindowInner::is_dialog_or_popover_open(&win) {
+                        return gtk::glib::Propagation::Proceed;
+                    }
+                    if let Some(focused) = gtk::prelude::GtkWindowExt::focus(&win)
+                        && let Some(editable) = focused
+                            .clone()
+                            .downcast::<gtk::Editable>()
+                            .ok()
+                            .or_else(|| {
+                                focused
+                                    .ancestor(gtk::SearchEntry::static_type())
+                                    .and_then(|w| w.downcast::<gtk::Editable>().ok())
+                            })
+                        && !editable.text().is_empty()
+                    {
+                        return gtk::glib::Propagation::Proceed;
+                    }
+                }
+                fs.close();
+                gtk::glib::Propagation::Stop
+            });
+            window.add_controller(win_esc);
+        }
+
         // Hot-reload `keybindings.toml` off the GTK main thread when the window regains focus
         // after external editor modifications.
         window.connect_is_active_notify(|win| {
@@ -535,6 +605,63 @@ impl AppWindow {
                     crate::update::tab_bar_sync::capture_active_tab_thumbnail(&inner);
                 }
             });
+        }
+
+        // In headerless mode (`hide_headerbar`), hovering a dragged split pane at the
+        // top window edge (`y <= 12px`) for 350ms opens `BoxxyTabOverview` for cross-tab drops.
+        {
+            let top_edge_hover_src: Rc<RefCell<Option<glib::SourceId>>> =
+                Rc::new(RefCell::new(None));
+            let edge_drop_motion = gtk::DropControllerMotion::new();
+            let hover_motion_slot = top_edge_hover_src.clone();
+            let inner_for_edge = Rc::downgrade(&inner_ref);
+            let tx_edge_ov = tx.clone();
+            edge_drop_motion.connect_motion(move |ctrl, _, y| {
+                let allow_edge_trigger = inner_for_edge
+                    .upgrade()
+                    .and_then(|rc| {
+                        rc.try_borrow()
+                            .ok()
+                            .map(|i| i.current_settings.hide_headerbar && !i.tab_overview.is_open())
+                    })
+                    .unwrap_or(false);
+                let is_pane_drag = allow_edge_trigger
+                    && ctrl.drop().is_some_and(|d| {
+                        d.formats()
+                            .contains_type(boxxy_terminal::PaneDragPayload::static_type())
+                    });
+                if !is_pane_drag || y > 12.0 {
+                    if let Some(prev) = hover_motion_slot.borrow_mut().take() {
+                        prev.remove();
+                    }
+                    return;
+                }
+                if hover_motion_slot.borrow().is_some() {
+                    return;
+                }
+                let hover_clear = hover_motion_slot.clone();
+                let tx_open = tx_edge_ov.clone();
+                let src = glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(350),
+                    move || {
+                        *hover_clear.borrow_mut() = None;
+                        let _ = tx_open.send_blocking(AppInput::OpenTabOverview);
+                    },
+                );
+                *hover_motion_slot.borrow_mut() = Some(src);
+            });
+            let hover_leave_slot = top_edge_hover_src.clone();
+            edge_drop_motion.connect_leave(move |_| {
+                if let Some(prev) = hover_leave_slot.borrow_mut().take() {
+                    prev.remove();
+                }
+            });
+            workspace_overlay.connect_destroy(move |_| {
+                if let Some(prev) = top_edge_hover_src.borrow_mut().take() {
+                    prev.remove();
+                }
+            });
+            workspace_overlay.add_controller(edge_drop_motion);
         }
 
         let tv_weak = inner_ref.borrow().tab_view.downgrade();
@@ -670,6 +797,12 @@ impl AppWindow {
         } else {
             None
         };
+
+        // Apply headerbar/chromeless chrome before `window.present()` so Frame 1 never flashes
+        // a visible headerbar when `hide_headerbar = true`.
+        if let Ok(mut inner) = inner_ref.try_borrow_mut() {
+            crate::update::window_state::apply_headerbar_visibility(&mut inner);
+        }
 
         if !is_drag_window {
             let tx_startup = tx.clone();
@@ -890,9 +1023,15 @@ impl AppWindow {
         theme_selector: &ThemeSelectorComponent,
         app_state: &AppState,
         current_settings: &Settings,
-    ) -> (gtk::Overlay, adw::ToolbarView, adw::ViewStack) {
+    ) -> (
+        gtk::Overlay,
+        adw::ToolbarView,
+        adw::HeaderBar,
+        adw::ViewStack,
+    ) {
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_css_class("sidebar-toolbar");
+        sidebar_toolbar.set_overflow(gtk::Overflow::Hidden);
         sidebar_toolbar.set_width_request(current_settings.ai_chat_width);
 
         let view_stack = adw::ViewStack::new();
@@ -925,7 +1064,11 @@ impl AppWindow {
             .policy(adw::ViewSwitcherPolicy::Narrow)
             .build();
 
-        let sidebar_header = adw::HeaderBar::builder().title_widget(&switcher).build();
+        let sidebar_header = adw::HeaderBar::builder()
+            .title_widget(&switcher)
+            .show_start_title_buttons(!current_settings.hide_headerbar)
+            .show_end_title_buttons(!current_settings.hide_headerbar)
+            .build();
         sidebar_header.add_css_class("flat");
         sidebar_header.add_css_class("sidebar-header");
 
@@ -1005,10 +1148,11 @@ impl AppWindow {
         handle_event_box.add_controller(drag);
 
         let sidebar_overlay = gtk::Overlay::new();
+        sidebar_overlay.add_css_class("sidebar-shell");
         sidebar_overlay.set_child(Some(&sidebar_toolbar));
         sidebar_overlay.add_overlay(&handle_event_box);
 
-        (sidebar_overlay, sidebar_toolbar, view_stack)
+        (sidebar_overlay, sidebar_toolbar, sidebar_header, view_stack)
     }
 
     fn build_content_area(

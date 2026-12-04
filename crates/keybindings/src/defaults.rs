@@ -17,7 +17,7 @@ pub struct ActionSpec {
     pub keywords: &'static [&'static str],
 }
 
-pub const ACTION_SPECS: [ActionSpec; 52] = [
+pub const ACTION_SPECS: [ActionSpec; 53] = [
     // ── General ──────────────────────────────────────────────────────────────
     ActionSpec {
         id: ShortcutId::NewWindow,
@@ -48,6 +48,27 @@ pub const ACTION_SPECS: [ActionSpec; 52] = [
         default_triggers: &["Ctrl+Shift+J"],
         implicit_aliases: &[],
         keywords: &["panel", "drawer", "claw sidebar"],
+    },
+    ActionSpec {
+        id: ShortcutId::ToggleHeaderBar,
+        category: ShortcutCategory::General,
+        scope: ActionScope::GlobalWindow,
+        title: "Toggle Header Bar",
+        action_name: "win.toggle-headerbar",
+        default_triggers: &[],
+        implicit_aliases: &[],
+        keywords: &[
+            "chromeless",
+            "chrome-less",
+            "chromeless mode",
+            "hide headerbar",
+            "hide header bar",
+            "minimal",
+            "titlebar",
+            "tabs",
+            "zen",
+            "terminal only",
+        ],
     },
     ActionSpec {
         id: ShortcutId::AskClaw,
