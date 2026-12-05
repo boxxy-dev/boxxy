@@ -594,6 +594,9 @@ impl AgentInterface {
                             if let Some(hosted) = manager.sessions.get_mut(session_id) {
                                 *hosted.agent_name.write() = display_name;
                                 *hosted.active_session_id.write() = resume_sid.clone();
+                                hosted
+                                    .has_activity
+                                    .store(true, std::sync::atomic::Ordering::Relaxed);
                                 let aliased = hosted.clone();
                                 manager.sessions.insert(resume_sid.clone(), aliased);
                             }
@@ -697,6 +700,7 @@ impl AgentInterface {
     async fn request_spawn_character(
         &self,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
         character: &str,
         cwd: &str,
     ) {
@@ -727,24 +731,84 @@ impl AgentInterface {
             return;
         }
 
-        let target_id = info.config.id.clone();
-        let cwd_owned = cwd.trim().to_string();
-
-        if self.core.ghost.is_ghost() {
-            let mut pending = self.core.state.pending_character_spawns.write().await;
-            if let Some(existing) = pending.iter_mut().find(|(cid, _)| cid == &target_id) {
-                existing.1 = cwd_owned;
-            } else {
-                pending.push((target_id, cwd_owned));
-            }
-        } else {
-            let _ = Self::spawn_character_requested(&emitter, target_id, cwd_owned).await;
+        // If the character currently has an active or parked companion conversation,
+        // continue that exact session in Boxxy Terminal instead of spawning a blank tab.
+        if let Some(comp_holder_id) = self
+            .core
+            .registry
+            .find_companion_holder_for_character(&info.config.id)
+            .await
+            && self
+                .session_manager
+                .lock()
+                .await
+                .pane_has_activity(&comp_holder_id)
+            && let Some(claim) = self.core.registry.get_claim(&comp_holder_id).await
+        {
+            self.request_continue_session(
+                emitter,
+                conn,
+                &claim.holder_id,
+                &claim.session_id,
+                &info.config.id,
+                cwd,
+            )
+            .await;
+            return;
         }
+
+        self.enqueue_or_emit_character_spawn(emitter, info.config.id.clone(), cwd)
+            .await;
     }
 
     async fn take_pending_character_spawns(&self) -> Vec<(String, String)> {
         let mut pending = self.core.state.pending_character_spawns.write().await;
         std::mem::take(&mut *pending)
+    }
+
+    async fn open_companion_session(
+        &self,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        character_id: &str,
+        force_new: bool,
+    ) -> String {
+        let owner_bus_name = header
+            .sender()
+            .map(|s| s.as_str().to_string())
+            .unwrap_or_default();
+        let res = self
+            .do_open_companion_session(emitter, conn, character_id, force_new, owner_bus_name)
+            .await;
+        serde_json::to_string(&res).unwrap_or_default()
+    }
+
+    async fn park_companion_holder(&self, #[zbus(connection)] conn: &zbus::Connection, holder_id: &str) {
+        let trimmed = holder_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(claim) = self.core.registry.get_claim(trimmed).await else {
+            return;
+        };
+        if claim.holder_kind != boxxy_claw_protocol::characters::HolderKind::Companion {
+            // Never disturb a live terminal pane (`HolderKind::Pane`) that the companion was
+            // merely synced to.
+            return;
+        }
+
+        let workspace = boxxy_claw::registry::workspace::global_workspace().await;
+        let has_tasks = workspace.get_pane_pending_task_count(trimmed).await > 0;
+        let has_activity = self.session_manager.lock().await.pane_has_activity(trimmed);
+
+        if has_activity || has_tasks {
+            let _ = self.core.registry.detach_holder(trimmed).await;
+            emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+        } else {
+            let _ = teardown_holder(&self.session_manager, &self.core.registry, trimmed).await;
+            emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+        }
     }
 
     async fn request_continue_session(
@@ -801,7 +865,7 @@ impl AgentInterface {
 
         if session_trimmed.is_empty() {
             if !resolved_char_id.is_empty() {
-                self.request_spawn_character(emitter, &resolved_char_id, cwd)
+                self.enqueue_or_emit_character_spawn(emitter, resolved_char_id, cwd)
                     .await;
             }
             return;
@@ -978,6 +1042,25 @@ async fn maybe_send_desktop_notification(
 }
 
 impl AgentInterface {
+    async fn enqueue_or_emit_character_spawn(
+        &self,
+        emitter: zbus::object_server::SignalEmitter<'_>,
+        target_id: String,
+        cwd: &str,
+    ) {
+        let cwd_owned = cwd.trim().to_string();
+        if self.core.ghost.is_ghost() {
+            let mut pending = self.core.state.pending_character_spawns.write().await;
+            if let Some(existing) = pending.iter_mut().find(|(cid, _)| cid == &target_id) {
+                existing.1 = cwd_owned;
+            } else {
+                pending.push((target_id, cwd_owned));
+            }
+        } else {
+            let _ = Self::spawn_character_requested(&emitter, target_id, cwd_owned).await;
+        }
+    }
+
     async fn focus_terminal_pane_only(
         &self,
         emitter: zbus::object_server::SignalEmitter<'_>,
@@ -1024,9 +1107,10 @@ impl AgentInterface {
         boxxy_claw_protocol::characters::ClaimedSession,
         boxxy_claw_protocol::characters::ClaimError,
     > {
-        // Terminal panes (`HolderKind::Pane`) gracefully preempt any lightweight external
-        // companion claim (`HolderKind::Companion`) on the same character, flushing its
-        // session history to SQLite first so opening Boxxy Terminal never fails with `AlreadyTaken`.
+        // Terminal panes (`HolderKind::Pane`) seamlessly adopt an active `HolderKind::Companion`
+        // conversation on the same character when turns exist (or tear down an unused 0-turn
+        // companion claim) so opening Boxxy Terminal continues the exact conversation without
+        // failing with `AlreadyTaken`.
         if holder_kind == boxxy_claw_protocol::characters::HolderKind::Pane
             && !boxxy_claw_protocol::characters::is_incognito_character(&character_id)
             && let Some(comp_holder_id) = self
@@ -1036,8 +1120,27 @@ impl AgentInterface {
                 .await
             && comp_holder_id != holder_id
         {
+            let has_activity = self
+                .session_manager
+                .lock()
+                .await
+                .pane_has_activity(&comp_holder_id);
+            if has_activity
+                && let Some(adopted) = self
+                    .do_reattach_holder(conn, &comp_holder_id, holder_id.clone(), owner_bus_name.clone())
+                    .await
+            {
+                log::info!(
+                    "Terminal pane {} adopted active companion session {} from {}",
+                    holder_id,
+                    adopted.session_id,
+                    comp_holder_id
+                );
+                return Ok(adopted);
+            }
+
             log::info!(
-                "Terminal pane {} preempting companion holder {} for character {}",
+                "Terminal pane {} preempting idle companion holder {} for character {}",
                 holder_id,
                 comp_holder_id,
                 character_id
@@ -1111,6 +1214,8 @@ impl AgentInterface {
 
                 let active_session_id = Arc::new(parking_lot::RwLock::new(session_id.clone()));
                 let shared_agent_name = Arc::new(parking_lot::RwLock::new(character_display_name));
+                let live_turn_status = Arc::new(parking_lot::RwLock::new(None));
+                let has_activity = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let env = {
                     let mut manager = self.session_manager.lock().await;
                     // Shut down any superseded ClawSession actor previously bound to `holder_id`
@@ -1123,6 +1228,8 @@ impl AgentInterface {
                             pane_id: holder_id.clone(),
                             agent_name: shared_agent_name.clone(),
                             active_session_id: active_session_id.clone(),
+                            live_turn_status: live_turn_status.clone(),
+                            has_activity: has_activity.clone(),
                             tx,
                         },
                     );
@@ -1134,6 +1241,8 @@ impl AgentInterface {
                 let conn_clone = conn.clone();
                 let pty_reg_clone = self.core.state.pty_registry.clone();
                 let agent_name_for_events = shared_agent_name;
+                let live_status_for_events = live_turn_status;
+                let has_activity_for_events = has_activity;
                 tokio::spawn(async move {
                     let mut batch = Vec::with_capacity(16);
                     while let Ok(first_event) = rx_ui.recv().await {
@@ -1152,6 +1261,46 @@ impl AgentInterface {
                         let current_agent_name = agent_name_for_events.read().clone();
 
                         for event in batch.drain(..) {
+                            match &event {
+                                ClawEngineEvent::UserMessage { .. }
+                                | ClawEngineEvent::DiagnosisComplete { .. }
+                                | ClawEngineEvent::InjectCommand { .. } => {
+                                    has_activity_for_events
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                    if !matches!(event, ClawEngineEvent::UserMessage { .. }) {
+                                        *live_status_for_events.write() = None;
+                                    }
+                                }
+                                ClawEngineEvent::AgentThinking { is_thinking, .. } => {
+                                    *live_status_for_events.write() =
+                                        is_thinking.then(|| "Thinking…".to_string());
+                                }
+                                ClawEngineEvent::TurnTraceProgress {
+                                    active_status,
+                                    item,
+                                    ..
+                                } => {
+                                    if live_status_for_events.read().is_some() {
+                                        if let Some(status) =
+                                            active_status.as_deref().filter(|s| !s.trim().is_empty())
+                                        {
+                                            *live_status_for_events.write() =
+                                                Some(status.trim().to_string());
+                                        } else if let Some(
+                                            boxxy_claw_protocol::TurnTraceItem::Tool { label, .. },
+                                        ) = item
+                                        {
+                                            *live_status_for_events.write() =
+                                                Some(format!("{label}…"));
+                                        }
+                                    }
+                                }
+                                ClawEngineEvent::Evicted => {
+                                    *live_status_for_events.write() = None;
+                                }
+                                _ => {}
+                            }
+
                             maybe_send_desktop_notification(
                                 &conn_clone,
                                 &current_agent_name,
@@ -1249,5 +1398,219 @@ impl AgentInterface {
 
         emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
         Some(claimed)
+    }
+
+    async fn load_companion_items_from_db(
+        &self,
+        session_id: &str,
+    ) -> (Vec<boxxy_claw_protocol::CompanionChatItem>, usize) {
+        if session_id.trim().is_empty() {
+            return (Vec::new(), 0);
+        }
+        let store = boxxy_db::store::Store::new(self.core.db.pool());
+        let Ok(event_jsons) = store.get_claw_events(session_id).await else {
+            return (Vec::new(), 0);
+        };
+        let rows: Vec<boxxy_claw_protocol::PersistentClawRow> = event_jsons
+            .into_iter()
+            .filter_map(|json| {
+                serde_json::from_str::<boxxy_claw_protocol::PersistentClawRow>(&json).ok()
+            })
+            .collect();
+        boxxy_claw_protocol::build_companion_chat_items(
+            rows,
+            boxxy_claw_protocol::DEFAULT_MAX_COMPANION_ITEMS,
+        )
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn do_open_companion_session(
+        &self,
+        emitter: zbus::object_server::SignalEmitter<'_>,
+        conn: &zbus::Connection,
+        character_query: &str,
+        force_new: bool,
+        owner_bus_name: String,
+    ) -> std::result::Result<boxxy_claw_protocol::CompanionSessionSnapshot, String> {
+        let query = character_query.trim();
+        if query.is_empty() {
+            return Err("Missing character identifier".to_string());
+        }
+
+        let snapshot = self.core.registry.snapshot().await;
+        let Some(char_info) = boxxy_claw_protocol::characters::find_character_exact(
+            &snapshot.catalog,
+            query,
+            &[query],
+        ) else {
+            return Err(format!("Unknown character '{query}'"));
+        };
+        let resolved_char_id = char_info.config.id.clone();
+        let resolved_display_name = char_info.config.display_name.clone();
+
+        if let Some(claim) = self
+            .core
+            .registry
+            .find_claim_for_character(&resolved_char_id)
+            .await
+        {
+            match claim.holder_kind {
+                boxxy_claw_protocol::characters::HolderKind::Pane => {
+                    let runtime_info = self
+                        .session_manager
+                        .lock()
+                        .await
+                        .holder_runtime_info(&claim.holder_id);
+                    let (effective_sid, live_status) = match runtime_info {
+                        Some((sid, status, _, _)) => (sid, status),
+                        None => (claim.session_id.clone(), None),
+                    };
+                    let (items, total_items) =
+                        self.load_companion_items_from_db(&effective_sid).await;
+                    return Ok(boxxy_claw_protocol::CompanionSessionSnapshot {
+                        holder_id: claim.holder_id.clone(),
+                        session_id: effective_sid,
+                        character_id: resolved_char_id,
+                        surface_owner: "pane".to_string(),
+                        pane_id: Some(claim.holder_id),
+                        is_thinking: live_status.is_some(),
+                        active_status: live_status,
+                        total_items,
+                        items,
+                    });
+                }
+                boxxy_claw_protocol::characters::HolderKind::Companion => {
+                    if force_new {
+                        let _ = teardown_holder(
+                            &self.session_manager,
+                            &self.core.registry,
+                            &claim.holder_id,
+                        )
+                        .await;
+                        emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+                    } else if let Some((effective_sid, live_status, _, _)) = self
+                        .session_manager
+                        .lock()
+                        .await
+                        .holder_runtime_info(&claim.holder_id)
+                    {
+                        let _ = self
+                            .core
+                            .registry
+                            .bind_holder_owner(&claim.holder_id, owner_bus_name)
+                            .await;
+                        let (items, total_items) =
+                            self.load_companion_items_from_db(&effective_sid).await;
+                        return Ok(boxxy_claw_protocol::CompanionSessionSnapshot {
+                            holder_id: claim.holder_id,
+                            session_id: effective_sid,
+                            character_id: resolved_char_id,
+                            surface_owner: "companion".to_string(),
+                            pane_id: None,
+                            is_thinking: live_status.is_some(),
+                            active_status: live_status,
+                            total_items,
+                            items,
+                        });
+                    } else {
+                        let _ = teardown_holder(
+                            &self.session_manager,
+                            &self.core.registry,
+                            &claim.holder_id,
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+
+        let holder_id = format!("companion:{}", uuid::Uuid::new_v4());
+        let claimed = self
+            .do_claim(
+                emitter,
+                conn,
+                holder_id.clone(),
+                boxxy_claw_protocol::characters::HolderKind::Companion,
+                resolved_char_id.clone(),
+                owner_bus_name,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let tx_opt = {
+            let manager = self.session_manager.lock().await;
+            manager
+                .sessions
+                .get(&claimed.session_id)
+                .map(|s| s.tx.clone())
+        };
+
+        if !force_new {
+            let store = boxxy_db::store::Store::new(self.core.db.pool());
+            if let Ok(Some(latest)) = store
+                .get_latest_session_for_character(&resolved_char_id)
+                .await
+            {
+                let resume_sid = latest.id;
+                let _ = self
+                    .core
+                    .registry
+                    .resolve_and_update_holder_character(
+                        &holder_id,
+                        &resolved_char_id,
+                        &resolved_display_name,
+                        Some(&resolved_display_name),
+                        Some(&resume_sid),
+                    )
+                    .await;
+                {
+                    let mut manager = self.session_manager.lock().await;
+                    if let Some(hosted) = manager.sessions.get_mut(&claimed.session_id) {
+                        *hosted.active_session_id.write() = resume_sid.clone();
+                        hosted
+                            .has_activity
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        let aliased = hosted.clone();
+                        manager.sessions.insert(resume_sid.clone(), aliased);
+                    }
+                }
+                if let Some(ref tx) = tx_opt {
+                    let _ = tx
+                        .send(ClawMessage::ResumeSession {
+                            session_id: resume_sid.clone(),
+                            character_id: Some(resolved_char_id.clone()),
+                        })
+                        .await;
+                }
+                let (items, total_items) = self.load_companion_items_from_db(&resume_sid).await;
+                return Ok(boxxy_claw_protocol::CompanionSessionSnapshot {
+                    holder_id,
+                    session_id: resume_sid,
+                    character_id: resolved_char_id,
+                    surface_owner: "companion".to_string(),
+                    pane_id: None,
+                    is_thinking: false,
+                    active_status: None,
+                    total_items,
+                    items,
+                });
+            }
+        }
+
+        if let Some(tx) = tx_opt {
+            let _ = tx.send(ClawMessage::Initialize).await;
+        }
+
+        Ok(boxxy_claw_protocol::CompanionSessionSnapshot {
+            holder_id,
+            session_id: claimed.session_id,
+            character_id: resolved_char_id,
+            surface_owner: "companion".to_string(),
+            pane_id: None,
+            is_thinking: false,
+            active_status: None,
+            total_items: 0,
+            items: Vec::new(),
+        })
     }
 }

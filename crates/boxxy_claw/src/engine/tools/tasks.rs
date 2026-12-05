@@ -91,7 +91,7 @@ impl Tool for ScheduleTaskTool {
             _ => return Err(std::io::Error::other("Invalid task type")),
         };
 
-        if task_type == TaskType::Command && self.state.lock().await.is_companion {
+        if task_type == TaskType::Command && self.state.lock().await.effective_companion_mode() {
             let output = ScheduleTaskOutput {
                 success: false,
                 task_id: String::new(),

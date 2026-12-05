@@ -858,6 +858,7 @@ impl ClawSession {
                 item.cwd,
                 item.image_attachments,
                 item.image_attachment_meta,
+                item.from_companion,
             )
             .await;
         }
@@ -874,6 +875,7 @@ impl ClawSession {
         cwd: String,
         image_attachments: Vec<String>,
         image_attachment_meta: Vec<boxxy_claw_protocol::ImageAttachmentMeta>,
+        from_companion: bool,
     ) {
         let display_query = crate::engine::turn::extract_user_authored_prompt(&query).to_string();
 
@@ -896,6 +898,7 @@ impl ClawSession {
                 thumb_paths,
                 text_attachments,
                 is_user_message_variant: false,
+                from_companion,
             });
             self.emit_queue_updated(ctx).await;
             return;
@@ -916,6 +919,7 @@ impl ClawSession {
             cwd,
             image_attachments,
             image_attachment_meta,
+            from_companion,
         )
         .await;
     }
@@ -930,7 +934,15 @@ impl ClawSession {
         cwd: String,
         image_attachments: Vec<String>,
         image_attachment_meta: Vec<boxxy_claw_protocol::ImageAttachmentMeta>,
+        from_companion: bool,
     ) {
+        {
+            let mut state_lock = self.state.lock().await;
+            state_lock.turn_from_companion = from_companion;
+            if from_companion {
+                state_lock.had_companion_turns = true;
+            }
+        }
         if self.incognito {
             if let Some((cmd, _)) = boxxy_claw_protocol::SlashCommand::parse(&query) {
                 match cmd {
@@ -1080,6 +1092,7 @@ impl ClawSession {
                 thumb_paths,
                 text_attachments: Vec::new(),
                 is_user_message_variant: true,
+                from_companion: false,
             });
             self.emit_queue_updated(ctx).await;
             return;
@@ -1115,6 +1128,7 @@ impl ClawSession {
         image_attachments: Vec<String>,
         image_attachment_meta: Vec<boxxy_claw_protocol::ImageAttachmentMeta>,
     ) {
+        self.state.lock().await.turn_from_companion = false;
         let display_query = message.clone();
         self.process_user_submission(
             ctx,
@@ -1311,6 +1325,7 @@ mod tests {
                 String::new(),
                 Vec::new(),
                 Vec::new(),
+                false,
             )
             .await;
 
@@ -1340,6 +1355,7 @@ mod tests {
                 String::new(),
                 Vec::new(),
                 Vec::new(),
+                false,
             )
             .await;
 
@@ -1377,6 +1393,7 @@ mod tests {
                 String::new(),
                 Vec::new(),
                 Vec::new(),
+                false,
             )
             .await;
         assert!(rx_ui.try_recv().is_err());
@@ -1428,6 +1445,7 @@ mod tests {
                 "/workspace".to_string(),
                 Vec::new(),
                 Vec::new(),
+                false,
             )
             .await;
 
@@ -1441,6 +1459,7 @@ mod tests {
                 "/workspace".to_string(),
                 vec!["aGVsbG8=".to_string()],
                 Vec::new(),
+                false,
             )
             .await;
 
@@ -1541,6 +1560,7 @@ mod tests {
                 "/workspace".to_string(),
                 Vec::new(),
                 Vec::new(),
+                false,
             )
             .await;
 

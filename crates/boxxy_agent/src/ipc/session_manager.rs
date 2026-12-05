@@ -6,6 +6,7 @@ use boxxy_claw_protocol::ClawMessage;
 use boxxy_claw_protocol::characters::{CharacterClaim, HolderKind};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
 
 /// Bookkeeping for one hosted `ClawSession`. Keeps the pane ID and agent
@@ -15,6 +16,8 @@ pub(crate) struct HostedSession {
     pub(crate) pane_id: String,
     pub(crate) agent_name: Arc<parking_lot::RwLock<String>>,
     pub(crate) active_session_id: Arc<parking_lot::RwLock<String>>,
+    pub(crate) live_turn_status: Arc<parking_lot::RwLock<Option<String>>>,
+    pub(crate) has_activity: Arc<AtomicBool>,
     pub(crate) tx: async_channel::Sender<ClawMessage>,
 }
 
@@ -92,6 +95,26 @@ impl ClawSessionManager {
             }
         }
     }
+
+    pub(crate) fn holder_runtime_info(
+        &mut self,
+        holder_id: &str,
+    ) -> Option<(String, Option<String>, bool, async_channel::Sender<ClawMessage>)> {
+        self.prune_dead();
+        let hosted = self.sessions.values().find(|s| s.pane_id == holder_id)?;
+        let sid = hosted.active_session_id.read().clone();
+        let live_status = hosted.live_turn_status.read().clone();
+        let active = hosted.has_activity.load(Ordering::Relaxed) || live_status.is_some();
+        Some((sid, live_status, active, hosted.tx.clone()))
+    }
+
+    pub fn pane_has_activity(&mut self, holder_id: &str) -> bool {
+        self.prune_dead();
+        self.sessions.values().any(|s| {
+            s.pane_id == holder_id
+                && (s.has_activity.load(Ordering::Relaxed) || s.live_turn_status.read().is_some())
+        })
+    }
 }
 
 /// Cascades swarm lock release, pane unregistration, and scheduled task cleanup
@@ -145,6 +168,8 @@ mod tests {
                 pane_id: "pane-1".to_string(),
                 agent_name: Arc::new(parking_lot::RwLock::new("OldChar".to_string())),
                 active_session_id: Arc::new(parking_lot::RwLock::new("sess-old".to_string())),
+                live_turn_status: Arc::new(parking_lot::RwLock::new(None)),
+                has_activity: Arc::new(AtomicBool::new(false)),
                 tx: tx_old,
             },
         );
@@ -154,6 +179,8 @@ mod tests {
                 pane_id: "pane-2".to_string(),
                 agent_name: shared_name_other.clone(),
                 active_session_id: Arc::new(parking_lot::RwLock::new("sess-other".to_string())),
+                live_turn_status: Arc::new(parking_lot::RwLock::new(None)),
+                has_activity: Arc::new(AtomicBool::new(false)),
                 tx: tx_other,
             },
         );

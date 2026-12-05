@@ -792,6 +792,128 @@ mod tests {
             boxxy_claw_protocol::characters::ClaimError,
         > = serde_json::from_str(&pane_preempt_json).expect("parse pane preempt");
         assert!(pane_preempt.is_ok());
+        agent_proxy
+            .release_holder("pane-preempt-1".to_string())
+            .await
+            .expect("release pane-preempt-1");
+
+        // 7. Persistent `OpenCompanionSession` + `ParkCompanionHolder` + Terminal pane adoption
+        let open1_json = agent_proxy
+            .open_companion_session(first_char.config.id.clone(), false)
+            .await
+            .expect("open_companion_session initial");
+        let open1: Result<boxxy_claw_protocol::CompanionSessionSnapshot, String> =
+            serde_json::from_str(&open1_json).expect("parse open1");
+        let snap1 = open1.expect("open1 ok");
+        assert_eq!(snap1.surface_owner, "companion");
+        assert!(snap1.items.is_empty());
+
+        // Unused 0-turn companion session is cleaned up on `park_companion_holder`
+        agent_proxy
+            .park_companion_holder(snap1.holder_id.clone())
+            .await
+            .expect("park empty companion");
+
+        // Seed a persisted conversation in SQLite and verify cold `open_companion_session` resumes it
+        let store = boxxy_db::store::Store::new(core_for_test.db.pool());
+        store
+            .ensure_session_exists(
+                "sess-persisted-1",
+                &first_char.config.id,
+                &first_char.config.display_name,
+                "/workspace",
+            )
+            .await
+            .expect("seed session");
+        store
+            .add_claw_event(
+                "sess-persisted-1",
+                "{\"User\":{\"pane_id\":\"p1\",\"content\":\"synthetic prompt\"}}",
+            )
+            .await
+            .expect("seed user event");
+        store
+            .add_claw_event(
+                "sess-persisted-1",
+                "{\"Diagnosis\":{\"pane_id\":\"p1\",\"agent_name\":\"Alpha\",\"character_id\":null,\"content\":\"synthetic reply\",\"usage\":null}}",
+            )
+            .await
+            .expect("seed reply event");
+
+        let open2_json = agent_proxy
+            .open_companion_session(first_char.config.id.clone(), false)
+            .await
+            .expect("open_companion_session resumed");
+        let snap2: boxxy_claw_protocol::CompanionSessionSnapshot =
+            serde_json::from_str::<Result<_, String>>(&open2_json)
+                .expect("parse open2")
+                .expect("open2 ok");
+        assert_eq!(snap2.session_id, "sess-persisted-1");
+        assert_eq!(snap2.items.len(), 2);
+
+        // Parking a non-empty companion session preserves it across reopens
+        agent_proxy
+            .park_companion_holder(snap2.holder_id.clone())
+            .await
+            .expect("park active companion");
+
+        let open3_json = agent_proxy
+            .open_companion_session(first_char.config.id.clone(), false)
+            .await
+            .expect("reopen parked companion");
+        let snap3: boxxy_claw_protocol::CompanionSessionSnapshot =
+            serde_json::from_str::<Result<_, String>>(&open3_json)
+                .expect("parse open3")
+                .expect("open3 ok");
+        assert_eq!(snap3.session_id, "sess-persisted-1");
+        assert_eq!(snap3.holder_id, snap2.holder_id);
+
+        // Claiming the character in a Terminal pane (`HolderKind::Pane`) adopts `sess-persisted-1`!
+        let adopted_json = agent_proxy
+            .try_claim_character(
+                "pane-adopt-1".to_string(),
+                boxxy_claw_protocol::characters::HolderKind::Pane as u8,
+                first_char.config.id.clone(),
+            )
+            .await
+            .expect("pane adopt claim");
+        let adopted: boxxy_claw_protocol::characters::ClaimedSession =
+            serde_json::from_str::<Result<_, boxxy_claw_protocol::characters::ClaimError>>(
+                &adopted_json,
+            )
+            .expect("parse adopted")
+            .expect("adopted ok");
+        assert_eq!(adopted.session_id, "sess-persisted-1");
+
+        // Opening Companion while owned by `pane-adopt-1` attaches live to the terminal pane!
+        let open_pane_json = agent_proxy
+            .open_companion_session(first_char.config.id.clone(), false)
+            .await
+            .expect("open companion while in pane");
+        let snap_pane: boxxy_claw_protocol::CompanionSessionSnapshot =
+            serde_json::from_str::<Result<_, String>>(&open_pane_json)
+                .expect("parse snap_pane")
+                .expect("snap_pane ok");
+        assert_eq!(snap_pane.surface_owner, "pane");
+        assert_eq!(snap_pane.pane_id.as_deref(), Some("pane-adopt-1"));
+        assert_eq!(snap_pane.session_id, "sess-persisted-1");
+
+        agent_proxy
+            .release_holder("pane-adopt-1".to_string())
+            .await
+            .expect("release pane-adopt-1");
+
+        // `force_new = true` starts a fresh session UUID without loading previous history
+        let open_fresh_json = agent_proxy
+            .open_companion_session(first_char.config.id.clone(), true)
+            .await
+            .expect("open fresh companion");
+        let snap_fresh: boxxy_claw_protocol::CompanionSessionSnapshot =
+            serde_json::from_str::<Result<_, String>>(&open_fresh_json)
+                .expect("parse snap_fresh")
+                .expect("snap_fresh ok");
+        assert_ne!(snap_fresh.session_id, "sess-persisted-1");
+        assert!(snap_fresh.items.is_empty());
     }
 
     #[tokio::test]

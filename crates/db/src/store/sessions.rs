@@ -185,6 +185,51 @@ impl Store<'_> {
         Ok(records)
     }
 
+    /// Returns the most recently updated persisted session for `character_id` that has at least
+    /// one recorded visual interaction row in `claw_events`.
+    pub async fn get_latest_session_for_character(
+        &self,
+        character_id: &str,
+    ) -> Result<Option<Session>> {
+        let cid = character_id.trim();
+        if cid.is_empty() {
+            return Ok(None);
+        }
+
+        let session = sqlx::query_as::<_, Session>(
+            r"
+            SELECT
+                s.id,
+                s.name,
+                NULL AS history_json,
+                NULL AS pending_tasks_json,
+                s.agent_name,
+                s.character_id,
+                s.character_display_name,
+                s.last_cwd,
+                s.title,
+                s.model_id,
+                s.pinned,
+                s.total_tokens,
+                s.context_tokens,
+                s.total_cost_usd,
+                s.last_dream_at,
+                s.created_at,
+                s.updated_at,
+                (SELECT COUNT(*) FROM claw_events e WHERE e.session_id = s.id) AS message_count
+            FROM sessions s
+            WHERE s.character_id = ?
+              AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
+            ORDER BY s.updated_at DESC, s.rowid DESC
+            LIMIT 1
+            ",
+        )
+        .bind(cid)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(session)
+    }
+
     pub async fn add_claw_event(&self, session_id: &str, event_json: &str) -> Result<()> {
         sqlx::query("INSERT INTO claw_events (session_id, event_json) VALUES (?, ?)")
             .bind(session_id)
@@ -784,5 +829,63 @@ mod tests {
         assert!(events[0].contains("\"agent_name\":\"Custom Hero\""));
         assert!(events[0].contains("\"character_id\":\"char-custom\""));
         assert!(events[1].contains("Character Switch: Custom Hero → Niko Una"));
+    }
+
+    #[tokio::test]
+    async fn test_get_latest_session_for_character_picks_newest_non_empty() {
+        let db = Db::new_in_memory().await.unwrap();
+        let store = Store::new(db.pool());
+
+        assert!(
+            store
+                .get_latest_session_for_character("char-alpha")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Empty session without claw_events is ignored
+        store
+            .ensure_session_exists("sess_empty", "char-alpha", "Alpha", "workspace")
+            .await
+            .unwrap();
+        assert!(
+            store
+                .get_latest_session_for_character("char-alpha")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Two active sessions for `char-alpha` + one for `char-beta`
+        for (sid, cid, name) in [
+            ("sess_alpha_1", "char-alpha", "Alpha"),
+            ("sess_alpha_2", "char-alpha", "Alpha"),
+            ("sess_beta_1", "char-beta", "Beta"),
+        ] {
+            store
+                .ensure_session_exists(sid, cid, name, "workspace")
+                .await
+                .unwrap();
+            store
+                .add_claw_event(sid, "{\"User\":{\"pane_id\":\"p1\",\"content\":\"ping\"}}")
+                .await
+                .unwrap();
+        }
+
+        let latest_alpha = store
+            .get_latest_session_for_character("char-alpha")
+            .await
+            .unwrap()
+            .expect("latest alpha session");
+        assert_eq!(latest_alpha.id, "sess_alpha_2");
+        assert_eq!(latest_alpha.message_count, 1);
+
+        let latest_beta = store
+            .get_latest_session_for_character("char-beta")
+            .await
+            .unwrap()
+            .expect("latest beta session");
+        assert_eq!(latest_beta.id, "sess_beta_1");
     }
 }

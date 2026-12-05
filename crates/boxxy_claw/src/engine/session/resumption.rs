@@ -439,8 +439,14 @@ impl ClawSession {
             tasks,
         ) = {
             let mut state_lock = self.state.lock().await;
+            let was_companion_with_history =
+                state_lock.is_companion && !state_lock.history.is_empty();
             state_lock.pane_id.clone_from(&new_pane_id);
             state_lock.is_companion = false;
+            state_lock.turn_from_companion = false;
+            if was_companion_with_history {
+                state_lock.adopted_from_companion = true;
+            }
             // Drop the cached agent so tools holding `pane_id` (`AcquireLockTool`,
             // `ReleaseLockTool`, `SubscribeToPaneTool`, `ActivateSkillTool`, etc.) rebuild
             // cleanly against `new_pane_id` on the next turn.

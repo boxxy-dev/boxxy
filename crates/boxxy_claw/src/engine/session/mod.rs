@@ -112,6 +112,15 @@ pub struct SessionState {
     /// True while hosted by a desktop companion surface (`HolderKind::Companion`, e.g. GNOME Shell
     /// quick-chat) with no terminal pane attached yet. Cleared automatically on `RebindPane`.
     pub is_companion: bool,
+    /// True when the active turn was submitted from an external desktop companion overlay
+    /// (`ClawQuery.from_companion`), even if the session is simultaneously mounted in a terminal pane.
+    pub turn_from_companion: bool,
+    /// Records whether any earlier turn in this session originated from the companion overlay so
+    /// subsequent terminal turns explicitly unlock full workspace depth and tools.
+    pub had_companion_turns: bool,
+    /// Set when `RebindPane` promotes a live non-empty `HolderKind::Companion` session into a
+    /// terminal pane so the pane's one-time startup `Initialize` message does not wipe history.
+    pub adopted_from_companion: bool,
     pub sleep_timestamp: Option<i64>,
     /// Shell commands `(command_line, exit_code)` observed while in `AgentStatus::Sleep`,
     /// drained on Hard Wake (`summarize_wake_delta`) so `[WHILE_YOU_SLEPT]` reflects real delta.
@@ -293,10 +302,20 @@ impl SessionState {
         self.awaiting_tasks.clear();
         self.last_turn_paused_queue = false;
         self.autonomous_wake_in_flight = false;
+        self.turn_from_companion = false;
+        self.had_companion_turns = false;
+        self.adopted_from_companion = false;
         self.in_flight_snapshot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+    }
+
+    /// Returns true when the current turn should run under the hang-free desktop companion profile
+    /// (either hosted solely by `HolderKind::Companion` or submitted from GNOME Shell Spotlight/Quick Chat).
+    #[must_use]
+    pub const fn effective_companion_mode(&self) -> bool {
+        self.is_companion || self.turn_from_companion
     }
 
     /// Returns true if an in-turn oneshot approval channel is actively waiting on user consent.
@@ -423,6 +442,9 @@ impl ClawSession {
                 parent_id: None,
                 is_headless: false,
                 is_companion: false,
+                turn_from_companion: false,
+                had_companion_turns: false,
+                adopted_from_companion: false,
                 sleep_timestamp: None,
                 sleep_commands: Vec::new(),
                 awaiting_tasks: Vec::new(),
@@ -781,6 +803,7 @@ mod tests {
             cwd: "/workspace".to_string(),
             image_attachments: Vec::new(),
             image_attachment_meta: Vec::new(),
+            from_companion: false,
         })
         .await
         .unwrap();

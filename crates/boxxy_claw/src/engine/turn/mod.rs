@@ -533,10 +533,13 @@ pub fn spawn_turn(
                 "Vibe Mode: `OFF` (Supervised)"
             };
 
-            let companion_ctx = if state_lock.is_companion {
+            let companion_ctx = if state_lock.effective_companion_mode() {
                 "--- DESKTOP COMPANION QUICK CHAT ---\n\
-                You are chatting via the GNOME Shell top-bar Quick Chat popup (no terminal pane attached yet, while your full session is being recorded so the user can click \"Continue in Boxxy\" at any time).\n\
-                Keep replies concise and directly helpful. You can search the web, inspect files/system status, store memories, generate images, and set reminders/timers (`schedule_task`), but interactive shell execution and file modifications require a terminal pane — if needed, provide the exact command/plan and invite the user to click \"Continue in Boxxy\"."
+                This message was sent from the GNOME Shell Companion overlay (Character Spotlight / Top-Bar Quick Chat), sharing the exact same persistent conversation as Boxxy Terminal.\n\
+                Keep spoken prose concise, natural, and in-character (1–4 short sentences). Include at most one compact command or code block when directly helpful. Interactive shell execution and file modifications require the Boxxy Terminal pane — if needed, summarize the exact command/plan concisely and invite the user to press Ctrl+Enter (\"Continue in Boxxy\")."
+            } else if state_lock.had_companion_turns {
+                "--- WORKSPACE TERMINAL MODE ACTIVE ---\n\
+                The user is now interacting inside the full Boxxy Terminal pane (earlier turns in this conversation used the compact GNOME Shell Companion overlay). Full Markdown, multi-file diffs, code blocks, and interactive terminal & file tools are unlocked — do not restrict response depth to earlier overlay brevity."
             } else {
                 ""
             };
@@ -590,7 +593,7 @@ pub fn spawn_turn(
             let mcp = state_lock.mcp_handle.clone();
             let web = state_lock.web_search_enabled;
             let vibe = state_lock.vibe_enabled;
-            let companion = state_lock.is_companion;
+            let companion = state_lock.effective_companion_mode();
             let agent = if speaker.is_guest {
                 None
             } else {

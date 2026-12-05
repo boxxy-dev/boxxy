@@ -622,6 +622,18 @@ impl ClawSession {
     }
 
     pub(super) async fn handle_initialize(&mut self, current_dir: &str) {
+        {
+            let mut state_lock = self.state.lock().await;
+            if state_lock.adopted_from_companion {
+                state_lock.adopted_from_companion = false;
+                info!(
+                    "Skipping destructive Initialize reset on adopted companion session {} in pane {}",
+                    self.session_id, self.pane_id
+                );
+                return;
+            }
+        }
+
         info!("Initializing NEW Claw Session for pane {}...", self.pane_id);
 
         let name = self.name.clone();

@@ -17,6 +17,7 @@ pub struct QueuedPrompt {
     pub thumb_paths: Vec<String>,
     pub text_attachments: Vec<String>,
     pub is_user_message_variant: bool,
+    pub from_companion: bool,
 }
 
 impl QueuedPrompt {

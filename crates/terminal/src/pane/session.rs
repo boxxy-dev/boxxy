@@ -195,6 +195,7 @@ pub(super) fn build_msg_bar(
                                         cwd: String::new(),
                                         image_attachments: images,
                                         image_attachment_meta: image_meta,
+                                        from_companion: false,
                                     },
                                 )
                                 .await;
@@ -291,6 +292,7 @@ pub(super) fn build_msg_bar(
                                         cwd,
                                         image_attachments: images,
                                         image_attachment_meta: image_meta,
+                                        from_companion: false,
                                     },
                                 )
                                 .await;
@@ -321,6 +323,7 @@ pub(super) fn build_msg_bar(
                         cwd,
                         image_attachments: images,
                         image_attachment_meta: image_meta,
+                        from_companion: false,
                     })
                     .await;
             });
@@ -881,6 +884,7 @@ impl TerminalPaneComponent {
                                 cwd,
                                 image_attachments: vec![],
                                 image_attachment_meta: vec![],
+                                from_companion: false,
                             },
                         )
                         .await;
@@ -894,6 +898,7 @@ impl TerminalPaneComponent {
                         cwd,
                         image_attachments: vec![],
                         image_attachment_meta: vec![],
+                        from_companion: false,
                     })
                     .await;
             }

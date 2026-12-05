@@ -67,7 +67,7 @@ impl ApprovalHandler for ClawApprovalHandler {
                 cid,
                 state.vibe_enabled,
                 state.current_dir.clone(),
-                state.is_companion,
+                state.effective_companion_mode(),
             )
         };
         if is_companion {
@@ -172,7 +172,7 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_file_delete(&self, path: String) -> ApprovalOutcome {
-        if self.state.lock().await.is_companion {
+        if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -209,7 +209,7 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_kill_process(&self, pid: u32, process_name: String) -> ApprovalOutcome {
-        if self.state.lock().await.is_companion {
+        if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -252,7 +252,7 @@ impl ApprovalHandler for ClawApprovalHandler {
         command: String,
         explanation: String,
     ) -> ApprovalOutcome {
-        if self.state.lock().await.is_companion {
+        if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -291,7 +291,7 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_get_clipboard(&self) -> ApprovalOutcome {
-        if self.state.lock().await.is_companion {
+        if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -327,7 +327,7 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_set_clipboard(&self, text: String) -> ApprovalOutcome {
-        if self.state.lock().await.is_companion {
+        if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();

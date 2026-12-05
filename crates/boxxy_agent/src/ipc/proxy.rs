@@ -61,6 +61,19 @@ pub trait Agent {
     /// no UI window was open.
     async fn take_pending_character_spawns(&self) -> zbus::Result<Vec<(String, String)>>;
 
+    /// Opens or attaches to the persistent character conversation for an external desktop companion
+    /// (`force_new = true` starts a brand-new session while preserving previous history in SQLite).
+    async fn open_companion_session(
+        &self,
+        character_id: String,
+        force_new: bool,
+    ) -> zbus::Result<String>;
+
+    /// Parks a desktop companion holder on overlay close: detaches `owner_bus_name` when the
+    /// session has conversation history or an active turn/timer so it persists across reopens
+    /// without blocking background dreaming, or releases empty 0-turn claims cleanly.
+    async fn park_companion_holder(&self, holder_id: String) -> zbus::Result<()>;
+
     /// Hands off an external companion chat session (`holder_id`, `session_id`, `character_id`, `cwd`)
     /// into a live Boxxy Terminal tab (detaching any active `HolderKind::Companion` claim so the
     /// incoming pane can reattach mid-turn or resume persisted history seamlessly). Queues for

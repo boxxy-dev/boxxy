@@ -687,6 +687,77 @@ impl CharacterRegistry {
             .map(|(id, _)| id.clone())
     }
 
+    /// Returns any active `CharacterClaim` (`Pane` or `Companion`) currently holding `character_id`.
+    pub async fn find_claim_for_character(&self, character_id: &str) -> Option<CharacterClaim> {
+        let inner = self.inner.read().await;
+        inner
+            .claims
+            .iter()
+            .find(|(_, c)| c.character_id == character_id)
+            .map(|(holder_id, owned)| CharacterClaim {
+                holder_id: holder_id.clone(),
+                holder_kind: owned.holder_kind,
+                character_id: owned.character_id.clone(),
+                session_id: owned.session_id.clone(),
+                petname: owned.petname.clone(),
+                owner_bus_name: owned.owner_bus_name.clone(),
+            })
+    }
+
+    /// Re-binds `owner_bus_name` on an existing `holder_id` claim (such as re-opening a parked
+    /// `HolderKind::Companion` session) while preserving its `holder_kind` and `session_id`.
+    pub async fn bind_holder_owner(
+        &self,
+        holder_id: &str,
+        new_owner_bus_name: String,
+    ) -> Option<CharacterClaim> {
+        let mut inner = self.inner.write().await;
+        let (prev_owner, out) = {
+            let claim = inner.claims.get_mut(holder_id)?;
+            let prev_owner =
+                std::mem::replace(&mut claim.owner_bus_name, new_owner_bus_name.clone());
+            let out = CharacterClaim {
+                holder_id: holder_id.to_string(),
+                holder_kind: claim.holder_kind,
+                character_id: claim.character_id.clone(),
+                session_id: claim.session_id.clone(),
+                petname: claim.petname.clone(),
+                owner_bus_name: claim.owner_bus_name.clone(),
+            };
+            (prev_owner, out)
+        };
+
+        if !prev_owner.is_empty()
+            && prev_owner != new_owner_bus_name
+            && let Some(holders) = inner.by_owner.get_mut(&prev_owner)
+        {
+            holders.remove(holder_id);
+            if holders.is_empty() {
+                inner.by_owner.remove(&prev_owner);
+            }
+        }
+        if !new_owner_bus_name.is_empty() {
+            inner
+                .by_owner
+                .entry(new_owner_bus_name)
+                .or_default()
+                .insert(holder_id.to_string());
+        }
+
+        if prev_owner != out.owner_bus_name {
+            inner.revision += 1;
+            let snapshot = inner.snapshot();
+            boxxy_claw_protocol::characters::update_caches(
+                snapshot.catalog.clone(),
+                snapshot.claims.clone(),
+                snapshot.revision,
+            );
+            let _ = self.on_change.send(snapshot);
+        }
+
+        Some(out)
+    }
+
     /// Looks up a `CharacterClaim` by `holder_id` without cloning `catalog`.
     pub async fn get_claim(&self, holder_id: &str) -> Option<CharacterClaim> {
         let inner = self.inner.read().await;

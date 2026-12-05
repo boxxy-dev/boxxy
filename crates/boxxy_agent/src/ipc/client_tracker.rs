@@ -139,7 +139,10 @@ pub async fn spawn_owner_tracker(
             let snapshot = registry.snapshot().await;
             for claim in snapshot.claims.iter().filter(|c| c.owner_bus_name == bus_name) {
                 let has_tasks = workspace.get_pane_pending_task_count(&claim.holder_id).await > 0;
-                if detached_pane_ids.contains(&claim.holder_id) || has_tasks {
+                let has_companion_chat = claim.holder_kind
+                    == boxxy_claw_protocol::characters::HolderKind::Companion
+                    && session_manager.lock().await.pane_has_activity(&claim.holder_id);
+                if detached_pane_ids.contains(&claim.holder_id) || has_tasks || has_companion_chat {
                     log::info!(
                         "Preserving detached ClawSession for pane {} on client {} disconnect",
                         claim.holder_id,

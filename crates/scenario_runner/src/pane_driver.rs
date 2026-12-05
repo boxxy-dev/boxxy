@@ -330,6 +330,25 @@ impl PaneDriver {
             cwd: self.cwd.to_string_lossy().into_owned(),
             image_attachments: Vec::new(),
             image_attachment_meta: Vec::new(),
+            from_companion: false,
+        })
+        .await
+    }
+
+    /// Submits a companion-originated query (`from_companion = true`) to verify shared-session
+    /// overlay turns and subsequent terminal-mode tool/style unlocking.
+    ///
+    /// # Errors
+    /// Returns an error if the session channel is closed.
+    pub async fn send_companion_query(&self, query: impl Into<String>) -> Result<()> {
+        self.send(ClawMessage::ClawQuery {
+            prompt_id: Some(Uuid::new_v4()),
+            query: query.into(),
+            snapshot: String::new(),
+            cwd: self.cwd.to_string_lossy().into_owned(),
+            image_attachments: Vec::new(),
+            image_attachment_meta: Vec::new(),
+            from_companion: true,
         })
         .await
     }
@@ -352,6 +371,7 @@ impl PaneDriver {
             cwd: self.cwd.to_string_lossy().into_owned(),
             image_attachments,
             image_attachment_meta,
+            from_companion: false,
         })
         .await
     }
@@ -369,6 +389,7 @@ impl PaneDriver {
             cwd: self.cwd.to_string_lossy().into_owned(),
             image_attachments: Vec::new(),
             image_attachment_meta: Vec::new(),
+            from_companion: false,
         })
         .await
     }

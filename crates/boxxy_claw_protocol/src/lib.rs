@@ -2,6 +2,7 @@
 
 pub mod character_loader;
 pub mod characters;
+pub mod companion;
 pub mod diff;
 pub mod environment;
 pub mod messages;
@@ -15,6 +16,11 @@ pub mod tasks;
 pub mod trace;
 pub mod usage;
 
+pub use companion::{
+    CompanionArtifactChip, CompanionChatItem, CompanionSessionSnapshot,
+    DEFAULT_MAX_COMPANION_ITEMS, MAX_COMPANION_TEXT_CHARS, build_companion_chat_items,
+    is_internal_system_banner, strip_markdown_images_for_companion,
+};
 pub use diff::{
     DiffCell, DiffHunk, DiffKind, DiffLineKind, DiffPairRow, DiffSpan, DiffStats, FileDiff,
     MAX_DIFF_LINE_CHARS, MAX_DIFF_RENDER_ROWS,

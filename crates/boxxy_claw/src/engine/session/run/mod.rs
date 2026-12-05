@@ -530,6 +530,7 @@ impl ClawSession {
                 cwd,
                 image_attachments,
                 image_attachment_meta,
+                from_companion,
             } => {
                 self.handle_claw_query(
                     ctx,
@@ -540,6 +541,7 @@ impl ClawSession {
                     cwd,
                     image_attachments,
                     image_attachment_meta,
+                    from_companion,
                 )
                 .await;
             }

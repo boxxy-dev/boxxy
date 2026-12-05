@@ -60,6 +60,9 @@ pub enum ClawMessage {
         image_attachments: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         image_attachment_meta: Vec<ImageAttachmentMeta>,
+        /// True when submitted from an external desktop companion overlay (Spotlight / Top-Bar Quick Chat).
+        #[serde(default)]
+        from_companion: bool,
     },
     UserMessage {
         message: String,
@@ -583,6 +586,7 @@ mod tests {
                 cwd: "/workspace".to_string(),
                 image_attachments: Vec::new(),
                 image_attachment_meta: Vec::new(),
+                from_companion: false,
             }
         );
 
@@ -596,6 +600,7 @@ mod tests {
                 token: "[Image 1]".to_string(),
                 label: "diagram.png".to_string(),
             }],
+            from_companion: false,
         };
         let encoded_meta = serde_json::to_string(&with_meta).unwrap();
         let decoded_meta: ClawMessage = serde_json::from_str(&encoded_meta).unwrap();
