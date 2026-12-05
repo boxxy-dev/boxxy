@@ -82,6 +82,8 @@ pub struct DaemonStatusSnapshot {
     pub active_claw_panes: usize,
     pub detached_shells: usize,
     pub pending_tasks: usize,
+    #[serde(default)]
+    pub thinking_holders: std::collections::HashMap<String, String>,
 }
 
 fn is_self_exe_deleted() -> bool {
@@ -110,14 +112,18 @@ impl AgentInterface {
     async fn get_daemon_status(&self) -> String {
         let on_battery = self.core.power.is_on_battery();
         let dream_cycle = self.core.dream_status.get().await.label().to_string();
-        let active_claw_panes = {
+        let (active_claw_panes, thinking_holders) = {
             let mut manager = self.session_manager.lock().await;
             manager.prune_dead();
             let mut seen_panes = std::collections::HashSet::new();
+            let mut thinking = std::collections::HashMap::new();
             for s in manager.sessions.values() {
                 seen_panes.insert(s.pane_id.clone());
+                if let Some(status) = s.live_turn_status.read().clone() {
+                    thinking.insert(s.pane_id.clone(), status);
+                }
             }
-            seen_panes.len()
+            (seen_panes.len(), thinking)
         };
         let detached_shells =
             crate::pty::query_detached_sessions_detailed(&self.core.state.pty_registry)
@@ -148,6 +154,7 @@ impl AgentInterface {
             active_claw_panes,
             detached_shells,
             pending_tasks,
+            thinking_holders,
         };
         serde_json::to_string(&snap).unwrap_or_default()
     }
@@ -1295,7 +1302,30 @@ impl AgentInterface {
                                         }
                                     }
                                 }
-                                ClawEngineEvent::Evicted => {
+                                ClawEngineEvent::AssistantTextDelta { .. } => {
+                                    let mut guard = live_status_for_events.write();
+                                    if guard.as_deref() == Some("Thinking…") {
+                                        *guard = Some("Replying…".to_string());
+                                    }
+                                }
+                                ClawEngineEvent::ProposeFileWrite { auto_approve: false, .. }
+                                | ClawEngineEvent::ProposeFileDelete { .. }
+                                | ClawEngineEvent::ProposeKillProcess { .. }
+                                | ClawEngineEvent::ProposeBackgroundCommand { .. }
+                                | ClawEngineEvent::ProposeGetClipboard { .. }
+                                | ClawEngineEvent::ProposeSetClipboard { .. }
+                                | ClawEngineEvent::ProposeTerminalCommand {
+                                    auto_approve: false,
+                                    ..
+                                } => {
+                                    *live_status_for_events.write() =
+                                        Some("Awaiting approval in Boxxy…".to_string());
+                                }
+                                ClawEngineEvent::ProposalResolved { approved, .. } => {
+                                    *live_status_for_events.write() =
+                                        approved.then(|| "Working…".to_string());
+                                }
+                                ClawEngineEvent::DismissDrawer | ClawEngineEvent::Evicted => {
                                     *live_status_for_events.write() = None;
                                 }
                                 _ => {}
@@ -1480,7 +1510,20 @@ impl AgentInterface {
                     });
                 }
                 boxxy_claw_protocol::characters::HolderKind::Companion => {
-                    if force_new {
+                    let runtime_info = self
+                        .session_manager
+                        .lock()
+                        .await
+                        .holder_runtime_info(&claim.holder_id);
+
+                    // Never kill a session that is actively running an in-flight turn in the
+                    // background (e.g. if `force_new` came from `always-new-conversation` after
+                    // a screen lock/unlock while the character was still thinking).
+                    let is_actively_thinking = runtime_info
+                        .as_ref()
+                        .is_some_and(|(_, live_status, _, _)| live_status.is_some());
+
+                    if force_new && !is_actively_thinking {
                         let _ = teardown_holder(
                             &self.session_manager,
                             &self.core.registry,
@@ -1488,12 +1531,7 @@ impl AgentInterface {
                         )
                         .await;
                         emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
-                    } else if let Some((effective_sid, live_status, _, _)) = self
-                        .session_manager
-                        .lock()
-                        .await
-                        .holder_runtime_info(&claim.holder_id)
-                    {
+                    } else if let Some((effective_sid, live_status, _, _)) = runtime_info {
                         let _ = self
                             .core
                             .registry
