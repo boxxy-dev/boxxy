@@ -206,6 +206,12 @@ pub enum AppInput {
     ReattachDetachedSession(u32, Option<String>),
     ReattachDetachedBatch(Vec<boxxy_terminal::DetachedSessionInfo>),
     SpawnCharacterTab(String, Option<String>),
+    ContinueCharacterSessionTab {
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+        cwd: Option<String>,
+    },
     RefreshMaintenanceStatus(String, bool),
     RefreshMcpStatuses(Vec<(String, bool)>),
     WindowAnimationStateChanged,

@@ -99,11 +99,9 @@ pub fn update_catalog_preserving_claims(mut catalog: Vec<CharacterInfo>) {
     let (claims_arc, revision, unchanged) = {
         let current = COHERENT_REGISTRY_CACHE.load();
         for info in &mut catalog {
-            if let Some(claim) = current
-                .claims
-                .iter()
-                .find(|c| c.character_id == info.config.id)
-            {
+            if let Some(claim) = current.claims.iter().find(|c| {
+                c.character_id == info.config.id && c.holder_kind == super::HolderKind::Pane
+            }) {
                 info.status = CharacterStatus::Active {
                     pane_id: claim.holder_id.clone(),
                 };

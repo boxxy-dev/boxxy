@@ -19,6 +19,9 @@ pub struct AgentConfig {
     pub image_capable_peers: Vec<(String, String, String)>,
     pub preamble: String,
     pub user_name: Option<String>,
+    /// True when running inside a headless desktop companion surface (`HolderKind::Companion`),
+    /// omitting interactive terminal/approval-popover tools until handed off to a terminal pane.
+    pub companion_mode: bool,
 }
 
 /// Returns `(display_name, slug, provider_name)` for every character in `catalog` (excluding
@@ -125,6 +128,7 @@ impl AgentConfig {
             image_capable_peers,
             preamble,
             user_name,
+            companion_mode: false,
         }
     }
 

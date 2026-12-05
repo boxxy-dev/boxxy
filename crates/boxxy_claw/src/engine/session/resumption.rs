@@ -440,6 +440,7 @@ impl ClawSession {
         ) = {
             let mut state_lock = self.state.lock().await;
             state_lock.pane_id.clone_from(&new_pane_id);
+            state_lock.is_companion = false;
             // Drop the cached agent so tools holding `pane_id` (`AcquireLockTool`,
             // `ReleaseLockTool`, `SubscribeToPaneTool`, `ActivateSkillTool`, etc.) rebuild
             // cleanly against `new_pane_id` on the next turn.
@@ -546,10 +547,21 @@ impl ClawSession {
         let _ = self
             .tx_ui
             .send(ClawEngineEvent::TaskStatusChanged {
-                agent_name,
-                character_id,
+                agent_name: agent_name.clone(),
+                character_id: character_id.clone(),
                 tasks,
             })
             .await;
+
+        if ctx.current_turn.as_ref().is_some_and(|h| !h.is_finished()) {
+            let _ = self
+                .tx_ui
+                .send(ClawEngineEvent::AgentThinking {
+                    is_thinking: true,
+                    agent_name,
+                    character_id,
+                })
+                .await;
+        }
     }
 }

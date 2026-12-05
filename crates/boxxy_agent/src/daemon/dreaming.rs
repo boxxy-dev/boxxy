@@ -257,9 +257,13 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                     status_task.set(DreamStatus::PausedOnBattery).await;
                     continue;
                 }
-                if !ghost.is_ghost() {
-                    // UI is attached; let the user type without a
-                    // background LLM call stealing tokens.
+                let has_owned_companion = boxxy_claw_protocol::characters::CLAIMS_CACHE
+                    .load()
+                    .iter()
+                    .any(|c| !c.owner_bus_name.is_empty());
+                if !ghost.is_ghost() || has_owned_companion {
+                    // UI or external companion chat is attached; let the user type
+                    // without a background LLM call stealing tokens.
                     status_task.set(DreamStatus::PausedUIAttached).await;
                     continue;
                 }

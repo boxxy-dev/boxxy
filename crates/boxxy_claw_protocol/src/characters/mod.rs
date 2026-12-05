@@ -38,7 +38,7 @@ pub fn is_incognito_character(id_or_name: &str) -> bool {
 }
 
 /// Finds the first character in `catalog` that is not claimed in `claims`
-/// (optionally ignoring a claim held by `exclude_holder_id`).
+/// by a terminal pane (optionally ignoring a claim held by `exclude_holder_id`).
 #[must_use]
 pub fn find_first_available_in<'a>(
     catalog: &'a [CharacterInfo],
@@ -47,14 +47,15 @@ pub fn find_first_available_in<'a>(
 ) -> Option<&'a CharacterInfo> {
     catalog.iter().find(|info| {
         !claims.iter().any(|claim| {
-            claim.character_id == info.config.id
+            claim.holder_kind == HolderKind::Pane
+                && claim.character_id == info.config.id
                 && exclude_holder_id.is_none_or(|excluded| claim.holder_id != excluded)
         })
     })
 }
 
 /// Returns all characters in `catalog` that are not claimed in `claims`
-/// (optionally ignoring a claim held by `exclude_holder_id`).
+/// by a terminal pane (optionally ignoring a claim held by `exclude_holder_id`).
 #[must_use]
 pub fn find_available_characters_in<'a>(
     catalog: &'a [CharacterInfo],
@@ -65,7 +66,8 @@ pub fn find_available_characters_in<'a>(
         .iter()
         .filter(|info| {
             !claims.iter().any(|claim| {
-                claim.character_id == info.config.id
+                claim.holder_kind == HolderKind::Pane
+                    && claim.character_id == info.config.id
                     && exclude_holder_id.is_none_or(|excluded| claim.holder_id != excluded)
             })
         })
@@ -117,15 +119,13 @@ pub fn resolve_character<'a>(
 }
 
 /// What kind of entity holds a character claim.
-///
-/// Today the only variant is `Pane` (a terminal pane). The enum exists so future
-/// non-pane holders (headless background agents, voice sessions, external apps)
-/// can be added without a breaking protocol change.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum HolderKind {
     /// A terminal pane in the UI. The `holder_id` equals the `pane_id`.
     Pane = 0,
+    /// An external desktop companion surface (e.g. GNOME Shell quick-chat).
+    Companion = 1,
 }
 
 impl HolderKind {
@@ -147,6 +147,7 @@ impl TryFrom<u8> for HolderKind {
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::Pane),
+            1 => Ok(Self::Companion),
             _ => Err(format!("Unknown HolderKind variant: {value}")),
         }
     }
@@ -609,6 +610,24 @@ mod tests {
             HolderKind::try_from(u8::from(HolderKind::Pane)),
             Ok(HolderKind::Pane)
         );
+        assert_eq!(
+            HolderKind::try_from(u8::from(HolderKind::Companion)),
+            Ok(HolderKind::Companion)
+        );
         assert!(HolderKind::try_from(99).is_err());
+
+        // Companion claims do not block terminal pane availability queries
+        let cat_for_comp = sample_catalog();
+        let companion_claims = vec![CharacterClaim {
+            holder_id: "companion:1".to_string(),
+            holder_kind: HolderKind::Companion,
+            character_id: "uuid-a".to_string(),
+            session_id: "sess-comp".to_string(),
+            petname: "swift-fox".to_string(),
+            owner_bus_name: ":1.9".to_string(),
+        }];
+        let free_with_companion =
+            find_first_available_in(&cat_for_comp, &companion_claims, None).unwrap();
+        assert_eq!(free_with_companion.config.id, "uuid-a");
     }
 }

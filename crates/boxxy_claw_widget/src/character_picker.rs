@@ -218,9 +218,11 @@ impl CharacterPicker {
         let settings = Settings::load();
 
         let is_taken = |id: &str| -> bool {
-            claims
-                .iter()
-                .any(|claim| claim.character_id == id && claim.holder_id != host_id)
+            claims.iter().any(|claim| {
+                claim.holder_kind == boxxy_claw_protocol::characters::HolderKind::Pane
+                    && claim.character_id == id
+                    && claim.holder_id != host_id
+            })
         };
 
         // Ensure `selected_character` points to an available character when possible.

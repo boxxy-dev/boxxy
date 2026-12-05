@@ -47,6 +47,12 @@ pub enum TerminalEventKind {
     RestoreDetached(u32, String),
     DetachedSessionsChanged(Vec<crate::DetachedSessionInfo>),
     SpawnCharacter(String, String),
+    ContinueCharacterSession {
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+        cwd: String,
+    },
     ClawStateChanged(bool, bool),
     MovePaneToSplit {
         source_pane_id: String,

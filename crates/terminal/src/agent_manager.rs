@@ -403,6 +403,39 @@ impl AgentConnection {
             });
         }
 
+        // 2b-ii. External Companion Continue Session Supervisor
+        {
+            let conn = conn.clone();
+            let proxy = agent_proxy.clone();
+            tokio::spawn(async move {
+                loop {
+                    if conn.is_closed() {
+                        break;
+                    }
+                    if let Ok(mut stream) = proxy.receive_continue_session_requested().await {
+                        while let Some(msg) = stream.next().await {
+                            if let Ok(args) = msg.args() {
+                                let event = crate::TerminalEvent {
+                                    id: String::new(),
+                                    kind: crate::TerminalEventKind::ContinueCharacterSession {
+                                        holder_id: args.holder_id.to_string(),
+                                        session_id: args.session_id.to_string(),
+                                        character_id: args.character_id.to_string(),
+                                        cwd: args.cwd.to_string(),
+                                    },
+                                };
+                                let _ = crate::TERMINAL_EVENT_BUS.send(event);
+                            }
+                        }
+                    }
+                    if conn.is_closed() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            });
+        }
+
         // 2c. MCP Server Status Supervisor
         {
             let conn = conn.clone();
@@ -892,6 +925,32 @@ impl AgentManager {
             .context("Failed to detach holder via Agent")
     }
 
+    pub async fn reattach_holder_with_sender(
+        &self,
+        old_holder_id: String,
+        new_pane_id: String,
+        event_tx: async_channel::Sender<ClawEngineEvent>,
+    ) -> Result<Option<(String, SubscriptionGuard)>> {
+        let capture = self.connection.claw_router.begin_capture();
+        let result_json = self
+            .agent_proxy
+            .reattach_holder(old_holder_id, new_pane_id)
+            .await
+            .context("Failed to reattach holder via Agent")?;
+
+        let claimed_opt: Option<boxxy_claw_protocol::characters::ClaimedSession> =
+            serde_json::from_str(&result_json).unwrap_or(None);
+
+        let Some(claimed) = claimed_opt else {
+            return Ok(None);
+        };
+
+        let session_id = claimed.session_id;
+        let guard = capture.subscribe_with_sender(session_id.clone(), event_tx);
+
+        Ok(Some((session_id, guard)))
+    }
+
     pub async fn reattach_holder_by_pid_with_sender(
         &self,
         pid: u32,
@@ -1125,6 +1184,15 @@ impl AgentManager {
             .take_pending_character_spawns()
             .await
             .context("Agent take_pending_character_spawns failed")
+    }
+
+    pub async fn take_pending_session_continuations(
+        &self,
+    ) -> Result<Vec<(String, String, String, String)>> {
+        self.agent_proxy
+            .take_pending_session_continuations()
+            .await
+            .context("Agent take_pending_session_continuations failed")
     }
 
     pub async fn take_pending_notifications(

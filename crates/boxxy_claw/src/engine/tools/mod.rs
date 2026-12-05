@@ -59,7 +59,7 @@ impl ApprovalHandler for ClawApprovalHandler {
         content: String,
         diff: boxxy_claw_protocol::FileDiff,
     ) -> ApprovalOutcome {
-        let (agent_name, character_id, vibe_enabled, cwd) = {
+        let (agent_name, character_id, vibe_enabled, cwd, is_companion) = {
             let state = self.state.lock().await;
             let (name, cid) = state.effective_speaker();
             (
@@ -67,8 +67,12 @@ impl ApprovalHandler for ClawApprovalHandler {
                 cid,
                 state.vibe_enabled,
                 state.current_dir.clone(),
+                state.is_companion,
             )
         };
+        if is_companion {
+            return ApprovalOutcome::Rejected;
+        }
 
         let settings = boxxy_preferences::Settings::load();
         let auto_approve = vibe_enabled
@@ -168,6 +172,9 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_file_delete(&self, path: String) -> ApprovalOutcome {
+        if self.state.lock().await.is_companion {
+            return ApprovalOutcome::Rejected;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (agent_name, character_id) = {
             let state = self.state.lock().await;
@@ -202,6 +209,9 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_kill_process(&self, pid: u32, process_name: String) -> ApprovalOutcome {
+        if self.state.lock().await.is_companion {
+            return ApprovalOutcome::Rejected;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (agent_name, character_id) = {
             let state = self.state.lock().await;
@@ -242,6 +252,9 @@ impl ApprovalHandler for ClawApprovalHandler {
         command: String,
         explanation: String,
     ) -> ApprovalOutcome {
+        if self.state.lock().await.is_companion {
+            return ApprovalOutcome::Rejected;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (agent_name, character_id) = {
             let state = self.state.lock().await;
@@ -278,6 +291,9 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_get_clipboard(&self) -> ApprovalOutcome {
+        if self.state.lock().await.is_companion {
+            return ApprovalOutcome::Rejected;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (agent_name, character_id) = {
             let state = self.state.lock().await;
@@ -311,6 +327,9 @@ impl ApprovalHandler for ClawApprovalHandler {
     }
 
     async fn propose_set_clipboard(&self, text: String) -> ApprovalOutcome {
+        if self.state.lock().await.is_companion {
+            return ApprovalOutcome::Rejected;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (agent_name, character_id) = {
             let state = self.state.lock().await;

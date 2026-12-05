@@ -257,6 +257,24 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
                 let cwd_opt = (!cwd.is_empty()).then_some(cwd);
                 let _ = super::tabs::new_tab_with_character(inner, character_id, cwd_opt);
             }
+            TerminalEventKind::ContinueCharacterSession {
+                holder_id,
+                session_id,
+                character_id,
+                cwd,
+            } => {
+                if !is_primary_restore_window(&inner.window) {
+                    return;
+                }
+                let cwd_opt = (!cwd.is_empty()).then_some(cwd);
+                let _ = super::tabs::new_tab_continue_session(
+                    inner,
+                    holder_id,
+                    session_id,
+                    character_id,
+                    cwd_opt,
+                );
+            }
             TerminalEventKind::DetachedSessionsChanged(sessions) => {
                 super::detached_sessions::update_badge(inner, &sessions);
             }
@@ -651,6 +669,7 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
         }
         TerminalEventKind::RestoreDetached(_, _)
         | TerminalEventKind::SpawnCharacter(_, _)
+        | TerminalEventKind::ContinueCharacterSession { .. }
         | TerminalEventKind::DetachedSessionsChanged(_)
         | TerminalEventKind::DaemonNotification(_) => {}
     }

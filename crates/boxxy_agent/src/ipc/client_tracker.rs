@@ -152,13 +152,11 @@ pub async fn spawn_owner_tracker(
             log::info!("Client {} releasing remaining owned claims", bus_name);
             let released_claims = registry.release_owner(bus_name).await;
 
-            // Cascade swarm and session actor cleanup for each released pane claim.
+            // Cascade swarm and session actor cleanup for each released claim.
             {
                 let mut mgr = session_manager.lock().await;
                 for claim in &released_claims {
-                    if claim.holder_kind == boxxy_claw_protocol::characters::HolderKind::Pane {
-                        mgr.shutdown_pane(&claim.holder_id);
-                    }
+                    mgr.shutdown_pane(&claim.holder_id);
                 }
             }
             for claim in released_claims {

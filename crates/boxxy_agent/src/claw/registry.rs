@@ -545,6 +545,9 @@ impl CharacterRegistry {
             }
         }
 
+        // Reattaching into a terminal pane always promotes the holder kind to `Pane`
+        // (including live `HolderKind::Companion` quick-chat sessions handed off to Boxxy).
+        claim.holder_kind = HolderKind::Pane;
         claim.owner_bus_name = new_owner_bus_name.clone();
         let session_id = claim.session_id.clone();
         let holder_kind = claim.holder_kind;
@@ -661,15 +664,41 @@ impl CharacterRegistry {
         })
     }
 
-    /// Returns all detached (`owner_bus_name == ""`) holder IDs without cloning `catalog`.
+    /// Returns all detached (`owner_bus_name == ""`) `HolderKind::Pane` holder IDs without cloning `catalog`.
     pub async fn unowned_holder_ids(&self) -> Vec<String> {
         let inner = self.inner.read().await;
         inner
             .claims
             .iter()
-            .filter(|(_, c)| c.owner_bus_name.is_empty())
+            .filter(|(_, c)| c.owner_bus_name.is_empty() && c.holder_kind == HolderKind::Pane)
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    /// Returns the `holder_id` of any `HolderKind::Companion` claim currently holding `character_id`.
+    pub async fn find_companion_holder_for_character(&self, character_id: &str) -> Option<String> {
+        let inner = self.inner.read().await;
+        inner
+            .claims
+            .iter()
+            .find(|(_, c)| {
+                c.holder_kind == HolderKind::Companion && c.character_id == character_id
+            })
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Looks up a `CharacterClaim` by `holder_id` without cloning `catalog`.
+    pub async fn get_claim(&self, holder_id: &str) -> Option<CharacterClaim> {
+        let inner = self.inner.read().await;
+        let owned = inner.claims.get(holder_id)?;
+        Some(CharacterClaim {
+            holder_id: holder_id.to_string(),
+            holder_kind: owned.holder_kind,
+            character_id: owned.character_id.clone(),
+            session_id: owned.session_id.clone(),
+            petname: owned.petname.clone(),
+            owner_bus_name: owned.owner_bus_name.clone(),
+        })
     }
 
     /// Looks up `display_name` for `character_id` without cloning the catalog.

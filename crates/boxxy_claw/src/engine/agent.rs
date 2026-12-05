@@ -703,11 +703,6 @@ pub async fn create_claw_agent(
     });
 
     let mut tool_server = ToolServer::new()
-        .tool(SysShellTool {
-            env: (*env).clone(),
-            current_dir: current_dir.to_string(),
-            approval: approval_handler.clone(),
-        })
         .tool(crate::memories::MemoryStoreTool {
             db: db.clone(),
             current_dir: current_dir.to_string(),
@@ -718,21 +713,9 @@ pub async fn create_claw_agent(
             current_dir: current_dir.to_string(),
             approval: approval_handler.clone(),
         })
-        .tool(crate::engine::tools::scrollback::ReadScrollbackTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
         .tool(ActivateSkillTool {
             pane_id: pane_id.clone(),
             approval: approval_handler.clone(),
-        })
-        .tool(TerminalCommandTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
-            db: db.clone(),
-            session_id: session_id.clone(),
-            pane_id: pane_id.clone(),
         })
         .tool(ListActiveAgentsTool {
             tx_ui: tx_ui.clone(),
@@ -744,34 +727,9 @@ pub async fn create_claw_agent(
             state: state.clone(),
             approval: approval_handler.clone(),
         })
-        .tool(DelegateTaskTool {
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(SpawnAgentTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(CloseAgentTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
         .tool(RestoreBackgroundShellTool {
             env: (*env).clone(),
             tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(AbortAgentTaskTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(SendKeystrokesTool {
-            tx_ui: tx_ui.clone(),
-            state: state.clone(),
             approval: approval_handler.clone(),
         })
         .tool(ScheduleTaskTool {
@@ -792,64 +750,110 @@ pub async fn create_claw_agent(
         .tool(SetGlobalIntentTool {
             approval: approval_handler.clone(),
         })
-        .tool(crate::engine::tools::orchestration::SubscribeToPaneTool {
-            pane_id: pane_id.clone(),
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::AcquireLockTool {
-            pane_id: pane_id.clone(),
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::ReleaseLockTool {
-            pane_id: pane_id.clone(),
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::PublishEventTool {
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::AwaitTasksTool {
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(DelegateTaskAsyncTool {
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
         .tool(SummonHeadlessWorkerTool {
             state: state.clone(),
             env: (*env).clone(),
             tx_ui: tx_ui.clone(),
             approval: approval_handler.clone(),
-        })
-        .tool(SetAgentStateTool {
-            state: state.clone(),
-            tx_ui: tx_ui.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::OrchestrateAgentTool {
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::RequestAssistanceTool {
-            pane_id: pane_id.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-        })
-        .tool(crate::engine::tools::orchestration::InviteCharacterTool {
-            pane_id: pane_id.clone(),
-            state: state.clone(),
-            approval: approval_handler.clone(),
-            self_supports_images: provider.supports_image_generation(),
-            image_capable_peers: config.image_capable_peers.clone(),
         });
+
+    if !config.companion_mode {
+        tool_server = tool_server
+            .tool(SysShellTool {
+                env: (*env).clone(),
+                current_dir: current_dir.to_string(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::scrollback::ReadScrollbackTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(TerminalCommandTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                db: db.clone(),
+                session_id: session_id.clone(),
+                pane_id: pane_id.clone(),
+            })
+            .tool(DelegateTaskTool {
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(SpawnAgentTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(CloseAgentTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(AbortAgentTaskTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(SendKeystrokesTool {
+                tx_ui: tx_ui.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::SubscribeToPaneTool {
+                pane_id: pane_id.clone(),
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::AcquireLockTool {
+                pane_id: pane_id.clone(),
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::ReleaseLockTool {
+                pane_id: pane_id.clone(),
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::PublishEventTool {
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::AwaitTasksTool {
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(DelegateTaskAsyncTool {
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(SetAgentStateTool {
+                state: state.clone(),
+                tx_ui: tx_ui.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::OrchestrateAgentTool {
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::RequestAssistanceTool {
+                pane_id: pane_id.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+            })
+            .tool(crate::engine::tools::orchestration::InviteCharacterTool {
+                pane_id: pane_id.clone(),
+                state: state.clone(),
+                approval: approval_handler.clone(),
+                self_supports_images: provider.supports_image_generation(),
+                image_capable_peers: config.image_capable_peers.clone(),
+            });
+    }
 
     if provider.supports_image_generation() {
         tool_server = tool_server.tool(crate::engine::tools::image::GenerateImageTool {
@@ -863,7 +867,7 @@ pub async fn create_claw_agent(
         });
     }
 
-    if config.character_creator_enabled {
+    if config.character_creator_enabled && !config.companion_mode {
         tool_server = tool_server.tool(
             crate::engine::tools::character_creator::PrepareCharacterAssetsTool {
                 current_dir: current_dir.to_string(),
@@ -882,16 +886,6 @@ pub async fn create_claw_agent(
                 current_dir: current_dir.to_string(),
                 approval: approval_handler.clone(),
             })
-            .tool(FileWriteTool {
-                env: (*env).clone(),
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            })
-            .tool(ReplaceInFileTool {
-                env: (*env).clone(),
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            })
             .tool(ListDirectoryTool {
                 env: (*env).clone(),
                 current_dir: current_dir.to_string(),
@@ -904,12 +898,26 @@ pub async fn create_claw_agent(
             .tool(GrepSearchTool {
                 current_dir: current_dir.to_string(),
                 approval: approval_handler.clone(),
-            })
-            .tool(FileDeleteTool {
-                env: (*env).clone(),
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
             });
+
+        if !config.companion_mode {
+            tool_server = tool_server
+                .tool(FileWriteTool {
+                    env: (*env).clone(),
+                    current_dir: current_dir.to_string(),
+                    approval: approval_handler.clone(),
+                })
+                .tool(ReplaceInFileTool {
+                    env: (*env).clone(),
+                    current_dir: current_dir.to_string(),
+                    approval: approval_handler.clone(),
+                })
+                .tool(FileDeleteTool {
+                    env: (*env).clone(),
+                    current_dir: current_dir.to_string(),
+                    approval: approval_handler.clone(),
+                });
+        }
     }
 
     if config.system_tools_enabled {
@@ -924,7 +932,7 @@ pub async fn create_claw_agent(
             });
     }
 
-    if config.dangerous_tools_enabled {
+    if config.dangerous_tools_enabled && !config.companion_mode {
         tool_server = tool_server
             .tool(KillProcessTool {
                 env: (*env).clone(),
@@ -957,7 +965,7 @@ pub async fn create_claw_agent(
         }
     }
 
-    if config.clipboard_tools_enabled {
+    if config.clipboard_tools_enabled && !config.companion_mode {
         tool_server = tool_server
             .tool(GetClipboardTool {
                 env: (*env).clone(),

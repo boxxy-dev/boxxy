@@ -248,9 +248,54 @@ impl TestWorkspace {
         for claim in &mut self.claims {
             if claim.holder_id == old_pane_id {
                 new_pane_id.clone_into(&mut claim.holder_id);
+                claim.holder_kind = HolderKind::Pane;
             }
         }
         set_active_claims(self.claims.clone());
+    }
+
+    /// Spawns a headless `HolderKind::Companion` session (`is_companion = true`) simulating
+    /// GNOME Shell Quick Chat.
+    ///
+    /// # Errors
+    /// Returns an error if `character_index` is out of bounds.
+    pub async fn spawn_companion_session(
+        &mut self,
+        holder_id: impl Into<String>,
+        character_index: usize,
+    ) -> Result<PaneDriver> {
+        let catalog = seeded_catalog();
+        let char_info = catalog
+            .get(character_index)
+            .ok_or_else(|| anyhow!("character_index {character_index} out of bounds"))?;
+
+        let holder_id = holder_id.into();
+        let session_id = Uuid::new_v4().to_string();
+        let petname = format!("e2e-companion-{}", self.claims.len() + 1);
+
+        self.claims.retain(|c| c.holder_id != holder_id);
+        self.claims.push(CharacterClaim {
+            holder_id: holder_id.clone(),
+            holder_kind: HolderKind::Companion,
+            character_id: char_info.config.id.clone(),
+            session_id: session_id.clone(),
+            petname,
+            owner_bus_name: ":1.shell".to_string(),
+        });
+        set_active_claims(self.claims.clone());
+
+        Ok(PaneDriver::spawn_with_mode(
+            holder_id,
+            session_id,
+            char_info.config.id.clone(),
+            char_info.config.display_name.clone(),
+            self.workspace_dir.path().to_path_buf(),
+            Arc::clone(&self.env),
+            &self.agent_state,
+            self.companions.clone(),
+            true,
+        )
+        .await)
     }
 
     /// Spawns a real Linux PTY + `/bin/bash` child wired to this workspace's `PtyRegistry`.

@@ -61,6 +61,24 @@ pub trait Agent {
     /// no UI window was open.
     async fn take_pending_character_spawns(&self) -> zbus::Result<Vec<(String, String)>>;
 
+    /// Hands off an external companion chat session (`holder_id`, `session_id`, `character_id`, `cwd`)
+    /// into a live Boxxy Terminal tab (detaching any active `HolderKind::Companion` claim so the
+    /// incoming pane can reattach mid-turn or resume persisted history seamlessly). Queues for
+    /// startup if no UI window is currently open.
+    async fn request_continue_session(
+        &self,
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+        cwd: String,
+    ) -> zbus::Result<()>;
+
+    /// Drains any `(holder_id, session_id, character_id, cwd)` entries queued via
+    /// `request_continue_session` while no UI window was open.
+    async fn take_pending_session_continuations(
+        &self,
+    ) -> zbus::Result<Vec<(String, String, String, String)>>;
+
     /// Drains any `DaemonNotification` JSON payloads queued while no UI window was open
     /// (at daemon startup or during Ghost Mode).
     async fn take_pending_notifications(&self) -> zbus::Result<Vec<String>>;
@@ -137,6 +155,15 @@ pub trait Agent {
     #[zbus(signal)]
     async fn spawn_character_requested(&self, character_id: String, cwd: String)
     -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn continue_session_requested(
+        &self,
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+        cwd: String,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn mcp_status_changed(&self, statuses_json: String) -> zbus::Result<()>;

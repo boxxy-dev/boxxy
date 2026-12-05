@@ -172,6 +172,7 @@ mod pending_drain_tests {
             context_quality: crate::engine::ContextQuality::Full,
             parent_id: None,
             is_headless: false,
+            is_companion: false,
             sleep_timestamp: None,
             sleep_commands: Vec::new(),
             awaiting_tasks: Vec::new(),

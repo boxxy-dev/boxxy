@@ -918,13 +918,17 @@ impl TerminalPaneComponent {
             )
         };
 
-        // Check if `resume_id` is already an active background or open session
+        // Check if `resume_id` is already an active background or open terminal pane session
         // BEFORE mutating this pane's Claw state so reattaching/focusing doesn't
         // leave the current empty pane in a half-activated state.
         let already_claimed = boxxy_claw_protocol::characters::CLAIMS_CACHE
             .load()
             .iter()
-            .any(|c| c.session_id == resume_id && c.holder_id != pane_id);
+            .any(|c| {
+                c.holder_kind == boxxy_claw_protocol::characters::HolderKind::Pane
+                    && c.session_id == resume_id
+                    && c.holder_id != pane_id
+            });
         if already_claimed {
             glib::spawn_future_local(async move {
                 let _ = reattach_or_focus_existing_claim(&resume_id, &pane_id).await;
@@ -1125,6 +1129,195 @@ impl TerminalPaneComponent {
                             is_web_search.get(),
                             is_vibe.get(),
                         );
+                        claw_popover.reset_for_exit();
+                        terminal.set_focusable(true);
+                        terminal.grab_focus();
+                        cb(PaneOutput::ClawStateChanged(pane_id, false, false));
+                        return;
+                    }
+                }
+            }
+
+            glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+                if !is_claw_active.get() {
+                    return;
+                }
+                terminal.set_focusable(false);
+                let aname = agent_name_rc.borrow().clone();
+                let label = if aname.is_empty() {
+                    display_name.as_str()
+                } else {
+                    aname.as_str()
+                };
+                claw_popover.show_input_only(label);
+                msg_bar.entry.grab_focus();
+            });
+        });
+
+        true
+    }
+
+    /// Hands off an external companion quick-chat session (`holder_id`, `session_id`, `character_id`)
+    /// into this pane: adopts the live running actor via `reattach_holder` when still active
+    /// (preserving in-flight turns), or falls back to resuming the persisted SQLite session.
+    pub fn continue_companion_session(
+        &self,
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+    ) -> bool {
+        if self.is_claw_active.get() {
+            return false;
+        }
+
+        let char_query = character_id.trim().to_string();
+        let catalog = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
+        let chosen = boxxy_claw_protocol::characters::find_character_exact(
+            &catalog,
+            &char_query,
+            &[&char_query],
+        );
+        let (target_char_id, display_name) = if let Some(info) = chosen {
+            let disp = if info.config.display_name.is_empty() {
+                info.config.name.clone()
+            } else {
+                info.config.display_name.clone()
+            };
+            (info.config.id.clone(), disp)
+        } else if !char_query.is_empty() {
+            (char_query.clone(), char_query)
+        } else if let Some(first) = catalog.first() {
+            (first.config.id.clone(), first.config.display_name.clone())
+        } else {
+            (String::new(), "Agent".to_string())
+        };
+
+        let (pane_id, session_id_ref, claw_sub_ref, event_tx, cb) = {
+            let inner = self.inner.borrow();
+            (
+                inner.id.clone(),
+                inner.session_id.clone(),
+                inner.claw_subscription.clone(),
+                inner.claw_event_tx.clone(),
+                inner.callback.clone(),
+            )
+        };
+
+        let (claw_popover, msg_bar) = self.ensure_claw_ui_mounted();
+        *self.agent_name.borrow_mut() = display_name.clone();
+        self.is_claw_active.set(true);
+        *self.session_status.borrow_mut() = AgentStatus::Waiting;
+        self.claw_indicator.set_visible(true);
+        msg_bar.update_ui(
+            AgentStatus::Waiting,
+            self.is_pinned.get(),
+            self.is_web_search.get(),
+            self.is_vibe.get(),
+        );
+        let terminal = self.terminal();
+        terminal.set_focusable(false);
+        claw_popover.show_input_only(&display_name);
+        claw_popover.grab_input_focus();
+        cb(PaneOutput::ClawStateChanged(pane_id.clone(), true, false));
+
+        let claw_indicator = self.claw_indicator.clone();
+        let is_claw_active = self.is_claw_active.clone();
+        let session_status = self.session_status.clone();
+        let is_pinned = self.is_pinned.get();
+        let is_web_search = self.is_web_search.get();
+        let is_vibe = self.is_vibe.get();
+        let agent_name_rc = self.agent_name.clone();
+        let inner_weak = std::rc::Rc::downgrade(&self.inner);
+
+        glib::spawn_future_local(async move {
+            for _ in 0..30 {
+                let ready = inner_weak
+                    .upgrade()
+                    .is_none_or(|rc| rc.borrow().pid.is_some());
+                if ready {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+
+            let agent = crate::get_agent().await;
+
+            // 1. Fast path: adopt the live companion session actor directly if still hosted.
+            let mut attached = false;
+            if !holder_id.trim().is_empty()
+                && let Ok(Some((sid, sub_guard))) = agent
+                    .reattach_holder_with_sender(
+                        holder_id.trim().to_string(),
+                        pane_id.clone(),
+                        event_tx.clone(),
+                    )
+                    .await
+            {
+                *claw_sub_ref.lock() = Some(sub_guard);
+                *session_id_ref.lock().await = Some(sid);
+                attached = true;
+            }
+
+            // 2. Fallback: companion holder already closed; claim character and resume from DB
+            // (or initialize a fresh turn if 0 turns had completed before handoff).
+            if !attached {
+                let resolved_cid = if !target_char_id.is_empty() {
+                    target_char_id.clone()
+                } else {
+                    boxxy_claw_widget::msgbar::autocomplete::resolve_session_character_id(
+                        session_id.trim(),
+                    )
+                    .await
+                    .unwrap_or_default()
+                };
+
+                match agent
+                    .create_claw_session_with_sender(
+                        pane_id.clone(),
+                        resolved_cid.clone(),
+                        event_tx.clone(),
+                    )
+                    .await
+                {
+                    Ok((new_sid, sub_guard)) if !new_sid.is_empty() => {
+                        let resume_sid = session_id.trim().to_string();
+                        let has_persisted_session = !resume_sid.is_empty()
+                            && boxxy_claw_widget::msgbar::autocomplete::resolve_session_character_id(
+                                &resume_sid,
+                            )
+                            .await
+                            .is_some();
+
+                        if has_persisted_session {
+                            let resume_guard =
+                                agent.subscribe_claw_session(resume_sid.clone(), event_tx);
+                            *claw_sub_ref.lock() = Some(resume_guard);
+                            *session_id_ref.lock().await = Some(resume_sid.clone());
+                            let _ = agent
+                                .post_claw_message(
+                                    new_sid,
+                                    ClawMessage::ResumeSession {
+                                        session_id: resume_sid,
+                                        character_id: (!resolved_cid.is_empty())
+                                            .then_some(resolved_cid),
+                                    },
+                                )
+                                .await;
+                        } else {
+                            *claw_sub_ref.lock() = Some(sub_guard);
+                            *session_id_ref.lock().await = Some(new_sid.clone());
+                            let _ = agent
+                                .post_claw_message(new_sid, ClawMessage::Initialize)
+                                .await;
+                        }
+                    }
+                    _ => {
+                        is_claw_active.set(false);
+                        *session_status.borrow_mut() = AgentStatus::Off;
+                        *agent_name_rc.borrow_mut() = String::new();
+                        claw_indicator.set_visible(false);
+                        msg_bar.clear_character();
+                        msg_bar.update_ui(AgentStatus::Off, is_pinned, is_web_search, is_vibe);
                         claw_popover.reset_for_exit();
                         terminal.set_focusable(true);
                         terminal.grab_focus();

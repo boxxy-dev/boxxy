@@ -864,6 +864,22 @@ impl AppWindow {
                             .await;
                     }
                 }
+                if let Ok(pending_conts) = agent.take_pending_session_continuations().await
+                    && !pending_conts.is_empty()
+                {
+                    for (holder_id, session_id, char_id, cwd) in pending_conts {
+                        restored_any = true;
+                        let cwd_opt = (!cwd.is_empty()).then_some(cwd);
+                        let _ = tx_startup
+                            .send(AppInput::ContinueCharacterSessionTab {
+                                holder_id,
+                                session_id,
+                                character_id: char_id,
+                                cwd: cwd_opt,
+                            })
+                            .await;
+                    }
+                }
                 if restored_any {
                     if let Some(init_id) = initial_tab_id {
                         let _ = tx_startup.send(AppInput::CloseTab(init_id)).await;

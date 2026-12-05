@@ -525,3 +525,142 @@ async fn phantom_swarm_headless_worker_and_live_pane_rebind_with_detached_radar_
     host.shutdown().await;
     ws.teardown().await;
 }
+
+/// Verifies GNOME Shell Companion Quick Chat (`HolderKind::Companion` / `is_companion = true`):
+/// 1. Injects `DESKTOP COMPANION QUICK CHAT` context while omitting interactive terminal/approval tools,
+/// 2. Preserves fenced ` ```bash ` snippets inside `DiagnosisComplete` instead of emitting `InjectCommand`,
+/// 3. Records the full multi-turn conversation and title into SQLite (`sessions` + `claw_events`),
+/// 4. Promotes cleanly on `ClawMessage::RebindPane` ("Continue in Boxxy"), restoring history and
+///    rebuilding `ClawAgent` with full terminal/command proposal capabilities on the next turn.
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn e2e_companion_quick_chat_records_session_and_promotes_on_handoff() {
+    let mut ws = TestWorkspace::new().await.expect("init workspace");
+    ws.write_file("src/status.txt", "release=ready\n")
+        .await
+        .expect("write status.txt");
+
+    let mut companion = ws
+        .spawn_companion_session("companion:quick-1", 2)
+        .await
+        .expect("spawn companion session");
+    companion.wait_ready(TIMEOUT).await.expect("companion ready");
+
+    // Turn 1 in GNOME Shell Quick Chat: uses `file_read` (allowed read-only tool) and replies with a
+    // ```bash snippet that MUST stay inside `DiagnosisComplete` (not `InjectCommand`)!
+    ws.llm.push_aux_text("Release Check Quick Chat");
+    ws.llm.push_steps([
+        MockStep::tool_call("file_read", &json!({ "path": "src/status.txt" })),
+        MockStep::text(
+            "Status is ready! When you open a terminal, run:\n```bash\ncargo test --workspace\n```",
+        ),
+        // Turn 2 after "Continue in Boxxy" (`RebindPane` -> `pane-from-shell`): now promoted to a full
+        // terminal pane, so a trailing ```bash block turns into an actionable `InjectCommand` proposal!
+        MockStep::text("Running the suite now:\n```bash\ncargo test --workspace\n```"),
+    ]);
+
+    companion
+        .send_query("Check src/status.txt and tell me what command to run.")
+        .await
+        .expect("send quick-chat turn 1");
+
+    let (diag_t1, trace_t1) = companion
+        .wait_for_diagnosis(TIMEOUT)
+        .await
+        .expect("companion turn 1 must emit DiagnosisComplete (not InjectCommand)");
+    assert!(
+        diag_t1.contains("```bash\ncargo test --workspace\n```"),
+        "companion mode must preserve bash code blocks inline in DiagnosisComplete: {diag_t1}"
+    );
+    assert_eq!(trace_t1.len(), 1, "expected file_read Tool trace");
+
+    let t1_reqs = ws.llm.main_requests();
+    let comp_req = &t1_reqs[0];
+    assert!(
+        comp_req
+            .conversation_text()
+            .contains("--- DESKTOP COMPANION QUICK CHAT ---"),
+        "companion mode must inject DESKTOP COMPANION QUICK CHAT context"
+    );
+
+    // Wait for SQLite session + events persistence
+    let store = Store::new(ws.db.pool());
+    let persist_deadline = tokio::time::Instant::now() + TIMEOUT;
+    loop {
+        if store
+            .get_session(companion.session_id())
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+            && store
+                .get_claw_events(companion.session_id())
+                .await
+                .unwrap_or_default()
+                .len()
+                >= 2
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < persist_deadline,
+            "timed out waiting for companion session SQLite persistence"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Hand off ("Continue in Boxxy") via `RebindPane` into `pane-from-shell`
+    let _ = companion.advance_cursor_to_end();
+    ws.rebind_pane_claim("companion:quick-1", "pane-from-shell");
+    companion
+        .send(ClawMessage::RebindPane {
+            new_pane_id: "pane-from-shell".to_string(),
+        })
+        .await
+        .expect("send RebindPane");
+    companion.set_local_pane_id("pane-from-shell");
+
+    let restored_rows = companion
+        .wait_for_next(TIMEOUT, |ev| match ev {
+            ClawEngineEvent::RestoreHistory(rows) if !rows.is_empty() => Some(rows.clone()),
+            _ => None,
+        })
+        .await
+        .expect("RestoreHistory emitted upon handoff to Boxxy Terminal");
+    assert!(
+        restored_rows
+            .iter()
+            .any(|r| matches!(r, PersistentClawRow::User { .. }))
+            && restored_rows
+                .iter()
+                .any(|r| matches!(r, PersistentClawRow::Diagnosis { .. })),
+        "handoff must restore User and Diagnosis rows from companion chat: {restored_rows:?}"
+    );
+
+    // Turn 2 in Boxxy Terminal: `is_companion` is now false, so ```bash emits `InjectCommand`
+    // and `DESKTOP COMPANION QUICK CHAT` is no longer injected!
+    companion
+        .send_query("Go ahead and propose the test command.")
+        .await
+        .expect("send turn 2 in terminal pane");
+    let proposed_cmd = companion
+        .wait_for_next(TIMEOUT, |ev| match ev {
+            ClawEngineEvent::InjectCommand { command, .. } => Some(command.clone()),
+            _ => None,
+        })
+        .await
+        .expect("promoted pane session must emit InjectCommand");
+    assert_eq!(proposed_cmd.trim(), "cargo test --workspace");
+
+    let t2_reqs = ws.llm.main_requests();
+    let last_req = t2_reqs.last().expect("turn 2 request");
+    assert!(
+        !last_req
+            .conversation_text()
+            .contains("--- DESKTOP COMPANION QUICK CHAT ---"),
+        "promoted pane session must clear companion mode context"
+    );
+
+    companion.shutdown().await;
+    ws.teardown().await;
+}

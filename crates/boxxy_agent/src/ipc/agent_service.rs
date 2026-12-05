@@ -293,6 +293,23 @@ impl AgentInterface {
     }
 
     async fn release_holder(&self, #[zbus(connection)] conn: &zbus::Connection, holder_id: &str) {
+        if let Some(existing) = self.core.registry.get_claim(holder_id).await
+            && existing.holder_kind == boxxy_claw_protocol::characters::HolderKind::Companion
+            && !boxxy_claw_protocol::characters::is_incognito_character(&existing.character_id)
+        {
+            let workspace = boxxy_claw::registry::workspace::global_workspace().await;
+            if workspace.get_pane_pending_task_count(holder_id).await > 0 {
+                if let Some(claim) = self.core.registry.detach_holder(holder_id).await {
+                    log::info!(
+                        "Detached companion holder {} with pending tasks (session_id={})",
+                        holder_id,
+                        claim.session_id
+                    );
+                }
+                emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+                return;
+            }
+        }
         if let Some(claim) =
             teardown_holder(&self.session_manager, &self.core.registry, holder_id).await
         {
@@ -609,39 +626,30 @@ impl AgentInterface {
     async fn request_focus_pane(
         &self,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
         pane_id: &str,
     ) {
         log::info!("Focus requested for pane {}", pane_id);
-        // If `pane_id` belongs to a detached background session, restore it
-        // instead of emitting `FocusPane` into a pane with no attached UI viewer.
-        if let Some((pid, true)) = self
-            .core
-            .state
-            .pty_registry
-            .find_pid_by_pane_id(pane_id)
-            .await
+        // If `pane_id` belongs to a companion quick-chat session (active or detached with a timer),
+        // continue that session inside a live Boxxy Terminal tab.
+        if let Some(claim) = self.core.registry.get_claim(pane_id).await
+            && claim.holder_kind == boxxy_claw_protocol::characters::HolderKind::Companion
         {
-            log::info!(
-                "Pane {} is detached in background (pid={}); restoring detached session",
-                pane_id,
-                pid
-            );
-            self.request_restore_detached(emitter, pid).await;
+            self.request_continue_session(
+                emitter,
+                conn,
+                &claim.holder_id,
+                &claim.session_id,
+                &claim.character_id,
+                "",
+            )
+            .await;
             return;
         }
 
-        let manager = self.session_manager.lock().await;
-        // Find any session tied to this pane. Usually there is only one.
-        for session in manager.sessions.values() {
-            if session.pane_id == pane_id {
-                let effective_sid = session.active_session_id.read().clone();
-                let event = ClawEngineEvent::FocusPane;
-                if let Ok(event_json) = serde_json::to_string(&event) {
-                    let _ = Self::claw_event(&emitter, effective_sid, event_json).await;
-                }
-                break;
-            }
-        }
+        // If `pane_id` belongs to a detached background session, restore it
+        // instead of emitting `FocusPane` into a pane with no attached UI viewer.
+        self.focus_terminal_pane_only(emitter, pane_id).await;
     }
 
     #[zbus(signal)]
@@ -677,6 +685,15 @@ impl AgentInterface {
         cwd: String,
     ) -> zbus::Result<()>;
 
+    #[zbus(signal)]
+    pub async fn continue_session_requested(
+        emitter: &SignalEmitter<'_>,
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+        cwd: String,
+    ) -> zbus::Result<()>;
+
     async fn request_spawn_character(
         &self,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
@@ -706,7 +723,7 @@ impl AgentInterface {
                 info.config.name,
                 pane_id
             );
-            self.request_focus_pane(emitter, pane_id).await;
+            self.focus_terminal_pane_only(emitter, pane_id).await;
             return;
         }
 
@@ -727,6 +744,95 @@ impl AgentInterface {
 
     async fn take_pending_character_spawns(&self) -> Vec<(String, String)> {
         let mut pending = self.core.state.pending_character_spawns.write().await;
+        std::mem::take(&mut *pending)
+    }
+
+    async fn request_continue_session(
+        &self,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        holder_id: &str,
+        session_id: &str,
+        character_id: &str,
+        cwd: &str,
+    ) {
+        let holder_trimmed = holder_id.trim();
+        let session_trimmed = session_id.trim();
+        let char_query = character_id.trim();
+        if session_trimmed.is_empty() && char_query.is_empty() {
+            return;
+        }
+
+        let snapshot = self.core.registry.snapshot().await;
+        let resolved_char = if !char_query.is_empty() {
+            boxxy_claw_protocol::characters::find_character_exact(
+                &snapshot.catalog,
+                char_query,
+                &[char_query],
+            )
+        } else {
+            None
+        };
+
+        if let Some(info) = resolved_char
+            && let boxxy_claw_protocol::characters::CharacterStatus::Active { ref pane_id } =
+                info.status
+        {
+            log::info!(
+                "RequestContinueSession: '{}' is already active in terminal pane {}; focusing instead",
+                info.config.name,
+                pane_id
+            );
+            self.focus_terminal_pane_only(emitter, pane_id).await;
+            return;
+        }
+
+        let resolved_char_id = resolved_char
+            .map(|i| i.config.id.clone())
+            .unwrap_or_else(|| char_query.to_string());
+
+        // Detach the companion holder (if still live) so the incoming terminal pane can
+        // adopt the running `ClawSession` actor via `reattach_holder` without killing
+        // an in-flight turn or hitting `ClaimError::AlreadyTaken`.
+        if !holder_trimmed.is_empty() {
+            let _ = self.core.registry.detach_holder(holder_trimmed).await;
+            emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+        }
+
+        if session_trimmed.is_empty() {
+            if !resolved_char_id.is_empty() {
+                self.request_spawn_character(emitter, &resolved_char_id, cwd)
+                    .await;
+            }
+            return;
+        }
+
+        let entry = (
+            holder_trimmed.to_string(),
+            session_trimmed.to_string(),
+            resolved_char_id,
+            cwd.trim().to_string(),
+        );
+
+        if self.core.ghost.is_ghost() {
+            let mut pending = self.core.state.pending_session_continuations.write().await;
+            if let Some(existing) = pending.iter_mut().find(|(_, sid, _, _)| sid == &entry.1) {
+                *existing = entry;
+            } else {
+                pending.push(entry);
+            }
+        } else {
+            let _ = Self::continue_session_requested(
+                &emitter, entry.0, entry.1, entry.2, entry.3,
+            )
+            .await;
+        }
+    }
+
+    async fn take_pending_session_continuations(
+        &self,
+    ) -> Vec<(String, String, String, String)> {
+        let mut pending = self.core.state.pending_session_continuations.write().await;
         std::mem::take(&mut *pending)
     }
 
@@ -872,6 +978,40 @@ async fn maybe_send_desktop_notification(
 }
 
 impl AgentInterface {
+    async fn focus_terminal_pane_only(
+        &self,
+        emitter: zbus::object_server::SignalEmitter<'_>,
+        pane_id: &str,
+    ) {
+        if let Some((pid, true)) = self
+            .core
+            .state
+            .pty_registry
+            .find_pid_by_pane_id(pane_id)
+            .await
+        {
+            log::info!(
+                "Pane {} is detached in background (pid={}); restoring detached session",
+                pane_id,
+                pid
+            );
+            self.request_restore_detached(emitter, pid).await;
+            return;
+        }
+
+        let manager = self.session_manager.lock().await;
+        for session in manager.sessions.values() {
+            if session.pane_id == pane_id {
+                let effective_sid = session.active_session_id.read().clone();
+                let event = ClawEngineEvent::FocusPane;
+                if let Ok(event_json) = serde_json::to_string(&event) {
+                    let _ = Self::claw_event(&emitter, effective_sid, event_json).await;
+                }
+                break;
+            }
+        }
+    }
+
     async fn do_claim(
         &self,
         emitter: zbus::object_server::SignalEmitter<'_>,
@@ -884,6 +1024,29 @@ impl AgentInterface {
         boxxy_claw_protocol::characters::ClaimedSession,
         boxxy_claw_protocol::characters::ClaimError,
     > {
+        // Terminal panes (`HolderKind::Pane`) gracefully preempt any lightweight external
+        // companion claim (`HolderKind::Companion`) on the same character, flushing its
+        // session history to SQLite first so opening Boxxy Terminal never fails with `AlreadyTaken`.
+        if holder_kind == boxxy_claw_protocol::characters::HolderKind::Pane
+            && !boxxy_claw_protocol::characters::is_incognito_character(&character_id)
+            && let Some(comp_holder_id) = self
+                .core
+                .registry
+                .find_companion_holder_for_character(&character_id)
+                .await
+            && comp_holder_id != holder_id
+        {
+            log::info!(
+                "Terminal pane {} preempting companion holder {} for character {}",
+                holder_id,
+                comp_holder_id,
+                character_id
+            );
+            let _ = teardown_holder(&self.session_manager, &self.core.registry, &comp_holder_id)
+                .await;
+            emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+        }
+
         let claim_res = self
             .core
             .registry
@@ -938,6 +1101,8 @@ impl AgentInterface {
                 {
                     // Initialize session with core state
                     let mut state_lock = session.state.lock().await;
+                    state_lock.is_companion =
+                        holder_kind == boxxy_claw_protocol::characters::HolderKind::Companion;
                     state_lock.tracked_pids = self.core.state.tracked_pids.clone();
                     state_lock.api_keys = self.core.state.api_keys.clone();
                     state_lock.ollama_url = self.core.state.ollama_url.clone();

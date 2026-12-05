@@ -703,6 +703,95 @@ mod tests {
         let received_live: boxxy_claw_protocol::DaemonNotification =
             serde_json::from_str(&sig_args.notification_json).expect("decode live signal");
         assert_eq!(received_live, live_notif);
+
+        // 5. Companion quick-chat claim -> RequestContinueSession (Ghost Mode) -> ReattachHolder promotion
+        let comp_claim_json = agent_proxy
+            .try_claim_character(
+                "companion:test-1".to_string(),
+                boxxy_claw_protocol::characters::HolderKind::Companion as u8,
+                first_char.config.id.clone(),
+            )
+            .await
+            .expect("try_claim_character companion");
+        let comp_claim: Result<
+            boxxy_claw_protocol::characters::ClaimedSession,
+            boxxy_claw_protocol::characters::ClaimError,
+        > = serde_json::from_str(&comp_claim_json).expect("parse companion claim");
+        let comp_session = comp_claim.expect("companion claim ok");
+        assert_eq!(
+            comp_session.claim.holder_kind,
+            boxxy_claw_protocol::characters::HolderKind::Companion
+        );
+
+        agent_proxy
+            .request_continue_session(
+                "companion:test-1".to_string(),
+                comp_session.session_id.clone(),
+                first_char.config.id.clone(),
+                "/workspace".to_string(),
+            )
+            .await
+            .expect("request_continue_session");
+
+        let queued_conts = agent_proxy
+            .take_pending_session_continuations()
+            .await
+            .expect("take_pending_session_continuations");
+        assert_eq!(
+            queued_conts,
+            vec![(
+                "companion:test-1".to_string(),
+                comp_session.session_id.clone(),
+                first_char.config.id.clone(),
+                "/workspace".to_string(),
+            )]
+        );
+
+        let reattached_json = agent_proxy
+            .reattach_holder("companion:test-1".to_string(), "pane-handoff-1".to_string())
+            .await
+            .expect("reattach_holder");
+        let reattached: Option<boxxy_claw_protocol::characters::ClaimedSession> =
+            serde_json::from_str(&reattached_json).expect("parse reattached");
+        let reattached_session = reattached.expect("reattach succeeded");
+        assert_eq!(reattached_session.session_id, comp_session.session_id);
+        assert_eq!(
+            reattached_session.claim.holder_kind,
+            boxxy_claw_protocol::characters::HolderKind::Pane
+        );
+        agent_proxy
+            .release_holder("pane-handoff-1".to_string())
+            .await
+            .expect("release pane-handoff-1");
+
+        // 6. Terminal pane (`HolderKind::Pane`) preempts an active `HolderKind::Companion` claim
+        let comp2_json = agent_proxy
+            .try_claim_character(
+                "companion:test-2".to_string(),
+                boxxy_claw_protocol::characters::HolderKind::Companion as u8,
+                first_char.config.id.clone(),
+            )
+            .await
+            .expect("second companion claim");
+        let comp2: Result<
+            boxxy_claw_protocol::characters::ClaimedSession,
+            boxxy_claw_protocol::characters::ClaimError,
+        > = serde_json::from_str(&comp2_json).expect("parse comp2");
+        assert!(comp2.is_ok());
+
+        let pane_preempt_json = agent_proxy
+            .try_claim_character(
+                "pane-preempt-1".to_string(),
+                boxxy_claw_protocol::characters::HolderKind::Pane as u8,
+                first_char.config.id.clone(),
+            )
+            .await
+            .expect("pane preempt claim");
+        let pane_preempt: Result<
+            boxxy_claw_protocol::characters::ClaimedSession,
+            boxxy_claw_protocol::characters::ClaimError,
+        > = serde_json::from_str(&pane_preempt_json).expect("parse pane preempt");
+        assert!(pane_preempt.is_ok());
     }
 
     #[tokio::test]

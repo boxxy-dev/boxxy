@@ -109,6 +109,9 @@ pub struct SessionState {
     pub context_quality: crate::engine::ContextQuality,
     pub parent_id: Option<uuid::Uuid>,
     pub is_headless: bool,
+    /// True while hosted by a desktop companion surface (`HolderKind::Companion`, e.g. GNOME Shell
+    /// quick-chat) with no terminal pane attached yet. Cleared automatically on `RebindPane`.
+    pub is_companion: bool,
     pub sleep_timestamp: Option<i64>,
     /// Shell commands `(command_line, exit_code)` observed while in `AgentStatus::Sleep`,
     /// drained on Hard Wake (`summarize_wake_delta`) so `[WHILE_YOU_SLEPT]` reflects real delta.
@@ -419,6 +422,7 @@ impl ClawSession {
                 context_quality: crate::engine::ContextQuality::Full,
                 parent_id: None,
                 is_headless: false,
+                is_companion: false,
                 sleep_timestamp: None,
                 sleep_commands: Vec::new(),
                 awaiting_tasks: Vec::new(),

@@ -95,7 +95,7 @@ impl ClawSessionManager {
 }
 
 /// Cascades swarm lock release, pane unregistration, and scheduled task cleanup
-/// in `WorkspaceRegistry` when a `HolderKind::Pane` claim is released.
+/// in `WorkspaceRegistry` when a holder claim is released.
 pub(crate) async fn cascade_workspace_cleanup(
     workspace: &WorkspaceRegistry,
     claim: &CharacterClaim,
@@ -103,10 +103,10 @@ pub(crate) async fn cascade_workspace_cleanup(
     if claim.holder_kind == HolderKind::Pane {
         workspace.release_all_locks(&claim.holder_id).await;
         workspace.unregister_pane(claim.holder_id.clone()).await;
-        workspace
-            .update_pane_tasks(claim.holder_id.clone(), Vec::new())
-            .await;
     }
+    workspace
+        .update_pane_tasks(claim.holder_id.clone(), Vec::new())
+        .await;
 }
 
 /// Unified teardown coordinator shared by `AgentInterface::release_holder`,

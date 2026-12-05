@@ -929,6 +929,19 @@ impl TerminalComponent {
             .is_some_and(|p| p.controller.activate_character(character_id))
     }
 
+    pub fn continue_companion_session(
+        &self,
+        holder_id: String,
+        session_id: String,
+        character_id: String,
+    ) -> bool {
+        let inner = self.inner.borrow();
+        inner.panes.get(&inner.active_pane_id).is_some_and(|p| {
+            p.controller
+                .continue_companion_session(holder_id, session_id, character_id)
+        })
+    }
+
     fn active_claw_entry_for_pane(
         pane_id: &str,
         controller: &TerminalPaneComponent,

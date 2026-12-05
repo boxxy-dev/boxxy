@@ -23,6 +23,10 @@ pub struct AgentState {
     /// `(character_id, cwd)` entries requested via `RequestSpawnCharacter` while
     /// no Boxxy UI window was open. Drained by the first window that connects.
     pub pending_character_spawns: Arc<RwLock<Vec<(String, String)>>>,
+    /// `(holder_id, session_id, character_id, cwd)` entries requested via
+    /// `RequestContinueSession` while no Boxxy UI window was open. Drained by
+    /// the first window that connects.
+    pub pending_session_continuations: Arc<RwLock<Vec<(String, String, String, String)>>>,
 }
 
 impl Default for AgentState {
@@ -35,6 +39,7 @@ impl Default for AgentState {
             pty_registry: PtyRegistry::new(),
             pending_restores: Arc::new(RwLock::new(Vec::new())),
             pending_character_spawns: Arc::new(RwLock::new(Vec::new())),
+            pending_session_continuations: Arc::new(RwLock::new(Vec::new())),
         }
     }
 }

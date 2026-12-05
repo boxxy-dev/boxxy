@@ -142,6 +142,32 @@ impl PaneDriver {
         agent_state: &boxxy_agent::core::state::AgentState,
         companions: CompanionTable,
     ) -> Self {
+        Self::spawn_with_mode(
+            pane_id,
+            session_id,
+            character_id,
+            character_name,
+            cwd,
+            env,
+            agent_state,
+            companions,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn spawn_with_mode(
+        pane_id: String,
+        session_id: String,
+        character_id: String,
+        character_name: String,
+        cwd: PathBuf,
+        env: Arc<dyn ClawEnvironment>,
+        agent_state: &boxxy_agent::core::state::AgentState,
+        companions: CompanionTable,
+        is_companion: bool,
+    ) -> Self {
         let (session, tx, rx_ui) = ClawSession::new(pane_id.clone());
         let session = session.with_identity(
             character_id.clone(),
@@ -150,23 +176,26 @@ impl PaneDriver {
         );
         {
             let mut state_lock = session.state.lock().await;
+            state_lock.is_companion = is_companion;
             state_lock.tracked_pids = agent_state.tracked_pids.clone();
             state_lock.api_keys = agent_state.api_keys.clone();
             state_lock.ollama_url = agent_state.ollama_url.clone();
         }
 
-        let workspace = global_workspace().await;
-        workspace.register_pane_tx(pane_id.clone(), tx.clone()).await;
-        workspace
-            .update_pane_state(
-                pane_id.clone(),
-                Some(session_id.clone()),
-                Some(character_name.clone()),
-                cwd.to_string_lossy().into_owned(),
-                None,
-                None,
-            )
-            .await;
+        if !is_companion {
+            let workspace = global_workspace().await;
+            workspace.register_pane_tx(pane_id.clone(), tx.clone()).await;
+            workspace
+                .update_pane_state(
+                    pane_id.clone(),
+                    Some(session_id.clone()),
+                    Some(character_name.clone()),
+                    cwd.to_string_lossy().into_owned(),
+                    None,
+                    None,
+                )
+                .await;
+        }
 
         let events = Arc::new(Mutex::new(Vec::with_capacity(64)));
         let event_notify = Arc::new(Notify::new());

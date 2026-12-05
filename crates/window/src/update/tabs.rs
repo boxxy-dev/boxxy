@@ -65,6 +65,27 @@ pub fn new_tab_with_character(
     controller
 }
 
+pub fn new_tab_continue_session(
+    inner: &mut AppWindowInner,
+    holder_id: String,
+    session_id: String,
+    character_id: String,
+    working_dir: Option<String>,
+) -> TerminalComponent {
+    let controller = new_tab_internal(
+        inner,
+        None,
+        TabLaunchSpec {
+            working_dir,
+            ..Default::default()
+        },
+        None,
+    );
+    let _ = controller.continue_companion_session(holder_id, session_id, character_id);
+    inner.window.present();
+    controller
+}
+
 /// Restores a batch of detached sessions, grouping sessions that originated from
 /// splits within the same tab (`{tab_id}::{idx}::{v|h}`) back into a single tab's
 /// split layout while opening unrelated tabs separately.

@@ -393,6 +393,7 @@ pub fn spawn_turn(
             mcp_handle,
             web_search_enabled,
             vibe_enabled,
+            is_companion,
             drama_mode,
             history,
             history_len,
@@ -532,6 +533,14 @@ pub fn spawn_turn(
                 "Vibe Mode: `OFF` (Supervised)"
             };
 
+            let companion_ctx = if state_lock.is_companion {
+                "--- DESKTOP COMPANION QUICK CHAT ---\n\
+                You are chatting via the GNOME Shell top-bar Quick Chat popup (no terminal pane attached yet, while your full session is being recorded so the user can click \"Continue in Boxxy\" at any time).\n\
+                Keep replies concise and directly helpful. You can search the web, inspect files/system status, store memories, generate images, and set reminders/timers (`schedule_task`), but interactive shell execution and file modifications require a terminal pane — if needed, provide the exact command/plan and invite the user to click \"Continue in Boxxy\"."
+            } else {
+                ""
+            };
+
             let mut turn_context = format!(
                 "## YOUR IDENTITY\n\
                 {identity}\n\n\
@@ -542,6 +551,7 @@ pub fn spawn_turn(
                 now.to_rfc3339(),
             );
             for optional_section in [
+                companion_ctx,
                 roundtable_context.trim(),
                 guest_home_context.trim(),
                 stale_files_notice.trim(),
@@ -580,6 +590,7 @@ pub fn spawn_turn(
             let mcp = state_lock.mcp_handle.clone();
             let web = state_lock.web_search_enabled;
             let vibe = state_lock.vibe_enabled;
+            let companion = state_lock.is_companion;
             let agent = if speaker.is_guest {
                 None
             } else {
@@ -592,6 +603,7 @@ pub fn spawn_turn(
                 mcp,
                 web,
                 vibe,
+                companion,
                 drama_mode,
                 h,
                 l,
@@ -606,12 +618,13 @@ pub fn spawn_turn(
         } else {
             session_ctx_clone.clone()
         };
-        let config = crate::engine::agent_config::AgentConfig::from_env_for_character(
+        let mut config = crate::engine::agent_config::AgentConfig::from_env_for_character(
             &settings,
             Some(&character_id),
             web_search_enabled,
             effective_preamble,
         );
+        config.companion_mode = is_companion;
         let agent = match persistent_agent {
             Some(agent) if agent.matches_session(&config, &pane_id, &session_id_clone) => agent,
             _ => match crate::engine::agent::create_claw_agent(
@@ -926,10 +939,12 @@ pub fn spawn_turn(
                 let mut command_opt = None;
                 let mut clean_diagnosis = display_response.clone();
 
-                let extracted = extract_command_and_clean(&display_response);
-                if extracted.0.is_some() {
-                    command_opt = extracted.0;
-                    clean_diagnosis = extracted.1;
+                if !is_companion {
+                    let extracted = extract_command_and_clean(&display_response);
+                    if extracted.0.is_some() {
+                        command_opt = extracted.0;
+                        clean_diagnosis = extracted.1;
+                    }
                 }
 
                 let completed_trace = {

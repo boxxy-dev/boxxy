@@ -91,6 +91,16 @@ impl Tool for ScheduleTaskTool {
             _ => return Err(std::io::Error::other("Invalid task type")),
         };
 
+        if task_type == TaskType::Command && self.state.lock().await.is_companion {
+            let output = ScheduleTaskOutput {
+                success: false,
+                task_id: String::new(),
+                message: "Scheduled shell commands require an attached terminal pane. Use task_type='notification' or 'query' in GNOME Shell Quick Chat, or invite the user to click 'Continue in Boxxy'.".to_string(),
+            };
+            self.approval.finish_tool(Self::NAME, &output).await;
+            return Ok(output);
+        }
+
         let now = Utc::now();
         let total_rounds = args.rounds.unwrap_or(1).clamp(1, 200);
         let (due_at, interval, confirm_msg) = if total_rounds >= 2
