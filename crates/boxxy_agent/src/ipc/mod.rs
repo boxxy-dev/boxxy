@@ -914,6 +914,28 @@ mod tests {
                 .expect("snap_fresh ok");
         assert_ne!(snap_fresh.session_id, "sess-persisted-1");
         assert!(snap_fresh.items.is_empty());
+
+        // `close_companion_session` explicitly closes a live/parked companion session by character slug/ID
+        let closed = agent_proxy
+            .close_companion_session(first_char.config.name.clone())
+            .await
+            .expect("close_companion_session");
+        assert!(closed);
+        let after_close_snap: boxxy_claw_protocol::characters::RegistrySnapshot =
+            serde_json::from_str(
+                &agent_proxy
+                    .get_registry_snapshot()
+                    .await
+                    .expect("snapshot after close"),
+            )
+            .expect("parse snapshot after close");
+        assert!(
+            !after_close_snap
+                .claims
+                .iter()
+                .any(|c| c.character_id == first_char.config.id),
+            "companion claim should be released after close_companion_session"
+        );
     }
 
     #[tokio::test]

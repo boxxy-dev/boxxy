@@ -561,10 +561,13 @@ impl AgentInterface {
         if let Ok(message) = serde_json::from_str::<ClawMessage>(message_json) {
             let pane_info = {
                 let manager = self.session_manager.lock().await;
-                manager
-                    .sessions
-                    .get(session_id)
-                    .map(|s| (s.pane_id.clone(), s.tx.clone()))
+                manager.sessions.get(session_id).map(|s| {
+                    if matches!(message, ClawMessage::ClawQuery { .. }) {
+                        s.has_activity
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    (s.pane_id.clone(), s.tx.clone())
+                })
             };
 
             if let Some((pane_id, tx)) = pane_info {
@@ -816,6 +819,52 @@ impl AgentInterface {
             let _ = teardown_holder(&self.session_manager, &self.core.registry, trimmed).await;
             emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
         }
+    }
+
+    async fn close_companion_session(
+        &self,
+        #[zbus(connection)] conn: &zbus::Connection,
+        target: &str,
+    ) -> bool {
+        let query = target.trim();
+        if query.is_empty() {
+            return false;
+        }
+
+        if let Some(claim) = self.core.registry.get_claim(query).await {
+            if claim.holder_kind != boxxy_claw_protocol::characters::HolderKind::Companion {
+                return false;
+            }
+            let closed =
+                teardown_holder(&self.session_manager, &self.core.registry, &claim.holder_id)
+                    .await
+                    .is_some();
+            emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+            return closed;
+        }
+
+        let snapshot = self.core.registry.snapshot().await;
+        let resolved_char_id = boxxy_claw_protocol::characters::find_character_exact(
+            &snapshot.catalog,
+            query,
+            &[query],
+        )
+        .map_or_else(|| query.to_string(), |info| info.config.id.clone());
+
+        let Some(comp_holder_id) = self
+            .core
+            .registry
+            .find_companion_holder_for_character(&resolved_char_id)
+            .await
+        else {
+            return false;
+        };
+
+        let closed = teardown_holder(&self.session_manager, &self.core.registry, &comp_holder_id)
+            .await
+            .is_some();
+        emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
+        closed
     }
 
     async fn request_continue_session(

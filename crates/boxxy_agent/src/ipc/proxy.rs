@@ -74,6 +74,11 @@ pub trait Agent {
     /// without blocking background dreaming, or releases empty 0-turn claims cleanly.
     async fn park_companion_holder(&self, holder_id: String) -> zbus::Result<()>;
 
+    /// Explicitly closes and tears down an active or parked `HolderKind::Companion` session
+    /// identified by either `holder_id` or `character` (UUID, slug, or display name), flushing
+    /// its conversation history to SQLite without affecting `HolderKind::Pane` terminal tabs.
+    async fn close_companion_session(&self, target: String) -> zbus::Result<bool>;
+
     /// Hands off an external companion chat session (`holder_id`, `session_id`, `character_id`, `cwd`)
     /// into a live Boxxy Terminal tab (detaching any active `HolderKind::Companion` claim so the
     /// incoming pane can reattach mid-turn or resume persisted history seamlessly). Queues for
