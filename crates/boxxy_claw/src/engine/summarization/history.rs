@@ -193,13 +193,20 @@ pub async fn flush_history(
         "You are a concise memory extraction system. Output only valid JSON.",
     );
 
-    if let Ok(res) = agent.prompt(&flush_prompt).await
-        && persist_flushed_json(&db, session_id, project_path, &res.0)
-            .await
-            .unwrap_or(false)
-        {
-            let _ = crate::memories::db::sync_memories_to_markdown(db.clone()).await;
+    match agent.prompt(&flush_prompt).await {
+        Ok(res) => {
+            super::report_dreams_model_success();
+            if persist_flushed_json(&db, session_id, project_path, &res.0)
+                .await
+                .unwrap_or(false)
+            {
+                let _ = crate::memories::db::sync_memories_to_markdown(db.clone()).await;
+            }
         }
+        Err(e) => {
+            super::report_dreams_model_failure("memory flush", &format!("{e:#}"));
+        }
+    }
 
     info!("Memory Flush complete.");
     Ok(())

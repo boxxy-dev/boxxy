@@ -98,6 +98,7 @@ fn load_avatar_async(
 #[derive(Clone)]
 pub struct GlobalModelSelectorDialog {
     dialog: adw::Dialog,
+    main_stack: adw::ViewStack,
     pub claw_selector: SingleModelSelector,
     char_selector: SingleModelSelector,
     pub memory_selector: SingleModelSelector,
@@ -171,6 +172,7 @@ impl GlobalModelSelectorDialog {
         let builder =
             gtk::Builder::from_resource("/dev/boxxy/BoxxyTerminal/ui/model_selection_dialog.ui");
         let dialog: adw::Dialog = builder.object("model_selection_dialog").unwrap();
+        let main_stack: adw::ViewStack = builder.object("main_stack").unwrap();
         let default_selector_slot: gtk::Box = builder.object("default_selector_slot").unwrap();
         let broken_default_banner: gtk::Box = builder.object("broken_default_banner").unwrap();
         let broken_default_lbl: gtk::Label = builder.object("broken_default_lbl").unwrap();
@@ -668,11 +670,17 @@ impl GlobalModelSelectorDialog {
 
         Self {
             dialog,
+            main_stack,
             claw_selector,
             char_selector,
             memory_selector,
             on_open_apis,
         }
+    }
+
+    /// Switches the dialog's top-level view directly to the **Dreams** tab.
+    pub fn select_dreams_tab(&self) {
+        self.main_stack.set_visible_child_name("dreams");
     }
 
     /// Re-syncs any selector currently displaying `"ChatGPT"` after live account models load.

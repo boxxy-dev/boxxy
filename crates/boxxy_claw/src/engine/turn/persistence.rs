@@ -220,6 +220,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
 
             match title_agent.prompt(&initial_user_query).await {
                 Ok((raw_title, _, _)) => {
+                    crate::engine::summarization::report_dreams_model_success();
                     let title = raw_title
                         .trim()
                         .trim_matches('"')
@@ -233,7 +234,11 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
                         log::info!("Generated session title for {session_id_for_db}: {title}");
                     }
                 }
-                Err(_) => {
+                Err(e) => {
+                    crate::engine::summarization::report_dreams_model_failure(
+                        "session title",
+                        &format!("{e:#}"),
+                    );
                     // Allow retry on a subsequent turn if transient network/API failure occurred
                     state_for_title.lock().await.title_requested = false;
                 }

@@ -104,7 +104,11 @@ pub fn resume_claw_session(
     }
 }
 
-pub fn open_model_selection(inner: &AppWindowInner, initial_character_id: Option<String>) {
+pub fn open_model_selection(
+    inner: &AppWindowInner,
+    initial_character_id: Option<String>,
+    open_dreams: bool,
+) {
     let tx_apis = inner.tx.clone();
     let tx_model_close = inner.tx.clone();
 
@@ -200,6 +204,9 @@ pub fn open_model_selection(inner: &AppWindowInner, initial_character_id: Option
                 dialog_refresh.refresh_copilot_models();
             }
         });
+    }
+    if open_dreams {
+        dialog.select_dreams_tab();
     }
     dialog.present(Some(&inner.window));
 }

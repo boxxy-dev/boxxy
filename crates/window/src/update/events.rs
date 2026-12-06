@@ -372,7 +372,7 @@ pub fn handle_terminal_event(inner: &mut AppWindowInner, event: TerminalEvent) {
         }
         TerminalEventKind::OpenModelSelection(character_id) => {
             if is_tab_selected(inner, pos) {
-                super::claw::open_model_selection(inner, character_id);
+                super::claw::open_model_selection(inner, character_id, false);
             }
         }
         TerminalEventKind::ClawEvent(p_id, claw_event) => {

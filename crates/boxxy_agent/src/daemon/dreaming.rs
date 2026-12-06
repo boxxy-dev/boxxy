@@ -19,58 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, RwLock, watch};
 
+use boxxy_claw::engine::summarization::{DREAM_CONFIG_FAULT_KEY, classify_dreams_model_error};
 use boxxy_claw_protocol::{
     DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
 };
 use zbus::Connection;
-
-const DREAM_CONFIG_FAULT_KEY: &str = "dreaming:config-fault";
-
-/// Classifies non-transient credential, authorization, or missing-model failures in the
-/// Dream Cycle while ignoring transient network blips, rate limits (`429`), and JSON parse retries.
-fn classify_permanent_dream_error(err_msg: &str) -> Option<String> {
-    let lower = err_msg.to_ascii_lowercase();
-    if lower.contains("429")
-        || lower.contains("rate limit")
-        || lower.contains("timed out")
-        || lower.contains("timeout")
-        || lower.contains("json parse")
-        || lower.contains("connection reset")
-    {
-        return None;
-    }
-
-    if lower.contains("401")
-        || lower.contains("unauthorized")
-        || lower.contains("invalid api key")
-        || lower.contains("api key not valid")
-        || lower.contains("invalid_api_key")
-        || lower.contains("authentication")
-        || lower.contains("missing api key")
-    {
-        return Some(
-            "Authentication failed for the configured Dreams model. Check your API key or model selection."
-                .to_string(),
-        );
-    }
-    if lower.contains("403") || lower.contains("permission_denied") || lower.contains("forbidden") {
-        return Some(
-            "Access denied (403) for the configured Dreams model. Check permissions or select another model."
-                .to_string(),
-        );
-    }
-    if lower.contains("model_not_found")
-        || lower.contains("model not found")
-        || lower.contains("does not exist")
-        || lower.contains("no model configured")
-    {
-        return Some(
-            "The configured Dreams model is unavailable. Select a valid Dreams model."
-                .to_string(),
-        );
-    }
-    None
-}
 
 /// One of these snapshots what the daemon is currently doing with its
 /// spare cycles. `MaintenanceSubsystem` just formats this into a string.
@@ -290,7 +243,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                             backoff_secs,
                             err_str
                         );
-                        if let Some(summary) = classify_permanent_dream_error(&err_str) {
+                        if let Some(summary) = classify_dreams_model_error(&err_str) {
                             let notif = DaemonNotification::new(
                                 DREAM_CONFIG_FAULT_KEY,
                                 DaemonNotificationLevel::Warning,
@@ -301,6 +254,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                                 "Select Models",
                                 DaemonNotificationTarget::OpenModelSelection {
                                     character_id: None,
+                                    open_dreams: true,
                                 },
                             );
                             notifications
@@ -362,13 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn classify_permanent_dream_error_distinguishes_auth_from_transient_errors() {
-        assert!(classify_permanent_dream_error("HTTP 401 Unauthorized: invalid_api_key").is_some());
-        assert!(classify_permanent_dream_error("403 Forbidden: permission_denied").is_some());
-        assert!(classify_permanent_dream_error("Error: model_not_found").is_some());
-        assert!(classify_permanent_dream_error("HTTP 429 rate limit exceeded").is_none());
-        assert!(classify_permanent_dream_error("request timed out after 30s").is_none());
-        assert!(classify_permanent_dream_error("Dream Cycle JSON parse error: EOF").is_none());
+    fn classify_dreams_model_error_distinguishes_auth_from_transient_errors() {
+        assert!(classify_dreams_model_error("HTTP 401 Unauthorized: invalid_api_key").is_some());
+        assert!(classify_dreams_model_error("403 Forbidden: permission_denied").is_some());
+        assert!(classify_dreams_model_error("Error: model_not_found").is_some());
+        assert!(classify_dreams_model_error("HTTP 429 rate limit exceeded").is_none());
+        assert!(classify_dreams_model_error("request timed out after 30s").is_none());
+        assert!(classify_dreams_model_error("Dream Cycle JSON parse error: EOF").is_none());
     }
 
     #[test]

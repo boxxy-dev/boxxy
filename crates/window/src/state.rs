@@ -143,6 +143,7 @@ pub enum AppInput {
     SetClawActiveGlobal(bool),
     ModelSelection,
     ModelSelectionFor(Option<String>),
+    ModelSelectionDreams,
     FocusPaneById(String),
     ThemeSelected(Box<boxxy_themes::ParsedPaletteStatic>),
     CommandPalette,

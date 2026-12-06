@@ -413,10 +413,13 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             claw::reload_engine(&mut inner);
         }
         AppInput::ModelSelection => {
-            claw::open_model_selection(&inner, None);
+            claw::open_model_selection(&inner, None, false);
         }
         AppInput::ModelSelectionFor(character_id) => {
-            claw::open_model_selection(&inner, character_id);
+            claw::open_model_selection(&inner, character_id, false);
+        }
+        AppInput::ModelSelectionDreams => {
+            claw::open_model_selection(&inner, None, true);
         }
         AppInput::FocusPaneById(pane_id) => {
             notifications::focus_pane_by_id(&mut inner, &pane_id);

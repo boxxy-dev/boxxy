@@ -183,6 +183,9 @@ impl AgentInterface {
     async fn notify_settings_invalidated(&self, #[zbus(connection)] conn: &zbus::Connection) {
         log::debug!("Settings invalidated signal received from UI. Reloading cache.");
         boxxy_preferences::Settings::reload();
+        self.core
+            .notifications
+            .clear_fault(boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY);
         boxxy_claw::registry::skills::reload_if_initialized().await;
         let settings = boxxy_preferences::Settings::load();
         if !settings.enable_telemetry {

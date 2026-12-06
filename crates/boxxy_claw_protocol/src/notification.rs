@@ -20,10 +20,12 @@ pub enum DaemonNotificationTarget {
     /// Opens Preferences directly on a category slug from `PREFERENCE_CATEGORIES`
     /// (e.g. `"mcp"`, `"characters"`, `"apis"`, `"skills"`).
     OpenPreferencesPage(String),
-    /// Opens `GlobalModelSelectorDialog` (optionally pre-selecting a character UUID).
+    /// Opens `GlobalModelSelectorDialog` (optionally pre-selecting a character UUID or the Dreams tab).
     OpenModelSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         character_id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open_dreams: bool,
     },
     /// Opens `<config_dir>/boxxyclaw/characters/` in the system file manager.
     OpenCharactersFolder,
@@ -131,9 +133,17 @@ mod tests {
         assert!(minimal.action.is_none());
 
         for target in [
-            DaemonNotificationTarget::OpenModelSelection { character_id: None },
+            DaemonNotificationTarget::OpenModelSelection {
+                character_id: None,
+                open_dreams: false,
+            },
+            DaemonNotificationTarget::OpenModelSelection {
+                character_id: None,
+                open_dreams: true,
+            },
             DaemonNotificationTarget::OpenModelSelection {
                 character_id: Some("char-1".to_string()),
+                open_dreams: false,
             },
             DaemonNotificationTarget::OpenCharactersFolder,
             DaemonNotificationTarget::OpenClawDataFolder,

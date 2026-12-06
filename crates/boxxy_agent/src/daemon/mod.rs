@@ -128,6 +128,49 @@ impl DaemonCore {
             log::warn!("power: start() failed: {}; assuming AC", e);
         }
 
+        // Bridge Dreams/Memory model failures from active sessions (title generation,
+        // memory flush, wake summary) into the edge-triggered daemon notification hub.
+        {
+            let conn_for_dreams = conn.clone();
+            let ghost_for_dreams = ghost.clone();
+            let notifs_for_dreams = notifications.clone();
+            let handle = tokio::runtime::Handle::current();
+            boxxy_claw::engine::summarization::set_dreams_model_health_reporter(Some(Arc::new(
+                move |event| match event {
+                    boxxy_claw::engine::summarization::DreamsModelHealthEvent::Healthy => {
+                        notifs_for_dreams.clear_fault(
+                            boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY,
+                        );
+                    }
+                    boxxy_claw::engine::summarization::DreamsModelHealthEvent::Failed {
+                        summary,
+                    } => {
+                        let conn_c = conn_for_dreams.clone();
+                        let ghost_c = ghost_for_dreams.clone();
+                        let notifs_c = notifs_for_dreams.clone();
+                        handle.spawn(async move {
+                            let notif = DaemonNotification::new(
+                                boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY,
+                                DaemonNotificationLevel::Warning,
+                                "Dreams Model Error",
+                                summary,
+                            )
+                            .with_action(
+                                "Select Models",
+                                DaemonNotificationTarget::OpenModelSelection {
+                                    character_id: None,
+                                    open_dreams: true,
+                                },
+                            );
+                            notifs_c
+                                .notify_fault(Some(&conn_c), ghost_c.is_ghost(), notif)
+                                .await;
+                        });
+                    }
+                },
+            )));
+        }
+
         // Dream cycle: niceness-19, battery-gated, ghost-gated,
         // setting-gated. Owns its own status cell; we hand it ours so
         // `MaintenanceSubsystem::get_maintenance_status()` reads the same state.

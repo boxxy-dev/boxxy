@@ -430,8 +430,15 @@ fn dispatch_daemon_notification_target(
         DaemonNotificationTarget::OpenPreferencesPage(page) => {
             let _ = tx.send_blocking(AppInput::OpenPreferencesPage(page.clone()));
         }
-        DaemonNotificationTarget::OpenModelSelection { character_id } => {
-            let _ = tx.send_blocking(AppInput::ModelSelectionFor(character_id.clone()));
+        DaemonNotificationTarget::OpenModelSelection {
+            character_id,
+            open_dreams,
+        } => {
+            if *open_dreams {
+                let _ = tx.send_blocking(AppInput::ModelSelectionDreams);
+            } else {
+                let _ = tx.send_blocking(AppInput::ModelSelectionFor(character_id.clone()));
+            }
         }
         DaemonNotificationTarget::OpenCharactersFolder => {
             let dir = boxxy_claw_protocol::character_loader::get_characters_dir()
@@ -520,35 +527,24 @@ fn build_daemon_notification_toast_widget(
 ) -> gtk4::Widget {
     use boxxy_claw_protocol::DaemonNotificationLevel;
 
-    let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-    root.set_valign(gtk4::Align::Center);
-    root.set_margin_top(2);
-    root.set_margin_bottom(2);
-    root.set_margin_start(2);
-
-    let (icon_name, color_class) = match notif.level {
-        DaemonNotificationLevel::Info => ("dialog-information-symbolic", "accent"),
-        DaemonNotificationLevel::Warning => ("dialog-warning-symbolic", "warning"),
-        DaemonNotificationLevel::Error => ("dialog-error-symbolic", "error"),
+    let color_class = match notif.level {
+        DaemonNotificationLevel::Info => "accent",
+        DaemonNotificationLevel::Warning => "warning",
+        DaemonNotificationLevel::Error => "error",
     };
-
-    let icon = gtk4::Image::builder()
-        .icon_name(icon_name)
-        .pixel_size(18)
-        .css_classes([color_class])
-        .valign(gtk4::Align::Center)
-        .build();
-    root.append(&icon);
 
     let text_vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
     text_vbox.set_valign(gtk4::Align::Center);
+    text_vbox.set_margin_top(2);
+    text_vbox.set_margin_bottom(2);
+    text_vbox.set_margin_start(2);
     text_vbox.set_hexpand(true);
     text_vbox.set_vexpand(false);
 
     if !notif.title.trim().is_empty() {
         let title_lbl = gtk4::Label::builder()
             .label(&notif.title)
-            .css_classes(["caption", "heading"])
+            .css_classes(["caption", "heading", color_class])
             .halign(gtk4::Align::Start)
             .xalign(0.0)
             .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -570,6 +566,5 @@ fn build_daemon_notification_toast_widget(
         .build();
     text_vbox.append(&msg_lbl);
 
-    root.append(&text_vbox);
-    root.upcast()
+    text_vbox.upcast()
 }
