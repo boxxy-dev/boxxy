@@ -324,7 +324,7 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 .icon_name("view-more-symbolic")
                 .css_classes(["flat", "circular", "past-session-options-btn"])
                 .valign(gtk::Align::Center)
-                .can_focus(false)
+                .focus_on_click(false)
                 .tooltip_text("Conversation Options")
                 .build();
 
@@ -332,42 +332,46 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 .has_arrow(false)
                 .autohide(true)
                 .position(gtk::PositionType::Bottom)
+                .width_request(280)
                 .build();
             popover.add_css_class("menu");
             popover.add_css_class("past-session-popover");
-            popover.set_parent(&options_btn);
+            popover.set_parent(&ctx.sessions_box);
 
             {
                 let btn_weak = options_btn.downgrade();
+                let row_weak = row.downgrade();
                 popover.connect_visible_notify(move |pop| {
+                    let is_vis = pop.is_visible();
                     if let Some(btn) = btn_weak.upgrade() {
-                        let row = btn
-                            .ancestor(gtk::ListBoxRow::static_type())
-                            .and_downcast::<gtk::ListBoxRow>();
-                        if pop.is_visible() {
+                        if is_vis {
                             btn.add_css_class("menu-open");
-                            if let Some(r) = row {
-                                r.add_css_class("menu-open");
-                            }
                         } else {
                             btn.remove_css_class("menu-open");
-                            if let Some(r) = row {
-                                r.remove_css_class("menu-open");
-                            }
+                        }
+                    }
+                    if let Some(r) = row_weak.upgrade() {
+                        if is_vis {
+                            r.add_css_class("menu-open");
+                        } else {
+                            r.remove_css_class("menu-open");
                         }
                     }
                 });
             }
 
             let popover_cleanup = popover.clone();
-            options_btn.connect_destroy(move |_| {
-                popover_cleanup.unparent();
+            row.connect_destroy(move |_| {
+                if popover_cleanup.parent().is_some() {
+                    popover_cleanup.unparent();
+                }
             });
 
             {
                 let pop_toggle = popover.clone();
                 let active_pop_slot = ctx.active_options_popover.clone();
-                options_btn.connect_clicked(move |_| {
+                let sessions_box_weak = ctx.sessions_box.downgrade();
+                options_btn.connect_clicked(move |btn| {
                     if pop_toggle.is_visible() {
                         pop_toggle.popdown();
                     } else {
@@ -375,6 +379,16 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                             && prev != pop_toggle
                         {
                             prev.popdown();
+                        }
+                        if let Some(host) = sessions_box_weak.upgrade()
+                            && let Some(bounds) = btn.compute_bounds(&host)
+                        {
+                            pop_toggle.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+                                bounds.x().round() as i32,
+                                bounds.y().round() as i32,
+                                bounds.width().round().max(1.0) as i32,
+                                bounds.height().round().max(1.0) as i32,
+                            )));
                         }
                         pop_toggle.popup();
                     }
@@ -404,6 +418,50 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 .css_classes(["flat"])
                 .child(&pin_hbox)
                 .build();
+
+            let rename_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            rename_hbox.append(&gtk::Image::from_icon_name("boxxy-document-edit-symbolic"));
+            rename_hbox.append(
+                &gtk::Label::builder()
+                    .label("Rename Conversation")
+                    .halign(gtk::Align::Start)
+                    .hexpand(true)
+                    .xalign(0.0)
+                    .build(),
+            );
+            let rename_btn = gtk::Button::builder()
+                .css_classes(["flat"])
+                .child(&rename_hbox)
+                .build();
+
+            let rename_revealer = gtk::Revealer::builder()
+                .transition_type(gtk::RevealerTransitionType::SlideDown)
+                .transition_duration(150)
+                .reveal_child(false)
+                .build();
+
+            let rename_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            rename_row.set_margin_top(2);
+            rename_row.set_margin_bottom(4);
+            rename_row.set_margin_start(4);
+            rename_row.set_margin_end(4);
+
+            let initial_title_text = session.title.clone().unwrap_or_default();
+            let rename_entry = gtk::Entry::builder()
+                .placeholder_text("Conversation name")
+                .text(initial_title_text.trim())
+                .width_chars(24)
+                .hexpand(true)
+                .build();
+            let rename_save_btn = gtk::Button::builder()
+                .icon_name("boxxy-object-select-symbolic")
+                .css_classes(["flat", "circular", "suggested-action"])
+                .valign(gtk::Align::Center)
+                .tooltip_text("Save Name")
+                .build();
+            rename_row.append(&rename_entry);
+            rename_row.append(&rename_save_btn);
+            rename_revealer.set_child(Some(&rename_row));
 
             let del_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             del_hbox.append(&gtk::Image::from_icon_name("boxxy-user-trash-symbolic"));
@@ -469,7 +527,70 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 });
             }
 
+            {
+                let pop_weak = popover.downgrade();
+                let sid_rename = session_id.clone();
+                let ctx_for_rename = ctx.clone();
+                let entry_for_save = rename_entry.clone();
+                let commit_rename: Rc<dyn Fn()> = Rc::new(move || {
+                    let new_title = entry_for_save.text().trim().to_string();
+                    if let Some(p) = pop_weak.upgrade() {
+                        p.popdown();
+                    }
+                    if new_title.is_empty() {
+                        return;
+                    }
+                    let sid = sid_rename.clone();
+                    let ctx_refresh = ctx_for_rename.clone();
+                    glib::spawn_future_local(async move {
+                        let _ = boxxy_sys_utils::runtime()
+                            .spawn(async move {
+                                if let Ok(db) = boxxy_db::Db::new().await {
+                                    let store = boxxy_db::store::Store::new(db.pool());
+                                    let _ = store.rename_session_title(&sid, &new_title).await;
+                                }
+                            })
+                            .await;
+                        populate_past_sessions(ctx_refresh, true);
+                    });
+                });
+
+                let commit_enter = commit_rename.clone();
+                rename_entry.connect_activate(move |_| {
+                    commit_enter();
+                });
+                rename_save_btn.connect_clicked(move |_| {
+                    commit_rename();
+                });
+            }
+            {
+                let rev_toggle = rename_revealer.clone();
+                let entry_focus = rename_entry.clone();
+                let initial_for_toggle = initial_title_text;
+                rename_btn.connect_clicked(move |_| {
+                    let next = !rev_toggle.reveals_child();
+                    rev_toggle.set_reveal_child(next);
+                    if next {
+                        entry_focus.set_text(initial_for_toggle.trim());
+                        entry_focus.grab_focus();
+                        entry_focus.select_region(0, -1);
+                    }
+                });
+            }
+            {
+                let rev_weak = rename_revealer.downgrade();
+                popover.connect_visible_notify(move |pop| {
+                    if !pop.is_visible()
+                        && let Some(rev) = rev_weak.upgrade()
+                    {
+                        rev.set_reveal_child(false);
+                    }
+                });
+            }
+
             menu_vbox.append(&pin_btn);
+            menu_vbox.append(&rename_btn);
+            menu_vbox.append(&rename_revealer);
 
             if !is_active_session {
                 let current_char_id =

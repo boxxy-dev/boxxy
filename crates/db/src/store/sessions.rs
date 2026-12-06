@@ -284,6 +284,17 @@ impl Store<'_> {
         Ok(())
     }
 
+    /// Updates a session's user-chosen title while preserving `updated_at` so relative
+    /// conversation age and ordering in Past Conversations / `/resume` remain unchanged.
+    pub async fn rename_session_title(&self, session_id: &str, title: &str) -> Result<()> {
+        sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")
+            .bind(title)
+            .bind(session_id)
+            .execute(self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn update_session_pending_tasks(
         &self,
         session_id: &str,
@@ -829,6 +840,32 @@ mod tests {
         assert!(events[0].contains("\"agent_name\":\"Custom Hero\""));
         assert!(events[0].contains("\"character_id\":\"char-custom\""));
         assert!(events[1].contains("Character Switch: Custom Hero → Niko Una"));
+    }
+
+    #[tokio::test]
+    async fn test_rename_session_title_preserves_updated_at() {
+        let db = Db::new_in_memory().await.unwrap();
+        let store = Store::new(db.pool());
+
+        store.create_session("sess_rename", "Agent").await.unwrap();
+        sqlx::query("UPDATE sessions SET updated_at = '2025-01-01 00:00:00' WHERE id = ?")
+            .bind("sess_rename")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        store
+            .rename_session_title("sess_rename", "Custom Investigation")
+            .await
+            .unwrap();
+
+        let session = store.get_session("sess_rename").await.unwrap().unwrap();
+        assert_eq!(session.title.as_deref(), Some("Custom Investigation"));
+        assert_eq!(
+            session.updated_at.as_deref(),
+            Some("2025-01-01 00:00:00"),
+            "renaming a session must not alter updated_at"
+        );
     }
 
     #[tokio::test]

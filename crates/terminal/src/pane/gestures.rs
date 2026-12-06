@@ -132,6 +132,17 @@ pub(super) fn ensure_pane_app_menu(
 
     let app_menu = AppMenuComponent::new();
     app_menu.widget().set_parent(terminal);
+    {
+        let term_on_close = terminal.downgrade();
+        app_menu.widget().connect_closed(move |_| {
+            let term_idle = term_on_close.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(term) = term_idle.upgrade() {
+                    let _ = term.grab_focus();
+                }
+            });
+        });
+    }
 
     let app_menu_destroy = app_menu.clone();
     terminal.connect_destroy(move |_| {

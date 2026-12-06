@@ -234,7 +234,10 @@ impl AppWindow {
 
         let tx_cp = tx.clone();
         command_palette.widget().connect_closed(move |_| {
-            let _ = tx_cp.send_blocking(AppInput::FocusActiveTerminal);
+            let tx_idle = tx_cp.clone();
+            gtk::glib::idle_add_local_once(move || {
+                let _ = tx_idle.send_blocking(AppInput::FocusActiveTerminal);
+            });
         });
 
         let force_close = Rc::new(Cell::new(false));
@@ -325,6 +328,15 @@ impl AppWindow {
         let sidebar_menu = boxxy_terminal::AppMenuComponent::new();
         sidebar_menu.widget().set_parent(&sidebar_overlay);
         {
+            let tx_sb_menu = tx.clone();
+            sidebar_menu.widget().connect_closed(move |_| {
+                let tx_idle = tx_sb_menu.clone();
+                gtk::glib::idle_add_local_once(move || {
+                    let _ = tx_idle.send_blocking(AppInput::FocusActiveTerminal);
+                });
+            });
+        }
+        {
             let sidebar_menu_destroy = sidebar_menu.clone();
             sidebar_overlay.connect_destroy(move |_| {
                 sidebar_menu_destroy.unparent();
@@ -395,7 +407,7 @@ impl AppWindow {
         };
         frosted_container.set_tint_color(bg_rgba);
 
-        let toast_overlay = adw::ToastOverlay::new();
+            let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_child(Some(&frosted_container));
 
         window.set_content(Some(&toast_overlay));
@@ -1215,6 +1227,7 @@ impl AppWindow {
         let toggle_sidebar_btn = gtk::Button::builder()
             .icon_name("boxxy-dock-left-symbolic")
             .tooltip_text("Toggle Sidebar")
+            .focus_on_click(false)
             .action_name("win.toggle-sidebar")
             .build();
         content_header.pack_start(&toggle_sidebar_btn);

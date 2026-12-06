@@ -472,7 +472,10 @@ pub fn sidebar_visible_changed(inner: &mut AppWindowInner, _reported_visible: bo
     if visible && inner.view_stack.visible_child_name().as_deref() == Some("themes") {
         inner.theme_selector.ensure_populated();
     }
-    if !visible {
+    // `AdwOverlaySplitView` grabs focus inside its sidebar container when `show-sidebar`
+    // flips to `true`; restore focus to the active terminal when the docked sidebar opens
+    // with no modal/popover active, and when the sidebar closes.
+    if (!visible || !inner.current_settings.hide_headerbar) && !inner.has_modal_or_popover_open() {
         super::tabs::focus_active_terminal(inner);
     }
 }
@@ -737,6 +740,59 @@ mod tests {
         assert!(split_view.shows_sidebar());
         assert!(sidebar_visible);
 
+        window.destroy();
+    }
+
+    #[gtk::test]
+    fn popover_close_idle_focus_survives_window_root_popdown_reset() {
+        let _ = adw::init();
+        let window = adw::ApplicationWindow::builder().build();
+        let header = adw::HeaderBar::new();
+        let term = gtk::Text::new();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.set_content(Some(&term));
+        window.set_content(Some(&toolbar));
+        window.present();
+
+        let _ = term.grab_focus();
+        assert_eq!(
+            gtk::prelude::GtkWindowExt::focus(&window).as_ref(),
+            Some(term.upcast_ref())
+        );
+
+        // Parent a popover directly to `window` (matching `CommandPaletteComponent`),
+        // restoring terminal focus via `idle_add_local_once` on `closed`.
+        let pop = gtk::Popover::new();
+        let entry = gtk::SearchEntry::new();
+        pop.set_child(Some(&entry));
+        pop.set_parent(&window);
+
+        let term_focus = term.clone();
+        pop.connect_closed(move |_| {
+            let term_idle = term_focus.clone();
+            gtk::glib::idle_add_local_once(move || {
+                let _ = term_idle.grab_focus();
+            });
+        });
+
+        pop.popup();
+        let _ = entry.grab_focus();
+        while gtk::glib::MainContext::default().iteration(false) {}
+
+        pop.popdown();
+        for _ in 0..4 {
+            while gtk::glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert_eq!(
+            gtk::prelude::GtkWindowExt::focus(&window).as_ref(),
+            Some(term.upcast_ref()),
+            "focus must return to the terminal rather than AdwHeaderBar's close button"
+        );
+
+        pop.unparent();
         window.destroy();
     }
 }

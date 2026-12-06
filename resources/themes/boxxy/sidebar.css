@@ -49,8 +49,8 @@
     font-weight: 700;
 }
 
-.navigation-sidebar > row:hover:not(:selected):active,
-.navigation-sidebar > row:selected:active {
+.navigation-sidebar > row:not(.menu-open):hover:not(:selected):active,
+.navigation-sidebar > row:not(.menu-open):selected:active {
     transform: var(--boxxy-press-translate);
     box-shadow: 1px 1px 0px @boxxy_shadow;
 }
