@@ -136,6 +136,7 @@ pub async fn start_services_with_options(
                 core.state.clone(),
                 core.dream_status.clone(),
                 core.power.clone(),
+                Some(core.db.clone()),
             ),
         );
 
@@ -193,7 +194,7 @@ mod tests {
                 )
                 .serve_at(
                     "/dev/boxxy/BoxxyTerminal/Agent/Maintenance",
-                    MaintenanceSubsystem::new(state, dream_status, power_monitor),
+                    MaintenanceSubsystem::new(state, dream_status, power_monitor, None),
                 )
                 .build(),
             Builder::unix_stream(p1).p2p().build(),

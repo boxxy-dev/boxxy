@@ -1,5 +1,6 @@
 pub mod dreaming;
 pub mod lifecycle;
+pub mod mcp_cache_store;
 pub mod notifications;
 pub mod power;
 pub mod priority;
@@ -46,6 +47,16 @@ impl DaemonCore {
         let db = boxxy_db::Db::new().await.unwrap_or_else(|e| {
             panic!("Fatal error: failed to initialize database: {}", e);
         });
+
+        // Attach SQLite-backed MCP catalog persistence before any D-Bus or Claw session turns run
+        // so Turn 1 cold starts hydrate cached tool lists in < 1 ms without blocking on `npx`/`uvx`.
+        mcp_cache_store::prune_expired_mcp_cache(&db).await;
+        boxxy_mcp::manager::global_manager()
+            .await
+            .set_catalog_store(Some(Arc::new(mcp_cache_store::DbMcpCatalogStore::new(
+                db.clone(),
+            ))))
+            .await;
 
         // The daemon is the single source of truth. Character assignments are
         // now purely in-memory and restart-safe by virtue of the client-tracking
@@ -180,6 +191,20 @@ impl DaemonCore {
         // MCP background health monitor: warms up configured MCP servers at startup,
         // periodically checks local/active MCP server liveness while any UI window is attached,
         // and pushes `McpStatusChanged` over D-Bus whenever a server connects or disconnects.
+        {
+            let conn_for_listener = conn.clone();
+            let handle_for_listener = tokio::runtime::Handle::current();
+            boxxy_mcp::manager::global_manager()
+                .await
+                .set_status_listener(Some(Arc::new(move |statuses| {
+                    boxxy_claw_protocol::characters::update_mcp_status_cache(statuses.clone());
+                    let conn_c = conn_for_listener.clone();
+                    handle_for_listener.spawn(async move {
+                        crate::ipc::emit_mcp_status_changed(&conn_c, &statuses).await;
+                    });
+                })))
+                .await;
+        }
         let conn_for_mcp = conn.clone();
         let ghost_for_mcp = ghost.clone();
         let notifs_for_mcp = notifications.clone();
@@ -302,15 +327,18 @@ impl DaemonCore {
         }
 
         // Zombie-guard sweeper: sweeps detached idle sessions (> 4h TTL, viewer_count == 0),
-        // reaps idle prompt-only detached shells, prunes expired `Exited` records, and returns
-        // freed glibc arena pages to the OS when no Claw turns are actively running.
+        // reaps idle prompt-only detached shells, prunes expired `Exited` records and stale MCP
+        // catalog cache rows, and returns freed glibc arena pages to the OS when no Claw turns
+        // are actively running.
         let pty_registry = core.state.pty_registry.clone();
+        let db_for_sweep = db.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(crate::pty::registry::SWEEP_INTERVAL);
             loop {
                 tick.tick().await;
                 crate::pty::reap_idle_detached_shells(&pty_registry).await;
                 pty_registry.sweep_zombies().await;
+                mcp_cache_store::prune_expired_mcp_cache(&db_for_sweep).await;
                 if !session_manager_for_sweep.lock().await.has_in_flight_turn() {
                     drop(
                         tokio::task::spawn_blocking(boxxy_sys_utils::memory::release_free_memory)

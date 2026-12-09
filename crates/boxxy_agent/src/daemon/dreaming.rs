@@ -228,6 +228,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                     Ok(()) => {
                         consecutive_failures = 0;
                         notifications.clear_fault(DREAM_CONFIG_FAULT_KEY);
+                        super::mcp_cache_store::prune_expired_mcp_cache(&db).await;
                         status_task.set(DreamStatus::Idle).await;
                         let _ = boxxy_sys_utils::memory::release_free_memory();
                         // Don't re-run immediately; give the kernel/LLM budget a

@@ -1,4 +1,5 @@
 mod breaker;
+pub mod cache_store;
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +17,12 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell, RwLock};
 
 pub use self::breaker::CircuitBreakerOpenError;
 use self::breaker::{CircuitBreakerState, PERMANENT_CONFIG_COOLDOWN, TRANSIENT_COOLDOWN};
+pub use self::cache_store::{
+    MAX_PERSISTED_DISCOVERY_AGE_MS, McpCatalogStore, PersistedToolList, server_config_fingerprint,
+};
+use self::cache_store::{
+    HydratedPayload, compute_config_fingerprint, current_epoch_ms, validate_and_parse_persisted,
+};
 use crate::catalog::{McpCatalogPlan, ServerCatalogEntry, assemble_catalog_plan};
 use crate::client::error::{
     format_service_error, is_anyhow_connection_refused, is_permanent_failure, is_session_expired,
@@ -28,6 +35,10 @@ use crate::rig_bridge::tool::{DynamicMcpTool, McpToolObserver};
 
 pub type McpClientWrapper = RunningService<RoleClient, BoxxyClientHandler>;
 
+/// Callback invoked whenever background warm-connection or circuit-breaker transitions
+/// alter the effective `[(server_name, is_available)]` set.
+pub type McpStatusListener = Arc<dyn Fn(Vec<(String, bool)>) + Send + Sync>;
+
 /// Grace period for `RunningService::close_with_timeout`: accommodates `rmcp 3.12`'s
 /// 3s stdin-EOF wait + `SIGTERM` + 3s wait on Stdio and 5s `DELETE` cleanup on HTTP.
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(7);
@@ -35,10 +46,14 @@ const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(7);
 #[derive(Debug, Clone)]
 pub(super) struct CachedToolList {
     pub(super) tools: Vec<McpToolDefinition>,
-    /// Optional expiration derived from `rmcp 3.12`'s merged `ttlMs` cache hint across pages.
-    /// `None` when the server omitted `ttlMs` (e.g. stateful `2025-11-25` sessions that
+    /// Optional expiration derived from `rmcp 3.12`'s merged `ttlMs` cache hint across pages
+    /// (or remaining persisted staleness budget when hydrated from [`McpCatalogStore`]).
+    /// `None` when a live server omitted `ttlMs` (stateful `2025-11-25` sessions that
     /// invalidate via `notifications/tools/list_changed`).
     pub(super) expires_at: Option<Instant>,
+    /// `true` when loaded optimistically from [`McpCatalogStore`] prior to a live
+    /// `tools/list` verification in the current daemon lifetime.
+    pub(super) hydrated_from_store: bool,
 }
 
 impl CachedToolList {
@@ -88,6 +103,19 @@ impl StdioBinaryStamp {
     }
 }
 
+struct WarmRefreshGuard {
+    manager: Weak<McpClientManager>,
+    server_name: String,
+}
+
+impl Drop for WarmRefreshGuard {
+    fn drop(&mut self) {
+        if let Some(mgr) = self.manager.upgrade() {
+            mgr.warm_refresh_in_flight.lock().remove(&self.server_name);
+        }
+    }
+}
+
 pub struct McpClientManager {
     self_weak: Weak<Self>,
     configs: RwLock<HashMap<String, McpServerConfig>>,
@@ -95,11 +123,18 @@ pub struct McpClientManager {
     stdio_stamps: RwLock<HashMap<String, StdioBinaryStamp>>,
     tool_cache: RwLock<HashMap<String, CachedToolList>>,
     failed_servers: RwLock<HashMap<String, CircuitBreakerState>>,
+    catalog_store: RwLock<Option<Arc<dyn McpCatalogStore>>>,
+    status_listener: RwLock<Option<McpStatusListener>>,
     /// Per-server single-flight mutex preventing duplicate process spawns / HTTP handshakes
     /// when concurrent callers invoke `ensure_client` for the same disconnected server.
     connect_locks: SyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     /// Per-server single-flight mutex coalescing concurrent cold `tools/list` fetches.
     tool_fetch_locks: SyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Tracks servers with an active background cold-start warm-connect/refresh task.
+    warm_refresh_in_flight: SyncMutex<HashSet<String>>,
+    /// Tracks servers that have completed at least one live `tools/list` check in this process
+    /// lifetime so post-TTL refreshes always query the live server rather than re-hydrating SQLite.
+    live_verified_servers: SyncMutex<HashSet<String>>,
     /// Monotonic per-server generation counter preventing an in-flight `list_all_tools`
     /// response from overwriting a concurrent `notifications/tools/list_changed` invalidation.
     cache_generations: SyncMutex<HashMap<String, u64>>,
@@ -127,11 +162,60 @@ impl McpClientManager {
             stdio_stamps: RwLock::new(HashMap::new()),
             tool_cache: RwLock::new(HashMap::new()),
             failed_servers: RwLock::new(HashMap::new()),
+            catalog_store: RwLock::new(None),
+            status_listener: RwLock::new(None),
             connect_locks: SyncMutex::new(HashMap::new()),
             tool_fetch_locks: SyncMutex::new(HashMap::new()),
+            warm_refresh_in_flight: SyncMutex::new(HashSet::new()),
+            live_verified_servers: SyncMutex::new(HashSet::new()),
             cache_generations: SyncMutex::new(HashMap::new()),
             last_plan_stamp: SyncMutex::new(None),
         })
+    }
+
+    /// Attaches or replaces the optional persistent catalog store (e.g. `boxxy-db` SQLite cache).
+    pub async fn set_catalog_store(&self, store: Option<Arc<dyn McpCatalogStore>>) {
+        *self.catalog_store.write().await = store;
+    }
+
+    /// Registers or clears the callback notified when background warm-connection tasks alter
+    /// server availability.
+    pub async fn set_status_listener(&self, listener: Option<McpStatusListener>) {
+        *self.status_listener.write().await = listener;
+    }
+
+    /// Registers `listener` only if no status listener is currently configured (allowing
+    /// headless callers to bind a local cache updater without overriding a daemon D-Bus hook).
+    pub async fn set_status_listener_if_unset(&self, listener: McpStatusListener) {
+        let mut slot = self.status_listener.write().await;
+        if slot.is_none() {
+            *slot = Some(listener);
+        }
+    }
+
+    async fn notify_status_listener(&self) {
+        let listener = self.status_listener.read().await.clone();
+        if let Some(cb) = listener {
+            let statuses = self.cached_server_statuses().await;
+            cb(statuses);
+        }
+    }
+
+    /// Disconnects all active in-memory MCP sessions and clears volatile caches while
+    /// preserving `configs` and the attached [`McpCatalogStore`] (used to simulate cold
+    /// daemon restarts in integration tests).
+    pub async fn drop_in_memory_sessions(&self) {
+        self.clear_plan_stamp();
+        self.live_verified_servers.lock().clear();
+        self.failed_servers.write().await.clear();
+        self.stdio_stamps.write().await.clear();
+        self.tool_cache.write().await.clear();
+        let clients: Vec<(String, Arc<McpClientWrapper>)> =
+            self.active_clients.write().await.drain().collect();
+        for (name, client) in clients {
+            self.bump_generation(&name);
+            Self::shutdown_client_gracefully(&name, client);
+        }
     }
 
     /// Returns the most recent valid [`McpCatalogPlan`] fingerprint if no server's tool list
@@ -147,6 +231,16 @@ impl McpClientManager {
 
     fn clear_plan_stamp(&self) {
         *self.last_plan_stamp.lock() = None;
+    }
+
+    fn tighten_plan_stamp_expiry(&self, candidate_expiry: Option<Instant>) {
+        let Some(exp) = candidate_expiry else {
+            return;
+        };
+        let mut guard = self.last_plan_stamp.lock();
+        if let Some(stamp) = guard.as_mut() {
+            stamp.expires_at = Some(stamp.expires_at.map_or(exp, |cur| cur.min(exp)));
+        }
     }
 
     fn generation_sum(&self) -> u64 {
@@ -191,6 +285,71 @@ impl McpClientManager {
         *entry = entry.wrapping_add(1);
         drop(gens);
         self.clear_plan_stamp();
+    }
+
+    async fn invalidate_persisted_cache(&self, server_name: &str) {
+        let store = self.catalog_store.read().await.clone();
+        if let Some(store) = store {
+            store.invalidate(server_name).await;
+        }
+    }
+
+    async fn persist_tools_to_store(
+        &self,
+        server_name: &str,
+        tools: &[McpToolDefinition],
+        bounded_ttl: Option<Duration>,
+    ) {
+        let Some(store) = self.catalog_store.read().await.clone() else {
+            return;
+        };
+        let Some(cfg) = self.configs.read().await.get(server_name).cloned() else {
+            return;
+        };
+        let stamp = match &cfg.transport {
+            McpTransport::Stdio { command, .. } => {
+                let recorded = self.stdio_stamps.read().await.get(server_name).cloned();
+                recorded.or_else(|| StdioBinaryStamp::probe(command))
+            }
+            McpTransport::Http { .. } => None,
+        };
+        let Ok(tools_json) = serde_json::to_string(tools) else {
+            return;
+        };
+        let fp = compute_config_fingerprint(&cfg, stamp.as_ref());
+        let fetched_at_ms = current_epoch_ms();
+        let expires_at_ms = bounded_ttl.map(|ttl| {
+            let delta = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+            fetched_at_ms.saturating_add(delta)
+        });
+        store
+            .save(
+                server_name,
+                &fp,
+                PersistedToolList {
+                    tools_json,
+                    fetched_at_ms,
+                    expires_at_ms,
+                },
+            )
+            .await;
+    }
+
+    async fn evict_unverified_hydrated_cache(&self, server_name: &str) {
+        let removed = {
+            let mut cache = self.tool_cache.write().await;
+            if cache
+                .get(server_name)
+                .is_some_and(|entry| entry.hydrated_from_store)
+            {
+                cache.remove(server_name).is_some()
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.bump_generation(server_name);
+        }
     }
 
     fn shutdown_client_gracefully(name: &str, client: Arc<McpClientWrapper>) {
@@ -251,6 +410,7 @@ impl McpClientManager {
         reason: String,
     ) {
         self.evict_if_same_client(server_name, client).await;
+        self.invalidate_persisted_cache(server_name).await;
         self.failed_servers.write().await.insert(
             server_name.to_string(),
             CircuitBreakerState {
@@ -268,6 +428,7 @@ impl McpClientManager {
         failed_snapshot: &HashMap<String, CircuitBreakerState>,
         to_disconnect: &mut Vec<String>,
         to_reset_breaker: &mut Vec<String>,
+        to_invalidate_store: &mut Vec<String>,
     ) {
         let McpTransport::Stdio { command, .. } = &cfg.transport else {
             return;
@@ -277,6 +438,7 @@ impl McpClientManager {
             if live_stamp.as_ref() != Some(prev_stamp) {
                 to_disconnect.push(server_name.to_string());
                 to_reset_breaker.push(server_name.to_string());
+                to_invalidate_store.push(server_name.to_string());
             }
         } else if failed_snapshot.contains_key(server_name) && live_stamp.is_some() {
             // Binary was installed after an earlier PermanentConfigError.
@@ -292,6 +454,7 @@ impl McpClientManager {
     pub async fn update_configs(&self, servers: Vec<McpServerConfig>) {
         let mut to_disconnect: Vec<String> = Vec::new();
         let mut to_reset_breaker: Vec<String> = Vec::new();
+        let mut to_invalidate_store: Vec<String> = Vec::new();
         let mut removed_completely: Vec<String> = Vec::new();
         let mut catalog_policy_changed = false;
 
@@ -313,12 +476,16 @@ impl McpClientManager {
                     None => {
                         to_disconnect.push(old_name.clone());
                         to_reset_breaker.push(old_name.clone());
+                        to_invalidate_store.push(old_name.clone());
                         removed_completely.push(old_name.clone());
                         catalog_policy_changed = true;
                     }
                     Some(new_cfg) if !same_connection_config(old_cfg, new_cfg) => {
                         to_disconnect.push(old_name.clone());
                         to_reset_breaker.push(old_name.clone());
+                        if old_cfg.transport != new_cfg.transport {
+                            to_invalidate_store.push(old_name.clone());
+                        }
                         catalog_policy_changed = true;
                     }
                     Some(same_conn_cfg) => {
@@ -332,6 +499,7 @@ impl McpClientManager {
                             &failed_snapshot,
                             &mut to_disconnect,
                             &mut to_reset_breaker,
+                            &mut to_invalidate_store,
                         );
                     }
                 }
@@ -360,12 +528,19 @@ impl McpClientManager {
             }
         }
 
+        if !to_invalidate_store.is_empty() {
+            for name in &to_invalidate_store {
+                self.invalidate_persisted_cache(name).await;
+            }
+        }
+
         if to_disconnect.is_empty() {
             return;
         }
 
         for name in &to_disconnect {
             self.bump_generation(name);
+            self.live_verified_servers.lock().remove(name);
         }
 
         if !removed_completely.is_empty() {
@@ -412,10 +587,12 @@ impl McpClientManager {
         }
     }
 
-    /// Invalidates the local tool cache (and `rmcp`'s per-page response cache) for a server.
+    /// Invalidates the local tool cache, persisted catalog store entry, and `rmcp`'s per-page
+    /// response cache for a server.
     pub async fn invalidate_tool_cache(&self, server_name: &str) {
         self.bump_generation(server_name);
         self.tool_cache.write().await.remove(server_name);
+        self.invalidate_persisted_cache(server_name).await;
         let client_opt = self.active_clients.read().await.get(server_name).cloned();
         if let Some(client) = client_opt {
             client.peer().clear_response_cache().await;
@@ -484,6 +661,7 @@ impl McpClientManager {
         self.connect_with_retries(server_name, &config).await
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn connect_with_retries(
         &self,
         server_name: &str,
@@ -533,7 +711,15 @@ impl McpClientManager {
                             .await
                             .insert(server_name.to_string(), stamp);
                     }
-                    self.bump_generation(server_name);
+                    let has_hydrated_cache = self
+                        .tool_cache
+                        .read()
+                        .await
+                        .get(server_name)
+                        .is_some_and(|c| c.hydrated_from_store);
+                    if !has_hydrated_cache {
+                        self.bump_generation(server_name);
+                    }
                     self.failed_servers.write().await.remove(server_name);
                     self.active_clients
                         .write()
@@ -592,46 +778,354 @@ impl McpClientManager {
                 last_error: final_err.to_string(),
             },
         );
+        self.evict_unverified_hydrated_cache(server_name).await;
+        if permanent_failure {
+            self.invalidate_persisted_cache(server_name).await;
+        }
 
         Err(final_err)
     }
 
-    async fn read_fresh_cached_tools(&self, server_name: &str) -> Option<Vec<McpToolDefinition>> {
+    async fn read_fresh_cached_tools_state(
+        &self,
+        server_name: &str,
+    ) -> Option<(Vec<McpToolDefinition>, bool)> {
         let now = Instant::now();
         let cache = self.tool_cache.read().await;
         cache
             .get(server_name)
             .filter(|entry| entry.is_fresh(now))
+            .map(|entry| (entry.tools.clone(), entry.hydrated_from_store))
+    }
+
+    async fn read_fresh_verified_tools(&self, server_name: &str) -> Option<Vec<McpToolDefinition>> {
+        let now = Instant::now();
+        let cache = self.tool_cache.read().await;
+        cache
+            .get(server_name)
+            .filter(|entry| !entry.hydrated_from_store && entry.is_fresh(now))
             .map(|entry| entry.tools.clone())
     }
 
-    /// Returns the cached tools for a server. If not cached, expired per SEP-2549 `ttlMs`,
-    /// or if the underlying client connection has closed, connects and fetches all tool pages
-    /// via `list_all_tools_with_cache_hint()`.
-    pub async fn get_tools(&self, server_name: &str) -> Option<Vec<McpToolDefinition>> {
+    async fn inspect_active_client(&self, server_name: &str) -> Option<Arc<McpClientWrapper>> {
+        {
+            let clients = self.active_clients.read().await;
+            match clients.get(server_name) {
+                Some(client) if !client.is_closed() && !client.is_transport_closed() => {
+                    return Some(client.clone());
+                }
+                None => return None,
+                Some(_) => {}
+            }
+        }
+
+        let stale_dead = {
+            let mut clients = self.active_clients.write().await;
+            if let Some(client) = clients.get(server_name) {
+                if !client.is_closed() && !client.is_transport_closed() {
+                    return Some(client.clone());
+                }
+                clients.remove(server_name)
+            } else {
+                None
+            }
+        };
+
+        if let Some(dead) = stale_dead {
+            self.bump_generation(server_name);
+            self.tool_cache.write().await.remove(server_name);
+            Self::shutdown_client_gracefully(server_name, dead);
+        }
+        None
+    }
+
+    async fn try_hydrate_from_store(
+        &self,
+        server_name: &str,
+        cfg: &McpServerConfig,
+    ) -> Option<CachedToolList> {
+        let store = self.catalog_store.read().await.clone()?;
+
+        if self
+            .failed_servers
+            .read()
+            .await
+            .get(server_name)
+            .and_then(|b| b.open_error(server_name))
+            .is_some()
+        {
+            return None;
+        }
+
+        let live_stamp = match &cfg.transport {
+            McpTransport::Stdio { command, .. } => Some(StdioBinaryStamp::probe(command)?),
+            McpTransport::Http { url, .. } => {
+                if is_loopback_http_url(url) && !probe_loopback_http_port(url).await {
+                    self.failed_servers
+                        .write()
+                        .await
+                        .entry(server_name.to_string())
+                        .or_insert_with(|| CircuitBreakerState {
+                            tripped_at: Instant::now(),
+                            cooldown: TRANSIENT_COOLDOWN,
+                            last_error: "Connection refused".to_string(),
+                        });
+                    return None;
+                }
+                None
+            }
+        };
+
+        let fp = compute_config_fingerprint(cfg, live_stamp.as_ref());
+        let persisted = store.load(server_name, &fp).await?;
+
+        match validate_and_parse_persisted(&persisted, current_epoch_ms()) {
+            HydratedPayload::Valid {
+                tools,
+                remaining_ttl,
+            } => {
+                if let Some(stamp) = live_stamp {
+                    self.stdio_stamps
+                        .write()
+                        .await
+                        .insert(server_name.to_string(), stamp);
+                }
+                Some(CachedToolList {
+                    tools,
+                    expires_at: Instant::now().checked_add(remaining_ttl),
+                    hydrated_from_store: true,
+                })
+            }
+            HydratedPayload::Stale => {
+                store.invalidate(server_name).await;
+                None
+            }
+            HydratedPayload::Corrupt => {
+                warn!("MCP: Purging corrupted persisted tool catalog for '{server_name}'");
+                store.invalidate(server_name).await;
+                None
+            }
+        }
+    }
+
+    fn spawn_background_warm_refresh(&self, server_name: &str) {
+        let Some(manager) = self.self_weak.upgrade() else {
+            return;
+        };
+        if !self
+            .warm_refresh_in_flight
+            .lock()
+            .insert(server_name.to_string())
+        {
+            return;
+        }
+
+        let name = server_name.to_string();
+        let guard = WarmRefreshGuard {
+            manager: self.self_weak.clone(),
+            server_name: name.clone(),
+        };
+        tokio::spawn(async move {
+            let _guard = guard;
+            manager.run_background_warm_refresh(&name).await;
+        });
+    }
+
+    async fn run_background_warm_refresh(&self, server_name: &str) {
+        if !self.configs.read().await.contains_key(server_name) {
+            return;
+        }
+
         let client = match self.ensure_client(server_name).await {
             Ok(c) => c,
             Err(e) => {
                 if e.downcast_ref::<CircuitBreakerOpenError>().is_some() {
-                    debug!("{e}");
+                    debug!("MCP warm refresh skipped for '{server_name}': {e}");
                 } else {
-                    error!("Failed to connect to MCP server '{server_name}': {e}");
+                    warn!("MCP background warm connect failed for '{server_name}': {e}");
                 }
-                return None;
+                self.evict_unverified_hydrated_cache(server_name).await;
+                self.notify_status_listener().await;
+                return;
             }
         };
 
-        if let Some(tools) = self.read_fresh_cached_tools(server_name).await {
+        let fetch_gate = self.server_tool_fetch_lock(server_name);
+        let _fetch_guard = fetch_gate.lock().await;
+        if self.read_fresh_verified_tools(server_name).await.is_some() {
+            self.notify_status_listener().await;
+            return;
+        }
+
+        if self
+            .fetch_live_tools_with_reconnect(server_name, client)
+            .await
+            .is_none()
+        {
+            self.evict_unverified_hydrated_cache(server_name).await;
+            self.invalidate_persisted_cache(server_name).await;
+        }
+        self.notify_status_listener().await;
+    }
+
+    /// Verifies TCP port liveness for loopback HTTP MCP servers (`127.0.0.1`, `[::1]`, `localhost`),
+    /// evicting stopped live sessions or tripping/clearing transient circuit breakers in `< 0.5 ms`.
+    /// Returns `false` when the server is a loopback HTTP endpoint whose port is closed.
+    async fn reconcile_loopback_liveness(
+        &self,
+        server_name: &str,
+        cfg: &McpServerConfig,
+        already_live: bool,
+    ) -> bool {
+        let McpTransport::Http { url, .. } = &cfg.transport else {
+            return true;
+        };
+        if !is_loopback_http_url(url) {
+            return true;
+        }
+
+        let port_open = probe_loopback_http_port(url).await;
+        if already_live && !port_open {
+            info!("MCP: Local server '{server_name}' is no longer listening; disconnecting.");
+            self.bump_generation(server_name);
+            let removed = self.active_clients.write().await.remove(server_name);
+            self.tool_cache.write().await.remove(server_name);
+            if let Some(client) = removed {
+                Self::shutdown_client_gracefully(server_name, client);
+            }
+            self.failed_servers.write().await.insert(
+                server_name.to_string(),
+                CircuitBreakerState {
+                    tripped_at: Instant::now(),
+                    cooldown: TRANSIENT_COOLDOWN,
+                    last_error: "Local server stopped listening".to_string(),
+                },
+            );
+            false
+        } else if !already_live && port_open {
+            self.failed_servers.write().await.remove(server_name);
+            true
+        } else if !already_live && !port_open {
+            self.evict_unverified_hydrated_cache(server_name).await;
+            self.failed_servers
+                .write()
+                .await
+                .entry(server_name.to_string())
+                .or_insert_with(|| CircuitBreakerState {
+                    tripped_at: Instant::now(),
+                    cooldown: TRANSIENT_COOLDOWN,
+                    last_error: "Connection refused".to_string(),
+                });
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Returns the cached tools for a server.
+    ///
+    /// On cold startup (when no live client has listed tools yet), hydrates immediately from
+    /// [`McpCatalogStore`] in `< 1 ms` after verifying local preconditions (circuit breaker,
+    /// `Stdio` binary stamp on `PATH`, or loopback HTTP TCP port liveness) and spawns a
+    /// background warm-connect task. Otherwise connects and fetches all tool pages via
+    /// `list_all_tools_with_cache_hint()`.
+    pub async fn get_tools(&self, server_name: &str) -> Option<Vec<McpToolDefinition>> {
+        let cfg = self.configs.read().await.get(server_name).cloned()?;
+        let mut live_client = self.inspect_active_client(server_name).await;
+
+        if !self
+            .reconcile_loopback_liveness(server_name, &cfg, live_client.is_some())
+            .await
+        {
+            return None;
+        }
+        if live_client.is_none()
+            && self
+                .failed_servers
+                .read()
+                .await
+                .get(server_name)
+                .and_then(|b| b.open_error(server_name))
+                .is_some()
+        {
+            return None;
+        }
+
+        if let Some((tools, hydrated_from_store)) =
+            self.read_fresh_cached_tools_state(server_name).await
+        {
+            if hydrated_from_store {
+                self.spawn_background_warm_refresh(server_name);
+            }
+            return Some(tools);
+        }
+
+        if self.catalog_store.read().await.is_some()
+            && !self.live_verified_servers.lock().contains(server_name)
+        {
+            let fetch_gate = self.server_tool_fetch_lock(server_name);
+            let fetch_guard = fetch_gate.lock().await;
+
+            if let Some((tools, hydrated_from_store)) =
+                self.read_fresh_cached_tools_state(server_name).await
+            {
+                if hydrated_from_store {
+                    self.spawn_background_warm_refresh(server_name);
+                }
+                return Some(tools);
+            }
+
+            let gen_before = self.current_generation(server_name);
+            if let Some(hydrated_entry) = self.try_hydrate_from_store(server_name, &cfg).await
+                && self.current_generation(server_name) == gen_before
+                && self.configs.read().await.contains_key(server_name)
+            {
+                let tools = hydrated_entry.tools.clone();
+                self.tool_cache
+                    .write()
+                    .await
+                    .insert(server_name.to_string(), hydrated_entry);
+                drop(fetch_guard);
+                self.spawn_background_warm_refresh(server_name);
+                return Some(tools);
+            }
+        }
+
+        let client = match live_client.take() {
+            Some(c) => c,
+            None => match self.ensure_client(server_name).await {
+                Ok(c) => c,
+                Err(e) => {
+                    if e.downcast_ref::<CircuitBreakerOpenError>().is_some() {
+                        debug!("{e}");
+                    } else {
+                        error!("Failed to connect to MCP server '{server_name}': {e}");
+                    }
+                    return None;
+                }
+            },
+        };
+
+        if let Some(tools) = self.read_fresh_verified_tools(server_name).await {
             return Some(tools);
         }
 
         let fetch_gate = self.server_tool_fetch_lock(server_name);
         let _fetch_guard = fetch_gate.lock().await;
 
-        if let Some(tools) = self.read_fresh_cached_tools(server_name).await {
+        if let Some(tools) = self.read_fresh_verified_tools(server_name).await {
             return Some(tools);
         }
 
+        self.fetch_live_tools_with_reconnect(server_name, client)
+            .await
+    }
+
+    async fn fetch_live_tools_with_reconnect(
+        &self,
+        server_name: &str,
+        client: Arc<McpClientWrapper>,
+    ) -> Option<Vec<McpToolDefinition>> {
         match self.fetch_tools_once(server_name, &client).await {
             ToolFetchOutcome::Ready(tools) => Some(tools),
             ToolFetchOutcome::AuthRequired(reason) => {
@@ -668,6 +1162,7 @@ impl McpClientManager {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn fetch_tools_once(
         &self,
         server_name: &str,
@@ -680,17 +1175,27 @@ impl McpClientManager {
             .peer_info()
             .is_some_and(|info| info.capabilities.tools.is_none())
         {
-            self.commit_tools_if_current(
-                server_name,
-                client,
-                start_gen,
-                CachedToolList {
-                    tools: Vec::new(),
-                    expires_at: None,
-                },
-            )
-            .await;
-            return ToolFetchOutcome::Ready(Vec::new());
+            self.live_verified_servers
+                .lock()
+                .insert(server_name.to_string());
+            let empty_tools = Vec::new();
+            if self
+                .commit_tools_if_current(
+                    server_name,
+                    client,
+                    start_gen,
+                    CachedToolList {
+                        tools: empty_tools.clone(),
+                        expires_at: None,
+                        hydrated_from_store: false,
+                    },
+                )
+                .await
+            {
+                self.persist_tools_to_store(server_name, &empty_tools, None)
+                    .await;
+            }
+            return ToolFetchOutcome::Ready(empty_tools);
         }
 
         let timeout = self.configs.read().await.get(server_name).map_or_else(
@@ -700,10 +1205,18 @@ impl McpClientManager {
 
         let merged =
             match tokio::time::timeout(timeout, client.list_all_tools_with_cache_hint()).await {
-                Ok(Ok(merged)) => merged,
+                Ok(Ok(merged)) => {
+                    self.live_verified_servers
+                        .lock()
+                        .insert(server_name.to_string());
+                    merged
+                }
                 Ok(Err(e)) => {
                     let formatted = format_service_error(&e);
                     if e.is_authorization_required() {
+                        self.live_verified_servers
+                            .lock()
+                            .insert(server_name.to_string());
                         error!("Failed to list tools for MCP server '{server_name}': {formatted}");
                         return ToolFetchOutcome::AuthRequired(formatted);
                     }
@@ -727,40 +1240,54 @@ impl McpClientManager {
             };
 
         // Honor SEP-2549 merged cache hints across paginated `tools/list` responses:
-        // - `Some(0)`: server explicitly forbids caching (dynamic tool catalog).
+        // - `Some(0)`: server explicitly forbids caching (dynamic tool catalog) — never persisted.
         // - `Some(ms)`: cache up to the earliest page expiry, bounded by `MAX_CLIENT_CACHE_TTL`.
         // - `None`: server omitted `ttlMs` (legacy stateful session); cache until `list_changed`.
         match merged.ttl_ms {
             Some(0) => {
                 if self.current_generation(server_name) == start_gen {
                     self.tool_cache.write().await.remove(server_name);
+                    self.clear_plan_stamp();
+                    self.invalidate_persisted_cache(server_name).await;
                 }
             }
             Some(ms) => {
                 let bounded_ttl = Duration::from_millis(ms).min(MAX_CLIENT_CACHE_TTL);
                 let expires_at = Instant::now().checked_add(bounded_ttl);
-                self.commit_tools_if_current(
-                    server_name,
-                    client,
-                    start_gen,
-                    CachedToolList {
-                        tools: merged.items.clone(),
-                        expires_at,
-                    },
-                )
-                .await;
+                if self
+                    .commit_tools_if_current(
+                        server_name,
+                        client,
+                        start_gen,
+                        CachedToolList {
+                            tools: merged.items.clone(),
+                            expires_at,
+                            hydrated_from_store: false,
+                        },
+                    )
+                    .await
+                {
+                    self.persist_tools_to_store(server_name, &merged.items, Some(bounded_ttl))
+                        .await;
+                }
             }
             None => {
-                self.commit_tools_if_current(
-                    server_name,
-                    client,
-                    start_gen,
-                    CachedToolList {
-                        tools: merged.items.clone(),
-                        expires_at: None,
-                    },
-                )
-                .await;
+                if self
+                    .commit_tools_if_current(
+                        server_name,
+                        client,
+                        start_gen,
+                        CachedToolList {
+                            tools: merged.items.clone(),
+                            expires_at: None,
+                            hydrated_from_store: false,
+                        },
+                    )
+                    .await
+                {
+                    self.persist_tools_to_store(server_name, &merged.items, None)
+                        .await;
+                }
             }
         }
 
@@ -773,7 +1300,7 @@ impl McpClientManager {
         client: &Arc<McpClientWrapper>,
         expected_gen: u64,
         entry: CachedToolList,
-    ) {
+    ) -> bool {
         let still_same_client = self
             .active_clients
             .read()
@@ -781,19 +1308,61 @@ impl McpClientManager {
             .get(server_name)
             .is_some_and(|cur| Arc::ptr_eq(cur, client));
         if !still_same_client {
-            return;
+            return false;
         }
 
         if self.current_generation(server_name) == expected_gen {
-            self.tool_cache
-                .write()
-                .await
-                .insert(server_name.to_string(), entry);
+            let new_expiry = entry.expires_at;
+            let mut cache = self.tool_cache.write().await;
+            let tools_unchanged = cache
+                .get(server_name)
+                .is_some_and(|prev| prev.tools == entry.tools);
+            cache.insert(server_name.to_string(), entry);
+            drop(cache);
+
+            if tools_unchanged {
+                self.tighten_plan_stamp_expiry(new_expiry);
+            } else {
+                self.clear_plan_stamp();
+            }
+            true
         } else {
             debug!(
                 "MCP: Skipping stale tool-list cache commit for '{server_name}' after concurrent invalidation"
             );
+            false
         }
+    }
+
+    /// Returns `[(server_name, is_available)]` sorted alphabetically from in-memory connection
+    /// and hydrated catalog state without spawning child processes or blocking on remote I/O.
+    pub async fn cached_server_statuses(&self) -> Vec<(String, bool)> {
+        let mut names: Vec<String> = self.configs.read().await.keys().cloned().collect();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        names.sort();
+
+        let now = Instant::now();
+        let clients = self.active_clients.read().await;
+        let cache = self.tool_cache.read().await;
+        let failed = self.failed_servers.read().await;
+
+        names
+            .into_iter()
+            .map(|name| {
+                let is_live = clients
+                    .get(&name)
+                    .is_some_and(|c| !c.is_closed() && !c.is_transport_closed());
+                let has_open_breaker = failed
+                    .get(&name)
+                    .and_then(|b| b.open_error(&name))
+                    .is_some();
+                let has_fresh_cache = cache.get(&name).is_some_and(|c| c.is_fresh(now));
+                let available = is_live || (has_fresh_cache && !has_open_breaker);
+                (name, available)
+            })
+            .collect()
     }
 
     async fn check_single_server_status(
@@ -801,11 +1370,6 @@ impl McpClientManager {
         name: String,
         cfg: McpServerConfig,
     ) -> (String, bool) {
-        let loopback_url = match &cfg.transport {
-            McpTransport::Http { url, .. } if is_loopback_http_url(url) => Some(url.as_str()),
-            _ => None,
-        };
-
         let already_live = self
             .active_clients
             .read()
@@ -813,39 +1377,11 @@ impl McpClientManager {
             .get(&name)
             .is_some_and(|c| !c.is_closed() && !c.is_transport_closed());
 
-        if let Some(url) = loopback_url {
-            let port_open = probe_loopback_http_port(url).await;
-            if already_live && !port_open {
-                info!("MCP: Local server '{name}' is no longer listening; disconnecting.");
-                self.bump_generation(&name);
-                let removed = self.active_clients.write().await.remove(&name);
-                self.tool_cache.write().await.remove(&name);
-                if let Some(client) = removed {
-                    Self::shutdown_client_gracefully(&name, client);
-                }
-                self.failed_servers.write().await.insert(
-                    name.clone(),
-                    CircuitBreakerState {
-                        tripped_at: Instant::now(),
-                        cooldown: TRANSIENT_COOLDOWN,
-                        last_error: "Local server stopped listening".to_string(),
-                    },
-                );
-                return (name, false);
-            } else if !already_live && port_open {
-                self.failed_servers.write().await.remove(&name);
-            } else if !already_live && !port_open {
-                self.failed_servers
-                    .write()
-                    .await
-                    .entry(name.clone())
-                    .or_insert_with(|| CircuitBreakerState {
-                        tripped_at: Instant::now(),
-                        cooldown: TRANSIENT_COOLDOWN,
-                        last_error: "Connection refused".to_string(),
-                    });
-                return (name, false);
-            }
+        if !self
+            .reconcile_loopback_liveness(&name, &cfg, already_live)
+            .await
+        {
+            return (name, false);
         }
 
         if already_live {
@@ -935,9 +1471,9 @@ impl McpClientManager {
             let Some(raw_tools) = tools_opt else {
                 continue;
             };
-            let Some(fallback_client) = client_weaks.get(&name).cloned() else {
-                continue;
-            };
+            // Cold-hydrated catalogs may not have a live `active_clients` entry yet; `Weak::new()`
+            // delegates on-demand connection to `McpClientManager::ensure_client` when invoked.
+            let fallback_client = client_weaks.get(&name).cloned().unwrap_or_default();
             entries.push(ServerCatalogEntry::from_raw_tools(
                 name,
                 timeout_ms,
@@ -975,8 +1511,7 @@ impl McpClientManager {
                     break;
                 };
                 if let Some(exp) = cached_entry.expires_at {
-                    earliest_expiry =
-                        Some(earliest_expiry.map_or(exp, |cur| cur.min(exp)));
+                    earliest_expiry = Some(earliest_expiry.map_or(exp, |cur| cur.min(exp)));
                 }
             }
             drop(cache);
@@ -1032,7 +1567,8 @@ impl McpClientManager {
                     timeout_ms: server.timeout_ms,
                     observer: observer.clone(),
                 };
-                if let Some(tool) = dynamic_tool.to_dynamic_tool_with_schema(entry.translated_schema)
+                if let Some(tool) =
+                    dynamic_tool.to_dynamic_tool_with_schema(entry.translated_schema)
                 {
                     rig_tools.push(tool);
                 }

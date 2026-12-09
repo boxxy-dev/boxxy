@@ -36,6 +36,7 @@ boxxy-model-selection = { path = "../model_selection" }
 boxxy-ai-core = { path = "../ai_core" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-claw = { path = "../boxxy_claw" }
+boxxy-mcp = { path = "../boxxy_mcp" }
 boxxy-sys-utils = { workspace = true }
 sqlx = { workspace = true }
 parking_lot = { workspace = true }

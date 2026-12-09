@@ -9,14 +9,21 @@ pub struct MaintenanceSubsystem {
     state: AgentState,
     dream_status: DreamStatusCell,
     power: PowerMonitor,
+    db: Option<boxxy_db::Db>,
 }
 
 impl MaintenanceSubsystem {
-    pub fn new(state: AgentState, dream_status: DreamStatusCell, power: PowerMonitor) -> Self {
+    pub fn new(
+        state: AgentState,
+        dream_status: DreamStatusCell,
+        power: PowerMonitor,
+        db: Option<boxxy_db::Db>,
+    ) -> Self {
         Self {
             state,
             dream_status,
             power,
+            db,
         }
     }
 }
@@ -49,6 +56,9 @@ impl MaintenanceSubsystem {
 
     async fn trigger_maintenance_now(&self) -> fdo::Result<()> {
         log::info!("Manual maintenance triggered via D-Bus");
+        if let Some(db) = &self.db {
+            crate::daemon::mcp_cache_store::prune_expired_mcp_cache(db).await;
+        }
         boxxy_telemetry::flush_journal().await;
         Ok(())
     }

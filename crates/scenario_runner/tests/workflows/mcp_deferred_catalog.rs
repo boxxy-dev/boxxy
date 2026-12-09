@@ -20,6 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 struct MockHttpMcpServer {
     url: String,
     tools: Arc<parking_lot::RwLock<Vec<Value>>>,
+    delay_ms: Arc<std::sync::atomic::AtomicU64>,
     task: JoinHandle<()>,
 }
 
@@ -30,14 +31,18 @@ impl MockHttpMcpServer {
             .expect("bind mock MCP listener");
         let addr = listener.local_addr().expect("mock MCP local_addr");
         let tools = Arc::new(parking_lot::RwLock::new(tools_payload));
+        let delay_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let tools_bg = Arc::clone(&tools);
+        let delay_bg = Arc::clone(&delay_ms);
 
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let tools_conn = Arc::clone(&tools_bg);
+                let delay_conn = Arc::clone(&delay_bg);
                 tokio::spawn(async move {
                     let snapshot = tools_conn.read().clone();
-                    let _ = handle_mcp_http_request(stream, &snapshot).await;
+                    let delay = delay_conn.load(std::sync::atomic::Ordering::SeqCst);
+                    let _ = handle_mcp_http_request(stream, &snapshot, delay).await;
                 });
             }
         });
@@ -45,12 +50,17 @@ impl MockHttpMcpServer {
         Self {
             url: format!("http://{addr}/mcp"),
             tools,
+            delay_ms,
             task,
         }
     }
 
     fn push_tool(&self, tool: Value) {
         self.tools.write().push(tool);
+    }
+
+    fn set_delay_ms(&self, ms: u64) {
+        self.delay_ms.store(ms, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -60,7 +70,11 @@ impl Drop for MockHttpMcpServer {
     }
 }
 
-async fn handle_mcp_http_request(mut stream: TcpStream, tools: &[Value]) -> anyhow::Result<()> {
+async fn handle_mcp_http_request(
+    mut stream: TcpStream,
+    tools: &[Value],
+    delay_ms: u64,
+) -> anyhow::Result<()> {
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0_u8; 4096];
     let header_end;
@@ -104,6 +118,10 @@ async fn handle_mcp_http_request(mut stream: TcpStream, tools: &[Value]) -> anyh
         let resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         stream.write_all(resp.as_bytes()).await?;
         return Ok(());
+    }
+
+    if delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
     }
 
     let slice_end = (body_start + content_len).min(buf.len());
@@ -383,5 +401,82 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
         final_reqs[5].system_prompt_text()
     );
 
+    // --- Phase 4: Simulated cold daemon restart with SQLite `mcp_tool_cache` & slow MCP servers ---
+    let docs_fp = boxxy_mcp::manager::server_config_fingerprint(&http_server_cfg(
+        "docs_srv",
+        &docs_srv.url,
+        true,
+    ));
+    let studio_fp = boxxy_mcp::manager::server_config_fingerprint(&http_server_cfg(
+        "scene_studio",
+        &studio_srv.url,
+        false,
+    ));
+    let db_store = boxxy_db::store::Store::new(ws.db.pool());
+    assert!(
+        db_store
+            .get_mcp_tool_cache("docs_srv", &docs_fp)
+            .await
+            .unwrap()
+            .is_some(),
+        "docs_srv catalog must be persisted in SQLite mcp_tool_cache"
+    );
+    assert!(
+        db_store
+            .get_mcp_tool_cache("scene_studio", &studio_fp)
+            .await
+            .unwrap()
+            .is_some(),
+        "scene_studio catalog must be persisted in SQLite mcp_tool_cache"
+    );
+
+    // Inject 600ms delay per MCP RPC (discover + tools/list = 1,200ms if Turn 1 blocked!)
+    // and drop all in-memory MCP sessions to simulate a cold `boxxy-agent` restart.
+    docs_srv.set_delay_ms(600);
+    studio_srv.set_delay_ms(600);
+    boxxy_mcp::manager::global_manager()
+        .await
+        .drop_in_memory_sessions()
+        .await;
+
+    let mut cold_pane = ws
+        .spawn_pane("pane-mcp-cold", 1)
+        .await
+        .expect("spawn cold pane");
+    cold_pane.wait_ready(TIMEOUT).await.expect("cold ready");
+
+    ws.llm
+        .push_step(MockStep::text("Answered instantly on cold start from SQLite MCP cache."));
+    let cold_start = std::time::Instant::now();
+    cold_pane
+        .send_query("Give a quick greeting without calling external tools.")
+        .await
+        .expect("send cold turn 1");
+    let (cold_reply, _) = cold_pane
+        .wait_for_diagnosis(TIMEOUT)
+        .await
+        .expect("cold turn 1");
+    let cold_turn_elapsed = cold_start.elapsed();
+    assert!(cold_reply.contains("SQLite MCP cache"));
+    assert!(
+        cold_turn_elapsed < Duration::from_millis(500),
+        "Cold Turn 1 must hydrate MCP catalog from SQLite without blocking on 1,200ms MCP handshakes (elapsed: {cold_turn_elapsed:?})"
+    );
+
+    let cold_reqs = ws.llm.main_requests();
+    assert_eq!(cold_reqs.len(), 7);
+    let cold_req = &cold_reqs[6];
+    assert!(
+        cold_req
+            .tool_names()
+            .contains(&"docs_srv__lookup_reference".to_string())
+            && cold_req
+                .system_prompt_text()
+                .contains("- scene_studio (11 tools)"),
+        "Cold-hydrated Turn 1 must carry both pinned inline tools and deferred [MCP SERVERS] block"
+    );
+
+    docs_srv.set_delay_ms(0);
+    studio_srv.set_delay_ms(0);
     ws.teardown().await;
 }

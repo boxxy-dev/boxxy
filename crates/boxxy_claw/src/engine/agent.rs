@@ -989,13 +989,19 @@ pub async fn create_claw_agent(
     };
     // Always sync the latest configs before building tools
     mcp_manager.update_configs(config.mcp_servers.clone()).await;
-    // Probe server liveness first so loopback servers that came online clear their circuit
-    // breaker and stopped servers are evicted before assembling the agent's toolset.
-    let mcp_statuses = mcp_manager.get_server_statuses().await;
-    boxxy_claw_protocol::characters::update_mcp_status_cache(mcp_statuses.clone());
+    mcp_manager
+        .set_status_listener_if_unset(Arc::new(|statuses| {
+            boxxy_claw_protocol::characters::update_mcp_status_cache(statuses);
+        }))
+        .await;
+    // Assembles the catalog plan without blocking Turn 1 on cold servers already cached in SQLite
+    // (while still probing loopback HTTP ports in < 1 ms to evict stopped local servers or clear
+    // recovered transient circuit breakers).
     let mcp_plan = mcp_manager
         .build_catalog_plan(Some(approval_handler.clone()))
         .await;
+    let mcp_statuses = mcp_manager.cached_server_statuses().await;
+    boxxy_claw_protocol::characters::update_mcp_status_cache(mcp_statuses.clone());
     let (tool_server, mcp_preamble_section, mcp_catalog_fingerprint) =
         mcp_plan.into_parts(tool_server);
 

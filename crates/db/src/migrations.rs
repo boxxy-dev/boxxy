@@ -27,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LEGACY_MIN_SUPPORTED_PRAGMA_VERSION: i32 = 15;
 
 /// Informational `PRAGMA user_version` written alongside journal updates for external SQLite tools.
-const INFORMATIONAL_USER_VERSION: i32 = 18;
+const INFORMATIONAL_USER_VERSION: i32 = 19;
 
 const SCHEMA_LATEST_SQL: &str = include_str!("../migrations/schema_latest.sql");
 
@@ -75,6 +75,13 @@ pub const MIGRATIONS: &[Migration] = &[
         foreign_keys: true,
         up: MigrationUp::Sql(include_str!(
             "../migrations/20261126000001_add_broadcast_tables.sql"
+        )),
+    },
+    Migration {
+        id: "20261209000001_add_mcp_tool_cache",
+        foreign_keys: true,
+        up: MigrationUp::Sql(include_str!(
+            "../migrations/20261209000001_add_mcp_tool_cache.sql"
         )),
     },
 ];

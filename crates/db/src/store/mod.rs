@@ -2,6 +2,7 @@
 
 mod broadcasts;
 mod interactions;
+mod mcp_cache;
 mod memories;
 mod msgbar;
 mod sessions;

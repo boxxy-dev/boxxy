@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS broadcast_meta (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mcp_tool_cache (
+    server_name TEXT PRIMARY KEY,
+    config_fingerprint TEXT NOT NULL,
+    tools_json TEXT NOT NULL,
+    fetched_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER
+);
+
 -- Relational indexes for hot-path lookups, FK cascades, and background hygiene/dreaming
 CREATE INDEX IF NOT EXISTS idx_sessions_pinned_updated ON sessions(pinned DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_claw_events_session_id ON claw_events(session_id);

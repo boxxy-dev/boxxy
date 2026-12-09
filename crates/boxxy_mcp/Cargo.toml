@@ -25,6 +25,7 @@ runtime = [
     "dep:rig",
     "dep:rmcp",
     "dep:serde_json",
+    "dep:sha2",
     "dep:thiserror",
     "dep:tokio",
 ]
@@ -42,6 +43,7 @@ reqwest = { workspace = true, optional = true }
 rig = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "net", "process", "sync", "time", "macros", "rt"] }
 

@@ -73,6 +73,7 @@ impl TestWorkspace {
         let db = Db::new().await.context("initialize isolated boxxy-db")?;
         {
             let store = boxxy_db::store::Store::new(db.pool());
+            let _ = store.prune_expired_mcp_tool_cache(i64::MAX, 1).await;
             if let Ok(stale) = store.get_undreamed_interactions().await
                 && !stale.is_empty()
             {
@@ -80,6 +81,12 @@ impl TestWorkspace {
                 let _ = store.mark_interactions_as_dreamed(&ids).await;
             }
         }
+        boxxy_mcp::manager::global_manager()
+            .await
+            .set_catalog_store(Some(Arc::new(
+                boxxy_agent::daemon::mcp_cache_store::DbMcpCatalogStore::new(db.clone()),
+            )))
+            .await;
 
         set_active_claims(Vec::new());
 

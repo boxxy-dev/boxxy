@@ -68,9 +68,11 @@ Top-level orchestration interface, split into focused submodules:
 
 ### `maintenance/` — `dev.boxxy.BoxxyTerminal.Agent.Maintenance`
 
-Background-work status surface. `get_maintenance_status()` returns one of `idle`, `disabled`, `paused_on_battery`, `paused_ui_attached`, `running`. `is_on_battery()` exposes the current UPower reading. `trigger_maintenance_now()` flushes the telemetry journal. The actual maintenance work is driven by modules under `daemon/` (below).
+Background-work status surface. `get_maintenance_status()` returns one of `idle`, `disabled`, `paused_on_battery`, `paused_ui_attached`, `running`. `is_on_battery()` exposes the current UPower reading. `trigger_maintenance_now()` prunes expired `mcp_tool_cache` rows and flushes the telemetry journal. The actual maintenance work is driven by modules under `daemon/` (below).
 
 ### `daemon/` — lifecycle + scheduling primitives
+
+- **`daemon::mcp_cache_store` (`DbMcpCatalogStore`)**: bridges `boxxy_mcp::manager::McpCatalogStore` to `boxxy-db`'s `mcp_tool_cache` table (attached to `global_manager()` at daemon startup alongside a D-Bus `McpStatusChanged` listener, and pruned on startup, periodic zombie-sweeper ticks, Dream Cycle completions, and `trigger_maintenance_now()`).
 
 - **`daemon::power::PowerMonitor`**: subscribes to `org.freedesktop.UPower.OnBattery` on the **system** D-Bus (`Connection::system`) and streams `PropertiesChanged` events into a `watch::Receiver<bool>`, stopping cleanly on `Connection::is_closed()`. Graceful fallback to permanent-AC when the system bus or UPower isn't reachable (containers, VMs, minimal desktops) so unrelated work isn't accidentally blocked.
 - **`daemon::lifecycle::GhostMode`**: derives a `client_count == 0` bool from a `watch::Sender<usize>` incremented by `claim_startup_token()` (each UI process calls this once on connect) and decremented via the `NameOwnerChanged` owner tracker on disconnect. Subsystems clone the receiver cheaply to gate their own work.

@@ -44,6 +44,7 @@ async fn update_configs_filters_disabled_and_invalidates_modified() {
         CachedToolList {
             tools: vec![],
             expires_at: None,
+            hydrated_from_store: false,
         },
     );
 
@@ -71,6 +72,7 @@ async fn tool_list_changed_notification_invalidates_manager_tool_cache_and_block
         CachedToolList {
             tools: vec![],
             expires_at: None,
+            hydrated_from_store: false,
         },
     );
 
@@ -143,17 +145,20 @@ async fn tool_list_changed_notification_invalidates_manager_tool_cache_and_block
     );
 
     // A late in-flight `tools/list` started under `stale_gen` must NOT repopulate the cache.
-    manager
-        .commit_tools_if_current(
-            "live-srv",
-            &client,
-            stale_gen,
-            CachedToolList {
-                tools: vec![],
-                expires_at: None,
-            },
-        )
-        .await;
+    assert!(
+        !manager
+            .commit_tools_if_current(
+                "live-srv",
+                &client,
+                stale_gen,
+                CachedToolList {
+                    tools: vec![],
+                    expires_at: None,
+                    hydrated_from_store: false,
+                },
+            )
+            .await
+    );
     assert!(
         !manager.tool_cache.read().await.contains_key("live-srv"),
         "stale generation commit must be rejected"
@@ -751,7 +756,7 @@ async fn permanent_failures_reports_config_and_auth_faults_but_ignores_offline_t
     let mut http_cfg = sample_stdio_config("local-dev", "echo");
     http_cfg.transport = McpTransport::Http {
         url: "http://127.0.0.1:19999/mcp".to_string(),
-        headers: Default::default(),
+        headers: HashMap::default(),
         streamable: true,
     };
     let perm_cfg = sample_stdio_config("bad-auth", "nonexistent_mcp_binary_xyz");
@@ -783,7 +788,10 @@ async fn permanent_failures_reports_config_and_auth_faults_but_ignores_offline_t
 
     // Disabling / removing the server clears its fault immediately.
     manager.update_configs(Vec::new()).await;
-    assert!(manager.permanent_failures().await.is_empty());
+    assert_eq!(
+        manager.permanent_failures().await,
+        [] as [(String, String); 0]
+    );
 }
 
 #[cfg(unix)]
@@ -833,6 +841,7 @@ async fn replacing_stdio_binary_on_disk_invalidates_cache_and_resets_breaker_on_
         CachedToolList {
             tools: vec![],
             expires_at: None,
+            hydrated_from_store: false,
         },
     );
 

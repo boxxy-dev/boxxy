@@ -197,6 +197,16 @@ impl StoredBroadcastArticle {
     }
 }
 
+/// Persisted MCP server tool catalog cached across daemon restarts for sub-millisecond cold start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
+pub struct McpToolCacheRecord {
+    pub server_name: String,
+    pub config_fingerprint: String,
+    pub tools_json: String,
+    pub fetched_at_ms: i64,
+    pub expires_at_ms: Option<i64>,
+}
+
 impl Interaction {
     #[must_use]
     pub fn parse_embedding(blob: Option<&[u8]>) -> Option<Vec<f32>> {
