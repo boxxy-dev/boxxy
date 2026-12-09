@@ -74,6 +74,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
 
         state_lock.history = kept;
         state_lock.flushed_watermark = new_watermark;
+        state_lock.media_budget.reset();
         if state_lock.context_tokens > 0 && pre_compact_bytes > 0 {
             let post_compact_bytes =
                 serde_json::to_string(&state_lock.history).map_or(0, |s| s.len());

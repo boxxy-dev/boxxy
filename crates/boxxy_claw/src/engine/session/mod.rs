@@ -147,6 +147,9 @@ pub struct SessionState {
     /// Base64-encoded user images attached or `@file`-referenced in the active turn,
     /// allowing `generate_image` to edit pasted/attached images without a disk path.
     pub current_turn_user_images: Vec<String>,
+    /// Learned per-session multimodal image count / byte budget (with ~25% headroom),
+    /// reset automatically on exchange-boundary compaction or model switches.
+    pub media_budget: crate::engine::turn::media_limits::SessionMediaBudget,
     /// Lock-light snapshot of the currently running turn's committed messages and active step
     /// so `/btw` side queries observe live mid-turn tool results and warm KV cache prefixes.
     pub in_flight_snapshot: Arc<std::sync::Mutex<InFlightSnapshot>>,
@@ -225,12 +228,10 @@ impl SessionState {
         }
 
         // Only salvage onto an uncommitted turn whose trailing message in `self.history`
-        // is still the initial user prompt pushed by `spawn_turn` (not a tool result or assistant reply).
-        let ends_at_uncommitted_prompt = matches!(
-            self.history.last(),
-            Some(Message::User { content }) if content.iter().all(|c| c.as_tool_result().is_none())
-        );
-        if !ends_at_uncommitted_prompt {
+        // is a `Message::User` (either the initial user prompt pushed by `spawn_turn` or
+        // an earlier pre-retry `ToolResult` from the same turn; settled turns end in `Assistant`).
+        let ends_at_uncommitted_turn = matches!(self.history.last(), Some(Message::User { .. }));
+        if !ends_at_uncommitted_turn {
             return (0, salvaged_usage);
         }
 
@@ -288,6 +289,7 @@ impl SessionState {
         self.current_turn_trace.clear();
         self.generated_images_this_turn.clear();
         self.current_turn_user_images.clear();
+        self.media_budget.reset();
         self.pending_lazy_diagnosis = None;
         self.pending_proposal_summary = None;
         self.terminal_command_accepted = false;
@@ -459,6 +461,7 @@ impl ClawSession {
                 current_turn_trace: Vec::new(),
                 generated_images_this_turn: Vec::new(),
                 current_turn_user_images: Vec::new(),
+                media_budget: crate::engine::turn::media_limits::SessionMediaBudget::default(),
                 in_flight_snapshot: Arc::new(std::sync::Mutex::new(InFlightSnapshot::default())),
                 last_turn_paused_queue: false,
                 autonomous_wake_in_flight: false,

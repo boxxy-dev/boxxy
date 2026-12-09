@@ -2,6 +2,7 @@ pub mod btw;
 pub mod file_refs;
 pub mod history;
 mod incognito;
+pub mod media_limits;
 pub mod multimodal;
 pub mod persistence;
 pub mod skills;
@@ -259,6 +260,7 @@ pub fn spawn_turn(
             state_lock.read_file_hashes.clear();
             state_lock.last_snapshot_hash = None;
             state_lock.last_turn_snapshots.clear();
+            state_lock.media_budget.reset();
         }
 
         let user_authored_prompt = extract_user_authored_prompt(&prompt_clone).to_string();
@@ -704,7 +706,7 @@ pub fn spawn_turn(
         }
 
         // 5. Prepare History (Perspective-flipped for the current speaker)
-        let final_history = history::prepare_query_history_for_speaker(
+        let mut final_history = history::prepare_query_history_for_speaker(
             history,
             history_len,
             &character_id,
@@ -724,16 +726,24 @@ pub fn spawn_turn(
                 .await;
         }
 
-        let query_for_chat = multimodal::build_interleaved_user_message(
+        let mut query_for_chat = multimodal::build_interleaved_user_message(
             &prompt_clone,
             &turn_tail,
             images_clone,
             &image_meta_clone,
         );
-        let in_flight_snapshot = {
+        let (in_flight_snapshot, active_media_budget) = {
             let state_lock = state.lock().await;
-            state_lock.in_flight_snapshot.clone()
+            (state_lock.in_flight_snapshot.clone(), state_lock.media_budget)
         };
+        media_limits::enforce_media_budget(
+            &mut final_history,
+            &mut query_for_chat,
+            active_media_budget,
+            false,
+        );
+        let fallback_history = final_history.clone();
+        let fallback_prompt = query_for_chat.clone();
         let stream_ctx = crate::engine::agent::TurnStreamContext {
             tx_ui: tx_ui.clone(),
             state: state.clone(),
@@ -748,12 +758,60 @@ pub fn spawn_turn(
             let _in_flight_guard = InFlightClearGuard {
                 slot: in_flight_snapshot.clone(),
             };
-            let res = agent
+            let mut res = agent
                 .chat_streaming(query_for_chat, final_history, Some(stream_ctx))
                 .await;
-            if res.is_err() {
+            if let Err(ref err) = res {
+                let captured_attempt: Option<Vec<rig::message::Message>> = {
+                    let snap = in_flight_snapshot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    snap.messages
+                        .as_ref()
+                        .map(|arcs| arcs.iter().map(|m| (**m).clone()).collect())
+                };
                 let (_, salvaged_usage) = state.lock().await.salvage_in_flight_tool_steps();
                 salvaged_on_stream_err = salvaged_usage;
+
+                if let Some(failure) = media_limits::classify_prompt_error(err) {
+                    let (mut retry_history, mut retry_prompt) = match captured_attempt {
+                        Some(mut msgs) if !msgs.is_empty() => {
+                            let prompt_msg = msgs.pop().unwrap_or(fallback_prompt);
+                            (msgs, prompt_msg)
+                        }
+                        _ => (fallback_history, fallback_prompt),
+                    };
+
+                    if let Some(trimmed) = media_limits::learn_and_trim_for_retry(
+                        failure,
+                        &mut retry_history,
+                        &mut retry_prompt,
+                        &state,
+                    )
+                    .await
+                    {
+                        log::warn!(
+                            "Pane {pane_id} ({agent_name}): Self-healing {failure:?} by trimming {trimmed} image(s) and retrying once."
+                        );
+                        let retry_ctx = crate::engine::agent::TurnStreamContext {
+                            tx_ui: tx_ui.clone(),
+                            state: state.clone(),
+                            in_flight_snapshot: in_flight_snapshot.clone(),
+                            agent_name: agent_name.clone(),
+                            character_id: character_id.clone(),
+                        };
+                        res = agent
+                            .chat_streaming(retry_prompt, retry_history, Some(retry_ctx))
+                            .await;
+                        if res.is_ok() {
+                            salvaged_on_stream_err = false;
+                        } else {
+                            let (_, retry_salvaged_usage) =
+                                state.lock().await.salvage_in_flight_tool_steps();
+                            salvaged_on_stream_err |= retry_salvaged_usage;
+                        }
+                    }
+                }
             }
             res
         };
@@ -1268,6 +1326,13 @@ pub(super) fn format_turn_error(err: &rig::completion::PromptError) -> String {
                     let status = report.http_status.unwrap_or(401);
                     return format!(
                         "**Authentication Failed (HTTP {status}):** Please verify your API key and permissions in **Preferences -> APIs**.\n```\n{}\n```",
+                        report.message
+                    );
+                }
+
+                if report.http_status == Some(413) {
+                    return format!(
+                        "**Request Payload Too Large (HTTP 413):** This prompt or attachment exceeded the provider's maximum request size.\n\nTry attaching smaller files or run `/clear` to trim older context.\n```\n{}\n```",
                         report.message
                     );
                 }

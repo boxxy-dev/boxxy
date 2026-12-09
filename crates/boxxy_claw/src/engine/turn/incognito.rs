@@ -2,7 +2,7 @@ use crate::engine::{ClawEngineEvent, ClawMessage, session::SessionState};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use super::{history, multimodal};
+use super::{history, media_limits, multimodal};
 
 /// Executes an ephemeral `/incognito` turn:
 /// - Sends ONLY the raw user prompt (and any pasted images) + in-memory incognito conversation history.
@@ -31,7 +31,7 @@ pub(super) async fn run_incognito_turn(
         session_ctx
     };
 
-    let (history, history_len, api_keys, ollama_url) = {
+    let (history, history_len, api_keys, ollama_url, active_media_budget) = {
         let mut state_lock = state.lock().await;
         // Push ONLY the user's raw text — zero identity, CWD, snapshot, memories, or user profile.
         let history_prompt =
@@ -46,6 +46,7 @@ pub(super) async fn run_incognito_turn(
             l,
             state_lock.api_keys.clone(),
             state_lock.ollama_url.clone(),
+            state_lock.media_budget,
         )
     };
 
@@ -68,17 +69,25 @@ pub(super) async fn run_incognito_turn(
         },
     );
 
-    let final_history =
+    let mut final_history =
         history::prepare_query_history_for_speaker(history, history_len, &character_id, &agent_name);
 
-    let query_for_chat =
+    let mut query_for_chat =
         multimodal::build_interleaved_user_message(&prompt, "", images, &image_meta);
+    media_limits::enforce_media_budget(
+        &mut final_history,
+        &mut query_for_chat,
+        active_media_budget,
+        false,
+    );
+    let mut retry_history = final_history.clone();
+    let mut retry_prompt = query_for_chat.clone();
     let mut incognito_trace: Vec<boxxy_claw_protocol::TurnTraceItem> = Vec::new();
     let tx_for_thoughts = tx_ui.clone();
     let name_for_thoughts = agent_name.clone();
     let cid_for_thoughts = character_id.clone();
 
-    match agent
+    let mut stream_res = agent
         .chat_streaming(
             query_for_chat,
             final_history,
@@ -102,7 +111,53 @@ pub(super) async fn run_incognito_turn(
             },
             |_partial_text| {},
         )
+        .await;
+
+    if let Err(ref err) = stream_res
+        && let Some(failure) = media_limits::classify_prompt_error(err)
+        && let Some(trimmed) = media_limits::learn_and_trim_for_retry(
+            failure,
+            &mut retry_history,
+            &mut retry_prompt,
+            &state,
+        )
         .await
+    {
+        log::warn!(
+            "Pane {pane_id} ({agent_name}): Incognito recovering from {failure:?} by trimming {trimmed} image(s) and retrying once."
+        );
+        incognito_trace.clear();
+        let tx_retry = tx_ui.clone();
+        let name_retry = agent_name.clone();
+        let cid_retry = character_id.clone();
+        stream_res = agent
+            .chat_streaming(
+                retry_prompt,
+                retry_history,
+                |raw_thought, dur_ms| {
+                    if let Some((summary, clean_body)) =
+                        boxxy_claw_protocol::extract_reasoning_summary(&raw_thought)
+                    {
+                        let item = boxxy_claw_protocol::TurnTraceItem::Thought {
+                            summary,
+                            content: clean_body,
+                            duration_ms: Some(dur_ms),
+                        };
+                        incognito_trace.push(item.clone());
+                        let _ = tx_retry.try_send(ClawEngineEvent::TurnTraceProgress {
+                            agent_name: name_retry.clone(),
+                            character_id: cid_retry.clone(),
+                            item: Some(item),
+                            active_status: None,
+                        });
+                    }
+                },
+                |_partial_text| {},
+            )
+            .await;
+    }
+
+    match stream_res
     {
         Ok((response, usage_opt, _messages)) => {
             let _ = tx_ui

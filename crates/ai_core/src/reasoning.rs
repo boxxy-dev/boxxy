@@ -157,6 +157,9 @@ pub fn recommended_max_tokens_for_reasoning(
     reasoning: Option<Reasoning>,
     endpoints: &[OpenAiCompatibleEndpoint],
 ) -> Option<u64> {
+    if matches!(provider, ModelProvider::Copilot(_, _)) {
+        return None;
+    }
     let Some(Reasoning::Budget { tokens }) = reasoning else {
         return None;
     };

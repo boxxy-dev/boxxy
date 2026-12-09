@@ -2,23 +2,71 @@
 
 use super::{ATTACHMENTS_CONTEXT_MARKER, extract_user_authored_prompt};
 use boxxy_claw_protocol::ImageAttachmentMeta;
+use std::borrow::Cow;
+use std::fmt::Write as _;
 
-pub(crate) fn sniff_base64_image_media_type(b64: &str) -> rig::message::ImageMediaType {
+/// Validates a base64 image payload (stripping any accidental `data:<mime>;base64,` prefix
+/// or embedded ASCII whitespace, verifying full base64 decoding, and requiring a recognized
+/// `PNG`/`JPEG`/`WEBP`/`GIF` magic-byte header via [`rig::message::ImageMediaType::sniff`]).
+///
+/// Returns `(canonical_standard_base64, media_type)` when valid, or `None` if the payload
+/// is empty, corrupted base64, or non-image data.
+#[must_use]
+pub(crate) fn validate_base64_image(
+    raw_b64: &str,
+) -> Option<(String, rig::message::ImageMediaType)> {
     use base64::Engine as _;
 
-    let trimmed = b64.trim();
-    // Decode up to 16 base64 chars (12 raw bytes — covers PNG, JPEG, GIF, and RIFF/WEBP headers)
-    // onto the stack without heap allocation.
-    let take = trimmed.len().min(16) & !3;
-    let mut buf = [0_u8; 12];
-    if take >= 4
-        && let Ok(n) = base64::engine::general_purpose::STANDARD
-            .decode_slice(&trimmed.as_bytes()[..take], &mut buf)
-        && let Some(media) = rig::message::ImageMediaType::sniff(&buf[..n])
+    let mut trimmed = raw_b64.trim();
+    if trimmed.len() > 12
+        && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"data:")
+        && let Some(comma_pos) = trimmed[..trimmed.len().min(128)].find(',')
+        && trimmed[..comma_pos]
+            .to_ascii_lowercase()
+            .ends_with(";base64")
     {
-        return media;
+        trimmed = trimmed[comma_pos + 1..].trim();
     }
-    rig::message::ImageMediaType::PNG
+
+    let clean: Cow<'_, str> = if trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
+        Cow::Owned(
+            trimmed
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace())
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(trimmed)
+    };
+    if clean.is_empty() {
+        return None;
+    }
+
+    let decoded = if clean.contains('=') {
+        base64::engine::general_purpose::STANDARD
+            .decode(clean.as_bytes())
+            .ok()?
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(clean.as_bytes())
+            .or_else(|_| {
+                base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean.as_bytes())
+            })
+            .ok()?
+    };
+
+    let media_type = rig::message::ImageMediaType::sniff(&decoded)?;
+    let normalized = if clean.len().is_multiple_of(4) {
+        clean.into_owned()
+    } else {
+        base64::engine::general_purpose::STANDARD.encode(&decoded)
+    };
+    Some((normalized, media_type))
+}
+
+#[cfg(test)]
+pub(crate) fn sniff_base64_image_media_type(b64: &str) -> Option<rig::message::ImageMediaType> {
+    validate_base64_image(b64).map(|(_, media)| media)
 }
 
 fn is_valid_at_mention_boundary(line: &str, byte_start: usize, byte_end: usize) -> bool {
@@ -294,32 +342,52 @@ pub(crate) fn build_interleaved_user_message(
         });
 
     let matches = find_inline_image_matches(user_head, image_meta, images.len());
-    let mut emitted = vec![false; images.len()];
-    let mut contents: Vec<rig::message::UserContent> = Vec::with_capacity(images.len() * 2 + 1);
+    let mut validated: Vec<Option<(String, rig::message::ImageMediaType)>> = images
+        .into_iter()
+        .map(|b64| validate_base64_image(&b64))
+        .collect();
+    let was_valid: Vec<bool> = validated.iter().map(Option::is_some).collect();
+    let mut emitted = vec![false; validated.len()];
+    let mut contents: Vec<rig::message::UserContent> = Vec::with_capacity(validated.len() * 2 + 1);
     let mut text_buf = String::new();
     let mut cursor = 0usize;
 
     for (b_start, b_end, img_idx) in matches {
         text_buf.push_str(&user_head[cursor..b_start]);
-        let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
-        let tag = format_annotated_image_tag(&meta, img_idx + 1);
-        text_buf.push_str(&tag);
         cursor = b_end;
+        let one_based = img_idx + 1;
 
         // Emit the heavy base64 image payload at its first inline anchor; subsequent references
         // to the same token keep `[Image N: filename]` text without duplicating vision tokens.
+        // Corrupt or non-image payloads are replaced pre-flight with an explicit text note.
         if !emitted[img_idx] {
             emitted[img_idx] = true;
-            if !text_buf.is_empty() {
-                contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
+            if let Some((clean_b64, media_type)) = validated[img_idx].take() {
+                let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
+                let tag = format_annotated_image_tag(&meta, one_based);
+                text_buf.push_str(&tag);
+                if !text_buf.is_empty() {
+                    contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
+                }
+                contents.push(rig::message::UserContent::image_base64(
+                    clean_b64,
+                    Some(media_type),
+                    None,
+                ));
+            } else {
+                let _ = write!(
+                    text_buf,
+                    "[Image {one_based} omitted: corrupted or unsupported image data]"
+                );
             }
-            let b64 = images[img_idx].clone();
-            let media_type = sniff_base64_image_media_type(&b64);
-            contents.push(rig::message::UserContent::image_base64(
-                b64,
-                Some(media_type),
-                None,
-            ));
+        } else if was_valid[img_idx] {
+            let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
+            text_buf.push_str(&format_annotated_image_tag(&meta, one_based));
+        } else {
+            let _ = write!(
+                text_buf,
+                "[Image {one_based} omitted: corrupted or unsupported image data]"
+            );
         }
     }
 
@@ -327,21 +395,28 @@ pub(crate) fn build_interleaved_user_message(
 
     // Fallback: any image without an inline token in `user_head` (e.g. legacy history recall or
     // programmatic submission) is attached immediately after the user prompt and BEFORE turn context.
-    for (img_idx, b64) in images.into_iter().enumerate() {
+    for (img_idx, item) in validated.into_iter().enumerate() {
         if !emitted[img_idx] {
-            let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
-            let tag = format_annotated_image_tag(&meta, img_idx + 1);
+            let one_based = img_idx + 1;
             if !text_buf.is_empty() {
                 text_buf.push_str("\n\n");
             }
-            text_buf.push_str(&tag);
-            contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
-            let media_type = sniff_base64_image_media_type(&b64);
-            contents.push(rig::message::UserContent::image_base64(
-                b64,
-                Some(media_type),
-                None,
-            ));
+            if let Some((clean_b64, media_type)) = item {
+                let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
+                let tag = format_annotated_image_tag(&meta, one_based);
+                text_buf.push_str(&tag);
+                contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
+                contents.push(rig::message::UserContent::image_base64(
+                    clean_b64,
+                    Some(media_type),
+                    None,
+                ));
+            } else {
+                let _ = write!(
+                    text_buf,
+                    "[Image {one_based} omitted: corrupted or unsupported image data]"
+                );
+            }
         }
     }
 
@@ -379,29 +454,82 @@ mod tests {
     }
 
     #[test]
-    fn sniffs_jpeg_webp_gif_and_png_base64_prefixes() {
+    fn sniffs_jpeg_webp_gif_and_png_and_rejects_corrupt_or_non_image_base64() {
         assert_eq!(
-            sniff_base64_image_media_type("/9j/4AAQSkZJRgABAQ"),
-            rig::message::ImageMediaType::JPEG
+            sniff_base64_image_media_type("/9j/4AAQSkZJRgABAQ=="),
+            Some(rig::message::ImageMediaType::JPEG)
         );
         assert_eq!(
             sniff_base64_image_media_type("UklGRh4AAABXRUJQVlA4"),
-            rig::message::ImageMediaType::WEBP
+            Some(rig::message::ImageMediaType::WEBP)
         );
         assert_eq!(
-            sniff_base64_image_media_type("R0lGODlhAQABAIAAAP"),
-            rig::message::ImageMediaType::GIF
+            sniff_base64_image_media_type(
+                "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+            ),
+            Some(rig::message::ImageMediaType::GIF)
         );
         assert_eq!(
-            sniff_base64_image_media_type("iVBORw0KGgoAAAANSUhEUg"),
-            rig::message::ImageMediaType::PNG
+            sniff_base64_image_media_type("iVBORw0KGgoAAAANSUhEUg=="),
+            Some(rig::message::ImageMediaType::PNG)
+        );
+        // Unpadded valid base64 + accidental data-URI prefix + embedded newlines normalize cleanly
+        let (norm_png, media) =
+            validate_base64_image("data:image/png;base64,iVBORw0KGgoA\nAAANSUhEUg")
+                .expect("unpadded data-URI PNG should normalize");
+        assert_eq!(media, rig::message::ImageMediaType::PNG);
+        assert_eq!(norm_png, "iVBORw0KGgoAAAANSUhEUg==");
+
+        // Corrupt base64, truncated mid-quantum base64, and non-image base64 (text/PDF) must return None
+        assert_eq!(sniff_base64_image_media_type(""), None);
+        assert_eq!(sniff_base64_image_media_type("not!valid@base64###"), None);
+        assert_eq!(sniff_base64_image_media_type("R0lGODlhAQABAIAAAP"), None);
+        assert_eq!(sniff_base64_image_media_type("SGVsbG8gd29ybGQh"), None); // "Hello world!"
+        assert_eq!(sniff_base64_image_media_type("JVBERi0xLjQK"), None); // "%PDF-1.4\n"
+    }
+
+    #[test]
+    fn omits_corrupt_or_non_image_payloads_pre_flight_while_keeping_valid_siblings() {
+        let valid_png = "iVBORw0KGgoAAAANSUhEUg==".to_string();
+        let corrupt_b64 = "%%%corrupt-base64%%%".to_string();
+        let non_image_pdf_b64 = "JVBERi0xLjQK".to_string();
+        let meta = vec![
+            ImageAttachmentMeta {
+                token: "[Image 1 · broken.png]".to_string(),
+                label: "broken.png".to_string(),
+            },
+            ImageAttachmentMeta {
+                token: "[Image 2 · valid.png]".to_string(),
+                label: "valid.png".to_string(),
+            },
+            ImageAttachmentMeta {
+                token: String::new(),
+                label: "disguised.png".to_string(),
+            },
+        ];
+
+        let msg = build_interleaved_user_message(
+            "Inspect [Image 1 · broken.png] alongside [Image 2 · valid.png]",
+            "\n\nCWD: `/workspace`",
+            vec![corrupt_b64, valid_png.clone(), non_image_pdf_b64],
+            &meta,
+        );
+
+        let parts = collect_part_summary(&msg);
+        assert_eq!(
+            parts,
+            vec![
+                "TEXT(Inspect [Image 1 omitted: corrupted or unsupported image data] alongside [Image 2 · valid.png])".to_string(),
+                format!("IMAGE({valid_png},Some(PNG))"),
+                "TEXT([Image 3 omitted: corrupted or unsupported image data]\n\nCWD: `/workspace`)".to_string(),
+            ]
         );
     }
 
     #[test]
     fn interleaves_multiple_inline_images_before_turn_context_and_deduplicates_repeats() {
-        let jpg_a = "/9j/4AAQSkZJRgABAQ".to_string();
-        let png_b = "iVBORw0KGgoAAAANSUhEUg".to_string();
+        let jpg_a = "/9j/4AAQSkZJRgABAQ==".to_string();
+        let png_b = "iVBORw0KGgoAAAANSUhEUg==".to_string();
         let meta = vec![
             ImageAttachmentMeta {
                 token: "[Image 1 · chart_a.jpg]".to_string(),
@@ -436,7 +564,7 @@ mod tests {
 
     #[test]
     fn handles_mixed_at_file_mentions_adjacent_tokens_and_code_fences_without_empty_text_parts() {
-        let png_1 = "iVBORw0KGgoAAAANSUhEUg".to_string();
+        let png_1 = "iVBORw0KGgoAAAANSUhEUg==".to_string();
         let webp_2 = "UklGRh4AAABXRUJQVlA4".to_string();
         let prompt = "```md\n[Image 1]\n```\n[Image 1]@assets/mockup.webp done";
 
@@ -470,7 +598,7 @@ mod tests {
 
     #[test]
     fn places_mentionless_fallback_images_before_attachments_and_turn_context() {
-        let png = "iVBORw0KGgoAAAANSUhEUg".to_string();
+        let png = "iVBORw0KGgoAAAANSUhEUg==".to_string();
         let msg = build_interleaved_user_message(
             "inspect this\n\n--- ATTACHMENTS ---\n\n**[File 1] · app.rs**\n```text\nfn main() {}\n```",
             "\n\nTerminal Snapshot:\n```\n$ ls\n```",

@@ -144,20 +144,6 @@ fn build_filename_slug(prompt: &str) -> String {
     }
 }
 
-fn sniff_b64_media_type(b64: &str) -> ImageMediaType {
-    let trimmed = b64.trim();
-    let take = trimmed.len().min(16) & !3;
-    let mut buf = [0_u8; 12];
-    if take >= 4
-        && let Ok(n) = base64::engine::general_purpose::STANDARD
-            .decode_slice(&trimmed.as_bytes()[..take], &mut buf)
-        && let Some(media) = ImageMediaType::sniff(&buf[..n])
-    {
-        return media;
-    }
-    ImageMediaType::PNG
-}
-
 async fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
@@ -193,11 +179,7 @@ impl GenerateImageTool {
         let attached = self.state.lock().await.current_turn_user_images.clone();
         attached
             .into_iter()
-            .filter(|b| !b.trim().is_empty())
-            .map(|b64| {
-                let media = sniff_b64_media_type(&b64);
-                (b64, media)
-            })
+            .filter_map(|b64| crate::engine::turn::multimodal::validate_base64_image(&b64))
             .collect()
     }
 

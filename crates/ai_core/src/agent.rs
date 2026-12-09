@@ -808,4 +808,186 @@ mod tests {
         assert!(body_2.get("provider").is_none());
         assert!(body_2.get("session_id").is_none());
     }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct InspectModuleArgs {
+        module: String,
+    }
+
+    struct InspectModuleTool;
+
+    impl rig::tool::Tool for InspectModuleTool {
+        const NAME: &'static str = "inspect_module";
+        type Error = rig::tool::ToolExecutionError;
+        type Args = InspectModuleArgs;
+        type Output = String;
+
+        fn description(&self) -> String {
+            "Inspects a synthetic module.".to_owned()
+        }
+
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "module": { "type": "string" }
+                },
+                "required": ["module"],
+                "additionalProperties": false
+            })
+        }
+
+        fn map_error(&self, error: Self::Error) -> rig::tool::ToolExecutionError {
+            error
+        }
+
+        fn call(
+            &self,
+            _context: &mut rig::tool::ToolContext,
+            args: Self::Args,
+        ) -> impl std::future::Future<Output = Result<Self::Output, Self::Error>> + Send {
+            std::future::ready(Ok(format!("module `{}` ok", args.module)))
+        }
+    }
+
+    async fn read_http_json_request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
+        let mut req_buf = Vec::with_capacity(8192);
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let n = socket.read(&mut chunk).await.expect("read request");
+            assert!(n > 0, "client closed before sending full HTTP body");
+            req_buf.extend_from_slice(&chunk[..n]);
+            if let Some(hdr_end) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let hdr_str = String::from_utf8_lossy(&req_buf[..hdr_end]);
+                let content_len = hdr_str
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if req_buf.len() >= hdr_end + 4 + content_len {
+                    let body_slice = &req_buf[hdr_end + 4..hdr_end + 4 + content_len];
+                    return serde_json::from_slice(body_slice).expect("valid JSON body");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn openai_responses_multi_turn_tool_replay_preserves_call_ids_status_and_omits_temperature()
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server = tokio::spawn(async move {
+            let scripted_replies = [
+                "{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc_item_1\",\"call_id\":\"call_mod_42\",\"name\":\"inspect_module\",\"arguments\":\"{\\\"module\\\":\\\"parser\\\"}\",\"status\":\"completed\"}],\"usage\":{\"input_tokens\":40,\"output_tokens\":10,\"total_tokens\":50}}",
+                "{\"id\":\"resp_2\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg_2\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Parser module verified.\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":65,\"output_tokens\":8,\"total_tokens\":73}}",
+                "{\"id\":\"resp_3\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg_3\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Summary complete.\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":90,\"output_tokens\":6,\"total_tokens\":96}}",
+            ];
+
+            let mut captured_bodies = Vec::with_capacity(scripted_replies.len());
+            for reply_json in scripted_replies {
+                let (mut socket, _) = listener.accept().await.expect("accept client");
+                captured_bodies.push(read_http_json_request(&mut socket).await);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply_json.len(),
+                    reply_json
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write response");
+            }
+            captured_bodies
+        });
+
+        let provider = ModelProvider::OpenAi(
+            boxxy_model_selection::OpenAiModel::new("gpt-6.2-sol"),
+            Some(boxxy_model_selection::ThinkingLevel::High),
+        );
+        let reasoning =
+            crate::resolve_model_reasoning(&provider, provider.effective_thinking_level());
+        let tool_handle = rig::tool::server::ToolServer::new()
+            .tool(InspectModuleTool)
+            .run();
+        let model = rig::providers::openai::OpenAIConfig::new("sk-synthetic-test")
+            .with_base_url(format!("http://{addr}/v1"))
+            .client()
+            .completion("gpt-6.2-sol");
+
+        let agent = crate::configure_agent_builder(
+            rig::agent::AgentBuilder::new(model)
+                .preamble("System instructions")
+                .default_max_turns(4)
+                .tool_server_handle(tool_handle),
+            &provider,
+            reasoning,
+            &[],
+            Some("sess-responses-wire"),
+            false,
+        )
+        .build();
+
+        // Turn 1: triggers `inspect_module` tool call + tool output continuation
+        let turn1 = agent
+            .prompt("Check parser module")
+            .await
+            .expect("turn 1 succeeds");
+        assert_eq!(turn1.output(), "Parser module verified.");
+
+        // Turn 2: replays `turn1.messages` across `.history(...)`
+        let turn2 = agent
+            .prompt("Summarize in two words")
+            .history(turn1.messages)
+            .await
+            .expect("turn 2 succeeds");
+        assert_eq!(turn2.output(), "Summary complete.");
+
+        let bodies = server.await.expect("captured 3 requests");
+        assert_eq!(bodies.len(), 3);
+
+        for (idx, body) in bodies.iter().enumerate() {
+            assert!(
+                body.get("temperature").is_none(),
+                "request {idx} must never inject unsolicited temperature on reasoning models: {body}"
+            );
+            assert_eq!(
+                body.get("reasoning"),
+                Some(&serde_json::json!({"effort": "high", "summary": "auto"})),
+                "request {idx} must carry configured reasoning effort and summary"
+            );
+        }
+
+        // Both Request 2 (intra-turn tool continuation) and Request 3 (cross-turn history replay)
+        // must round-trip `function_call` and `function_call_output` with matching `call_id` & `status`.
+        for (req_label, body) in [("intra-turn step 2", &bodies[1]), ("cross-turn replay", &bodies[2])]
+        {
+            let input = body["input"]
+                .as_array()
+                .expect("Responses API `input` array");
+            let fn_call = input
+                .iter()
+                .find(|item| item["type"] == "function_call")
+                .unwrap_or_else(|| panic!("{req_label}: missing function_call in {input:?}"));
+            assert_eq!(fn_call["call_id"], "call_mod_42");
+            assert_eq!(fn_call["name"], "inspect_module");
+            assert_eq!(fn_call["status"], "completed");
+
+            let fn_out = input
+                .iter()
+                .find(|item| item["type"] == "function_call_output")
+                .unwrap_or_else(|| panic!("{req_label}: missing function_call_output in {input:?}"));
+            assert_eq!(fn_out["call_id"], "call_mod_42");
+            assert_eq!(fn_out["output"], "module `parser` ok");
+            assert_eq!(fn_out["status"], "completed");
+        }
+    }
 }

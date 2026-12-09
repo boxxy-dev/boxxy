@@ -343,7 +343,10 @@ pub fn build_copilot_model_spec(model_id: &str) -> ModelSpec {
     };
 
     if let Some(spec) = catalog_get_spec("copilot", effective_id) {
-        return spec.clone();
+        let mut exact = spec.clone();
+        effective_id.clone_into(&mut exact.id);
+        exact.pricing = None;
+        return exact;
     }
 
     let copilot_pid = ProviderId::catalog(rig::providers::copilot::PROVIDER_NAME)
@@ -353,11 +356,74 @@ pub fn build_copilot_model_spec(model_id: &str) -> ModelSpec {
         let mut adapted = base.clone();
         effective_id.clone_into(&mut adapted.id);
         adapted.provider = copilot_pid;
+        adapted.tools = true;
         adapted.pricing = None;
+        adapted.caching.retention.clear();
+        adapted.details.modes.clear();
+
+        // Strip upstream-only Anthropic/OpenAI compat flags that do not apply to Copilot's gateway.
+        adapted.compat.adaptive_thinking = false;
+        adapted.compat.thinking_off = None;
+        adapted.compat.mid_conversation_system = false;
+        adapted.compat.rejects_forced_tool_choice = false;
+        adapted.compat.binds_context = false;
+        adapted.compat.prompt_cache_options = false;
+        adapted.compat.prefill = false;
+
+        // Preserve `/responses` routing when the base spec requires the Responses wire
+        // (`ChatTools::Never`, non-disableable `ChatTools::ReasoningOff`, `*codex*`, or an
+        // existing `responses` / `@ai-sdk/openai` route), while stripping foreign vendor URLs/headers.
+        let base_routes_responses = base.details.provider.as_ref().is_some_and(|p| {
+            p.shape.as_deref() == Some("responses")
+                || (p.npm.as_deref() == Some("@ai-sdk/openai") && p.shape.is_none())
+        });
+        let requires_responses =
+            rig::providers::copilot::wire::routes_through_responses(effective_id)
+                || base_routes_responses
+                || matches!(base.compat.chat_tools, Some(rig::catalog::ChatTools::Never))
+                || (matches!(
+                    base.compat.chat_tools,
+                    Some(rig::catalog::ChatTools::ReasoningOff)
+                ) && base.reasoning.can_disable() == Some(false));
+
+        adapted.details.provider = if requires_responses {
+            let mut route_override = rig::catalog::ProviderOverride::default();
+            route_override.shape = Some("responses".to_owned());
+            Some(route_override)
+        } else {
+            None
+        };
+
+        // Copilot's `/responses` dialect accepts effort levels (`Low`..`Max`) and rejects
+        // `Effort::Minimal`, `Reasoning::Off`, and `Reasoning::Budget`.
+        if requires_responses
+            && let rig::catalog::ReasoningSupport::Listed {
+                ref mut levels,
+                ref mut budget,
+                ref mut can_disable,
+                ..
+            } = adapted.reasoning
+        {
+            levels.retain(|&e| e != rig::completion::Effort::Minimal);
+            if levels.is_empty() && budget.is_some() {
+                *levels = vec![
+                    rig::completion::Effort::Low,
+                    rig::completion::Effort::Medium,
+                    rig::completion::Effort::High,
+                ];
+            }
+            *budget = None;
+            *can_disable = false;
+        }
+
         return adapted;
     }
 
-    ModelSpec::new(copilot_pid, effective_id).with_tools(true)
+    let mut spec = ModelSpec::new(copilot_pid, effective_id)
+        .with_tools(true)
+        .with_reasoning(rig::catalog::ReasoningSupport::Unknown { default: None });
+    spec.input.image = true;
+    spec
 }
 
 async fn fetch_copilot_models_with_context(
@@ -603,15 +669,60 @@ mod tests {
     }
 
     #[test]
-    fn build_copilot_model_spec_handles_catalog_and_novel_slugs() {
+    fn build_copilot_model_spec_handles_catalog_adapted_and_novel_slugs() {
         let builtin = build_copilot_model_spec("claude-sonnet-5.5");
         assert_eq!(builtin.provider.vendor(), "copilot");
         assert_eq!(builtin.id, "claude-sonnet-5.5");
         assert!(builtin.tools);
 
+        // `gpt-5.4-pro` exists under `"openai"` (not `"copilot"`): adapted spec must strip
+        // OpenAI-only pricing/caching/modes while routing responses-only GPT specs properly.
+        let adapted_gpt = build_copilot_model_spec("gpt-5.4-pro");
+        assert_eq!(adapted_gpt.provider.vendor(), "copilot");
+        assert_eq!(adapted_gpt.id, "gpt-5.4-pro");
+        assert!(adapted_gpt.tools);
+        assert!(adapted_gpt.pricing.is_none());
+        assert_eq!(adapted_gpt.caching.retention.len(), 0);
+        assert_eq!(adapted_gpt.details.modes.len(), 0);
+        assert!(!adapted_gpt.compat.prompt_cache_options);
+        assert!(adapted_gpt.input.image);
+
+        // `openai/gpt-6-astra` resolves via `resolve_any_catalog_spec` (`ChatTools::Never` on `"openai"`),
+        // verifying adapted fallback specs preserve `/responses` routing and sanitize Effort options.
+        let adapted_responses = build_copilot_model_spec("openai/gpt-6-astra");
+        assert_eq!(adapted_responses.provider.vendor(), "copilot");
+        assert!(adapted_responses.pricing.is_none());
+        assert_eq!(
+            adapted_responses
+                .details
+                .provider
+                .as_ref()
+                .and_then(|p| p.shape.as_deref()),
+            Some("responses")
+        );
+
+        // Date-suffixed Copilot catalog match (`Catalog::get` prefix rule) keeps the exact seat ID
+        // and clears per-token reference pricing.
+        let dated_builtin = build_copilot_model_spec("gpt-6-astra-2026-09-04");
+        assert_eq!(dated_builtin.id, "gpt-6-astra-2026-09-04");
+        assert!(dated_builtin.pricing.is_none());
+
+        // Hyphenated Anthropic slug (`claude-sonnet-4-5`, absent from `"copilot"`) must strip
+        // Anthropic-only compat flags and route to `/chat/completions` (`details.provider == None`).
+        let adapted_claude = build_copilot_model_spec("claude-sonnet-4-5");
+        assert_eq!(adapted_claude.provider.vendor(), "copilot");
+        assert!(adapted_claude.pricing.is_none());
+        assert_eq!(adapted_claude.caching.retention.len(), 0);
+        assert!(!adapted_claude.compat.adaptive_thinking);
+        assert!(adapted_claude.details.provider.is_none());
+        assert!(adapted_claude.input.image);
+
+        // Novel unlisted Copilot slug must enable tools, vision (`input.image`), and unknown reasoning.
         let novel = build_copilot_model_spec("claude-future-copilot-preview");
         assert_eq!(novel.provider.vendor(), "copilot");
         assert_eq!(novel.id, "claude-future-copilot-preview");
         assert!(novel.tools);
+        assert!(novel.input.image);
+        assert!(novel.reasoning.supported());
     }
 }

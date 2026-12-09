@@ -391,6 +391,22 @@ impl RecordedChatRequest {
         buf
     }
 
+    /// Counts `{"type": "image_url", ...}` content blocks across all messages in this request.
+    #[must_use]
+    pub fn image_part_count(&self) -> usize {
+        let mut count = 0usize;
+        for msg in &self.messages {
+            if let Some(arr) = msg.get("content").and_then(Value::as_array) {
+                for part in arr {
+                    if part.get("type").and_then(Value::as_str) == Some("image_url") {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        count
+    }
+
     /// Returns registered function tool names sent in `tools`.
     #[must_use]
     pub fn tool_names(&self) -> Vec<String> {
@@ -940,6 +956,11 @@ async fn write_http_response(
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        413 => "Payload Too Large",
         429 => "Too Many Requests",
         _ => "Internal Server Error",
     };

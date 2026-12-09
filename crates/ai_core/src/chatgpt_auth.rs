@@ -362,7 +362,10 @@ pub fn build_chatgpt_model_spec(model_id: &str) -> ModelSpec {
     };
 
     if let Some(spec) = catalog_get_spec("chatgpt", effective_id) {
-        return spec.clone();
+        let mut exact = spec.clone();
+        effective_id.clone_into(&mut exact.id);
+        exact.pricing = None;
+        return exact;
     }
 
     let chatgpt_pid = ProviderId::catalog(rig::providers::chatgpt::PROVIDER_NAME)
@@ -377,7 +380,11 @@ pub fn build_chatgpt_model_spec(model_id: &str) -> ModelSpec {
         return adapted;
     }
 
-    ModelSpec::new(chatgpt_pid, effective_id).with_tools(true)
+    let mut spec = ModelSpec::new(chatgpt_pid, effective_id)
+        .with_tools(true)
+        .with_reasoning(rig::catalog::ReasoningSupport::Unknown { default: None });
+    spec.input.image = true;
+    spec
 }
 
 /// Queries the signed-in `ChatGPT` account's live `/backend-api/codex/models` list and updates

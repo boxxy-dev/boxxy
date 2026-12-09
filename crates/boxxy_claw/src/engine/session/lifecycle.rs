@@ -377,8 +377,12 @@ impl ClawSession {
             );
             let window_changed = {
                 let mut state_lock = self.state.lock().await;
+                let model_changed = state_lock.current_claw_model != after.claw_model;
                 let changed = state_lock.current_context_window != new_context_window
-                    || state_lock.current_claw_model != after.claw_model;
+                    || model_changed;
+                if model_changed {
+                    state_lock.media_budget.reset();
+                }
                 state_lock.persistent_agent = None;
                 state_lock.current_claw_model = after.claw_model.clone();
                 state_lock.current_context_window = new_context_window;
@@ -513,6 +517,9 @@ impl ClawSession {
 
         {
             let mut state_lock = self.state.lock().await;
+            if state_lock.current_claw_model != resolved_claw_model {
+                state_lock.media_budget.reset();
+            }
             state_lock.persistent_agent = None;
             state_lock
                 .roundtable

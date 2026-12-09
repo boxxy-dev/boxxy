@@ -23,6 +23,8 @@ mod incognito_and_roundtable;
 mod interactive_handoff_and_drama;
 #[path = "workflows/mcp_deferred_catalog.rs"]
 mod mcp_deferred_catalog;
+#[path = "workflows/media_payload_recovery.rs"]
+mod media_payload_recovery;
 #[path = "workflows/multithread_salvage_wake_llm_and_ipc_creds.rs"]
 mod multithread_salvage_wake_llm_and_ipc_creds;
 #[path = "workflows/osc133_and_workspace_scoping.rs"]
