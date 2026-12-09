@@ -378,15 +378,15 @@ impl BoxxyTabBar {
         dnd::setup_strip_interactions(&imp.strip, &imp.new_tab_btn, tab_view, &callbacks);
 
         // Seed any already-present pages without open animation.
-        for i in 0..tab_view.n_pages() {
+        let n_pinned = tab_view.n_pinned_pages();
+        if n_pinned > 0 {
+            self.sync_pinned_tabs();
+        }
+        for i in n_pinned..tab_view.n_pages() {
             let page = tab_view.nth_page(i);
-            if page.is_pinned() {
-                self.sync_pinned_tabs();
-            } else {
-                let unpinned_pos = (i - tab_view.n_pinned_pages()).max(0) as usize;
-                imp.strip
-                    .attach_page(tab_view, &page, unpinned_pos, false, &callbacks);
-            }
+            let unpinned_pos = (i - n_pinned) as usize;
+            imp.strip
+                .attach_page(tab_view, &page, unpinned_pos, false, &callbacks);
         }
         self.sync_selected_page(false);
 
@@ -397,7 +397,7 @@ impl BoxxyTabBar {
                 let Some(bar) = bar_weak.upgrade() else {
                     return;
                 };
-                if page.is_pinned() {
+                if page.is_pinned() || pos < tv.n_pinned_pages() {
                     bar.sync_pinned_tabs();
                 } else {
                     let unpinned_pos = (pos - tv.n_pinned_pages()).max(0) as usize;
@@ -427,11 +427,11 @@ impl BoxxyTabBar {
         }
         {
             let bar_weak = self.downgrade();
-            handlers.push(tab_view.connect_page_reordered(move |tv, page, _| {
+            handlers.push(tab_view.connect_page_reordered(move |tv, page, pos| {
                 let Some(bar) = bar_weak.upgrade() else {
                     return;
                 };
-                if page.is_pinned() {
+                if page.is_pinned() || pos < tv.n_pinned_pages() {
                     bar.sync_pinned_tabs();
                 } else if !bar.imp().strip.imp().suppress_reorder_signal.get() {
                     bar.imp().strip.sync_order_with_flip(tv, None);
@@ -456,13 +456,16 @@ impl BoxxyTabBar {
                     };
                     bar.sync_pinned_tabs();
                     // Move any newly pinned/unpinned pages across `pinned_box` <-> `strip`.
+                    // Rely on `0..n_pinned` rather than `page.is_pinned()` because `AdwTabView`
+                    // can emit `notify::n-pinned-pages` before flipping `AdwTabPage::pinned`.
+                    let n_pinned = tv.n_pinned_pages();
                     let cbs = bar.make_callbacks();
                     for i in 0..tv.n_pages() {
                         let p = tv.nth_page(i);
-                        if p.is_pinned() {
+                        if i < n_pinned {
                             bar.imp().strip.detach_page(&p, false);
                         } else {
-                            let unpinned_pos = (i - tv.n_pinned_pages()).max(0) as usize;
+                            let unpinned_pos = (i - n_pinned) as usize;
                             bar.imp().strip.attach_page(tv, &p, unpinned_pos, false, &cbs);
                         }
                     }
@@ -495,6 +498,7 @@ impl BoxxyTabBar {
             if live_pinned.contains(page) {
                 true
             } else {
+                tab.unbind_page();
                 if tab.parent().is_some() {
                     tab.unparent();
                 }
@@ -857,5 +861,77 @@ mod tests {
         }
 
         win.destroy();
+    }
+
+    #[gtk::test]
+    fn pinned_bookmarks_tab_never_duplicates_and_allocates_compact_icon_width() {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+
+        let tab_view = adw::TabView::new();
+        let term = tab_view.append(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+        term.set_title("shell");
+
+        let tab_bar = BoxxyTabBar::new(&tab_view);
+        assert_eq!(tab_bar.imp().pinned_tabs.borrow().len(), 0);
+        assert_eq!(tab_bar.imp().strip.alive_count(), 1);
+
+        // 1. Pin via `insert` + `set_page_pinned` (tests `notify::n-pinned-pages` ordering).
+        let bm1 = tab_view.insert(&gtk::Box::new(gtk::Orientation::Vertical, 0), 0);
+        bm1.set_title("Bookmarks");
+        tab_view.set_page_pinned(&bm1, true);
+        bm1.set_icon(Some(&gtk::gio::ThemedIcon::new(
+            "boxxy-user-bookmarks-symbolic",
+        )));
+
+        assert_eq!(tab_bar.imp().pinned_tabs.borrow().len(), 1);
+        assert_eq!(
+            tab_bar.imp().strip.alive_count(),
+            1,
+            "Pinning a page must remove it from the unpinned strip"
+        );
+        assert!(
+            tab_bar.imp().strip.tab_for_page(&bm1).is_none(),
+            "Pinned page must not remain duplicated in TabStrip"
+        );
+
+        let (_, nat_h, _, _) = tab_bar.measure(gtk::Orientation::Vertical, 800);
+        tab_bar.allocate(800, nat_h.max(40), -1, None);
+
+        let bm1_tab = tab_bar.tab_for_page(&bm1).expect("pinned tab exists");
+        assert!(bm1_tab.has_css_class("pinned"));
+        let bm1_bounds = bm1_tab.compute_bounds(&tab_bar).unwrap();
+        assert_eq!(
+            bm1_bounds.width(),
+            PINNED_TAB_WIDTH as f32,
+            "Pinned tab must allocate compact icon width ({PINNED_TAB_WIDTH}px), got {}",
+            bm1_bounds.width()
+        );
+
+        // 2. Unpinning moves it cleanly back to the strip; closing cleans it up.
+        tab_view.set_page_pinned(&bm1, false);
+        assert_eq!(tab_bar.imp().pinned_tabs.borrow().len(), 0);
+        assert_eq!(tab_bar.imp().strip.alive_count(), 2);
+        tab_view.close_page(&bm1);
+
+        // 3. Direct `insert_pinned` also produces a single compact pinned tab.
+        let bm2 = tab_view.insert_pinned(&gtk::Box::new(gtk::Orientation::Vertical, 0), 0);
+        bm2.set_title("Bookmarks");
+        bm2.set_icon(Some(&gtk::gio::ThemedIcon::new(
+            "boxxy-user-bookmarks-symbolic",
+        )));
+
+        assert_eq!(tab_bar.imp().pinned_tabs.borrow().len(), 1);
+        assert_eq!(tab_bar.imp().strip.alive_count(), 1);
+        assert!(tab_bar.imp().strip.tab_for_page(&bm2).is_none());
+
+        let (_, nat_h2, _, _) = tab_bar.measure(gtk::Orientation::Vertical, 800);
+        tab_bar.allocate(800, nat_h2.max(40), -1, None);
+        let bm2_tab = tab_bar.tab_for_page(&bm2).expect("insert_pinned tab exists");
+        assert_eq!(
+            bm2_tab.compute_bounds(&tab_bar).unwrap().width(),
+            PINNED_TAB_WIDTH as f32
+        );
     }
 }

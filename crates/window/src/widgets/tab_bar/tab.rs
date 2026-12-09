@@ -243,6 +243,7 @@ mod imp {
         pub page: RefCell<Option<adw::TabPage>>,
         pub page_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         pub hover_switch_source: Cell<Option<glib::SourceId>>,
+        pub is_pinned_tab: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -265,6 +266,9 @@ mod imp {
 
             self.root_stack
                 .set_transition_type(gtk::StackTransitionType::None);
+            // Measure only the visible child so pinned tabs stay compact (`PINNED_TAB_WIDTH`)
+            // instead of inheriting `RegularTabContent`'s full title + close-button width.
+            self.root_stack.set_hhomogeneous(false);
             self.root_stack.set_hexpand(true);
             self.root_stack.set_vexpand(true);
 
@@ -397,7 +401,7 @@ impl BoxxyTab {
             return;
         };
 
-        if page.is_pinned() {
+        if imp.is_pinned_tab.get() || page.is_pinned() {
             imp.root_stack.set_visible_child_name("pinned");
             if let Some(icon) = page.icon() {
                 imp.pinned_image.set_from_gicon(&icon);
@@ -436,6 +440,10 @@ impl BoxxyTab {
     ) {
         let imp = self.imp();
         *imp.page.borrow_mut() = Some(page.clone());
+        imp.is_pinned_tab.set(attach_pinned_gestures);
+        if attach_pinned_gestures {
+            self.add_css_class("pinned");
+        }
 
         let mut handlers = Vec::with_capacity(4);
         for prop in ["title", "tooltip", "icon", "pinned"] {

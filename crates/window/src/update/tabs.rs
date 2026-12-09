@@ -553,9 +553,8 @@ pub fn open_bookmarks(inner: &mut AppWindowInner) {
 
         let widget = controller.widget().clone();
 
-        let page = inner.tab_view.insert(&widget, 0);
+        let page = inner.tab_view.insert_pinned(&widget, 0);
         page.set_title("Bookmarks");
-        inner.tab_view.set_page_pinned(&page, true);
         page.set_icon(Some(&gio::ThemedIcon::new("boxxy-user-bookmarks-symbolic")));
 
         inner.bookmarks_controller = Some(controller);
