@@ -149,15 +149,13 @@ window.frosted-glass-active taboverview.boxxy-tab-overview .overview-backdrop {
 }
 
 taboverview.boxxy-tab-overview .overview-header-chrome,
-taboverview.boxxy-tab-overview .overview-top-bar,
+taboverview.boxxy-tab-overview headerbar.overview-top-bar,
 taboverview.boxxy-tab-overview scrolledwindow {
     background: transparent;
     background-color: transparent;
-}
-
-taboverview.boxxy-tab-overview .overview-top-bar {
-    min-height: 44px;
-    padding: 6px 8px 2px 10px;
+    background-image: none;
+    border: none;
+    box-shadow: none;
 }
 
 taboverview.boxxy-tab-overview .overview-title-label {

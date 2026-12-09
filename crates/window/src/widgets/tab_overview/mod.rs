@@ -131,23 +131,16 @@ mod imp {
             self.backdrop.add_css_class("overview-backdrop");
             self.backdrop.set_can_target(false);
 
-            // 2. Seamless chromeless top strip (`GtkWindowHandle` for dragging even in `#110`
-            //    headerless mode, without any `AdwHeaderBar` box or divider border)
+            // 2. Seamless chromeless `AdwHeaderBar` top strip sharing `.content-header`
+            //    geometry so button and window-control coordinates stay pixel-identical
+            //    to the main terminal headerbar across themes and WM button layouts
+            //    (while remaining visible in `#110` headerless mode with no background/divider).
             self.header_chrome.add_css_class("overview-header-chrome");
 
-            let top_bar = gtk::CenterBox::new();
+            let top_bar = adw::HeaderBar::new();
+            top_bar.add_css_class("flat");
+            top_bar.add_css_class("content-header");
             top_bar.add_css_class("overview-top-bar");
-
-            let start_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            start_box.set_valign(gtk::Align::Center);
-
-            let win_controls_start = gtk::WindowControls::new(gtk::PackType::Start);
-            win_controls_start.set_valign(gtk::Align::Center);
-            win_controls_start
-                .bind_property("empty", &win_controls_start, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
 
             self.search_btn.set_icon_name("boxxy-edit-find-symbolic");
             self.search_btn.set_css_classes(&[
@@ -181,32 +174,12 @@ mod imp {
                     }
                 });
             }
-
-            start_box.append(&win_controls_start);
-            start_box.append(&self.search_btn);
-            top_bar.set_start_widget(Some(&start_box));
+            top_bar.pack_start(&self.search_btn);
 
             self.title_label.set_valign(gtk::Align::Center);
             self.title_label
                 .set_css_classes(&["overview-title-label", "heading"]);
-            top_bar.set_center_widget(Some(&self.title_label));
-
-            let end_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            end_box.set_valign(gtk::Align::Center);
-
-            if let Some(tag_text) = boxxy_sys_utils::dev_header_tag() {
-                let tooltip = format!(
-                    "Isolated development instance ({})",
-                    boxxy_sys_utils::get_config_dir().display()
-                );
-                let dev_tag = gtk::Label::builder()
-                    .label(&tag_text)
-                    .valign(gtk::Align::Center)
-                    .css_classes(["monospace", "dev-mode-tag"])
-                    .tooltip_text(&tooltip)
-                    .build();
-                end_box.append(&dev_tag);
-            }
+            top_bar.set_title_widget(Some(&self.title_label));
 
             let badge_content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
             badge_content.set_valign(gtk::Align::Center);
@@ -231,22 +204,23 @@ mod imp {
                 .set_action_name(Some("win.detached-sessions"));
             self.detached_btn.set_visible(false);
             self.detached_btn.set_cursor_from_name(Some("pointer"));
-            end_box.append(&self.detached_btn);
+            top_bar.pack_end(&self.detached_btn);
 
-            let win_controls_end = gtk::WindowControls::new(gtk::PackType::End);
-            win_controls_end.set_valign(gtk::Align::Center);
-            win_controls_end
-                .bind_property("empty", &win_controls_end, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
-            end_box.append(&win_controls_end);
+            if let Some(tag_text) = boxxy_sys_utils::dev_header_tag() {
+                let tooltip = format!(
+                    "Isolated development instance ({})",
+                    boxxy_sys_utils::get_config_dir().display()
+                );
+                let dev_tag = gtk::Label::builder()
+                    .label(&tag_text)
+                    .valign(gtk::Align::Center)
+                    .css_classes(["monospace", "dev-mode-tag"])
+                    .tooltip_text(&tooltip)
+                    .build();
+                top_bar.pack_end(&dev_tag);
+            }
 
-            top_bar.set_end_widget(Some(&end_box));
-
-            let top_handle = gtk::WindowHandle::new();
-            top_handle.set_child(Some(&top_bar));
-            self.header_chrome.append(&top_handle);
+            self.header_chrome.append(&top_bar);
 
             // Centered Search bar inside the overview body (slides open on `🔍`, `Ctrl+F`, or typing)
             self.search_entry
@@ -1698,6 +1672,84 @@ mod tests {
         );
 
         tab_menu.unparent();
+        win.destroy();
+    }
+
+    #[gtk::test]
+    fn overview_headerbar_matches_content_header_button_geometry() {
+        let _ = adw::init();
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+
+        let tab_view = adw::TabView::new();
+        let page_child = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let page = tab_view.append(&page_child);
+        page.set_title("shell");
+
+        let content_header = adw::HeaderBar::builder().show_title(false).build();
+        content_header.add_css_class("flat");
+        content_header.add_css_class("terminal-header");
+        content_header.add_css_class("content-header");
+        let toggle_sidebar_btn = gtk::Button::builder()
+            .icon_name("boxxy-dock-left-symbolic")
+            .build();
+        content_header.pack_start(&toggle_sidebar_btn);
+
+        let content_toolbar = adw::ToolbarView::new();
+        content_toolbar.add_top_bar(&content_header);
+        content_toolbar.set_content(Some(&tab_view));
+
+        let overview = BoxxyTabOverview::new(&tab_view);
+        let top_bar = overview
+            .imp()
+            .header_chrome
+            .first_child()
+            .and_then(|w| w.downcast::<adw::HeaderBar>().ok())
+            .expect("overview top bar must be an AdwHeaderBar");
+        assert!(top_bar.has_css_class("flat"));
+        assert!(top_bar.has_css_class("content-header"));
+        assert!(top_bar.has_css_class("overview-top-bar"));
+
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.set_child(Some(&content_toolbar));
+        workspace_overlay.add_overlay(&overview);
+
+        let win = gtk::Window::builder()
+            .default_width(1024)
+            .default_height(680)
+            .child(&workspace_overlay)
+            .build();
+        win.set_visible(true);
+        overview.open();
+
+        let main_ctx = glib::MainContext::default();
+        for _ in 0..8 {
+            while main_ctx.iteration(false) {}
+        }
+
+        let content_btn_bounds = toggle_sidebar_btn
+            .compute_bounds(&workspace_overlay)
+            .expect("content header start button bounds");
+        let overview_btn_bounds = overview
+            .imp()
+            .search_btn
+            .compute_bounds(&workspace_overlay)
+            .expect("overview header start button bounds");
+
+        assert!(
+            (content_btn_bounds.x() - overview_btn_bounds.x()).abs() <= 0.5,
+            "start button X drifted: content={} vs overview={}",
+            content_btn_bounds.x(),
+            overview_btn_bounds.x()
+        );
+        assert!(
+            (content_btn_bounds.y() - overview_btn_bounds.y()).abs() <= 0.5,
+            "start button Y drifted: content={} vs overview={}",
+            content_btn_bounds.y(),
+            overview_btn_bounds.y()
+        );
+
         win.destroy();
     }
 }
