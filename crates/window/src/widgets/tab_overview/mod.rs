@@ -474,13 +474,11 @@ mod imp {
             snapshot.restore();
             snapshot.pop();
 
-            // 3. Top chromeless controls glide gently from the top edge
-            let top_dy = -(1.0 - p) * 14.0;
+            // 3. Crossfade top chromeless header bar in place (no vertical slide) so
+            //    window controls and top buttons stay anchored to `.content-header`
+            //    without double-image jitter during open/close transitions.
             snapshot.push_opacity(f64::from(p));
-            snapshot.save();
-            snapshot.translate(&gtk::graphene::Point::new(0.0, top_dy));
             obj.snapshot_child(&self.header_chrome, snapshot);
-            snapshot.restore();
             snapshot.pop();
 
             // 4. Floating bottom `+ New Tab` pill rises smoothly from the bottom edge
