@@ -16,6 +16,7 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell, RwLock};
 
 pub use self::breaker::CircuitBreakerOpenError;
 use self::breaker::{CircuitBreakerState, PERMANENT_CONFIG_COOLDOWN, TRANSIENT_COOLDOWN};
+use crate::catalog::{McpCatalogPlan, ServerCatalogEntry, assemble_catalog_plan};
 use crate::client::error::{
     format_service_error, is_anyhow_connection_refused, is_permanent_failure, is_session_expired,
     parse_retry_after_ms,
@@ -44,6 +45,12 @@ impl CachedToolList {
     fn is_fresh(&self, now: Instant) -> bool {
         self.expires_at.is_none_or(|exp| now < exp)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CachedPlanStamp {
+    fingerprint: u64,
+    expires_at: Option<Instant>,
 }
 
 enum ToolFetchOutcome {
@@ -96,6 +103,9 @@ pub struct McpClientManager {
     /// Monotonic per-server generation counter preventing an in-flight `list_all_tools`
     /// response from overwriting a concurrent `notifications/tools/list_changed` invalidation.
     cache_generations: SyncMutex<HashMap<String, u64>>,
+    /// Lock-free-fast stamp of the most recently assembled [`McpCatalogPlan`], invalidated on
+    /// `notifications/tools/list_changed`, session eviction, config changes, or `ttlMs` expiry.
+    last_plan_stamp: SyncMutex<Option<CachedPlanStamp>>,
 }
 
 static MANAGER: OnceCell<Arc<McpClientManager>> = OnceCell::const_new();
@@ -120,7 +130,30 @@ impl McpClientManager {
             connect_locks: SyncMutex::new(HashMap::new()),
             tool_fetch_locks: SyncMutex::new(HashMap::new()),
             cache_generations: SyncMutex::new(HashMap::new()),
+            last_plan_stamp: SyncMutex::new(None),
         })
+    }
+
+    /// Returns the most recent valid [`McpCatalogPlan`] fingerprint if no server's tool list
+    /// has been invalidated, reconfigured, or expired since the plan was built.
+    #[must_use]
+    pub fn cached_plan_fingerprint(&self) -> Option<u64> {
+        let stamp = (*self.last_plan_stamp.lock())?;
+        if stamp.expires_at.is_some_and(|exp| Instant::now() >= exp) {
+            return None;
+        }
+        Some(stamp.fingerprint)
+    }
+
+    fn clear_plan_stamp(&self) {
+        *self.last_plan_stamp.lock() = None;
+    }
+
+    fn generation_sum(&self) -> u64 {
+        self.cache_generations
+            .lock()
+            .values()
+            .fold(0u64, |acc, v| acc.wrapping_add(*v))
     }
 
     fn named_async_lock(
@@ -157,6 +190,7 @@ impl McpClientManager {
         let entry = gens.entry(server_name.to_string()).or_insert(0);
         *entry = entry.wrapping_add(1);
         drop(gens);
+        self.clear_plan_stamp();
     }
 
     fn shutdown_client_gracefully(name: &str, client: Arc<McpClientWrapper>) {
@@ -254,10 +288,12 @@ impl McpClientManager {
     ///
     /// Disconnects and invalidates cached tools for any server that was removed,
     /// disabled, or had its transport/timeout configuration modified.
+    #[allow(clippy::too_many_lines)]
     pub async fn update_configs(&self, servers: Vec<McpServerConfig>) {
         let mut to_disconnect: Vec<String> = Vec::new();
         let mut to_reset_breaker: Vec<String> = Vec::new();
         let mut removed_completely: Vec<String> = Vec::new();
+        let mut catalog_policy_changed = false;
 
         {
             let mut configs = self.configs.write().await;
@@ -278,15 +314,20 @@ impl McpClientManager {
                         to_disconnect.push(old_name.clone());
                         to_reset_breaker.push(old_name.clone());
                         removed_completely.push(old_name.clone());
+                        catalog_policy_changed = true;
                     }
-                    Some(new_cfg) if new_cfg != old_cfg => {
+                    Some(new_cfg) if !same_connection_config(old_cfg, new_cfg) => {
                         to_disconnect.push(old_name.clone());
                         to_reset_breaker.push(old_name.clone());
+                        catalog_policy_changed = true;
                     }
-                    Some(same_cfg) => {
+                    Some(same_conn_cfg) => {
+                        if same_conn_cfg.always_inline != old_cfg.always_inline {
+                            catalog_policy_changed = true;
+                        }
                         Self::check_unchanged_stdio_stamp(
                             old_name,
-                            same_cfg,
+                            same_conn_cfg,
                             &recorded_stamps,
                             &failed_snapshot,
                             &mut to_disconnect,
@@ -301,10 +342,15 @@ impl McpClientManager {
             for new_name in new_configs.keys() {
                 if !configs.contains_key(new_name) {
                     to_reset_breaker.push(new_name.clone());
+                    catalog_policy_changed = true;
                 }
             }
 
             *configs = new_configs;
+        }
+
+        if catalog_policy_changed || !to_disconnect.is_empty() {
+            self.clear_plan_stamp();
         }
 
         if !to_reset_breaker.is_empty() {
@@ -852,6 +898,105 @@ impl McpClientManager {
         out
     }
 
+    /// Fetches the current model-visible tool catalog across all enabled MCP servers concurrently,
+    /// sorted alphabetically by `server_name` for deterministic prompt prefix caching.
+    pub async fn catalog_snapshot(&self) -> Vec<ServerCatalogEntry> {
+        let mut server_configs: Vec<(String, u64, bool)> = self
+            .configs
+            .read()
+            .await
+            .values()
+            .map(|c| (c.name.clone(), c.timeout_ms.max(MIN_TIMEOUT_MS), c.always_inline))
+            .collect();
+
+        if server_configs.is_empty() {
+            return Vec::new();
+        }
+        server_configs.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let fetched = join_all(server_configs.into_iter().map(
+            |(name, timeout_ms, always_inline)| async move {
+                let tools = self.get_tools(&name).await;
+                (name, timeout_ms, always_inline, tools)
+            },
+        ))
+        .await;
+
+        let client_weaks: HashMap<String, Weak<McpClientWrapper>> = self
+            .active_clients
+            .read()
+            .await
+            .iter()
+            .map(|(k, v)| (k.clone(), Arc::downgrade(v)))
+            .collect();
+        let mut entries = Vec::with_capacity(fetched.len());
+
+        for (name, timeout_ms, always_inline, tools_opt) in fetched {
+            let Some(raw_tools) = tools_opt else {
+                continue;
+            };
+            let Some(fallback_client) = client_weaks.get(&name).cloned() else {
+                continue;
+            };
+            entries.push(ServerCatalogEntry::from_raw_tools(
+                name,
+                timeout_ms,
+                always_inline,
+                fallback_client,
+                raw_tools,
+            ));
+        }
+
+        entries
+    }
+
+    /// Assembles the adaptive inline/deferred [`McpCatalogPlan`] across all enabled MCP servers
+    /// and updates the cached catalog fingerprint when all connected catalogs are cacheable.
+    pub async fn build_catalog_plan(
+        &self,
+        observer: Option<Arc<dyn McpToolObserver>>,
+    ) -> McpCatalogPlan {
+        let Some(manager_arc) = self.self_weak.upgrade() else {
+            return assemble_catalog_plan(&[], Self::new(), observer);
+        };
+
+        let gen_before = self.generation_sum();
+        let snapshot = self.catalog_snapshot().await;
+        let plan = assemble_catalog_plan(&snapshot, manager_arc, observer);
+
+        let cache_summary = {
+            let cache = self.tool_cache.read().await;
+            let mut all_cached = true;
+            let mut earliest_expiry: Option<Instant> = None;
+            for srv in &snapshot {
+                let Some(cached_entry) = cache.get(&srv.server_name) else {
+                    // Server returned SEP-2549 `ttlMs: 0` (uncacheable dynamic catalog) or was evicted.
+                    all_cached = false;
+                    break;
+                };
+                if let Some(exp) = cached_entry.expires_at {
+                    earliest_expiry =
+                        Some(earliest_expiry.map_or(exp, |cur| cur.min(exp)));
+                }
+            }
+            drop(cache);
+            all_cached.then_some(earliest_expiry)
+        };
+
+        if let Some(expires_at) = cache_summary
+            && self.generation_sum() == gen_before
+        {
+            *self.last_plan_stamp.lock() = Some(CachedPlanStamp {
+                fingerprint: plan.fingerprint,
+                expires_at,
+            });
+        } else {
+            self.clear_plan_stamp();
+        }
+
+        plan
+    }
+
     /// Builds `rig::tool::DynamicTool` instances for all enabled MCP servers concurrently
     /// while preserving deterministic `(server_name, tool)` ordering for LLM prompt prefix caching.
     ///
@@ -861,65 +1006,34 @@ impl McpClientManager {
         &self,
         observer: Option<Arc<dyn McpToolObserver>>,
     ) -> Vec<rig::tool::DynamicTool> {
-        let mut server_configs: Vec<(String, u64)> = self
-            .configs
-            .read()
-            .await
-            .values()
-            .map(|c| (c.name.clone(), c.timeout_ms.max(MIN_TIMEOUT_MS)))
-            .collect();
-
-        if server_configs.is_empty() {
+        let snapshot = self.catalog_snapshot().await;
+        if snapshot.is_empty() {
             return Vec::new();
         }
-        server_configs.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let fetched = join_all(
-            server_configs
-                .into_iter()
-                .map(|(name, timeout_ms)| async move {
-                    let tools = self.get_tools(&name).await;
-                    (name, timeout_ms, tools)
-                }),
-        )
-        .await;
 
         let mut rig_tools: Vec<rig::tool::DynamicTool> = Vec::new();
         let mut seen_names = HashSet::new();
         let manager_arc = self.self_weak.upgrade();
 
-        for (name, timeout_ms, tools_opt) in fetched {
-            let Some(tools) = tools_opt else {
-                continue;
-            };
-            let client_weak = self
-                .active_clients
-                .read()
-                .await
-                .get(&name)
-                .map(Arc::downgrade);
-
-            let Some(fallback_client) = client_weak else {
-                continue;
-            };
-
-            for mcp_tool in tools {
-                let dynamic_tool = DynamicMcpTool {
-                    manager: manager_arc.clone(),
-                    fallback_client: fallback_client.clone(),
-                    mcp_tool,
-                    server_name: name.clone(),
-                    timeout_ms,
-                    observer: observer.clone(),
-                };
-
-                let tool_name = dynamic_tool.name();
-                if !seen_names.insert(tool_name.clone()) {
-                    warn!("MCP: Skipping duplicate tool name '{tool_name}' from server '{name}'");
+        for server in snapshot {
+            for entry in server.tools {
+                if !seen_names.insert(entry.normalized_name.clone()) {
+                    warn!(
+                        "MCP: Skipping duplicate tool name '{}' from server '{}'",
+                        entry.normalized_name, server.server_name
+                    );
                     continue;
                 }
-
-                if let Some(tool) = dynamic_tool.to_dynamic_tool() {
+                let dynamic_tool = DynamicMcpTool {
+                    manager: manager_arc.clone(),
+                    fallback_client: server.fallback_client.clone(),
+                    mcp_tool: entry.mcp_tool,
+                    server_name: server.server_name.clone(),
+                    timeout_ms: server.timeout_ms,
+                    observer: observer.clone(),
+                };
+                if let Some(tool) = dynamic_tool.to_dynamic_tool_with_schema(entry.translated_schema)
+                {
                     rig_tools.push(tool);
                 }
             }
@@ -927,4 +1041,25 @@ impl McpClientManager {
 
         rig_tools
     }
+
+    #[cfg(test)]
+    pub(crate) async fn inject_test_client(
+        &self,
+        config: McpServerConfig,
+        client: Arc<McpClientWrapper>,
+    ) {
+        let name = config.name.clone();
+        self.configs.write().await.insert(name.clone(), config);
+        self.active_clients.write().await.insert(name, client);
+        self.clear_plan_stamp();
+    }
+}
+
+fn same_connection_config(left: &McpServerConfig, right: &McpServerConfig) -> bool {
+    left.name == right.name
+        && left.transport == right.transport
+        && left.enabled == right.enabled
+        && left.timeout_ms == right.timeout_ms
+        && left.max_retries == right.max_retries
+        && left.backoff == right.backoff
 }

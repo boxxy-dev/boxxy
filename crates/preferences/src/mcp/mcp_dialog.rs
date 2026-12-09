@@ -42,6 +42,7 @@ pub(super) struct McpEditorPage {
     http_group: adw::PreferencesGroup,
     url_entry: adw::EntryRow,
     headers_entry: adw::EntryRow,
+    always_inline_row: adw::SwitchRow,
     preserved_enabled: Rc<Cell<bool>>,
     preserved_timeout_ms: Rc<Cell<u64>>,
     preserved_max_retries: Rc<Cell<u32>>,
@@ -111,7 +112,19 @@ impl McpEditorPage {
         http_group.add(&headers_entry);
         page.add(&http_group);
 
-        // --- 4. Bottom Action Bar (Cancel / Save Server) ---
+        // --- 4. Tool Discovery Policy ---
+        let discovery_group = adw::PreferencesGroup::builder()
+            .title("Tool Discovery")
+            .build();
+        let always_inline_row = adw::SwitchRow::builder()
+            .title("Always Inline Tools")
+            .subtitle("Keep this server's tool schemas loaded on every turn instead of discovering them on demand when multiple MCP servers are connected.")
+            .active(false)
+            .build();
+        discovery_group.add(&always_inline_row);
+        page.add(&discovery_group);
+
+        // --- 5. Bottom Action Bar (Cancel / Save Server) ---
         let actions_group = adw::PreferencesGroup::new();
         let actions_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
@@ -176,6 +189,7 @@ impl McpEditorPage {
             let env_entry = env_entry.clone();
             let url_entry = url_entry.clone();
             let headers_entry = headers_entry.clone();
+            let always_inline_row = always_inline_row.clone();
             let preserved_enabled = preserved_enabled.clone();
             let preserved_timeout_ms = preserved_timeout_ms.clone();
             let preserved_max_retries = preserved_max_retries.clone();
@@ -232,6 +246,7 @@ impl McpEditorPage {
                     name,
                     transport,
                     enabled: preserved_enabled.get(),
+                    always_inline: always_inline_row.is_active(),
                     timeout_ms: preserved_timeout_ms.get(),
                     max_retries: preserved_max_retries.get(),
                     backoff: preserved_backoff.borrow().clone(),
@@ -257,6 +272,7 @@ impl McpEditorPage {
             http_group,
             url_entry,
             headers_entry,
+            always_inline_row,
             preserved_enabled,
             preserved_timeout_ms,
             preserved_max_retries,
@@ -287,6 +303,7 @@ impl McpEditorPage {
 
         if let Some(cfg) = existing_config {
             self.name_entry.set_text(&cfg.name);
+            self.always_inline_row.set_active(cfg.always_inline);
             match &cfg.transport {
                 McpTransport::Stdio { command, args, env } => {
                     self.transport_combo.set_selected(0);
@@ -312,6 +329,7 @@ impl McpEditorPage {
             }
         } else {
             self.name_entry.set_text("");
+            self.always_inline_row.set_active(false);
             self.transport_combo.set_selected(0);
             self.command_entry.set_text("");
             self.args_entry.set_text("");

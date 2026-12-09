@@ -95,6 +95,10 @@ pub struct McpServerConfig {
     pub transport: McpTransport,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// When `true`, keeps this server's tool schemas inline on every LLM turn (up to the pinned
+    /// inline cap) even when total workspace MCP tools exceed the deferred discovery threshold.
+    #[serde(default)]
+    pub always_inline: bool,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
     #[serde(default = "default_retries")]
@@ -160,6 +164,7 @@ mod tests {
         }"#;
         let parsed: McpServerConfig = serde_json::from_str(raw).expect("valid config");
         assert!(parsed.enabled);
+        assert!(!parsed.always_inline);
         assert_eq!(parsed.timeout_ms, 60_000);
         assert_eq!(parsed.max_retries, 3);
         assert_eq!(
@@ -170,5 +175,16 @@ mod tests {
                 streamable: false,
             }
         );
+
+        let pinned_raw = r#"{
+            "name": "pinned-docs",
+            "transport": { "type": "http", "url": "https://example.com/mcp" },
+            "always_inline": true
+        }"#;
+        let pinned: McpServerConfig = serde_json::from_str(pinned_raw).expect("valid pinned config");
+        assert!(pinned.always_inline);
+        let roundtrip: McpServerConfig =
+            serde_json::from_str(&serde_json::to_string(&pinned).unwrap()).unwrap();
+        assert!(roundtrip.always_inline);
     }
 }

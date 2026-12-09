@@ -249,6 +249,8 @@ pub fn busy_tool_label(tool_name: &str, streaming_args: bool) -> String {
         "read_pane_buffer" => "Reading pane…".to_string(),
         "glob_search" => "Finding files…".to_string(),
         "grep_search" => "Searching code…".to_string(),
+        "search_mcp_tools" => "Searching MCP tools…".to_string(),
+        "call_mcp_tool" => format!("{verb} MCP tool…"),
         "web_search" | "native_web_search" => "Searching web…".to_string(),
         "http_fetch" => "Fetching URL…".to_string(),
         "activate_skill" => "Loading skill…".to_string(),
@@ -358,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn busy_tool_label_formats_generate_image_states() {
+    fn busy_tool_label_formats_generate_image_and_mcp_discovery_states() {
         assert_eq!(
             busy_tool_label("generate_image", true),
             "Preparing image prompt…"
@@ -366,6 +368,22 @@ mod tests {
         assert_eq!(
             busy_tool_label("generate_image", false),
             "Generating image…"
+        );
+        assert_eq!(
+            busy_tool_label("search_mcp_tools", true),
+            "Searching MCP tools…"
+        );
+        assert_eq!(
+            busy_tool_label("search_mcp_tools", false),
+            "Searching MCP tools…"
+        );
+        assert_eq!(
+            busy_tool_label("call_mcp_tool", true),
+            "Preparing MCP tool…"
+        );
+        assert_eq!(
+            busy_tool_label("call_mcp_tool", false),
+            "Running MCP tool…"
         );
     }
 }

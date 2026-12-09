@@ -49,6 +49,10 @@ impl TestWorkspace {
         let llm = MockLlmServer::start().await?;
         let endpoint_name = format!("MockEndpoint-{}", Uuid::new_v4());
         configure_mock_llm_endpoint(&endpoint_name, &llm.base_url());
+        boxxy_mcp::manager::global_manager()
+            .await
+            .update_configs(Vec::new())
+            .await;
 
         let workspace_dir = tempfile::Builder::new()
             .prefix("boxxy_e2e_ws_")
@@ -321,6 +325,11 @@ impl TestWorkspace {
     pub async fn teardown(&mut self) {
         self.companions.cleanup_all().await;
         self.agent_state.pty_registry.terminate_all().await;
+        Settings::update(|s| s.mcp_servers.clear());
+        boxxy_mcp::manager::global_manager()
+            .await
+            .update_configs(Vec::new())
+            .await;
         global_workspace().await.reset_all().await;
         self.claims.clear();
         set_active_claims(Vec::new());

@@ -40,6 +40,7 @@ pub const BUILTIN_BOXXY_TOOLS: &[&str] = &[
     "restore_background_shell",
     "run_background_command",
     "schedule_task",
+    "search_mcp_tools",
     "send_command_to_pane",
     "send_keystrokes_to_pane",
     "set_agent_state",

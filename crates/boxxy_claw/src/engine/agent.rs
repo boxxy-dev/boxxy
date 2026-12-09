@@ -139,7 +139,9 @@ pub struct ClawAgent {
     pane_id: String,
     session_id: String,
     pub(crate) config: AgentConfig,
+    mcp_manager: Arc<boxxy_mcp::manager::McpClientManager>,
     mcp_statuses: Vec<(String, bool)>,
+    mcp_catalog_fingerprint: u64,
 }
 
 impl ClawAgent {
@@ -147,6 +149,7 @@ impl ClawAgent {
     pub fn matches_config(&self, candidate: &AgentConfig) -> bool {
         &self.config == candidate
             && **boxxy_claw_protocol::characters::MCP_STATUS_CACHE.load() == self.mcp_statuses
+            && self.mcp_manager.cached_plan_fingerprint() == Some(self.mcp_catalog_fingerprint)
     }
 
     #[must_use]
@@ -990,10 +993,11 @@ pub async fn create_claw_agent(
     // breaker and stopped servers are evicted before assembling the agent's toolset.
     let mcp_statuses = mcp_manager.get_server_statuses().await;
     boxxy_claw_protocol::characters::update_mcp_status_cache(mcp_statuses.clone());
-    let mcp_tools = mcp_manager
-        .build_rig_tools(Some(approval_handler.clone()))
+    let mcp_plan = mcp_manager
+        .build_catalog_plan(Some(approval_handler.clone()))
         .await;
-    tool_server = tool_server.dynamic_tools(mcp_tools);
+    let (tool_server, mcp_preamble_section, mcp_catalog_fingerprint) =
+        mcp_plan.into_parts(tool_server);
 
     let tool_handle = tool_server.run();
 
@@ -1004,6 +1008,7 @@ pub async fn create_claw_agent(
             .replace("{{available_skills}}", "");
 
     crate::engine::turn::append_preamble_section(&mut final_preamble, &config.preamble);
+    crate::engine::turn::append_preamble_section(&mut final_preamble, &mcp_preamble_section);
 
     // --- Inject User Name ---
     if let Some(user_name) = &config.user_name {
@@ -1095,6 +1100,8 @@ pub async fn create_claw_agent(
         pane_id,
         session_id,
         config: config.clone(),
+        mcp_manager,
         mcp_statuses,
+        mcp_catalog_fingerprint,
     })
 }

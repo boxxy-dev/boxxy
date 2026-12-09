@@ -7729,6 +7729,7 @@ dependencies = [
  "boxxy-cli",
  "boxxy-core-toolbox",
  "boxxy-db",
+ "boxxy-mcp",
  "boxxy-model-selection",
  "boxxy-preferences",
  "boxxy-sys-utils",

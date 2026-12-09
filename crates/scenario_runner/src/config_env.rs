@@ -152,6 +152,7 @@ pub fn configure_mock_llm_endpoint(endpoint_name: &str, base_url: &str) {
         s.enable_web_search = false;
         s.web_search_on_by_default = false;
         s.user_profile.display_name.clear();
+        s.mcp_servers.clear();
         s.max_roundtable_turns = boxxy_preferences::Settings::default().max_roundtable_turns;
         s.disabled_skills = boxxy_preferences::Settings::default().disabled_skills;
     });

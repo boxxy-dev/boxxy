@@ -183,6 +183,41 @@ fn summarize_prepare_character_assets_result(
     )
 }
 
+fn summarize_search_mcp_tools_result(
+    unquoted: &str,
+    parsed: Option<&serde_json::Value>,
+) -> (String, Option<String>) {
+    if let Some(v) = parsed.filter(|v| v.is_object())
+        && let Some(items) = v.get("items").and_then(serde_json::Value::as_array)
+    {
+        let total = v
+            .get("total")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(items.len() as u64);
+        if items.is_empty() {
+            return (
+                "Searched MCP tools".to_string(),
+                Some("0 matching tools".to_string()),
+            );
+        }
+        let names: Vec<String> = items
+            .iter()
+            .filter_map(|item| {
+                let srv = item.get("server").and_then(serde_json::Value::as_str)?;
+                let tool = item.get("tool").and_then(serde_json::Value::as_str)?;
+                Some(format!("{srv}::{tool}"))
+            })
+            .collect();
+        let preview = if names.is_empty() {
+            clip_preview(unquoted)
+        } else {
+            clip_preview(&format!("{} ({total} total)", names.join(", ")))
+        };
+        return ("Searched MCP tools".to_string(), preview);
+    }
+    ("Searched MCP tools".to_string(), clip_preview(unquoted))
+}
+
 fn extract_readable_result_summary(
     tool_name: &str,
     trimmed: &str,
@@ -238,6 +273,7 @@ fn extract_readable_result_summary(
         "read_pane_buffer" => ("Read companion pane".to_string(), clip_preview(unquoted)),
         "glob_search" => ("Searched file paths".to_string(), clip_preview(unquoted)),
         "grep_search" => ("Searched file contents".to_string(), clip_preview(unquoted)),
+        "search_mcp_tools" => summarize_search_mcp_tools_result(unquoted, parsed),
         "web_search" | "native_web_search" => {
             let first = unquoted.lines().next().unwrap_or("Web search").trim();
             let label = first.strip_prefix("Queries: ").map_or_else(
@@ -325,7 +361,12 @@ pub fn tool_result_to_trace_item(tool_name: &str, result_json: &str) -> Option<T
         | "list_directory"
         | "read_scrollback_page"
         | "read_pane_buffer" => TraceCategory::Read,
-        "glob_search" | "grep_search" | "web_search" | "native_web_search" | "http_fetch" => {
+        "glob_search"
+        | "grep_search"
+        | "search_mcp_tools"
+        | "web_search"
+        | "native_web_search"
+        | "http_fetch" => {
             TraceCategory::Search
         }
         _ => TraceCategory::Other,
@@ -441,6 +482,18 @@ mod tests {
             tool_result_to_trace_item("activate_skill", skill_json),
             Some(TurnTraceItem::Skill {
                 name: "Boxxy Character Creator".to_string()
+            })
+        );
+
+        let mcp_search_json = r#"{"items":[{"server":"blender","tool":"get_scene_info","description":"Inspect scene","read_only":true,"input_schema":{}}],"total":26,"remaining":25}"#;
+        assert_eq!(
+            tool_result_to_trace_item("search_mcp_tools", mcp_search_json),
+            Some(TurnTraceItem::Tool {
+                tool_name: "search_mcp_tools".to_string(),
+                category: TraceCategory::Search,
+                label: "Searched MCP tools".to_string(),
+                preview: Some("blender::get_scene_info (26 total)".to_string()),
+                failed: false,
             })
         );
     }

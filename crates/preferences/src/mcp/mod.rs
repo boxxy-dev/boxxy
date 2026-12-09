@@ -60,7 +60,7 @@ pub(crate) fn setup_mcp_page(builder: &gtk::Builder) -> PageHooks {
             last_servers_inner.borrow_mut().clone_from(&server_list);
 
             for (idx, server) in server_list.into_iter().enumerate() {
-                let subtitle = match &server.transport {
+                let mut subtitle = match &server.transport {
                     boxxy_mcp::config::McpTransport::Stdio { command, .. } => {
                         format!("Stdio: {command}")
                     }
@@ -68,6 +68,9 @@ pub(crate) fn setup_mcp_page(builder: &gtk::Builder) -> PageHooks {
                         format!("HTTP: {url}")
                     }
                 };
+                if server.always_inline {
+                    subtitle.push_str(" · Always Inline");
+                }
                 let haystack = format!("{} {}", server.name, subtitle).to_lowercase();
 
                 let row = adw::ActionRow::new();
@@ -187,7 +190,7 @@ pub(crate) fn setup_mcp_page(builder: &gtk::Builder) -> PageHooks {
 
     let s_add = SearchRow::new(
         &mcp_add_server_row,
-        "mcp servers model context protocol external tools add stdio http",
+        "mcp servers model context protocol external tools add stdio http inline deferred discovery",
     );
 
     let sync = Box::new(move |s: &Settings| {
@@ -229,6 +232,7 @@ mod tests {
                 streamable: true,
             },
             enabled: true,
+            always_inline: false,
             timeout_ms: 60_000,
             max_retries: 3,
             backoff: BackoffConfig::default(),

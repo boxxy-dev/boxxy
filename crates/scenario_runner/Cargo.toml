@@ -18,6 +18,7 @@ boxxy-claw = { path = "../boxxy_claw" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-core-toolbox = { path = "../core_toolbox" }
 boxxy-db = { path = "../db" }
+boxxy-mcp = { path = "../boxxy_mcp" }
 boxxy-model-selection.workspace = true
 boxxy-preferences = { path = "../preferences" }
 boxxy-sys-utils.workspace = true

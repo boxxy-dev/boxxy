@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn test_builtin_boxxy_tools_is_sorted_and_normalizes_all_tools() {
-        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 48);
+        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 49);
         for window in BUILTIN_BOXXY_TOOLS.windows(2) {
             assert!(
                 window[0] < window[1],
@@ -295,6 +295,7 @@ mod tests {
 
         assert_eq!(normalize_tool_name("file_read"), "file_read");
         assert_eq!(normalize_tool_name("generate_image"), "generate_image");
+        assert_eq!(normalize_tool_name("search_mcp_tools"), "search_mcp_tools");
         assert_eq!(normalize_tool_name("sys_shell_exec"), "sys_shell_exec");
         assert_eq!(
             normalize_tool_name("native_web_search"),
@@ -306,7 +307,11 @@ mod tests {
             "request_assistance"
         );
 
-        // External MCP server tools must be bucketed as external_mcp_tool
+        // External MCP server tools (whether direct or via call_mcp_tool) must be bucketed as external_mcp_tool
+        assert_eq!(
+            normalize_tool_name("call_mcp_tool"),
+            EXTERNAL_MCP_TOOL_NAME
+        );
         assert_eq!(
             normalize_tool_name("Flathub__get_recently_updated_apps"),
             EXTERNAL_MCP_TOOL_NAME

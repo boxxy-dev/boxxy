@@ -177,6 +177,7 @@ pub(super) fn upsert_gnome_mcp_server(servers: &mut Vec<McpServerConfig>, binary
             env: HashMap::new(),
         },
         enabled: true,
+        always_inline: false,
         timeout_ms: 60_000,
         max_retries: 3,
         backoff: BackoffConfig::default(),

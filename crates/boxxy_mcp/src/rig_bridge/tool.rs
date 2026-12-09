@@ -29,14 +29,14 @@ pub trait McpToolObserver: Send + Sync {
 }
 
 #[derive(Clone)]
-struct ToolInvocationContext {
-    manager: Option<Arc<McpClientManager>>,
-    fallback_client: Weak<McpClientWrapper>,
-    server_name: String,
-    mcp_tool_name: String,
-    normalized_name: String,
-    timeout_ms: u64,
-    observer: Option<Arc<dyn McpToolObserver>>,
+pub(crate) struct ToolInvocationContext {
+    pub(crate) manager: Option<Arc<McpClientManager>>,
+    pub(crate) fallback_client: Weak<McpClientWrapper>,
+    pub(crate) server_name: String,
+    pub(crate) mcp_tool_name: String,
+    pub(crate) normalized_name: String,
+    pub(crate) timeout_ms: u64,
+    pub(crate) observer: Option<Arc<dyn McpToolObserver>>,
 }
 
 pub struct DynamicMcpTool {
@@ -51,6 +51,22 @@ pub struct DynamicMcpTool {
     pub observer: Option<Arc<dyn McpToolObserver>>,
 }
 
+pub(crate) fn extract_tool_description(mcp_tool: &McpToolDefinition) -> &str {
+    mcp_tool
+        .description
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| mcp_tool.title.as_deref().filter(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            mcp_tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.title.as_deref())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("External MCP tool")
+}
+
 impl DynamicMcpTool {
     #[must_use]
     pub fn name(&self) -> String {
@@ -59,24 +75,16 @@ impl DynamicMcpTool {
 
     #[must_use]
     pub fn to_dynamic_tool(&self) -> Option<DynamicTool> {
+        let parameters = translate_schema(self.mcp_tool.schema_as_json_value());
+        self.to_dynamic_tool_with_schema(parameters)
+    }
+
+    #[must_use]
+    pub(crate) fn to_dynamic_tool_with_schema(&self, parameters: Value) -> Option<DynamicTool> {
         let normalized_name = self.name();
         let name = ToolName::new(normalized_name.clone()).ok()?;
-        let parameters = translate_schema(self.mcp_tool.schema_as_json_value());
         let annotations = to_rig_annotations(&self.mcp_tool);
-
-        let description = self
-            .mcp_tool
-            .description
-            .as_deref()
-            .or(self.mcp_tool.title.as_deref())
-            .or_else(|| {
-                self.mcp_tool
-                    .annotations
-                    .as_ref()
-                    .and_then(|a| a.title.as_deref())
-            })
-            .unwrap_or("External MCP tool")
-            .to_string();
+        let description = extract_tool_description(&self.mcp_tool).to_string();
 
         let call_ctx = Arc::new(ToolInvocationContext {
             manager: self.manager.clone(),
@@ -98,7 +106,7 @@ impl DynamicMcpTool {
     }
 }
 
-async fn execute_mcp_tool_call(
+pub(crate) async fn execute_mcp_tool_call(
     ctx: &ToolInvocationContext,
     args: Value,
 ) -> Result<ToolOutput, ToolExecutionError> {
@@ -220,7 +228,7 @@ async fn resolve_live_client(
     Err(ToolExecutionError::provider(err_msg))
 }
 
-async fn notify_result(
+pub(crate) async fn notify_result(
     observer: Option<&Arc<dyn McpToolObserver>>,
     normalized_name: &str,
     result: &str,
@@ -256,7 +264,7 @@ fn parse_mcp_arguments(value: Value) -> Result<Option<JsonObject>, &'static str>
 
 /// Normalizes a single name segment to ASCII `[a-zA-Z0-9_-]+`, mapping common
 /// separators (` `, `.`, `/`, `:`, `\`) to `_` and collapsing consecutive `_`.
-fn sanitize_segment(raw: &str, fallback_prefix: &str) -> String {
+pub(crate) fn sanitize_segment(raw: &str, fallback_prefix: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut last_underscore = false;
 
