@@ -257,6 +257,10 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     let native_search_switch: adw::SwitchRow = builder.object("native_search_switch").unwrap();
     let ollama_base_url_entry: adw::EntryRow = builder.object("ollama_base_url_entry").unwrap();
     let group_ollama_api: adw::PreferencesGroup = builder.object("group_ollama_api").unwrap();
+    let llamacpp_base_url_entry: adw::EntryRow = builder.object("llamacpp_base_url_entry").unwrap();
+    let llamacpp_api_key_entry: adw::PasswordEntryRow =
+        builder.object("llamacpp_api_key_entry").unwrap();
+    let group_llamacpp_api: adw::PreferencesGroup = builder.object("group_llamacpp_api").unwrap();
     let group_model_status: adw::PreferencesGroup = builder.object("group_model_status").unwrap();
     let model_status_row: adw::ActionRow = builder.object("model_status_row").unwrap();
 
@@ -300,6 +304,9 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
                 let subtitle = match s.resolve_model_state(&s.claw_model) {
                     ModelConfigState::OllamaOffline => {
                         "Ollama is offline. Check that it is running.".to_string()
+                    }
+                    ModelConfigState::LlamaCppOffline => {
+                        "llama.cpp is offline. Check that llama-server is running.".to_string()
                     }
                     _ => "Open Models Selection to set your default model.".to_string(),
                 };
@@ -589,18 +596,31 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
 
             for (idx, ep) in endpoints.into_iter().enumerate() {
                 let model_count = ep.models.len();
+                let models_summary = if ep.auto_discover_models && model_count == 0 {
+                    "Auto-discover (/models)".to_string()
+                } else if ep.auto_discover_models {
+                    format!(
+                        "Auto-discover + {} {}",
+                        model_count,
+                        if model_count == 1 {
+                            "override"
+                        } else {
+                            "overrides"
+                        }
+                    )
+                } else {
+                    format!(
+                        "{} {}",
+                        model_count,
+                        if model_count == 1 { "model" } else { "models" }
+                    )
+                };
                 let cost_badge = if ep.zero_cost {
                     " • Free/Subscription"
                 } else {
                     ""
                 };
-                let subtitle = format!(
-                    "{} • {} {}{}",
-                    ep.base_url,
-                    model_count,
-                    if model_count == 1 { "model" } else { "models" },
-                    cost_badge
-                );
+                let subtitle = format!("{} • {}{}", ep.base_url, models_summary, cost_badge);
                 let model_ids: Vec<&str> = ep.models.iter().map(|m| m.id.as_str()).collect();
                 let haystack =
                     format!("{} {} {}", ep.name, ep.base_url, model_ids.join(" ")).to_lowercase();
@@ -893,19 +913,111 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     }
     ollama_base_url_entry.connect_entry_activated(move |_| ollama_debouncer.flush());
 
+    let update_llamacpp_url_title = |entry: &adw::EntryRow, direct_text: &str| {
+        let env_url = boxxy_sys_utils::env::llamacpp_api_base_url();
+        let desired = match env_url {
+            Some(ref url) if direct_text.trim().is_empty() => {
+                format!("Base URL (Set from environment: {url})")
+            }
+            _ => "Base URL (default: http://localhost:8080/v1)".to_string(),
+        };
+        if entry.title().as_str() != desired {
+            entry.set_title(&desired);
+        }
+    };
+
+    let update_llamacpp_key_title =
+        |entry: &adw::PasswordEntryRow, s: &Settings, direct_text: &str| {
+            let has_env_fallback = {
+                let mut probe = s.clone();
+                probe.api_keys.remove("llama.cpp");
+                !probe.get_effective_api_key("llama.cpp").trim().is_empty()
+            };
+            let desired = if direct_text.trim().is_empty() && has_env_fallback {
+                "API Key (Optional - set from environment)"
+            } else {
+                "API Key (Optional)"
+            };
+            if entry.title().as_str() != desired {
+                entry.set_title(desired);
+            }
+        };
+
+    llamacpp_base_url_entry.set_text(&initial.llama_cpp_base_url);
+    update_llamacpp_url_title(&llamacpp_base_url_entry, &initial.llama_cpp_base_url);
+    let llamacpp_url_debouncer = Debouncer::new();
+    llamacpp_url_debouncer.bind_flush_lifecycle(&llamacpp_base_url_entry);
+    {
+        let is_syncing = is_syncing.clone();
+        let debouncer = llamacpp_url_debouncer.clone();
+        llamacpp_base_url_entry.connect_changed(move |entry| {
+            if is_syncing.get() {
+                return;
+            }
+            let new_url = entry.text().to_string();
+            update_llamacpp_url_title(entry, &new_url);
+            debouncer.schedule(Duration::from_millis(250), move || {
+                Settings::update(|s| {
+                    s.llama_cpp_base_url.clone_from(&new_url);
+                });
+            });
+        });
+    }
+    llamacpp_base_url_entry.connect_entry_activated(move |_| llamacpp_url_debouncer.flush());
+
+    let initial_llamacpp_key = initial
+        .api_keys
+        .get("llama.cpp")
+        .cloned()
+        .unwrap_or_default();
+    llamacpp_api_key_entry.set_text(&initial_llamacpp_key);
+    update_llamacpp_key_title(&llamacpp_api_key_entry, &initial, &initial_llamacpp_key);
+    let llamacpp_key_debouncer = Debouncer::new();
+    llamacpp_key_debouncer.bind_flush_lifecycle(&llamacpp_api_key_entry);
+    {
+        let is_syncing = is_syncing.clone();
+        let debouncer = llamacpp_key_debouncer.clone();
+        llamacpp_api_key_entry.connect_changed(move |entry| {
+            if is_syncing.get() {
+                return;
+            }
+            let new_val = entry.text().to_string();
+            let snap = Settings::load();
+            update_llamacpp_key_title(entry, &snap, &new_val);
+            debouncer.schedule(Duration::from_millis(250), move || {
+                Settings::update(|s| {
+                    if new_val.trim().is_empty() {
+                        s.api_keys.remove("llama.cpp");
+                    } else {
+                        s.api_keys.insert("llama.cpp".to_string(), new_val.clone());
+                    }
+                });
+            });
+        });
+    }
+    llamacpp_api_key_entry.connect_entry_activated(move |_| llamacpp_key_debouncer.flush());
+
     let s_add_cat = SearchRow::new(
         &add_catalog_provider_row,
         "add provider catalog api key subscription subscriptions oauth sign in login device code gemini anthropic claude openai openrouter deepseek moonshot kimi xai grok zai glm zhipu coding plan mistral codestral minimax groq opencode zen go chatgpt codex github copilot",
     );
     let s_models = SearchRow::new(
         &model_status_row,
-        "open models selection ai claw memories status chatgpt codex github copilot openai openrouter opencode zai",
+        "open models selection ai claw memories status chatgpt codex github copilot openai openrouter opencode zai llama cpp",
     );
     let s_add_compat = SearchRow::new(
         &add_openai_compat_row,
-        "openai compatible endpoints opencode zen go litellm vllm llamacpp custom base url model",
+        "openai compatible endpoints opencode zen go litellm vllm llamacpp custom base url model auto discover",
     );
     let s_ollama = SearchRow::new(&ollama_base_url_entry, "base url ollama local");
+    let s_llamacpp_url = SearchRow::new(
+        &llamacpp_base_url_entry,
+        "llama cpp llama-server local remote router base url api key",
+    );
+    let s_llamacpp_key = SearchRow::new(
+        &llamacpp_api_key_entry,
+        "llama cpp llama-server local remote router base url api key",
+    );
     let s_tavily = SearchRow::new(&tavily_api_key_entry, "tavily api key search engines");
     let s_native = SearchRow::new(
         &native_search_switch,
@@ -917,6 +1029,8 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
     let tavily_sync = tavily_api_key_entry;
     let native_sync = native_search_switch;
     let ollama_sync = ollama_base_url_entry;
+    let llamacpp_url_sync = llamacpp_base_url_entry;
+    let llamacpp_key_sync = llamacpp_api_key_entry;
 
     let sync = Box::new(move |s: &Settings| {
         is_syncing.set(true);
@@ -958,6 +1072,21 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
             && ollama_sync.text().as_str() != s.ollama_base_url
         {
             ollama_sync.set_text(&s.ollama_base_url);
+        }
+
+        if !llamacpp_url_sync.has_focus() && llamacpp_url_sync.focus_child().is_none() {
+            if llamacpp_url_sync.text().as_str() != s.llama_cpp_base_url {
+                llamacpp_url_sync.set_text(&s.llama_cpp_base_url);
+            }
+            update_llamacpp_url_title(&llamacpp_url_sync, &s.llama_cpp_base_url);
+        }
+
+        let llamacpp_key_val = s.api_keys.get("llama.cpp").map_or("", String::as_str);
+        if !llamacpp_key_sync.has_focus() && llamacpp_key_sync.focus_child().is_none() {
+            if llamacpp_key_sync.text().as_str() != llamacpp_key_val {
+                llamacpp_key_sync.set_text(llamacpp_key_val);
+            }
+            update_llamacpp_key_title(&llamacpp_key_sync, s, llamacpp_key_val);
         }
 
         is_syncing.set(false);
@@ -1011,6 +1140,9 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
         let ollama_visible = s_ollama.apply(query);
         group_ollama_api.set_visible(ollama_visible);
 
+        let llamacpp_visible = s_llamacpp_url.apply(query) | s_llamacpp_key.apply(query);
+        group_llamacpp_api.set_visible(llamacpp_visible);
+
         let search_visible = s_tavily.apply(query) | s_native.apply(query);
         group_search_engines.set_visible(search_visible);
 
@@ -1019,6 +1151,7 @@ pub(crate) fn setup_apis_page(builder: &gtk::Builder) -> PageHooks {
             || any_cat_visible
             || compat_visible
             || ollama_visible
+            || llamacpp_visible
             || models_visible
             || search_visible
     });

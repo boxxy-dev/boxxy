@@ -3,10 +3,25 @@ use crate::models::{
     catalog_thinking_levels_for_any_slug,
 };
 use crate::registry::{AiProvider, get_providers_with_custom};
+use crate::ui::live_cache::{LiveModelSource, LiveModelsCache, OllamaTagsCache};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+
+const NON_SELECTABLE_PLACEHOLDERS: &[&str] = &[
+    "Loading...",
+    "Ollama Offline",
+    "llama.cpp Offline",
+    "Endpoint Offline",
+    "No models found",
+    "—",
+];
+
+fn is_placeholder_model_label(label: &str) -> bool {
+    NON_SELECTABLE_PLACEHOLDERS.contains(&label)
+}
 
 /// Visual arrangement of the Provider, Model, and Thinking Level controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,6 +41,11 @@ pub struct SelectorOptions {
     /// When `false`, only real providers appear in the dropdown (used when an explicit
     /// `"Use default model"` switch already owns the `None` state).
     pub allow_none: bool,
+    /// Configured `llama.cpp` (`llama-server`) base URL (falls back to `http://localhost:8080/v1` when blank).
+    pub llama_cpp_url: String,
+    /// Shared single-flight live discovery cache across selectors in a dialog session.
+    pub live_cache: Option<LiveModelsCache>,
+    /// Legacy compatibility cache wrapper for `Ollama`.
     pub ollama_cache: Option<OllamaTagsCache>,
 }
 
@@ -34,87 +54,11 @@ impl Default for SelectorOptions {
         Self {
             layout: SelectorLayout::Vertical,
             allow_none: true,
+            llama_cpp_url: String::new(),
+            live_cache: None,
             ollama_cache: None,
         }
     }
-}
-
-/// Shared single-flight cache for `GET {ollama_url}/api/tags` across all selectors
-/// in a single dialog open so we never fire duplicate localhost HTTP requests.
-#[derive(Clone)]
-pub struct OllamaTagsCache {
-    state: Rc<RefCell<OllamaCacheState>>,
-}
-
-struct OllamaCacheState {
-    url: String,
-    fetched: Option<Vec<String>>,
-    in_flight: bool,
-    waiters: Vec<Rc<dyn Fn(Vec<String>)>>,
-}
-
-impl OllamaTagsCache {
-    #[must_use]
-    pub fn new(ollama_url: String) -> Self {
-        Self {
-            state: Rc::new(RefCell::new(OllamaCacheState {
-                url: ollama_url,
-                fetched: None,
-                in_flight: false,
-                waiters: Vec::new(),
-            })),
-        }
-    }
-
-    pub fn with_models<F: Fn(Vec<String>) + 'static>(&self, cb: F) {
-        let cb_rc: Rc<dyn Fn(Vec<String>)> = Rc::new(cb);
-        let cached = {
-            let mut st = self.state.borrow_mut();
-            if let Some(ref models) = st.fetched {
-                Some(models.clone())
-            } else {
-                st.waiters.push(cb_rc.clone());
-                if !st.in_flight {
-                    st.in_flight = true;
-                    let url = st.url.clone();
-                    let state_rc = self.state.clone();
-                    gtk::glib::spawn_future_local(async move {
-                        let fetched = fetch_ollama_models(&url).await;
-                        let waiters = {
-                            let mut s = state_rc.borrow_mut();
-                            s.in_flight = false;
-                            s.fetched = Some(fetched.clone());
-                            std::mem::take(&mut s.waiters)
-                        };
-                        for w in waiters {
-                            w(fetched.clone());
-                        }
-                    });
-                }
-                None
-            }
-        };
-        if let Some(models) = cached {
-            cb_rc(models);
-        }
-    }
-}
-
-async fn fetch_ollama_models(url: &str) -> Vec<String> {
-    let client = reqwest::Client::new();
-    let endpoint = format!("{}/api/tags", url.trim_end_matches('/'));
-    let mut fetched = Vec::new();
-    if let Ok(resp) = client.get(&endpoint).send().await
-        && let Ok(json) = resp.json::<serde_json::Value>().await
-        && let Some(arr) = json.get("models").and_then(|m| m.as_array())
-    {
-        for m in arr {
-            if let Some(n) = m.get("name").and_then(|s| s.as_str()) {
-                fetched.push(n.to_string());
-            }
-        }
-    }
-    fetched
 }
 
 #[derive(Clone)]
@@ -137,9 +81,14 @@ struct SingleModelSelectorInner {
     provider_routing_entry: gtk::Entry,
     model_list: gtk::StringList,
     thinking_list: gtk::StringList,
-    ollama_cache: OllamaTagsCache,
+    live_cache: LiveModelsCache,
+    ollama_url: String,
+    llama_cpp_url: String,
+    api_keys: HashMap<String, String>,
+    discovery_gen: Rc<Cell<u64>>,
     providers: Vec<Box<dyn AiProvider>>,
     last_selected_ollama_model: String,
+    last_selected_llamacpp_model: String,
     last_selected_openrouter_model: String,
     last_selected_openrouter_thinking: Option<ThinkingLevel>,
     last_selected_openrouter_routing: String,
@@ -147,6 +96,42 @@ struct SingleModelSelectorInner {
 }
 
 impl SingleModelSelectorInner {
+    fn bump_discovery_gen(&self) -> u64 {
+        let next = self.discovery_gen.get().wrapping_add(1);
+        self.discovery_gen.set(next);
+        next
+    }
+
+    fn resolve_provider_key(&self, provider_name: &str, env_fallback: Option<&str>) -> String {
+        if let Some(val) = self
+            .api_keys
+            .get(provider_name)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            return val.to_string();
+        }
+        if let Some(var_name) = env_fallback.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(val) = std::env::var(var_name)
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        for &(env_var, mapped_provider) in boxxy_sys_utils::env::PROVIDER_ENV_KEY_MAP {
+            if mapped_provider == provider_name
+                && let Ok(val) = std::env::var(env_var)
+            {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+        }
+        String::new()
+    }
+
     fn selected_provider_index(&self) -> Option<usize> {
         let raw = self.provider_dropdown.selected();
         if raw == gtk::INVALID_LIST_POSITION {
@@ -221,7 +206,7 @@ impl SingleModelSelector {
     pub fn new<F: Fn(Option<ModelProvider>) + 'static>(
         initial: Option<ModelProvider>,
         ollama_url: String,
-        api_keys: std::collections::HashMap<String, String>,
+        api_keys: HashMap<String, String>,
         on_change: F,
     ) -> Self {
         Self::new_with_custom(initial, ollama_url, api_keys, Vec::new(), on_change)
@@ -230,7 +215,7 @@ impl SingleModelSelector {
     pub fn new_with_custom<F: Fn(Option<ModelProvider>) + 'static>(
         initial: Option<ModelProvider>,
         ollama_url: String,
-        api_keys: std::collections::HashMap<String, String>,
+        api_keys: HashMap<String, String>,
         custom_endpoints: Vec<OpenAiCompatibleEndpoint>,
         on_change: F,
     ) -> Self {
@@ -244,10 +229,11 @@ impl SingleModelSelector {
         )
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn new_with_options<F: Fn(Option<ModelProvider>) + 'static>(
         initial: Option<ModelProvider>,
         ollama_url: String,
-        api_keys: std::collections::HashMap<String, String>,
+        api_keys: HashMap<String, String>,
         custom_endpoints: Vec<OpenAiCompatibleEndpoint>,
         options: SelectorOptions,
         on_change: F,
@@ -263,10 +249,17 @@ impl SingleModelSelector {
             })
             .collect();
 
-        let ollama_cache = options
-            .ollama_cache
-            .unwrap_or_else(|| OllamaTagsCache::new(ollama_url));
+        let live_cache = options
+            .live_cache
+            .or_else(|| options.ollama_cache.map(|c| c.live_cache().clone()))
+            .unwrap_or_default();
+        let llama_cpp_url = if !options.llama_cpp_url.trim().is_empty() {
+            options.llama_cpp_url
+        } else {
+            boxxy_sys_utils::env::llamacpp_api_base_url().unwrap_or_default()
+        };
         let updating = Rc::new(Cell::new(false));
+        let discovery_gen = Rc::new(Cell::new(0_u64));
 
         let columns_orientation = match options.layout {
             SelectorLayout::Vertical => gtk::Orientation::Vertical,
@@ -312,9 +305,14 @@ impl SingleModelSelector {
                     provider_routing_entry: gtk::Entry::new(),
                     model_list: gtk::StringList::new(&[]),
                     thinking_list: gtk::StringList::new(&[]),
-                    ollama_cache,
+                    live_cache,
+                    ollama_url,
+                    llama_cpp_url,
+                    api_keys,
+                    discovery_gen,
                     providers: vec![],
                     last_selected_ollama_model: String::new(),
+                    last_selected_llamacpp_model: String::new(),
                     last_selected_openrouter_model: String::new(),
                     last_selected_openrouter_thinking: None,
                     last_selected_openrouter_routing: String::new(),
@@ -423,9 +421,18 @@ impl SingleModelSelector {
             provider_routing_entry: provider_routing_entry.clone(),
             model_list,
             thinking_list,
-            ollama_cache: ollama_cache.clone(),
+            live_cache,
+            ollama_url,
+            llama_cpp_url,
+            api_keys,
+            discovery_gen,
             providers,
             last_selected_ollama_model: if let Some(ModelProvider::Ollama(ref m)) = initial {
+                m.clone()
+            } else {
+                String::new()
+            },
+            last_selected_llamacpp_model: if let Some(ModelProvider::LlamaCpp(ref m)) = initial {
                 m.clone()
             } else {
                 String::new()
@@ -454,10 +461,6 @@ impl SingleModelSelector {
             inner,
         };
 
-        self_.updating.set(true);
-        self_.set_model_provider_internal(initial);
-        self_.updating.set(false);
-
         let on_change = Rc::new(on_change);
         let update_state: Rc<dyn Fn()> = {
             let s_clone = self_.clone();
@@ -473,6 +476,12 @@ impl SingleModelSelector {
                         ModelProvider::Ollama(name) => {
                             if let Ok(mut inner_mut) = s_clone.inner.try_borrow_mut() {
                                 inner_mut.last_selected_ollama_model.clone_from(name);
+                            }
+                        }
+                        ModelProvider::LlamaCpp(name) if name.is_empty() => return,
+                        ModelProvider::LlamaCpp(name) => {
+                            if let Ok(mut inner_mut) = s_clone.inner.try_borrow_mut() {
+                                inner_mut.last_selected_llamacpp_model.clone_from(name);
                             }
                         }
                         ModelProvider::OpenRouter(cfg) => {
@@ -506,6 +515,10 @@ impl SingleModelSelector {
         if let Ok(mut inner) = self_.inner.try_borrow_mut() {
             inner.on_change_callback = Some(update_state.clone());
         }
+
+        self_.updating.set(true);
+        self_.set_model_provider_internal(initial);
+        self_.updating.set(false);
 
         provider_dropdown.connect_selected_notify({
             let s_clone = self_.clone();
@@ -591,43 +604,36 @@ impl SingleModelSelector {
             }
         });
 
-        // Pre-warm or apply shared Ollama tags if Ollama is available
-        let has_ollama = self_
-            .inner
-            .borrow()
-            .providers
-            .iter()
-            .any(|p| p.name() == "Ollama");
-        if has_ollama {
-            let s_ollama = self_.clone();
-            ollama_cache.with_models(move |fetched| {
-                s_ollama.apply_fetched_ollama_models(&fetched, None);
-            });
-        }
-
         self_
     }
 
-    fn apply_fetched_ollama_models(
-        &self,
-        fetched: &[String],
+    fn apply_simple_live_models(
+        inner: &SingleModelSelectorInner,
+        updating: &Cell<bool>,
+        provider_name: &str,
+        offline_label: &str,
+        result: Result<Vec<String>, String>,
         explicit_target: Option<&ModelProvider>,
-    ) {
-        if let Ok(inner) = self.inner.try_borrow() {
-            let is_ollama = inner
-                .selected_provider_index()
-                .and_then(|idx| inner.providers.get(idx))
-                .is_some_and(|p| p.name() == "Ollama");
-            if !is_ollama {
-                return;
-            }
+    ) -> Option<Rc<dyn Fn()>> {
+        let is_selected = inner
+            .selected_provider_index()
+            .and_then(|idx| inner.providers.get(idx))
+            .is_some_and(|p| p.name() == provider_name);
+        if !is_selected {
+            return None;
+        }
 
-            self.updating.set(true);
-            let current_model = if let Some(ModelProvider::Ollama(target)) = explicit_target {
-                target.clone()
-            } else if !inner.last_selected_ollama_model.is_empty() {
+        updating.set(true);
+        let current_model = match (provider_name, explicit_target) {
+            ("Ollama", Some(ModelProvider::Ollama(target)))
+            | ("llama.cpp", Some(ModelProvider::LlamaCpp(target))) => target.clone(),
+            ("Ollama", _) if !inner.last_selected_ollama_model.is_empty() => {
                 inner.last_selected_ollama_model.clone()
-            } else {
+            }
+            ("llama.cpp", _) if !inner.last_selected_llamacpp_model.is_empty() => {
+                inner.last_selected_llamacpp_model.clone()
+            }
+            _ => {
                 let m_idx = inner.model_dropdown.selected();
                 inner
                     .model_list
@@ -635,14 +641,22 @@ impl SingleModelSelector {
                     .and_then(|o| o.downcast::<gtk::StringObject>().ok())
                     .map(|item| item.string().to_string())
                     .unwrap_or_default()
-            };
+            }
+        };
 
-            inner.model_list.splice(0, inner.model_list.n_items(), &[]);
-            if fetched.is_empty() {
-                inner.model_list.append("Ollama Offline");
+        inner.model_list.splice(0, inner.model_list.n_items(), &[]);
+        match result {
+            Err(_) => {
+                inner.model_list.append(offline_label);
                 inner.model_dropdown.set_selected(0);
                 inner.model_dropdown.set_sensitive(false);
-            } else {
+            }
+            Ok(fetched) if fetched.is_empty() => {
+                inner.model_list.append("No models found");
+                inner.model_dropdown.set_selected(0);
+                inner.model_dropdown.set_sensitive(false);
+            }
+            Ok(fetched) => {
                 inner.model_dropdown.set_sensitive(true);
                 let mut items: Vec<&str> = Vec::with_capacity(fetched.len() + 1);
                 let mut found_pos = None;
@@ -653,13 +667,9 @@ impl SingleModelSelector {
                     }
                 }
                 if found_pos.is_none() {
-                    if !current_model.is_empty()
-                        && current_model != "Ollama Offline"
-                        && current_model != "Loading..."
-                        && current_model != "—"
-                    {
-                        items.push(current_model.as_str());
-                        found_pos = Some(fetched.len() as u32);
+                    if !current_model.is_empty() && !is_placeholder_model_label(&current_model) {
+                        items.insert(0, current_model.as_str());
+                        found_pos = Some(0);
                     } else {
                         found_pos = Some(0);
                     }
@@ -669,17 +679,182 @@ impl SingleModelSelector {
                     .splice(0, inner.model_list.n_items(), &items);
                 inner.model_dropdown.set_selected(found_pos.unwrap_or(0));
             }
-            inner.apply_thinking_levels(&[], 0);
-            self.updating.set(false);
+        }
+        inner.apply_thinking_levels(&[], 0);
+        updating.set(false);
+        inner.on_change_callback.clone()
+    }
 
-            let cb = inner.on_change_callback.clone();
-            drop(inner);
-            if explicit_target.is_none()
-                && let Some(cb) = cb
-            {
-                cb();
+    fn apply_custom_endpoint_live_models(
+        inner: &SingleModelSelectorInner,
+        updating: &Cell<bool>,
+        endpoint_name: &str,
+        has_static_models: bool,
+        result: Result<Vec<String>, String>,
+        explicit_target: Option<&ModelProvider>,
+    ) -> Option<Rc<dyn Fn()>> {
+        let Some(p_idx) = inner.selected_provider_index() else {
+            return None;
+        };
+        let Some(prov_def) = inner.providers.get(p_idx) else {
+            return None;
+        };
+        if prov_def.name() != endpoint_name {
+            return None;
+        }
+
+        // Capture any currently selected valid model before replacing `model_list` so user/initial
+        // selection survives background `/models` completion.
+        let preserved_target = explicit_target.cloned().or_else(|| {
+            let m_idx = inner.model_dropdown.selected();
+            let t_idx = inner.thinking_dropdown.selected();
+            let item = inner
+                .model_list
+                .item(m_idx)
+                .and_then(|o| o.downcast::<gtk::StringObject>().ok())?;
+            let label = item.string();
+            if is_placeholder_model_label(label.as_str()) {
+                None
+            } else {
+                Some(prov_def.create_model_provider(
+                    m_idx,
+                    Some(label.to_string()),
+                    Some(t_idx),
+                ))
+            }
+        });
+
+        updating.set(true);
+        match result {
+            Ok(ids) => {
+                prov_def.apply_discovered_models(&ids);
+                if !has_static_models && ids.is_empty() && preserved_target.is_none() {
+                    inner
+                        .model_list
+                        .splice(0, inner.model_list.n_items(), &["No models found"]);
+                    inner.model_dropdown.set_selected(0);
+                    inner.model_dropdown.set_sensitive(false);
+                    inner.apply_thinking_levels(&[], 0);
+                } else {
+                    let models = prov_def.get_models();
+                    let refs: Vec<&str> = models.iter().map(String::as_str).collect();
+                    inner
+                        .model_list
+                        .splice(0, inner.model_list.n_items(), &refs);
+                    inner.model_dropdown.set_sensitive(true);
+
+                    if let Some(ref target) = preserved_target {
+                        prov_def.sync_ui(
+                            target,
+                            &inner.model_dropdown,
+                            &inner.thinking_dropdown,
+                            &inner.model_list,
+                            &inner.thinking_list,
+                        );
+                        let m_idx = inner.model_dropdown.selected();
+                        if !prov_def.supports_thinking(m_idx) {
+                            inner.apply_thinking_levels(&[], 0);
+                        } else {
+                            inner.thinking_dropdown.set_sensitive(true);
+                            inner.options_vbox.set_visible(true);
+                        }
+                    } else {
+                        inner.model_dropdown.set_selected(0);
+                        let levels = prov_def.get_thinking_levels(0);
+                        let def_idx = prov_def.default_thinking_idx(0);
+                        inner.apply_thinking_levels(&levels, def_idx);
+                    }
+                }
+            }
+            Err(_) => {
+                if !has_static_models && preserved_target.is_none() {
+                    inner
+                        .model_list
+                        .splice(0, inner.model_list.n_items(), &["Endpoint Offline"]);
+                    inner.model_dropdown.set_selected(0);
+                    inner.model_dropdown.set_sensitive(false);
+                    inner.apply_thinking_levels(&[], 0);
+                }
             }
         }
+        updating.set(false);
+        inner.on_change_callback.clone()
+    }
+
+    fn spawn_simple_live_fetch(
+        &self,
+        req_gen: u64,
+        cache: &LiveModelsCache,
+        source: LiveModelSource,
+        provider_name: &'static str,
+        offline_label: &'static str,
+        explicit_target: Option<ModelProvider>,
+    ) {
+        let inner_weak = Rc::downgrade(&self.inner);
+        let updating_weak = Rc::downgrade(&self.updating);
+        cache.fetch(source, move |res| {
+            let (Some(inner_rc), Some(updating_rc)) =
+                (inner_weak.upgrade(), updating_weak.upgrade())
+            else {
+                return;
+            };
+            let cb_opt = if let Ok(inner) = inner_rc.try_borrow() {
+                if inner.discovery_gen.get() != req_gen {
+                    return;
+                }
+                Self::apply_simple_live_models(
+                    &inner,
+                    &updating_rc,
+                    provider_name,
+                    offline_label,
+                    res,
+                    explicit_target.as_ref(),
+                )
+            } else {
+                None
+            };
+            if let Some(cb) = cb_opt {
+                cb();
+            }
+        });
+    }
+
+    fn spawn_custom_endpoint_live_fetch(
+        &self,
+        req_gen: u64,
+        cache: &LiveModelsCache,
+        source: LiveModelSource,
+        endpoint_name: String,
+        has_static_models: bool,
+        explicit_target: Option<ModelProvider>,
+    ) {
+        let inner_weak = Rc::downgrade(&self.inner);
+        let updating_weak = Rc::downgrade(&self.updating);
+        cache.fetch(source, move |res| {
+            let (Some(inner_rc), Some(updating_rc)) =
+                (inner_weak.upgrade(), updating_weak.upgrade())
+            else {
+                return;
+            };
+            let cb_opt = if let Ok(inner) = inner_rc.try_borrow() {
+                if inner.discovery_gen.get() != req_gen {
+                    return;
+                }
+                Self::apply_custom_endpoint_live_models(
+                    &inner,
+                    &updating_rc,
+                    &endpoint_name,
+                    has_static_models,
+                    res,
+                    explicit_target.as_ref(),
+                )
+            } else {
+                None
+            };
+            if let Some(cb) = cb_opt {
+                cb();
+            }
+        });
     }
 
     #[must_use]
@@ -717,8 +892,11 @@ impl SingleModelSelector {
                 .and_then(|o| o.downcast::<gtk::StringObject>().ok())
             {
                 let s = item.string().to_string();
-                if s == "Loading..." || s == "Ollama Offline" || s == "—" {
-                    if prov_def.name() == "Ollama" {
+                if is_placeholder_model_label(&s) {
+                    if prov_def.name() == "Ollama"
+                        || prov_def.name() == "llama.cpp"
+                        || prov_def.auto_discover_endpoint().is_some()
+                    {
                         return None;
                     }
                 } else {
@@ -735,6 +913,7 @@ impl SingleModelSelector {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn on_provider_changed(&self) -> bool {
         let mut should_update = false;
         if let Ok(inner) = self.inner.try_borrow() {
@@ -742,6 +921,7 @@ impl SingleModelSelector {
                 return false;
             }
             self.updating.set(true);
+            let req_gen = inner.bump_discovery_gen();
 
             let Some(p_idx) = inner.selected_provider_index() else {
                 inner.apply_empty_selection_ui();
@@ -754,7 +934,9 @@ impl SingleModelSelector {
 
             if let Some(prov_def) = inner.providers.get(p_idx) {
                 let is_ollama = prov_def.name() == "Ollama";
+                let is_llamacpp = prov_def.name() == "llama.cpp";
                 let is_openrouter = prov_def.name() == "OpenRouter";
+                let auto_ep = prov_def.auto_discover_endpoint().cloned();
                 let uses_entry = prov_def.uses_custom_entry();
 
                 inner.openrouter_routing_col.set_visible(is_openrouter);
@@ -793,7 +975,74 @@ impl SingleModelSelector {
                         inner.apply_thinking_levels(&levels, 0);
                     }
                     should_update = true;
-                } else if !is_ollama {
+                } else if is_ollama || is_llamacpp {
+                    inner.model_dropdown.set_visible(true);
+                    inner.model_dropdown.set_sensitive(false);
+                    inner.model_entry.set_visible(false);
+                    inner.model_list.append("Loading...");
+                    inner.model_dropdown.set_selected(0);
+                    inner.apply_thinking_levels(&[], 0);
+
+                    let cache = inner.live_cache.clone();
+                    let (source, prov_label, offline_label) = if is_ollama {
+                        (
+                            LiveModelSource::ollama(&inner.ollama_url),
+                            "Ollama",
+                            "Ollama Offline",
+                        )
+                    } else {
+                        let key = inner.resolve_provider_key("llama.cpp", None);
+                        (
+                            LiveModelSource::llama_cpp(&inner.llama_cpp_url, &key),
+                            "llama.cpp",
+                            "llama.cpp Offline",
+                        )
+                    };
+                    self.updating.set(false);
+                    drop(inner);
+                    self.spawn_simple_live_fetch(
+                        req_gen,
+                        &cache,
+                        source,
+                        prov_label,
+                        offline_label,
+                        None,
+                    );
+                    return true;
+                } else if let Some(ep) = auto_ep {
+                    inner.model_dropdown.set_visible(true);
+                    inner.model_entry.set_visible(false);
+                    let has_static = !ep.models.is_empty();
+                    let models = prov_def.get_models();
+                    let model_refs: Vec<&str> = models.iter().map(String::as_str).collect();
+                    inner
+                        .model_list
+                        .splice(0, inner.model_list.n_items(), &model_refs);
+                    inner.model_dropdown.set_selected(0);
+                    inner.model_dropdown.set_sensitive(has_static);
+                    if has_static {
+                        let levels = prov_def.get_thinking_levels(0);
+                        let def_idx = prov_def.default_thinking_idx(0);
+                        inner.apply_thinking_levels(&levels, def_idx);
+                    } else {
+                        inner.apply_thinking_levels(&[], 0);
+                    }
+
+                    let cache = inner.live_cache.clone();
+                    let key = inner.resolve_provider_key(&ep.name, ep.api_key_env.as_deref());
+                    let source = LiveModelSource::openai_compatible(&ep.name, &ep.base_url, &key);
+                    self.updating.set(false);
+                    drop(inner);
+                    self.spawn_custom_endpoint_live_fetch(
+                        req_gen,
+                        &cache,
+                        source,
+                        ep.name,
+                        has_static,
+                        None,
+                    );
+                    return true;
+                } else {
                     inner.model_dropdown.set_visible(true);
                     inner.model_dropdown.set_sensitive(true);
                     inner.model_entry.set_visible(false);
@@ -807,22 +1056,6 @@ impl SingleModelSelector {
                     let def_idx = prov_def.default_thinking_idx(0);
                     inner.apply_thinking_levels(&levels, def_idx);
                     should_update = true;
-                } else {
-                    inner.model_dropdown.set_visible(true);
-                    inner.model_dropdown.set_sensitive(false);
-                    inner.model_entry.set_visible(false);
-                    inner.model_list.append("Loading...");
-                    inner.model_dropdown.set_selected(0);
-                    inner.apply_thinking_levels(&[], 0);
-
-                    let cache = inner.ollama_cache.clone();
-                    let s_clone = self.clone();
-                    self.updating.set(false);
-                    drop(inner);
-                    cache.with_models(move |fetched| {
-                        s_clone.apply_fetched_ollama_models(&fetched, None);
-                    });
-                    return false;
                 }
             }
             self.updating.set(false);
@@ -840,7 +1073,7 @@ impl SingleModelSelector {
                 return false;
             };
             if let Some(prov) = inner.providers.get(prov_idx) {
-                if prov.name() != "Ollama" {
+                if prov.name() != "Ollama" && prov.name() != "llama.cpp" {
                     self.updating.set(true);
                     let m_idx = inner.model_dropdown.selected();
                     let levels = prov.get_thinking_levels(m_idx);
@@ -863,6 +1096,7 @@ impl SingleModelSelector {
         self.updating.set(false);
     }
 
+    #[allow(clippy::too_many_lines)]
     fn set_model_provider_internal(&self, provider: Option<ModelProvider>) {
         let Ok(inner) = self.inner.try_borrow() else {
             return;
@@ -870,6 +1104,7 @@ impl SingleModelSelector {
         if inner.providers.is_empty() {
             return;
         }
+        let req_gen = inner.bump_discovery_gen();
 
         let target = match provider {
             Some(p)
@@ -907,7 +1142,9 @@ impl SingleModelSelector {
         inner.model_col.set_visible(true);
         let prov_def = &inner.providers[p_idx];
         let is_ollama = prov_name == "Ollama";
+        let is_llamacpp = prov_name == "llama.cpp";
         let is_openrouter = prov_name == "OpenRouter";
+        let auto_ep = prov_def.auto_discover_endpoint().cloned();
         let uses_entry = prov_def.uses_custom_entry();
 
         inner.openrouter_routing_col.set_visible(is_openrouter);
@@ -946,7 +1183,82 @@ impl SingleModelSelector {
                     inner.apply_thinking_levels(&[], 0);
                 }
             }
-        } else if !is_ollama {
+        } else if is_ollama || is_llamacpp {
+            inner.model_dropdown.set_visible(true);
+            inner.model_entry.set_visible(false);
+            inner.model_list.splice(0, inner.model_list.n_items(), &[]);
+            inner.model_list.append("Loading...");
+            inner.model_dropdown.set_selected(0);
+            inner.model_dropdown.set_sensitive(false);
+            inner.apply_thinking_levels(&[], 0);
+
+            let cache = inner.live_cache.clone();
+            let (source, prov_label, offline_label) = if is_ollama {
+                (
+                    LiveModelSource::ollama(&inner.ollama_url),
+                    "Ollama",
+                    "Ollama Offline",
+                )
+            } else {
+                let key = inner.resolve_provider_key("llama.cpp", None);
+                (
+                    LiveModelSource::llama_cpp(&inner.llama_cpp_url, &key),
+                    "llama.cpp",
+                    "llama.cpp Offline",
+                )
+            };
+            drop(inner);
+            self.spawn_simple_live_fetch(
+                req_gen,
+                &cache,
+                source,
+                prov_label,
+                offline_label,
+                Some(provider),
+            );
+        } else if let Some(ep) = auto_ep {
+            inner.model_dropdown.set_visible(true);
+            inner.model_entry.set_visible(false);
+            let models = prov_def.get_models();
+            let model_refs: Vec<&str> = models.iter().map(String::as_str).collect();
+            inner
+                .model_list
+                .splice(0, inner.model_list.n_items(), &model_refs);
+            prov_def.sync_ui(
+                &provider,
+                &inner.model_dropdown,
+                &inner.thinking_dropdown,
+                &inner.model_list,
+                &inner.thinking_list,
+            );
+            let has_selectable = inner
+                .model_list
+                .item(inner.model_dropdown.selected())
+                .and_then(|o| o.downcast::<gtk::StringObject>().ok())
+                .is_some_and(|s| !is_placeholder_model_label(s.string().as_str()));
+            inner.model_dropdown.set_sensitive(has_selectable);
+            let m_idx = inner.model_dropdown.selected();
+            if !has_selectable || !prov_def.supports_thinking(m_idx) {
+                inner.apply_thinking_levels(&[], 0);
+            } else {
+                inner.thinking_dropdown.set_sensitive(true);
+                inner.options_vbox.set_visible(true);
+            }
+
+            let cache = inner.live_cache.clone();
+            let key = inner.resolve_provider_key(&ep.name, ep.api_key_env.as_deref());
+            let has_static = !ep.models.is_empty();
+            let source = LiveModelSource::openai_compatible(&ep.name, &ep.base_url, &key);
+            drop(inner);
+            self.spawn_custom_endpoint_live_fetch(
+                req_gen,
+                &cache,
+                source,
+                ep.name,
+                has_static,
+                Some(provider),
+            );
+        } else {
             inner.model_dropdown.set_visible(true);
             inner.model_dropdown.set_sensitive(true);
             inner.model_entry.set_visible(false);
@@ -969,22 +1281,6 @@ impl SingleModelSelector {
                 inner.thinking_dropdown.set_sensitive(true);
                 inner.options_vbox.set_visible(true);
             }
-        } else {
-            inner.model_dropdown.set_visible(true);
-            inner.model_entry.set_visible(false);
-            inner.model_list.splice(0, inner.model_list.n_items(), &[]);
-            inner.model_list.append("Loading...");
-            inner.model_dropdown.set_selected(0);
-            inner.model_dropdown.set_sensitive(false);
-            inner.apply_thinking_levels(&[], 0);
-
-            let cache = inner.ollama_cache.clone();
-            let s_clone = self.clone();
-            let prov_clone = provider;
-            drop(inner);
-            cache.with_models(move |fetched| {
-                s_clone.apply_fetched_ollama_models(&fetched, Some(&prov_clone));
-            });
         }
     }
 
@@ -1022,7 +1318,7 @@ impl SingleModelSelector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{GeminiModel, OpenAiModel, ThinkingLevel};
+    use crate::models::{CustomModelConfig, GeminiModel, OpenAiModel, ThinkingLevel};
     use std::collections::HashMap;
 
     #[test]
@@ -1035,7 +1331,7 @@ mod tests {
         api_keys.insert("OpenAI".to_string(), "sk-synthetic-test".to_string());
         api_keys.insert("Gemini".to_string(), "ai-synthetic-test".to_string());
 
-        let shared_ollama = OllamaTagsCache::new("http://127.0.0.1:11434".to_string());
+        let shared_live = LiveModelsCache::new();
 
         // 1. Horizontal Default Claw selector (`allow_none = true`)
         let claw_sel = SingleModelSelector::new_with_options(
@@ -1049,7 +1345,9 @@ mod tests {
             SelectorOptions {
                 layout: SelectorLayout::Horizontal,
                 allow_none: true,
-                ollama_cache: Some(shared_ollama.clone()),
+                llama_cpp_url: "http://127.0.0.1:8080/v1".to_string(),
+                live_cache: Some(shared_live.clone()),
+                ollama_cache: None,
             },
             |_| {},
         );
@@ -1066,7 +1364,9 @@ mod tests {
             SelectorOptions {
                 layout: SelectorLayout::Vertical,
                 allow_none: false,
-                ollama_cache: Some(shared_ollama),
+                llama_cpp_url: "http://127.0.0.1:8080/v1".to_string(),
+                live_cache: Some(shared_live),
+                ollama_cache: None,
             },
             |_| {},
         );
@@ -1080,6 +1380,8 @@ mod tests {
             );
             assert!(inner.model_dropdown.expression().is_some());
             assert!(inner.model_list.n_items() > 1);
+            // `llama.cpp` is registered alongside `Ollama` without requiring an API key
+            assert!(inner.providers.iter().any(|p| p.name() == "llama.cpp"));
         }
 
         assert_eq!(
@@ -1119,7 +1421,7 @@ mod tests {
             SelectorOptions {
                 layout: SelectorLayout::Vertical,
                 allow_none: false,
-                ollama_cache: None,
+                ..SelectorOptions::default()
             },
             |_| {},
         );
@@ -1156,5 +1458,88 @@ mod tests {
             assert_eq!(inner.provider_routing_entry.text(), "");
         }
         assert_eq!(sel.get_current_provider(), Some(default_or));
+    }
+
+    #[test]
+    fn custom_endpoint_auto_discovery_merges_with_static_overrides_and_handles_offline() {
+        if gtk::init().is_err() {
+            return;
+        }
+
+        let mut ep = OpenAiCompatibleEndpoint::preset_local_server();
+        ep.name = "Local Router".to_string();
+        ep.base_url = "http://127.0.0.1:9/v1".to_string();
+        ep.models.push(CustomModelConfig {
+            id: "override-model".to_string(),
+            display_name: "Pinned Override".to_string(),
+            route: crate::models::OpenAiApiRoute::ChatCompletions,
+            context_window: Some(131_072),
+            thinking_levels: vec![ThinkingLevel::Low, ThinkingLevel::High],
+            input_cost_per_1m: None,
+            output_cost_per_1m: None,
+        });
+
+        let sel = SingleModelSelector::new_with_options(
+            None,
+            "http://127.0.0.1:11434".to_string(),
+            HashMap::new(),
+            vec![ep],
+            SelectorOptions {
+                layout: SelectorLayout::Vertical,
+                allow_none: true,
+                ..SelectorOptions::default()
+            },
+            |_| {},
+        );
+
+        // Select "Local Router" and simulate `/models` completion merging discovered IDs
+        {
+            let inner = sel.inner.borrow();
+            let p_idx = inner
+                .providers
+                .iter()
+                .position(|p| p.name() == "Local Router")
+                .expect("Local Router registered");
+            inner
+                .provider_dropdown
+                .set_selected(inner.provider_dropdown_pos(p_idx));
+            let _ = SingleModelSelector::apply_custom_endpoint_live_models(
+                &inner,
+                &sel.updating,
+                "Local Router",
+                true,
+                Ok(vec![
+                    "override-model".to_string(),
+                    "discovered-model-b".to_string(),
+                ]),
+                None,
+            );
+            assert_eq!(inner.model_list.n_items(), 2);
+            // Static override keeps its custom display name & thinking levels at index 0
+            assert_eq!(inner.thinking_list.n_items(), 2);
+        }
+        assert_eq!(
+            sel.get_current_provider(),
+            Some(ModelProvider::OpenAiCompatible {
+                provider_name: "Local Router".to_string(),
+                model_id: "override-model".to_string(),
+                thinking: Some(ThinkingLevel::Low),
+            })
+        );
+
+        // Selecting the newly discovered model at index 1 yields its exact raw ID
+        {
+            let inner = sel.inner.borrow();
+            inner.model_dropdown.set_selected(1);
+        }
+        let _ = sel.on_model_changed();
+        assert_eq!(
+            sel.get_current_provider(),
+            Some(ModelProvider::OpenAiCompatible {
+                provider_name: "Local Router".to_string(),
+                model_id: "discovered-model-b".to_string(),
+                thinking: None,
+            })
+        );
     }
 }

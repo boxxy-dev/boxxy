@@ -161,6 +161,7 @@ pub fn open_model_selection(
         memory_model: inner.current_settings.memory_model.clone(),
         broken_default_notice: inner.current_settings.default_model_broken_reason(),
         initial_selected_character_id: active_char_id,
+        llama_cpp_url: inner.current_settings.effective_llama_cpp_base_url(),
     };
 
     let dialog = boxxy_model_selection::GlobalModelSelectorDialog::new_with_characters(

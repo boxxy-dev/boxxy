@@ -548,6 +548,10 @@ fn check_models(settings: &Settings) -> DiagnosticCheck {
                 CheckLevel::Warn,
                 format!("{slot}: Ollama selected, service currently offline"),
             ),
+            ModelConfigState::LlamaCppOffline => (
+                CheckLevel::Warn,
+                format!("{slot}: llama.cpp selected, llama-server currently offline"),
+            ),
         }
     };
 

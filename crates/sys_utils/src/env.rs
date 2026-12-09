@@ -21,11 +21,22 @@ pub enum EnvCategory {
     Diagnostics,
     /// Built-in LLM and web-search provider API key environment variables.
     ProviderKey,
+    /// Local or remote AI server endpoint base URL overrides.
+    ProviderUrl,
     /// Internal session/PTY markers managed by Boxxy itself (hidden unless `--internal`).
     Internal,
 }
 
 impl EnvCategory {
+    pub const ALL: &[Self] = &[
+        Self::Isolation,
+        Self::Shell,
+        Self::Diagnostics,
+        Self::ProviderKey,
+        Self::ProviderUrl,
+        Self::Internal,
+    ];
+
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
@@ -33,6 +44,7 @@ impl EnvCategory {
             Self::Shell => "Shell Integration",
             Self::Diagnostics => "Observability & Diagnostics",
             Self::ProviderKey => "AI Provider API Keys",
+            Self::ProviderUrl => "AI Provider Endpoints",
             Self::Internal => "Internal PTY Plumbing",
         }
     }
@@ -314,6 +326,16 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         scrub_from_child_pty: false,
     },
     EnvVarSpec {
+        name: "LLAMACPP_API_KEY",
+        category: EnvCategory::ProviderKey,
+        cli_flag: None,
+        value_hint: "<KEY>",
+        summary: "Optional API key override for llama.cpp (llama-server).",
+        secret: true,
+        propagate_raw_to_daemon: false,
+        scrub_from_child_pty: false,
+    },
+    EnvVarSpec {
         name: "TAVILY_API_KEY",
         category: EnvCategory::ProviderKey,
         cli_flag: None,
@@ -321,6 +343,17 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         summary: "API key override for Tavily Web Search.",
         secret: true,
         propagate_raw_to_daemon: false,
+        scrub_from_child_pty: false,
+    },
+    // --- AI Provider Endpoints ---
+    EnvVarSpec {
+        name: "LLAMACPP_API_BASE_URL",
+        category: EnvCategory::ProviderUrl,
+        cli_flag: None,
+        value_hint: "<URL>",
+        summary: "Base URL override for llama.cpp (llama-server), e.g. `http://localhost:8080/v1`.",
+        secret: false,
+        propagate_raw_to_daemon: true,
         scrub_from_child_pty: false,
     },
     // --- Internal PTY Plumbing ---
@@ -394,6 +427,7 @@ pub const PROVIDER_ENV_KEY_MAP: &[(&str, &str)] = &[
     ("OPENCODE_API_KEY", "OpenCode Go"),
     ("CHATGPT_ACCESS_TOKEN", "ChatGPT"),
     ("GITHUB_COPILOT_TOKEN", "GitHub Copilot"),
+    ("LLAMACPP_API_KEY", "llama.cpp"),
     ("TAVILY_API_KEY", "Tavily"),
 ];
 
@@ -481,6 +515,12 @@ pub fn telemetry_endpoint() -> Option<String> {
 #[must_use]
 pub fn broadcast_endpoint() -> Option<String> {
     non_empty_trimmed_env("BOXXY_BROADCAST_ENDPOINT")
+}
+
+/// Returns the `LLAMACPP_API_BASE_URL` environment override if set and non-empty.
+#[must_use]
+pub fn llamacpp_api_base_url() -> Option<String> {
+    non_empty_trimmed_env("LLAMACPP_API_BASE_URL")
 }
 
 /// Masks a secret value for safe CLI display (`"sk-abc...xyz"` -> `"sk-a•••••••• (32 chars)"`).
@@ -618,6 +658,18 @@ mod tests {
                     spec.name
                 );
             }
+            if spec.category == EnvCategory::ProviderUrl {
+                assert!(
+                    !spec.secret,
+                    "ProviderUrl {} must not be marked secret",
+                    spec.name
+                );
+                assert!(
+                    !spec.scrub_from_child_pty,
+                    "ProviderUrl {} must not be scrubbed from user PTYs",
+                    spec.name
+                );
+            }
             if spec.category == EnvCategory::Internal {
                 assert!(
                     spec.scrub_from_child_pty,
@@ -692,9 +744,14 @@ mod tests {
             "BOXXY_BROADCAST_ENDPOINT",
             "https://news.example.com/rest/v1/rpc/get_broadcast_feed",
         );
+        guard.set_extra_var("LLAMACPP_API_BASE_URL", " http://127.0.0.1:8081/v1 ");
         assert_eq!(
             broadcast_endpoint().as_deref(),
             Some("https://news.example.com/rest/v1/rpc/get_broadcast_feed")
+        );
+        assert_eq!(
+            llamacpp_api_base_url().as_deref(),
+            Some("http://127.0.0.1:8081/v1")
         );
 
         let spawned = daemon_spawn_env(&cfg);
@@ -704,6 +761,10 @@ mod tests {
         assert!(spawned.contains(&(
             "BOXXY_TELEMETRY_ENDPOINT",
             "https://collector.example.com/v1/metrics".to_string()
+        )));
+        assert!(spawned.contains(&(
+            "LLAMACPP_API_BASE_URL",
+            "http://127.0.0.1:8081/v1".to_string()
         )));
         assert!(!spawned.iter().any(|(k, _)| *k == "BOXXY_BROADCAST_ENDPOINT"));
         assert!(spawned.contains(&("BOXXY_CONFIG_DIR", cfg.to_string_lossy().into_owned())));

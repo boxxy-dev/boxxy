@@ -1547,6 +1547,10 @@ pub struct OpenAiCompatibleEndpoint {
     /// Configured models for this endpoint.
     #[serde(default)]
     pub models: Vec<CustomModelConfig>,
+    /// Automatically query `GET {base_url}/models` when opening Model Selection and merge
+    /// discovered model IDs with `models` (which act as optional per-model metadata overrides).
+    #[serde(default)]
+    pub auto_discover_models: bool,
     /// Whether this endpoint is active and selectable.
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -1584,6 +1588,7 @@ impl OpenAiCompatibleEndpoint {
             requires_api_key: true,
             zero_cost: true,
             models,
+            auto_discover_models: false,
             enabled: true,
         }
     }
@@ -1624,6 +1629,7 @@ impl OpenAiCompatibleEndpoint {
             requires_api_key: true,
             zero_cost: false,
             models,
+            auto_discover_models: false,
             enabled: true,
         }
     }
@@ -1638,6 +1644,7 @@ impl OpenAiCompatibleEndpoint {
             requires_api_key: true,
             zero_cost: false,
             models: Vec::new(),
+            auto_discover_models: false,
             enabled: true,
         }
     }
@@ -1652,6 +1659,7 @@ impl OpenAiCompatibleEndpoint {
             requires_api_key: false,
             zero_cost: true,
             models: Vec::new(),
+            auto_discover_models: true,
             enabled: true,
         }
     }
@@ -1664,8 +1672,72 @@ impl OpenAiCompatibleEndpoint {
     }
 }
 
+/// Default `llama-server` OpenAI-compatible base URL.
+pub const DEFAULT_LLAMACPP_BASE_URL: &str = "http://localhost:8080/v1";
+
+const LIVE_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Normalizes a user-entered `llama.cpp` (`llama-server`) base URL:
+/// - Defaults empty or bare `"/v1"` inputs to [`DEFAULT_LLAMACPP_BASE_URL`].
+/// - Trims trailing slashes and appends `"/v1"` unless already present (case-insensitive).
+#[must_use]
+pub fn normalize_llamacpp_base_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("/v1") {
+        return DEFAULT_LLAMACPP_BASE_URL.to_string();
+    }
+    if let Some(root) = trimmed
+        .strip_suffix("/v1")
+        .or_else(|| trimmed.strip_suffix("/V1"))
+    {
+        let clean_root = root.trim_end_matches('/');
+        if clean_root.is_empty() {
+            DEFAULT_LLAMACPP_BASE_URL.to_string()
+        } else {
+            format!("{clean_root}/v1")
+        }
+    } else {
+        format!("{trimmed}/v1")
+    }
+}
+
+fn normalize_discovered_model_ids(raw_ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut ids: Vec<String> = raw_ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Queries a `llama.cpp` (`llama-server`) instance's `/models` route (`GET {base_url}/models`)
+/// using [`rig::providers::openai::wire::LLAMACPP`] (`Auth::OptionalBearer`) and returns the
+/// sorted, deduplicated model IDs (works for both single-model and router mode).
+pub async fn fetch_llamacpp_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    let normalized = normalize_llamacpp_base_url(base_url);
+    let client = rig::providers::openai::OpenAIConfig::with_key(
+        &rig::providers::openai::wire::LLAMACPP,
+        api_key.trim(),
+    )
+    .with_base_url(&normalized)
+    .client();
+
+    match tokio::time::timeout(LIVE_DISCOVERY_TIMEOUT, client.list_models()).await {
+        Ok(Ok(list)) => Ok(normalize_discovered_model_ids(
+            list.into_iter().map(|m| m.id),
+        )),
+        Ok(Err(e)) => Err(format!("Failed to list models from {normalized}: {e}")),
+        Err(_) => Err(format!("Timed out querying {normalized}/models after 5s.")),
+    }
+}
+
 /// Queries an OpenAI-compatible endpoint's `/models` route (`GET {base_url}/models`)
 /// using [`rig::providers::openai::OpenAIConfig`] and returns the discovered model IDs.
+///
+/// When `api_key` is blank, switches to [`rig::providers::openai::wire::Auth::OptionalBearer`]
+/// so strict unauthenticated local servers never receive a dummy `Authorization` header.
 pub async fn fetch_openai_compatible_models(
     base_url: &str,
     api_key: &str,
@@ -1674,28 +1746,20 @@ pub async fn fetch_openai_compatible_models(
     if trimmed_url.is_empty() {
         return Err("Base URL cannot be empty.".to_string());
     }
-    let effective_key = if api_key.trim().is_empty() {
-        "not-needed"
-    } else {
-        api_key.trim()
-    };
+    let trimmed_key = api_key.trim();
+    let mut config =
+        rig::providers::openai::OpenAIConfig::new(trimmed_key).with_base_url(trimmed_url);
+    if trimmed_key.is_empty() {
+        config = config.with_auth(rig::providers::openai::wire::Auth::OptionalBearer);
+    }
+    let client = config.client();
 
-    let client = rig::providers::openai::OpenAIConfig::new(effective_key)
-        .with_base_url(trimmed_url)
-        .client();
-
-    match client.list_models().await {
-        Ok(list) => {
-            let mut ids: Vec<String> = list
-                .iter()
-                .map(|m| m.id.trim().to_string())
-                .filter(|id| !id.is_empty())
-                .collect();
-            ids.sort();
-            ids.dedup();
-            Ok(ids)
-        }
-        Err(e) => Err(format!("Failed to list models from {trimmed_url}: {e}")),
+    match tokio::time::timeout(LIVE_DISCOVERY_TIMEOUT, client.list_models()).await {
+        Ok(Ok(list)) => Ok(normalize_discovered_model_ids(
+            list.into_iter().map(|m| m.id),
+        )),
+        Ok(Err(e)) => Err(format!("Failed to list models from {trimmed_url}: {e}")),
+        Err(_) => Err(format!("Timed out querying {trimmed_url}/models after 5s.")),
     }
 }
 
@@ -1887,6 +1951,7 @@ pub enum ModelProvider {
     Copilot(CopilotModel, Option<ThinkingLevel>),
     Gemini(GeminiModel, Option<ThinkingLevel>),
     Ollama(String),
+    LlamaCpp(String),
     Anthropic(AnthropicModel, Option<ThinkingLevel>),
     OpenAi(OpenAiModel, Option<ThinkingLevel>),
     OpenRouter(OpenRouterConfig),
@@ -1914,6 +1979,7 @@ impl ModelProvider {
             ModelProvider::Copilot(_, _) => "GitHub Copilot",
             ModelProvider::Gemini(_, _) => "Gemini",
             ModelProvider::Ollama(_) => "Ollama",
+            ModelProvider::LlamaCpp(_) => "llama.cpp",
             ModelProvider::Anthropic(_, _) => "Anthropic",
             ModelProvider::OpenAi(_, _) => "OpenAI",
             ModelProvider::OpenRouter(_) => "OpenRouter",
@@ -1931,6 +1997,16 @@ impl ModelProvider {
         }
     }
 
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.provider_name()
+    }
+
+    #[must_use]
+    pub fn model_name(&self) -> &str {
+        self.api_model_name()
+    }
+
     /// Returns a privacy-safe provider label for telemetry, grouping all user-defined
     /// OpenAI-compatible endpoints under `"Custom Endpoints"` so custom endpoint names never leak.
     #[must_use]
@@ -1940,6 +2016,7 @@ impl ModelProvider {
             ModelProvider::Copilot(_, _) => "GitHub Copilot",
             ModelProvider::Gemini(_, _) => "Gemini",
             ModelProvider::Ollama(_) => "Ollama",
+            ModelProvider::LlamaCpp(_) => "llama.cpp",
             ModelProvider::Anthropic(_, _) => "Anthropic",
             ModelProvider::OpenAi(_, _) => "OpenAI",
             ModelProvider::OpenRouter(_) => "OpenRouter",
@@ -1962,7 +2039,7 @@ impl ModelProvider {
             ModelProvider::ChatGpt(model, _) => model.api_name(),
             ModelProvider::Copilot(model, _) => model.api_name(),
             ModelProvider::Gemini(model, _) => model.api_name(),
-            ModelProvider::Ollama(model) => model.as_str(),
+            ModelProvider::Ollama(model) | ModelProvider::LlamaCpp(model) => model.as_str(),
             ModelProvider::Anthropic(model, _) => model.api_name(),
             ModelProvider::OpenAi(model, _) => model.api_name(),
             ModelProvider::OpenRouter(cfg) => cfg.model.as_str(),
@@ -1985,6 +2062,7 @@ impl ModelProvider {
             ModelProvider::Copilot(model, _) => format!("GitHub Copilot/{model}"),
             ModelProvider::Gemini(model, _) => format!("Google/{}", model),
             ModelProvider::Ollama(model) => format!("Ollama/{}", model),
+            ModelProvider::LlamaCpp(model) => format!("llama.cpp/{model}"),
             ModelProvider::Anthropic(model, _) => format!("Anthropic/{}", model),
             ModelProvider::OpenAi(model, _) => format!("OpenAI/{}", model),
             ModelProvider::OpenRouter(cfg) => format!("OpenRouter/{}", cfg.model),
@@ -2014,7 +2092,7 @@ impl ModelProvider {
             ModelProvider::ChatGpt(model, _) => model.to_string(),
             ModelProvider::Copilot(model, _) => model.to_string(),
             ModelProvider::Gemini(model, _) => model.to_string(),
-            ModelProvider::Ollama(model) => model.clone(),
+            ModelProvider::Ollama(model) | ModelProvider::LlamaCpp(model) => model.clone(),
             ModelProvider::OpenRouter(cfg) => cfg.model.clone(),
             ModelProvider::Anthropic(model, _) => model.to_string(),
             ModelProvider::OpenAi(model, _) => model.to_string(),
@@ -2054,7 +2132,7 @@ impl ModelProvider {
             ModelProvider::DeepSeek(model) => model.default_thinking_level(),
             ModelProvider::OpenRouter(cfg) => cfg.thinking,
             ModelProvider::OpenAiCompatible { thinking, .. } => *thinking,
-            ModelProvider::Ollama(_) => None,
+            ModelProvider::Ollama(_) | ModelProvider::LlamaCpp(_) => None,
         }
     }
 
@@ -2085,6 +2163,12 @@ impl ModelProvider {
     }
 }
 
+impl fmt::Display for ModelProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.format_label())
+    }
+}
+
 impl Default for ModelProvider {
     fn default() -> Self {
         ModelProvider::Gemini(
@@ -2112,6 +2196,7 @@ pub struct ModelAssignmentConfig {
     pub memory_model: Option<ModelProvider>,
     pub broken_default_notice: Option<String>,
     pub initial_selected_character_id: Option<String>,
+    pub llama_cpp_url: String,
 }
 
 #[cfg(test)]
@@ -2728,5 +2813,137 @@ mod tests {
         assert!(check("Z.ai Coding Plan").is_subscription());
         assert!(!check("Z.ai").is_subscription());
         assert!(!check("OpenCode Zen").is_subscription());
+    }
+
+    #[test]
+    fn test_llamacpp_provider_properties_url_normalization_and_serde() {
+        let prov = ModelProvider::LlamaCpp("local-model-q4.gguf".to_string());
+        assert_eq!(prov.provider_name(), "llama.cpp");
+        assert_eq!(prov.display_name(), "llama.cpp");
+        assert_eq!(prov.telemetry_provider_name(), "llama.cpp");
+        assert_eq!(prov.api_model_name(), "local-model-q4.gguf");
+        assert_eq!(prov.model_name(), "local-model-q4.gguf");
+        assert_eq!(prov.display_model_name(), "local-model-q4.gguf");
+        assert_eq!(prov.format_label(), "llama.cpp/local-model-q4.gguf");
+        assert_eq!(prov.to_string(), "llama.cpp/local-model-q4.gguf");
+        assert_eq!(prov.effective_thinking_level(), None);
+        assert!(!prov.supports_native_search());
+        assert!(!prov.supports_image_generation());
+
+        let json = serde_json::to_string(&prov).expect("serialize LlamaCpp");
+        assert_eq!(json, r#"{"LlamaCpp":"local-model-q4.gguf"}"#);
+        let roundtrip: ModelProvider = serde_json::from_str(&json).expect("deserialize LlamaCpp");
+        assert_eq!(roundtrip, prov);
+
+        assert_eq!(normalize_llamacpp_base_url(""), "http://localhost:8080/v1");
+        assert_eq!(normalize_llamacpp_base_url("   /  "), "http://localhost:8080/v1");
+        assert_eq!(normalize_llamacpp_base_url(" /v1/ "), "http://localhost:8080/v1");
+        assert_eq!(
+            normalize_llamacpp_base_url("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_llamacpp_base_url("http://127.0.0.1:8080/"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_llamacpp_base_url("http://127.0.0.1:8080/v1/"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_llamacpp_base_url("http://127.0.0.1:8080/V1"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_llamacpp_base_url("https://llama.example.com/router"),
+            "https://llama.example.com/router/v1"
+        );
+
+        // Legacy OpenAiCompatibleEndpoint JSON without `auto_discover_models` defaults to `false`,
+        // while `preset_local_server()` defaults to `true`.
+        assert!(OpenAiCompatibleEndpoint::preset_local_server().auto_discover_models);
+        assert!(!OpenAiCompatibleEndpoint::preset_litellm().auto_discover_models);
+        let legacy_ep: OpenAiCompatibleEndpoint = serde_json::from_str(
+            r#"{"name":"Legacy Proxy","base_url":"http://127.0.0.1:4000/v1"}"#,
+        )
+        .expect("legacy endpoint deserialize");
+        assert!(!legacy_ep.auto_discover_models);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_llamacpp_and_custom_models_optional_auth_and_dedup() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock /v1/models server");
+        let addr = listener.local_addr().expect("local_addr");
+        let captured_headers: std::sync::Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>> =
+            std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let captured_bg = std::sync::Arc::clone(&captured_headers);
+
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0_u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let request_line = req.lines().next().unwrap_or_default().to_string();
+                let auth_hdr = req.lines().find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case("authorization")
+                        .then(|| v.trim().to_string())
+                });
+                captured_bg.lock().push((request_line, auth_hdr));
+
+                let body = r#"{"object":"list","data":[{"id":"local-model-b","object":"model"},{"id":" local-model-a ","object":"model"},{"id":"local-model-b","object":"model"},{"id":"   ","object":"model"}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        // 1. Keyless llama.cpp (bare host:port -> auto-normalized to /v1/models, no Authorization header)
+        let bare_url = format!("http://{addr}");
+        let models_no_key = fetch_llamacpp_models(&bare_url, "   ")
+            .await
+            .expect("keyless llamacpp list_models");
+        assert_eq!(models_no_key, vec!["local-model-a", "local-model-b"]);
+
+        // 2. Keyed llama.cpp (sends Authorization: Bearer <key>)
+        let models_with_key = fetch_llamacpp_models(&format!("http://{addr}/v1/"), " secret-llama-token ")
+            .await
+            .expect("keyed llamacpp list_models");
+        assert_eq!(models_with_key, vec!["local-model-a", "local-model-b"]);
+
+        // 3. Keyless OpenAI-compatible endpoint (omits dummy Bearer header via Auth::OptionalBearer)
+        let compat_models = fetch_openai_compatible_models(&format!("http://{addr}/v1"), "")
+            .await
+            .expect("keyless custom list_models");
+        assert_eq!(compat_models, vec!["local-model-a", "local-model-b"]);
+
+        let _ = server.await;
+        let recorded = captured_headers.lock();
+        assert_eq!(recorded.len(), 3);
+        assert!(recorded[0].0.starts_with("GET /v1/models "));
+        assert_eq!(recorded[0].1, None, "keyless llama.cpp must omit Authorization");
+        assert!(recorded[1].0.starts_with("GET /v1/models "));
+        assert_eq!(
+            recorded[1].1.as_deref(),
+            Some("Bearer secret-llama-token"),
+            "keyed llama.cpp must send Bearer token"
+        );
+        assert!(recorded[2].0.starts_with("GET /v1/models "));
+        assert_eq!(
+            recorded[2].1, None,
+            "keyless OpenAI-compatible fetch must omit Authorization"
+        );
     }
 }

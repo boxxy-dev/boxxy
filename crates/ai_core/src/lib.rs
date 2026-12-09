@@ -1,5 +1,5 @@
 //! Unified AI provider abstraction, catalog/cost resolution, native search, and agent runtime
-//! built on `rig-core` (`0.47.1`).
+//! built on `rig-core` (`0.47.2`).
 
 mod agent;
 mod catalog;
@@ -42,8 +42,8 @@ pub use image_gen::{
 };
 pub use providers::{
     BuiltProviderModel, ProviderModelBackend, build_provider_model,
-    build_provider_model_with_options, configure_agent_builder, fetch_openai_compatible_models,
-    needs_relaxed_finish_reasons,
+    build_provider_model_with_options, configure_agent_builder, fetch_llamacpp_models,
+    fetch_openai_compatible_models, needs_relaxed_finish_reasons,
 };
 pub use reasoning::{
     map_thinking_level, recommended_max_tokens_for_reasoning, resolve_model_reasoning,
@@ -479,6 +479,27 @@ mod tests {
         let ollama = Some(ModelProvider::Ollama("llama3.2:latest".to_string()));
         assert!(
             enrich_usage_with_catalog_cost(wire_cost_usage, &ollama)
+                .cost
+                .is_none()
+        );
+
+        let llamacpp = ModelProvider::LlamaCpp("  glm-5.3  ".to_string());
+        let (llama_backend, llama_prov, llama_model, llama_reasoning) =
+            build_provider_model(&llamacpp, &AiCredentials::default());
+        assert!(matches!(llama_backend, ProviderModelBackend::Static(_)));
+        assert_eq!(llama_prov, "llama.cpp");
+        assert_eq!(llama_model, "glm-5.3");
+        assert_eq!(llama_reasoning, None);
+        assert_eq!(
+            resolve_model_reasoning(&llamacpp, Some(ThinkingLevel::High)),
+            None
+        );
+        assert_eq!(native_search_provider_tool(&llamacpp), None);
+        assert_eq!(native_search_additional_params(&llamacpp), None);
+        let llamacpp_some = Some(llamacpp);
+        assert_eq!(model_context_window(&llamacpp_some), Some(1_000_000));
+        assert!(
+            enrich_usage_with_catalog_cost(wire_cost_usage, &llamacpp_some)
                 .cost
                 .is_none()
         );

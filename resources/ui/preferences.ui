@@ -679,6 +679,22 @@
                                       </object>
                                     </child>
                                     <child>
+                                      <object class="AdwPreferencesGroup" id="group_llamacpp_api">
+                                        <property name="title" translatable="yes">llama.cpp (llama-server)</property>
+                                        <property name="description" translatable="yes">Connect to a local or remote llama-server instance with automatic model discovery.</property>
+                                        <child>
+                                          <object class="AdwEntryRow" id="llamacpp_base_url_entry">
+                                            <property name="title" translatable="yes">Base URL (default: http://localhost:8080/v1)</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="AdwPasswordEntryRow" id="llamacpp_api_key_entry">
+                                            <property name="title" translatable="yes">API Key (Optional)</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                    <child>
                                       <object class="AdwPreferencesGroup" id="group_model_status">
                                         <property name="title" translatable="yes">Models Selection</property>
                                         <child>

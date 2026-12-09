@@ -71,6 +71,13 @@ pub fn resolve_catalog_spec(provider: &ModelProvider) -> Option<&'static ModelSp
             }
             catalog_get_spec("ollama", trimmed)
         }
+        ModelProvider::LlamaCpp(name) => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            resolve_any_catalog_spec(trimmed)
+        }
     }
 }
 
@@ -290,12 +297,13 @@ pub fn enrich_usage_with_endpoints_cost(
         return usage;
     };
 
-    // Local Ollama and flat-rate subscription models (ChatGPT, GitHub Copilot, OpenCode Go,
-    // Z.ai Coding Plan) never incur per-token USD charges, even if an upstream gateway wire
-    // includes a synthetic cost field.
+    // Local Ollama / llama.cpp and flat-rate subscription models (ChatGPT, GitHub Copilot,
+    // OpenCode Go, Z.ai Coding Plan) never incur per-token USD charges, even if an upstream
+    // gateway wire includes a synthetic cost field.
     if matches!(
         p,
         ModelProvider::Ollama(_)
+            | ModelProvider::LlamaCpp(_)
             | ModelProvider::OpenCodeGo(_, _)
             | ModelProvider::ChatGpt(_, _)
             | ModelProvider::Copilot(_, _)
@@ -394,6 +402,7 @@ pub fn enrich_prompt_response_usage(
     if matches!(
         p,
         ModelProvider::Ollama(_)
+            | ModelProvider::LlamaCpp(_)
             | ModelProvider::OpenCodeGo(_, _)
             | ModelProvider::ChatGpt(_, _)
             | ModelProvider::Copilot(_, _)

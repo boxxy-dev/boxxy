@@ -148,6 +148,7 @@ pub fn configure_mock_llm_endpoint(endpoint_name: &str, base_url: &str) {
         s.character_models.clear();
         s.vibe_trusted_dirs.clear();
         s.api_keys.clear();
+        s.llama_cpp_base_url.clear();
         s.enable_web_search = false;
         s.web_search_on_by_default = false;
         s.user_profile.display_name.clear();

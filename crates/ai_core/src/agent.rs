@@ -439,6 +439,9 @@ mod tests {
         assert!(needs_relaxed_finish_reasons(&ModelProvider::Ollama(
             "qwen3:8b".to_string()
         )));
+        assert!(needs_relaxed_finish_reasons(&ModelProvider::LlamaCpp(
+            "local-model.gguf".to_string()
+        )));
         assert!(needs_relaxed_finish_reasons(&ModelProvider::OpenRouter(
             boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5")
         )));
@@ -502,7 +505,11 @@ mod tests {
         assert_eq!(reply, "ephemeral ok");
 
         let raw_req = server.await.expect("server captured request");
-        let (_, body_str) = raw_req.split_once("\r\n\r\n").expect("HTTP body");
+        let (hdr_str, body_str) = raw_req.split_once("\r\n\r\n").expect("HTTP body");
+        assert!(
+            !hdr_str.to_ascii_lowercase().contains("\nauthorization:"),
+            "unauthenticated custom endpoint must omit Authorization header: {hdr_str}"
+        );
         let parsed: serde_json::Value = serde_json::from_str(body_str).expect("JSON body");
         assert_eq!(parsed.get("store"), Some(&serde_json::json!(false)));
         assert!(parsed.get("prompt_cache_key").is_none());

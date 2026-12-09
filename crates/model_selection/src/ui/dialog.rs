@@ -1,7 +1,8 @@
 use crate::models::{
     CharacterModelTarget, ModelAssignmentConfig, ModelProvider, OpenAiCompatibleEndpoint,
 };
-use crate::ui::selector::{OllamaTagsCache, SelectorLayout, SelectorOptions, SingleModelSelector};
+use crate::ui::live_cache::{LiveModelSource, LiveModelsCache};
+use crate::ui::selector::{SelectorLayout, SelectorOptions, SingleModelSelector};
 use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::gio;
@@ -143,6 +144,7 @@ impl GlobalModelSelectorDialog {
             memory_model: init_memory,
             broken_default_notice: None,
             initial_selected_character_id: None,
+            llama_cpp_url: String::new(),
         };
         Self::new_with_characters(
             cfg,
@@ -196,7 +198,43 @@ impl GlobalModelSelectorDialog {
 
         apis_link_lbl.set_cursor_from_name(Some("pointer"));
 
-        let shared_ollama = OllamaTagsCache::new(ollama_url.clone());
+        let shared_live_cache = LiveModelsCache::new();
+        let llama_cpp_url = config.llama_cpp_url.clone();
+        // Pre-warm live discovery once per dialog session so switching to Ollama, llama.cpp,
+        // or an auto-discovering custom endpoint populates the dropdown immediately.
+        shared_live_cache.fetch(LiveModelSource::ollama(&ollama_url), |_| {});
+        let llamacpp_key = api_keys
+            .get("llama.cpp")
+            .map(|s| s.trim())
+            .unwrap_or_default();
+        shared_live_cache.fetch(
+            LiveModelSource::llama_cpp(&llama_cpp_url, llamacpp_key),
+            |_| {},
+        );
+        for ep in &custom_endpoints {
+            if ep.enabled && ep.auto_discover_models && !ep.base_url.trim().is_empty() {
+                let ep_key = api_keys
+                    .get(&ep.name)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        ep.api_key_env
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                            .and_then(|v| std::env::var(v).ok())
+                    })
+                    .unwrap_or_default();
+                if !ep.requires_api_key || !ep_key.trim().is_empty() {
+                    shared_live_cache.fetch(
+                        LiveModelSource::openai_compatible(&ep.name, &ep.base_url, &ep_key),
+                        |_| {},
+                    );
+                }
+            }
+        }
+
         let draft_overrides: Rc<RefCell<HashMap<String, ModelProvider>>> =
             Rc::new(RefCell::new(config.character_models));
         let selected_char_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
@@ -222,7 +260,9 @@ impl GlobalModelSelectorDialog {
             SelectorOptions {
                 layout: SelectorLayout::Horizontal,
                 allow_none: true,
-                ollama_cache: Some(shared_ollama.clone()),
+                llama_cpp_url: llama_cpp_url.clone(),
+                live_cache: Some(shared_live_cache.clone()),
+                ollama_cache: None,
             },
             move |_| {
                 if let Some(cb) = default_change_hook.borrow().as_ref().cloned() {
@@ -243,7 +283,9 @@ impl GlobalModelSelectorDialog {
             SelectorOptions {
                 layout: SelectorLayout::Vertical,
                 allow_none: false,
-                ollama_cache: Some(shared_ollama.clone()),
+                llama_cpp_url: llama_cpp_url.clone(),
+                live_cache: Some(shared_live_cache.clone()),
+                ollama_cache: None,
             },
             move |mp| {
                 if let Some(cb) = char_change_hook.borrow().as_ref().cloned() {
@@ -267,7 +309,9 @@ impl GlobalModelSelectorDialog {
             SelectorOptions {
                 layout: SelectorLayout::Vertical,
                 allow_none: false,
-                ollama_cache: Some(shared_ollama),
+                llama_cpp_url,
+                live_cache: Some(shared_live_cache),
+                ollama_cache: None,
             },
             |_| {},
         );

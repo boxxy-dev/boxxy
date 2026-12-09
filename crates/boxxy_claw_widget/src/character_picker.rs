@@ -695,6 +695,11 @@ fn resolve_card_model_summary(settings: &Settings, character_id: &str) -> CardMo
             thinking_level: None,
             is_warn: true,
         },
+        ModelConfigState::LlamaCppOffline => CardModelSummary {
+            model_text: "llama.cpp offline".to_string(),
+            thinking_level: None,
+            is_warn: true,
+        },
     }
 }
 

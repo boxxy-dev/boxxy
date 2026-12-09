@@ -22,6 +22,7 @@ pub(super) struct OpenAiCompatEditorPage {
     api_key_entry: adw::PasswordEntryRow,
     env_var_entry: adw::EntryRow,
     zero_cost_switch: adw::SwitchRow,
+    auto_discover_switch: adw::SwitchRow,
     preserved_enabled: Rc<Cell<bool>>,
     session_gen: Rc<Cell<u64>>,
     models_state: Rc<RefCell<Vec<CustomModelConfig>>>,
@@ -120,6 +121,14 @@ impl OpenAiCompatEditorPage {
         header_actions_box.append(&remove_model_btn);
         models_group.set_header_suffix(Some(&header_actions_box));
 
+        let auto_discover_switch = adw::SwitchRow::builder()
+            .title("Auto-discover models from /models")
+            .subtitle(
+                "Automatically query /models when opening Model Selection; configured models below act as optional overrides.",
+            )
+            .active(false)
+            .build();
+
         let model_picker_combo = adw::ComboRow::builder().title("Configured Models").build();
         let model_picker_list = gtk::StringList::new(&["+ Add New Model…"]);
         model_picker_combo.set_model(Some(&model_picker_list));
@@ -160,6 +169,7 @@ impl OpenAiCompatEditorPage {
             .subtitle("Leave Context Window or Thinking Modes blank to auto-detect from models.dev.")
             .build();
 
+        models_group.add(&auto_discover_switch);
         models_group.add(&model_picker_combo);
         models_group.add(&model_slug_entry);
         models_group.add(&route_combo);
@@ -505,6 +515,7 @@ impl OpenAiCompatEditorPage {
             let api_key_entry = api_key_entry.clone();
             let env_var_entry = env_var_entry.clone();
             let zero_cost_switch = zero_cost_switch.clone();
+            let auto_discover_switch = auto_discover_switch.clone();
             let preserved_enabled = preserved_enabled.clone();
             let models_state = models_state.clone();
             let commit = commit_editor_model;
@@ -541,6 +552,7 @@ impl OpenAiCompatEditorPage {
                     requires_api_key: requires_key_switch.is_active(),
                     zero_cost: zero_cost_switch.is_active(),
                     models,
+                    auto_discover_models: auto_discover_switch.is_active(),
                     enabled: preserved_enabled.get(),
                 };
                 let key = api_key_entry.text().to_string();
@@ -561,6 +573,7 @@ impl OpenAiCompatEditorPage {
             api_key_entry,
             env_var_entry,
             zero_cost_switch,
+            auto_discover_switch,
             preserved_enabled,
             session_gen,
             models_state,
@@ -585,6 +598,7 @@ impl OpenAiCompatEditorPage {
             requires_api_key: true,
             zero_cost: false,
             models: Vec::new(),
+            auto_discover_models: false,
             enabled: true,
         });
 
@@ -604,6 +618,8 @@ impl OpenAiCompatEditorPage {
         self.env_var_entry
             .set_sensitive(initial_ep.requires_api_key);
         self.zero_cost_switch.set_active(initial_ep.zero_cost);
+        self.auto_discover_switch
+            .set_active(initial_ep.auto_discover_models);
 
         *self.models_state.borrow_mut() = initial_ep.models;
         (self.sync_picker)(Some(0));

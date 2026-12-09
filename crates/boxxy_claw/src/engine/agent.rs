@@ -189,6 +189,7 @@ impl ClawAgent {
             self.config.model,
             Some(
                 boxxy_model_selection::ModelProvider::Ollama(_)
+                    | boxxy_model_selection::ModelProvider::LlamaCpp(_)
                     | boxxy_model_selection::ModelProvider::OpenRouter(_)
                     | boxxy_model_selection::ModelProvider::OpenAiCompatible { .. }
             )

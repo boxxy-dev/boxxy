@@ -555,3 +555,109 @@ async fn compaction_immediately_syncs_scaled_context_tokens_to_ui_events() {
     pane.shutdown().await;
     ws.teardown().await;
 }
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    ws.write_file("src/module.rs", "pub fn compute_answer() -> u32 {\n    42\n}\n")
+        .await
+        .expect("write synthetic module");
+
+    // Configure bare host:port URL (omitting `/v1`) to verify end-to-end `/v1` normalization
+    let bare_host_url = ws
+        .llm
+        .base_url()
+        .trim_end_matches('/')
+        .trim_end_matches("/v1")
+        .to_string();
+
+    Settings::update(|s| {
+        s.llama_cpp_base_url.clone_from(&bare_host_url);
+        s.claw_model = Some(ModelProvider::LlamaCpp("local-router-model.gguf".to_string()));
+        s.api_keys.remove("llama.cpp");
+    });
+
+    let mut pane = ws.spawn_pane("pane-llamacpp", 0).await.expect("pane");
+    pane.wait_ready(TIMEOUT).await.expect("ready");
+
+    // Turn 1 (keyless): calls `file_read` on `src/module.rs`, then replies (even if server emits a wire cost)
+    ws.llm.push_steps([
+        MockStep::tool_call("file_read", &json!({ "path": "src/module.rs" }))
+            .with_usage(1_200, 80)
+            .with_wire_cost(0.25),
+        MockStep::text("`compute_answer` returns 42.")
+            .with_usage(1_500, 60)
+            .with_wire_cost(0.35),
+    ]);
+
+    pane.send_query("Inspect src/module.rs and tell me what compute_answer returns.")
+        .await
+        .expect("send turn 1");
+
+    let (diag1_text, diag1_trace) = pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 1 diagnosis");
+    assert!(diag1_text.contains("42"));
+    assert!(!diag1_trace.is_empty());
+    let (total_tokens_1, total_cost_1) = pane
+        .wait_for_next(TIMEOUT, |ev| match ev {
+            ClawEngineEvent::UsageUpdated {
+                total_tokens,
+                total_cost_usd,
+                ..
+            } => Some((*total_tokens, *total_cost_usd)),
+            _ => None,
+        })
+        .await
+        .expect("turn 1 UsageUpdated");
+    assert_eq!(total_tokens_1, 1_280 + 1_560);
+    assert!(
+        total_cost_1.abs() < 1e-12,
+        "llama.cpp local turns must report $0.00 cost, got {total_cost_1}"
+    );
+
+    let reqs_turn1 = ws.llm.main_requests();
+    assert_eq!(reqs_turn1.len(), 2);
+    for req in &reqs_turn1 {
+        assert_eq!(req.model, "local-router-model.gguf");
+        assert_eq!(
+            req.authorization, None,
+            "keyless llama.cpp turn must omit Authorization header"
+        );
+    }
+
+    // Turn 2 (with optional API key configured): hot-swaps and sends `Authorization: Bearer <key>`
+    Settings::update(|s| {
+        s.api_keys
+            .insert("llama.cpp".to_string(), "llama-router-secret-token".to_string());
+    });
+    pane.advance_cursor_to_end();
+    pane.send(ClawMessage::SettingsInvalidated)
+        .await
+        .expect("SettingsInvalidated");
+
+    ws.llm
+        .push_step(MockStep::text("Authenticated router turn ok.").with_usage(1_700, 40));
+    pane.send_query("Confirm follow-up.")
+        .await
+        .expect("send turn 2");
+    let (diag2_text, _) = pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 2 diagnosis");
+    assert!(diag2_text.contains("Authenticated router turn ok."));
+
+    let reqs_all = ws.llm.main_requests();
+    assert_eq!(reqs_all.len(), 3);
+    assert_eq!(
+        reqs_all[2].authorization.as_deref(),
+        Some("Bearer llama-router-secret-token")
+    );
+
+    let store = Store::new(ws.db.pool());
+    let db_sess = store
+        .get_session(pane.session_id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(db_sess.total_cost_usd.abs() < 1e-12);
+
+    pane.shutdown().await;
+    ws.teardown().await;
+}

@@ -324,6 +324,7 @@ mod tests {
             ModelProvider::Copilot(CopilotModel::new("claude-sonnet-5.5"), None),
             ModelProvider::Gemini(GeminiModel::new("gemini-3.8-flash"), None),
             ModelProvider::Ollama("llama3:8b".to_string()),
+            ModelProvider::LlamaCpp("local-model-q4.gguf".to_string()),
             ModelProvider::Anthropic(AnthropicModel::new("claude-sonnet-5-5"), None),
             ModelProvider::OpenAi(OpenAiModel::new("gpt-6-astra"), None),
             ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
@@ -361,11 +362,16 @@ mod tests {
             }
         }
 
-        // Model-name privacy guard: Ollama & Custom Endpoints must redact model names
+        // Model-name privacy guard: Ollama, llama.cpp & Custom Endpoints must redact model names
         assert_eq!(
             normalize_model_name("Ollama", "private-local:7b"),
             REDACTED_MODEL_NAME
         );
+        assert_eq!(
+            normalize_model_name("llama.cpp", "private-local-q4_k_m.gguf"),
+            REDACTED_MODEL_NAME
+        );
+        assert_eq!(normalize_provider_name("llamacpp"), "llama.cpp");
         assert_eq!(
             normalize_model_name(CUSTOM_ENDPOINT_PROVIDER_NAME, "company-finetune-v2"),
             REDACTED_MODEL_NAME

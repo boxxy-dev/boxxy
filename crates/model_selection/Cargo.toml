@@ -9,12 +9,17 @@ name = "boxxy-model-selection"
 [dependencies]
 arc-swap = { workspace = true }
 boxxy-core-widgets.workspace = true
+boxxy-sys-utils.workspace = true
 gtk4 = { workspace = true }
 libadwaita = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
 rig = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+parking_lot = { workspace = true }
 
 [lints]
 workspace = true

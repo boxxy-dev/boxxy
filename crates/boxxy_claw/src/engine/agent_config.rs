@@ -230,6 +230,7 @@ pub fn merge_session_credentials<S: std::hash::BuildHasher>(
         ipc_ollama_url.to_string()
     };
     boxxy_ai_core::AiCredentials::new(keys, ollama_url)
+        .with_llama_cpp_url(settings.llama_cpp_base_url.clone())
         .with_custom_endpoints(settings.openai_compatible_endpoints.clone())
 }
 

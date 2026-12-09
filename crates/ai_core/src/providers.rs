@@ -12,7 +12,7 @@ use crate::credentials::AiCredentials;
 use crate::reasoning::{
     recommended_max_tokens_for_reasoning, resolve_model_reasoning_with_endpoints,
 };
-pub use boxxy_model_selection::fetch_openai_compatible_models;
+pub use boxxy_model_selection::{fetch_llamacpp_models, fetch_openai_compatible_models};
 use boxxy_model_selection::{
     ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint, ThinkingLevel,
 };
@@ -191,6 +191,7 @@ fn build_custom_openai_model(
         .unwrap_or(DEFAULT_CUSTOM_BASE_URL);
 
     let key = creds.resolve_custom_api_key(provider_name, endpoint);
+    let requires_api_key = endpoint.is_none_or(|e| e.requires_api_key);
 
     let route = endpoint
         .and_then(|e| e.find_model(trimmed_model_id))
@@ -202,6 +203,9 @@ fn build_custom_openai_model(
     let mut config =
         rig::providers::openai::OpenAIConfig::new(key.as_ref()).with_base_url(base_url);
     config.dialect.quirks.done_without_finish_reason = true;
+    if key.is_empty() && !requires_api_key {
+        config = config.with_auth(rig::providers::openai::wire::Auth::OptionalBearer);
+    }
     let client = config.client();
 
     let dyn_model: rig::DynModel<rig::operation::Completion> = match route {
@@ -237,6 +241,7 @@ pub const fn needs_relaxed_finish_reasons(provider: &ModelProvider) -> bool {
         ModelProvider::OpenAiCompatible { .. }
             | ModelProvider::OpenRouter(_)
             | ModelProvider::Ollama(_)
+            | ModelProvider::LlamaCpp(_)
     )
 }
 
@@ -373,6 +378,19 @@ pub fn build_provider_model_with_options(
                 id.to_owned(),
                 None,
             )
+        }
+        ModelProvider::LlamaCpp(name) => {
+            let id = name.trim();
+            let key = creds.resolve_api_key("llama.cpp");
+            let base_url = creds.effective_llama_cpp_url();
+            let mut config = rig::providers::openai::OpenAIConfig::with_key(
+                &rig::providers::openai::wire::LLAMACPP,
+                key.as_ref(),
+            )
+            .with_base_url(&base_url);
+            config.dialect.quirks.done_without_finish_reason = true;
+            let model = config.client().chat(id);
+            finish_provider_model(model.into(), "llama.cpp", id, provider, None, creds)
         }
         ModelProvider::Anthropic(m, t) => {
             let id = m.api_name().trim();

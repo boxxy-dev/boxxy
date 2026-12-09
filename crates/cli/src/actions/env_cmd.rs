@@ -86,15 +86,7 @@ pub fn run(ctx: &ActionContext, args: &EnvArgs) -> Result<ExitCode> {
     match ctx.format(args.json) {
         OutputFormat::Json => print_json(&entries)?,
         OutputFormat::Human => {
-            let categories = [
-                EnvCategory::Isolation,
-                EnvCategory::Shell,
-                EnvCategory::Diagnostics,
-                EnvCategory::ProviderKey,
-                EnvCategory::Internal,
-            ];
-
-            for (idx, cat) in categories.into_iter().enumerate() {
+            for (idx, &cat) in EnvCategory::ALL.iter().enumerate() {
                 if !args.internal && cat == EnvCategory::Internal {
                     continue;
                 }

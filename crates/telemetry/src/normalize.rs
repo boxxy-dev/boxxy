@@ -53,12 +53,13 @@ pub const BUILTIN_BOXXY_TOOLS: &[&str] = &[
     "web_search",
 ];
 
-/// Canonical display names of all 17 built-in Boxxy model providers.
+/// Canonical display names of all 18 built-in Boxxy model providers.
 pub const BUILTIN_PROVIDERS: &[&str] = &[
     "ChatGPT",
     "GitHub Copilot",
     "Gemini",
     "Ollama",
+    "llama.cpp",
     "Anthropic",
     "OpenAI",
     "OpenRouter",
@@ -76,7 +77,7 @@ pub const BUILTIN_PROVIDERS: &[&str] = &[
 
 pub const EXTERNAL_MCP_TOOL_NAME: &str = "external_mcp_tool";
 pub const CUSTOM_ENDPOINT_PROVIDER_NAME: &str = "Custom Endpoints";
-/// Privacy placeholder used in place of local `Ollama` or user-defined `Custom Endpoints` model IDs.
+/// Privacy placeholder used in place of local `Ollama` / `llama.cpp` or user-defined `Custom Endpoints` model IDs.
 pub const REDACTED_MODEL_NAME: &str = "redacted";
 
 const MAX_ATTR_LEN: usize = 128;
@@ -100,7 +101,7 @@ pub fn normalize_tool_name(tool_name: &str) -> &'static str {
         .map_or(EXTERNAL_MCP_TOOL_NAME, |idx| BUILTIN_BOXXY_TOOLS[idx])
 }
 
-/// Normalizes a model provider name to one of the 17 built-in providers or `"Custom Endpoints"`,
+/// Normalizes a model provider name to one of the 18 built-in providers or `"Custom Endpoints"`,
 /// ensuring user-defined custom endpoint names never leak into telemetry.
 #[must_use]
 pub fn normalize_provider_name(provider: &str) -> &'static str {
@@ -109,6 +110,7 @@ pub fn normalize_provider_name(provider: &str) -> &'static str {
         "github copilot" | "github-copilot" | "github_copilot" | "copilot" => "GitHub Copilot",
         "gemini" | "google" => "Gemini",
         "ollama" => "Ollama",
+        "llama.cpp" | "llamacpp" | "llama-cpp" | "llama_cpp" => "llama.cpp",
         "anthropic" => "Anthropic",
         "openai" => "OpenAI",
         "openrouter" => "OpenRouter",
@@ -129,12 +131,15 @@ pub fn normalize_provider_name(provider: &str) -> &'static str {
 }
 
 /// Enforces client-side model-name privacy:
-/// - Redacts model names for `"Ollama"` and `"Custom Endpoints"` so private local tags or
-///   fine-tuned model paths never leave the user's machine.
+/// - Redacts model names for `"Ollama"`, `"llama.cpp"`, and `"Custom Endpoints"` so private local
+///   tags, GGUF filenames, or fine-tuned model paths never leave the user's machine.
 /// - Sanitizes and length-bounds public catalog model IDs.
 #[must_use]
 pub fn normalize_model_name(normalized_provider: &str, raw_model: &str) -> String {
-    if normalized_provider == "Ollama" || normalized_provider == CUSTOM_ENDPOINT_PROVIDER_NAME {
+    if matches!(
+        normalized_provider,
+        "Ollama" | "llama.cpp" | CUSTOM_ENDPOINT_PROVIDER_NAME
+    ) {
         return REDACTED_MODEL_NAME.to_string();
     }
     let clean = sanitize_attr_text(raw_model);

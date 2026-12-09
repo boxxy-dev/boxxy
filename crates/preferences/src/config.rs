@@ -413,6 +413,8 @@ pub struct Settings {
     pub hide_headerbar: bool,
     pub api_keys: HashMap<String, String>,
     pub ollama_base_url: String,
+    #[serde(default)]
+    pub llama_cpp_base_url: String,
     pub login_shell: bool,
     /// When true, closing a pane detaches its shell into the daemon's
     /// background instead of killing it.
@@ -529,6 +531,7 @@ impl Default for Settings {
             hide_headerbar: false,
             api_keys: HashMap::new(),
             ollama_base_url: "http://localhost:11434".to_string(),
+            llama_cpp_base_url: String::new(),
             login_shell: true,
             pty_persistence: false,
             nautilus_integration: true,
@@ -1204,18 +1207,23 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
         let _ = self.revert_non_default_invalid_models();
     }
 
-    /// Clears empty/transient placeholder model entries (`Unconfigured` or `OllamaOffline`)
-    /// while preserving `MissingApiKey` and `ProviderUnavailable` slots across startup/reload.
+    /// Clears empty/transient placeholder model entries (`Unconfigured`, `OllamaOffline`,
+    /// or `LlamaCppOffline`) while preserving `MissingApiKey` and `ProviderUnavailable` slots
+    /// across startup/reload.
     pub fn sanitize_unconfigured_models(&mut self) {
         if matches!(
             self.resolve_model_state(&self.claw_model),
-            ModelConfigState::Unconfigured | ModelConfigState::OllamaOffline
+            ModelConfigState::Unconfigured
+                | ModelConfigState::OllamaOffline
+                | ModelConfigState::LlamaCppOffline
         ) {
             self.claw_model = None;
         }
         if matches!(
             self.resolve_model_state(&self.memory_model),
-            ModelConfigState::Unconfigured | ModelConfigState::OllamaOffline
+            ModelConfigState::Unconfigured
+                | ModelConfigState::OllamaOffline
+                | ModelConfigState::LlamaCppOffline
         ) {
             self.memory_model = None;
         }
@@ -1225,13 +1233,29 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
             .filter(|(_, mp)| {
                 matches!(
                     self.resolve_model_state(&Some((*mp).clone())),
-                    ModelConfigState::Unconfigured | ModelConfigState::OllamaOffline
+                    ModelConfigState::Unconfigured
+                        | ModelConfigState::OllamaOffline
+                        | ModelConfigState::LlamaCppOffline
                 )
             })
             .map(|(char_id, _)| char_id.clone())
             .collect();
         for id in invalid_ids {
             self.character_models.remove(&id);
+        }
+    }
+
+    /// Resolves the effective normalized `llama.cpp` (`llama-server`) Base URL, consulting
+    /// `self.llama_cpp_base_url`, then `LLAMACPP_API_BASE_URL`, and defaulting to
+    /// `http://localhost:8080/v1`.
+    #[must_use]
+    pub fn effective_llama_cpp_base_url(&self) -> String {
+        if !self.llama_cpp_base_url.trim().is_empty() {
+            boxxy_model_selection::normalize_llamacpp_base_url(&self.llama_cpp_base_url)
+        } else if let Some(env_url) = boxxy_sys_utils::env::llamacpp_api_base_url() {
+            boxxy_model_selection::normalize_llamacpp_base_url(&env_url)
+        } else {
+            boxxy_model_selection::DEFAULT_LLAMACPP_BASE_URL.to_string()
         }
     }
 
@@ -1242,8 +1266,24 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
         };
 
         if let ModelProvider::Ollama(name) = m {
-            return if name.is_empty() || name == "Loading..." || name == "Ollama Offline" {
+            return if name.is_empty()
+                || name == "Loading..."
+                || name == "Ollama Offline"
+                || name == "No models found"
+            {
                 ModelConfigState::OllamaOffline
+            } else {
+                ModelConfigState::Ready(m.clone())
+            };
+        }
+
+        if let ModelProvider::LlamaCpp(name) = m {
+            return if name.is_empty()
+                || name == "Loading..."
+                || name == "llama.cpp Offline"
+                || name == "No models found"
+            {
+                ModelConfigState::LlamaCppOffline
             } else {
                 ModelConfigState::Ready(m.clone())
             };
@@ -1261,7 +1301,11 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
             ..
         } = m
         {
-            if model_id.trim().is_empty() {
+            if model_id.trim().is_empty()
+                || model_id == "Loading..."
+                || model_id == "Endpoint Offline"
+                || model_id == "No models found"
+            {
                 return ModelConfigState::Unconfigured;
             }
             let Some(ep) = self
@@ -1333,6 +1377,9 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
             ModelConfigState::OllamaOffline => {
                 Some("Ollama is offline for the default model.".to_string())
             }
+            ModelConfigState::LlamaCppOffline => {
+                Some("llama.cpp is offline for the default model.".to_string())
+            }
         }
     }
 
@@ -1356,6 +1403,9 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
                 ModelConfigState::OllamaOffline => {
                     return Some("Dreams model: Ollama is offline.".to_string());
                 }
+                ModelConfigState::LlamaCppOffline => {
+                    return Some("Dreams model: llama.cpp is offline.".to_string());
+                }
                 ModelConfigState::Ready(_) | ModelConfigState::Unconfigured => {}
             }
         }
@@ -1378,6 +1428,9 @@ You can add your own sensitive paths here. One path per line. Lines starting wit
                 }
                 ModelConfigState::OllamaOffline => {
                     return Some("Character override: Ollama is offline.".to_string());
+                }
+                ModelConfigState::LlamaCppOffline => {
+                    return Some("Character override: llama.cpp is offline.".to_string());
                 }
                 ModelConfigState::Ready(_) | ModelConfigState::Unconfigured => {}
             }
@@ -1563,6 +1616,9 @@ pub enum ModelConfigState {
 
     /// Ollama is selected, but the local instance is offline or unreachable.
     OllamaOffline,
+
+    /// `llama.cpp` (`llama-server`) is selected, but the instance is offline or unreachable.
+    LlamaCppOffline,
 
     /// The model is fully resolved, validated, and ready for use.
     Ready(ModelProvider),
@@ -2163,5 +2219,30 @@ mod tests {
         let json = serde_json::to_string(&enabled).expect("serialize settings");
         let decoded: Settings = serde_json::from_str(&json).expect("deserialize settings");
         assert!(decoded.hide_headerbar);
+    }
+
+    #[test]
+    fn llamacpp_model_state_and_base_url_resolution() {
+        let mut s = Settings::default();
+        assert_eq!(s.llama_cpp_base_url, "");
+        if boxxy_sys_utils::env::llamacpp_api_base_url().is_none() {
+            assert_eq!(s.effective_llama_cpp_base_url(), "http://localhost:8080/v1");
+        }
+
+        s.llama_cpp_base_url = "http://127.0.0.1:8088".to_string();
+        assert_eq!(s.effective_llama_cpp_base_url(), "http://127.0.0.1:8088/v1");
+
+        for placeholder in ["", "Loading...", "llama.cpp Offline", "No models found"] {
+            assert_eq!(
+                s.resolve_model_state(&Some(ModelProvider::LlamaCpp(placeholder.to_string()))),
+                ModelConfigState::LlamaCppOffline
+            );
+        }
+
+        let valid = ModelProvider::LlamaCpp("local-router-model.gguf".to_string());
+        assert_eq!(
+            s.resolve_model_state(&Some(valid.clone())),
+            ModelConfigState::Ready(valid)
+        );
     }
 }

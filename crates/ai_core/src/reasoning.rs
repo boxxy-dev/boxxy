@@ -194,6 +194,9 @@ pub fn resolve_model_reasoning_with_endpoints(
     thinking: Option<ThinkingLevel>,
     endpoints: &[OpenAiCompatibleEndpoint],
 ) -> Option<Reasoning> {
+    if matches!(provider, ModelProvider::Ollama(_) | ModelProvider::LlamaCpp(_)) {
+        return None;
+    }
     let level = thinking?;
     let spec = resolve_catalog_spec(provider);
 
