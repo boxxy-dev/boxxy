@@ -199,6 +199,9 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         AppInput::OpenBookmarks => {
             tabs::open_bookmarks(&mut inner);
         }
+        AppInput::CloseBookmarks => {
+            tabs::close_bookmarks(&mut inner);
+        }
         AppInput::OpenWelcome => {
             welcome_dialog::open_welcome(&inner);
         }

@@ -4,6 +4,9 @@
     <property name="orientation">vertical</property>
     <property name="hexpand">true</property>
     <property name="vexpand">true</property>
+    <style>
+      <class name="bookmarks-sidebar"/>
+    </style>
     <child>
       <object class="GtkStack" id="sidebar_stack">
         <property name="transition-type">crossfade</property>
@@ -60,31 +63,54 @@
                 <child>
                   <object class="GtkBox">
                     <property name="orientation">horizontal</property>
-                    <property name="spacing">16</property>
+                    <property name="spacing">8</property>
                     <property name="halign">center</property>
                     <property name="margin-top">8</property>
                     <child>
-                      <object class="GtkLabel" id="empty_open_tab_btn">
-                        <property name="label">Open Bookmarks</property>
-                        <property name="tooltip-text">Open Bookmarks Tab to manage and edit scripts</property>
-                        <style>
-                          <class name="caption"/>
-                          <class name="accent"/>
-                          <class name="boxxy-link"/>
-                          <class name="boxxy-link-inline"/>
-                        </style>
+                      <object class="GtkButton" id="empty_open_tab_btn">
+                        <property name="tooltip-text">Open Bookmarks Browser to manage and edit scripts</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="halign">center</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-user-bookmarks-symbolic</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Browse</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child>
-                      <object class="GtkLabel" id="empty_new_btn">
-                        <property name="label">Create New</property>
-                        <property name="tooltip-text">Create New Bookmark</property>
+                      <object class="GtkButton" id="empty_new_btn">
+                        <property name="tooltip-text">Create a new script bookmark</property>
                         <style>
-                          <class name="caption"/>
-                          <class name="accent"/>
-                          <class name="boxxy-link"/>
-                          <class name="boxxy-link-inline"/>
+                          <class name="suggested-action"/>
                         </style>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="halign">center</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-plus-symbolic</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">New</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
@@ -121,39 +147,66 @@
                   </object>
                 </child>
                 <child>
+                  <object class="GtkSeparator">
+                    <property name="orientation">horizontal</property>
+                  </object>
+                </child>
+                <child>
                   <object class="GtkBox">
                     <property name="orientation">horizontal</property>
-                    <property name="spacing">12</property>
-                    <property name="margin-top">8</property>
-                    <property name="margin-bottom">12</property>
-                    <property name="margin-start">14</property>
-                    <property name="margin-end">14</property>
+                    <property name="homogeneous">true</property>
+                    <property name="spacing">8</property>
+                    <property name="margin-top">10</property>
+                    <property name="margin-bottom">10</property>
+                    <property name="margin-start">10</property>
+                    <property name="margin-end">10</property>
                     <child>
-                      <object class="GtkLabel" id="footer_open_tab_btn">
-                        <property name="label">Open Bookmarks</property>
-                        <property name="halign">start</property>
+                      <object class="GtkButton" id="footer_open_tab_btn">
                         <property name="hexpand">true</property>
-                        <property name="xalign">0</property>
-                        <property name="tooltip-text">Open Bookmarks Tab to manage and edit scripts</property>
-                        <style>
-                          <class name="caption"/>
-                          <class name="accent"/>
-                          <class name="boxxy-link"/>
-                          <class name="boxxy-link-start"/>
-                        </style>
+                        <property name="tooltip-text">Open Bookmarks Browser to filter, preview, and edit scripts</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="halign">center</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-user-bookmarks-symbolic</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Browse</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child>
-                      <object class="GtkLabel" id="footer_new_btn">
-                        <property name="label">Create New</property>
-                        <property name="halign">end</property>
-                        <property name="xalign">1</property>
-                        <property name="tooltip-text">Create New Bookmark</property>
+                      <object class="GtkButton" id="footer_new_btn">
+                        <property name="hexpand">true</property>
+                        <property name="tooltip-text">Create a new script bookmark</property>
                         <style>
-                          <class name="caption"/>
-                          <class name="accent"/>
-                          <class name="boxxy-link"/>
+                          <class name="suggested-action"/>
                         </style>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="halign">center</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-plus-symbolic</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">New</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>

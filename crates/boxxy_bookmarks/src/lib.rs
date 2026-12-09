@@ -129,4 +129,22 @@ mod tests {
             ScriptLanguage::Bash
         );
     }
+
+    #[gtk4::test]
+    fn bookmarks_ui_files_parse_with_sidebar_buttons_and_tab_close_controls() {
+        let _ = libadwaita::init();
+
+        let sidebar_ui = include_str!("../../../resources/ui/bookmarks_sidebar.ui");
+        let sidebar_builder = gtk4::Builder::from_string(sidebar_ui);
+        assert!(sidebar_builder.object::<gtk4::Button>("empty_open_tab_btn").is_some());
+        assert!(sidebar_builder.object::<gtk4::Button>("empty_new_btn").is_some());
+        assert!(sidebar_builder.object::<gtk4::Button>("footer_open_tab_btn").is_some());
+        assert!(sidebar_builder.object::<gtk4::Button>("footer_new_btn").is_some());
+
+        let tab_ui = include_str!("../../../resources/ui/bookmarks_tab.ui");
+        let tab_builder = gtk4::Builder::from_string(tab_ui);
+        assert!(tab_builder.object::<gtk4::Button>("header_new_btn").is_some());
+        assert!(tab_builder.object::<gtk4::Button>("header_close_btn").is_some());
+        assert!(tab_builder.object::<gtk4::Button>("empty_close_btn").is_some());
+    }
 }

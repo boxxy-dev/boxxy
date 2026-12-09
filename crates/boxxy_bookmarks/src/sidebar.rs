@@ -45,43 +45,34 @@ impl BookmarksSidebarComponent {
         let list_box: gtk::ListBox = builder
             .object("list_box")
             .expect("list_box in bookmarks_sidebar.ui");
-        let empty_open_tab_btn: gtk::Label = builder
+        let empty_open_tab_btn: gtk::Button = builder
             .object("empty_open_tab_btn")
             .expect("empty_open_tab_btn in bookmarks_sidebar.ui");
-        let empty_new_btn: gtk::Label = builder
+        let empty_new_btn: gtk::Button = builder
             .object("empty_new_btn")
             .expect("empty_new_btn in bookmarks_sidebar.ui");
-        let footer_open_tab_btn: gtk::Label = builder
+        let footer_open_tab_btn: gtk::Button = builder
             .object("footer_open_tab_btn")
             .expect("footer_open_tab_btn in bookmarks_sidebar.ui");
-        let footer_new_btn: gtk::Label = builder
+        let footer_new_btn: gtk::Button = builder
             .object("footer_new_btn")
             .expect("footer_new_btn in bookmarks_sidebar.ui");
 
         let on_open_tab: Rc<dyn Fn()> = Rc::new(on_open_tab);
 
-        for open_lbl in [&empty_open_tab_btn, &footer_open_tab_btn] {
-            open_lbl.set_cursor_from_name(Some("pointer"));
+        for open_btn in [&empty_open_tab_btn, &footer_open_tab_btn] {
             let open_cb = on_open_tab.clone();
-            let gesture = gtk::GestureClick::new();
-            gesture.connect_released(move |_, _, _, _| {
+            open_btn.connect_clicked(move |_| {
                 open_cb();
             });
-            open_lbl.add_controller(gesture);
         }
 
-        for new_lbl in [&empty_new_btn, &footer_new_btn] {
-            new_lbl.set_cursor_from_name(Some("pointer"));
-            let lbl_weak = new_lbl.downgrade();
-            let gesture = gtk::GestureClick::new();
-            gesture.connect_released(move |_, _, _, _| {
-                if let Some(lbl) = lbl_weak.upgrade()
-                    && let Some(root) = lbl.root()
-                {
+        for new_btn in [&empty_new_btn, &footer_new_btn] {
+            new_btn.connect_clicked(move |btn| {
+                if let Some(root) = btn.root() {
                     BookmarkEditor::show(&root, None, None);
                 }
             });
-            new_lbl.add_controller(gesture);
         }
 
         let inner = Rc::new(RefCell::new(BookmarksSidebarInner {

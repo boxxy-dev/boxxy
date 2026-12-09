@@ -546,10 +546,15 @@ pub fn open_bookmarks(inner: &mut AppWindowInner) {
         inner.tab_view.set_selected_page(page);
     } else {
         let tx_run = inner.tx.clone();
-        let controller =
-            boxxy_bookmarks::tab::BookmarksTabComponent::new(move |name, filename, script| {
+        let tx_close = inner.tx.clone();
+        let controller = boxxy_bookmarks::tab::BookmarksTabComponent::new(
+            move |name, filename, script| {
                 let _ = tx_run.send_blocking(AppInput::ExecuteInNewTab(name, filename, script));
-            });
+            },
+            move || {
+                let _ = tx_close.send_blocking(AppInput::CloseBookmarks);
+            },
+        );
 
         let widget = controller.widget().clone();
 
@@ -562,4 +567,10 @@ pub fn open_bookmarks(inner: &mut AppWindowInner) {
         inner.tab_view.set_selected_page(&page);
     }
     super::window_state::apply_headerbar_visibility(inner);
+}
+
+pub fn close_bookmarks(inner: &mut AppWindowInner) {
+    if let Some(page) = inner.bookmarks_page.clone() {
+        inner.tab_view.close_page(&page);
+    }
 }

@@ -4,6 +4,9 @@
     <property name="orientation">vertical</property>
     <property name="hexpand">true</property>
     <property name="vexpand">true</property>
+    <style>
+      <class name="bookmarks-tab"/>
+    </style>
     <child>
       <object class="GtkStack" id="main_stack">
         <property name="transition-type">crossfade</property>
@@ -141,25 +144,40 @@
 
                         <!-- Primary Call to Action -->
                         <child>
-                          <object class="GtkButton" id="empty_create_btn">
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">12</property>
                             <property name="halign">center</property>
-                            <style>
-                              <class name="suggested-action"/>
-                              <class name="pill"/>
-                            </style>
                             <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">8</property>
-                                <property name="halign">center</property>
+                              <object class="GtkButton" id="empty_close_btn">
+                                <property name="label">Close</property>
+                                <property name="tooltip-text">Close Bookmarks (Ctrl+W)</property>
+                                <style>
+                                  <class name="pill"/>
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="empty_create_btn">
+                                <style>
+                                  <class name="suggested-action"/>
+                                  <class name="pill"/>
+                                </style>
                                 <child>
-                                  <object class="GtkImage">
-                                    <property name="icon-name">boxxy-plus-symbolic</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label">Create First Bookmark</property>
+                                  <object class="GtkBox">
+                                    <property name="orientation">horizontal</property>
+                                    <property name="spacing">8</property>
+                                    <property name="halign">center</property>
+                                    <child>
+                                      <object class="GtkImage">
+                                        <property name="icon-name">boxxy-plus-symbolic</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label">Create First Bookmark</property>
+                                      </object>
+                                    </child>
                                   </object>
                                 </child>
                               </object>
@@ -275,6 +293,13 @@
                                     </child>
                                   </object>
                                 </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="header_close_btn">
+                                <property name="label">Close</property>
+                                <property name="valign">center</property>
+                                <property name="tooltip-text">Close Bookmarks (Ctrl+W)</property>
                               </object>
                             </child>
                           </object>

@@ -48,7 +48,11 @@ impl std::fmt::Debug for BookmarksTabComponent {
 }
 
 impl BookmarksTabComponent {
-    pub fn new<F: Fn(String, String, String) + 'static>(on_run: F) -> Self {
+    pub fn new<FR, FC>(on_run: FR, on_close: FC) -> Self
+    where
+        FR: Fn(String, String, String) + 'static,
+        FC: Fn() + 'static,
+    {
         let builder =
             gtk::Builder::from_resource("/dev/boxxy/BoxxyTerminal/ui/bookmarks_tab.ui");
 
@@ -73,6 +77,12 @@ impl BookmarksTabComponent {
         let header_new_btn: gtk::Button = builder
             .object("header_new_btn")
             .expect("header_new_btn in bookmarks_tab.ui");
+        let empty_close_btn: gtk::Button = builder
+            .object("empty_close_btn")
+            .expect("empty_close_btn in bookmarks_tab.ui");
+        let header_close_btn: gtk::Button = builder
+            .object("header_close_btn")
+            .expect("header_close_btn in bookmarks_tab.ui");
         let list_container: gtk::Box = builder
             .object("list_container")
             .expect("list_container in bookmarks_tab.ui");
@@ -490,6 +500,14 @@ impl BookmarksTabComponent {
                 BookmarkEditor::show(&root, None, None);
             }
         });
+
+        let on_close: Rc<dyn Fn()> = Rc::new(on_close);
+        for close_btn in [&empty_close_btn, &header_close_btn] {
+            let close_cb = on_close.clone();
+            close_btn.connect_clicked(move |_| {
+                close_cb();
+            });
+        }
 
         comp.load_bookmarks();
 

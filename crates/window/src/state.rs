@@ -121,6 +121,7 @@ pub enum AppInput {
     OpenApisPreferences,
     OpenMcpPreferences,
     OpenBookmarks,
+    CloseBookmarks,
     OpenShortcuts,
     OpenWelcome,
     OpenWhatsNew,

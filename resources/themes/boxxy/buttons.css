@@ -45,6 +45,8 @@ preferencespage button:not(.flat):not(.circular):not(.color-dot-btn),
 dialog button:not(.flat):not(.circular):not(.color-dot-btn),
 popover button:not(.flat):not(.model):not(.circular),
 .bookmarks-gallery button:not(.flat):not(.circular),
+.bookmarks-sidebar button:not(.flat):not(.circular),
+.bookmarks-tab button:not(.flat):not(.circular),
 statuspage button:not(.flat):not(.circular),
 button.suggested-action:not(.flat),
 button.secondary-action:not(.flat),
@@ -71,6 +73,8 @@ preferencespage button:not(.flat):not(.circular):not(.color-dot-btn),
 dialog button:not(.flat):not(.circular):not(.color-dot-btn),
 popover button:not(.flat):not(.model):not(.circular),
 .bookmarks-gallery button:not(.flat):not(.circular),
+.bookmarks-sidebar button:not(.flat):not(.circular),
+.bookmarks-tab button:not(.flat):not(.circular),
 statuspage button:not(.flat):not(.circular) {
     background-color: @card_bg_color;
     background-image: none;
@@ -90,6 +94,8 @@ preferencespage button:not(.flat):not(.circular):not(.color-dot-btn):hover,
 dialog button:not(.flat):not(.circular):not(.color-dot-btn):hover,
 popover button:not(.flat):not(.model):not(.circular):hover,
 .bookmarks-gallery button:not(.flat):not(.circular):hover,
+.bookmarks-sidebar button:not(.flat):not(.circular):hover,
+.bookmarks-tab button:not(.flat):not(.circular):hover,
 statuspage button:not(.flat):not(.circular):hover {
     background-color: @boxxy_surface_hover;
     color: @accent_fg_color;
@@ -112,6 +118,10 @@ popover button:not(.flat):not(.model):not(.circular):hover label,
 popover button:not(.flat):not(.model):not(.circular):hover image,
 .bookmarks-gallery button:not(.flat):not(.circular):hover label,
 .bookmarks-gallery button:not(.flat):not(.circular):hover image,
+.bookmarks-sidebar button:not(.flat):not(.circular):hover label,
+.bookmarks-sidebar button:not(.flat):not(.circular):hover image,
+.bookmarks-tab button:not(.flat):not(.circular):hover label,
+.bookmarks-tab button:not(.flat):not(.circular):hover image,
 statuspage button:not(.flat):not(.circular):hover label,
 statuspage button:not(.flat):not(.circular):hover image {
     color: @accent_fg_color;
@@ -134,6 +144,10 @@ popover button:not(.flat):not(.model):not(.circular):active,
 popover button:not(.flat):not(.model):not(.circular):checked,
 .bookmarks-gallery button:not(.flat):not(.circular):active,
 .bookmarks-gallery button:not(.flat):not(.circular):checked,
+.bookmarks-sidebar button:not(.flat):not(.circular):active,
+.bookmarks-sidebar button:not(.flat):not(.circular):checked,
+.bookmarks-tab button:not(.flat):not(.circular):active,
+.bookmarks-tab button:not(.flat):not(.circular):checked,
 statuspage button:not(.flat):not(.circular):active,
 statuspage button:not(.flat):not(.circular):checked {
     background-color: @accent_bg_color;
@@ -161,6 +175,8 @@ preferencespage button.suggested-action:not(.flat):not(.circular):not(.color-dot
 popover button.suggested-action:not(.flat):not(.model):not(.circular),
 .claw-drawer button.suggested-action:not(.flat):not(.circular):not(.character-btn),
 .bookmarks-gallery button.suggested-action:not(.flat):not(.circular),
+.bookmarks-sidebar button.suggested-action:not(.flat):not(.circular),
+.bookmarks-tab button.suggested-action:not(.flat):not(.circular),
 statuspage button.suggested-action:not(.flat):not(.circular) {
     background-color: @accent_bg_color;
     background-image: none;
@@ -188,6 +204,10 @@ popover button.suggested-action:not(.flat):not(.model):not(.circular) image,
 .claw-drawer button.suggested-action:not(.flat):not(.circular):not(.character-btn) image,
 .bookmarks-gallery button.suggested-action:not(.flat):not(.circular) label,
 .bookmarks-gallery button.suggested-action:not(.flat):not(.circular) image,
+.bookmarks-sidebar button.suggested-action:not(.flat):not(.circular) label,
+.bookmarks-sidebar button.suggested-action:not(.flat):not(.circular) image,
+.bookmarks-tab button.suggested-action:not(.flat):not(.circular) label,
+.bookmarks-tab button.suggested-action:not(.flat):not(.circular) image,
 statuspage button.suggested-action:not(.flat):not(.circular) label,
 statuspage button.suggested-action:not(.flat):not(.circular) image,
 button.suggested-action:not(.flat):not(.circular):hover label,
@@ -208,6 +228,8 @@ preferencespage button.suggested-action:not(.flat):not(.circular):not(.color-dot
 popover button.suggested-action:not(.flat):not(.model):not(.circular):hover,
 .claw-drawer button.suggested-action:not(.flat):not(.circular):not(.character-btn):hover,
 .bookmarks-gallery button.suggested-action:not(.flat):not(.circular):hover,
+.bookmarks-sidebar button.suggested-action:not(.flat):not(.circular):hover,
+.bookmarks-tab button.suggested-action:not(.flat):not(.circular):hover,
 statuspage button.suggested-action:not(.flat):not(.circular):hover {
     background-color: mix(@accent_bg_color, white, 0.14);
     color: @accent_fg_color;
@@ -221,6 +243,8 @@ preferencespage button.suggested-action:not(.flat):not(.circular):not(.color-dot
 popover button.suggested-action:not(.flat):not(.model):not(.circular):active,
 .claw-drawer button.suggested-action:not(.flat):not(.circular):not(.character-btn):active,
 .bookmarks-gallery button.suggested-action:not(.flat):not(.circular):active,
+.bookmarks-sidebar button.suggested-action:not(.flat):not(.circular):active,
+.bookmarks-tab button.suggested-action:not(.flat):not(.circular):active,
 statuspage button.suggested-action:not(.flat):not(.circular):active {
     background-color: @accent_bg_color;
     color: @accent_fg_color;
