@@ -115,6 +115,14 @@ impl ClawSessionManager {
                 && (s.has_activity.load(Ordering::Relaxed) || s.live_turn_status.read().is_some())
         })
     }
+
+    /// Returns `true` when at least one hosted session is actively executing a turn or awaiting approval.
+    pub fn has_in_flight_turn(&mut self) -> bool {
+        self.prune_dead();
+        self.sessions
+            .values()
+            .any(|s| s.live_turn_status.read().is_some())
+    }
 }
 
 /// Cascades swarm lock release, pane unregistration, and scheduled task cleanup

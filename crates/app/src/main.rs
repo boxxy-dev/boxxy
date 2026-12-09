@@ -13,6 +13,10 @@ use libadwaita::prelude::*;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Pin glibc mmap/trim thresholds to 512 KiB while strictly single-threaded so transient
+    // 4K image decodes and large snapshots unmap cleanly instead of ratcheting RSS to 32 MiB.
+    boxxy_sys_utils::memory::tune_allocator();
+
     // Parse CLI flags and dispatch any headless `+action`, `--help`, or `--version`
     // immediately before touching GTK, GResources, or background runtimes.
     let launch_req = match boxxy_cli::dispatch_from_env() {

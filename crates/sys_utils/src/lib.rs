@@ -10,6 +10,7 @@
 mod config_dir;
 pub mod dev_mode;
 pub mod env;
+pub mod memory;
 mod platform;
 mod remote;
 mod runtime;
@@ -23,6 +24,9 @@ pub use dev_mode::{
     STABLE_GTK_APP_ID, agent_bus_name, configure_dev_options, dev_header_tag, gtk_app_id,
     instance_id, is_dev_instance, is_ephemeral_mode, prepare_dev_environment,
     sanitize_instance_slug, seed_config_tree_from, should_sync_settings,
+};
+pub use memory::{
+    DEFAULT_IDLE_TRIM_DELAY, release_free_memory, schedule_idle_memory_trim, tune_allocator,
 };
 pub use platform::{
     ProcessFootprint, can_self_update, classify_package_type, detect_package_type, is_flatpak,

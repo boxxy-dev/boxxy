@@ -253,6 +253,7 @@ fn remove_tab_by_widget_key(inner: &mut AppWindowInner, key: usize) {
     if let Some(pos) = inner.tab_pos_by_widget_key(key) {
         let removed = inner.tabs.remove(pos);
         removed.stop_working_anim();
+        boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
     }
     sync_tab_titles(inner);
 }
@@ -378,6 +379,7 @@ pub fn close_tab(inner: &mut AppWindowInner, id: String) {
     let page = inner.tab_view.page(removed.controller.widget());
     sync_tab_titles(inner);
     inner.tab_view.close_page(&page);
+    boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
 }
 
 pub fn move_tab_to_new_window_request(inner: &mut AppWindowInner, key: usize) {

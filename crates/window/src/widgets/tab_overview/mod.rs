@@ -724,6 +724,7 @@ impl BoxxyTabOverview {
             imp.search_revealer.set_reveal_child(false);
             self.set_visible(false);
         }
+        boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
         true
     }
 

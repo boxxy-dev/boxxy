@@ -66,6 +66,10 @@ enum Commands {
 }
 
 fn main() -> Result<()> {
+    // Pin glibc mmap/trim thresholds to 512 KiB before any allocations, forks (`--background`),
+    // or Tokio worker threads so large LLM/PTY buffers unmap immediately on drop.
+    boxxy_sys_utils::memory::tune_allocator();
+
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .filter_module("zbus", log::LevelFilter::Warn)
         .filter_module("tracing", log::LevelFilter::Warn)

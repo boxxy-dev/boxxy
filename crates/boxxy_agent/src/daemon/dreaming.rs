@@ -229,6 +229,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                         consecutive_failures = 0;
                         notifications.clear_fault(DREAM_CONFIG_FAULT_KEY);
                         status_task.set(DreamStatus::Idle).await;
+                        let _ = boxxy_sys_utils::memory::release_free_memory();
                         // Don't re-run immediately; give the kernel/LLM budget a
                         // break even if nothing else changes.
                         tokio::time::sleep(Duration::from_secs(15 * 60)).await;
@@ -262,6 +263,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                                 .await;
                         }
                         status_task.set(DreamStatus::Idle).await;
+                        let _ = boxxy_sys_utils::memory::release_free_memory();
                         tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                     }
                 }

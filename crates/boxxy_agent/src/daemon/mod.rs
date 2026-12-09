@@ -110,6 +110,7 @@ impl DaemonCore {
         let session_manager_for_sig = session_manager.clone();
         let session_manager_for_close = session_manager.clone();
         let session_manager_for_reload = session_manager.clone();
+        let session_manager_for_sweep = session_manager.clone();
         let pty_registry_for_sig = core.state.pty_registry.clone();
         let pty_registry_for_close = core.state.pty_registry.clone();
         crate::ipc::client_tracker::spawn_owner_tracker(
@@ -301,7 +302,8 @@ impl DaemonCore {
         }
 
         // Zombie-guard sweeper: sweeps detached idle sessions (> 4h TTL, viewer_count == 0),
-        // reaps idle prompt-only detached shells, and prunes expired `Exited` records.
+        // reaps idle prompt-only detached shells, prunes expired `Exited` records, and returns
+        // freed glibc arena pages to the OS when no Claw turns are actively running.
         let pty_registry = core.state.pty_registry.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(crate::pty::registry::SWEEP_INTERVAL);
@@ -309,6 +311,12 @@ impl DaemonCore {
                 tick.tick().await;
                 crate::pty::reap_idle_detached_shells(&pty_registry).await;
                 pty_registry.sweep_zombies().await;
+                if !session_manager_for_sweep.lock().await.has_in_flight_turn() {
+                    drop(
+                        tokio::task::spawn_blocking(boxxy_sys_utils::memory::release_free_memory)
+                            .await,
+                    );
+                }
             }
         });
 

@@ -93,9 +93,11 @@ pub fn close_split(inner_ref: &Rc<RefCell<AppWindowInner>>, inner: &mut AppWindo
         if controller
             .close_pane_sync(&pane_id, detach, daemon_alive)
             .await
-            && detach
         {
-            let _ = tx.send(AppInput::RefreshDetachedSessions).await;
+            boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
+            if detach {
+                let _ = tx.send(AppInput::RefreshDetachedSessions).await;
+            }
         }
     });
 }
