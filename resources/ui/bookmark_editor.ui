@@ -4,15 +4,22 @@
     <property name="content-width">820</property>
     <property name="content-height">640</property>
     <property name="title">Bookmark Editor</property>
+    <style>
+      <class name="bookmark-editor-dialog"/>
+    </style>
     <child>
       <object class="AdwToolbarView">
         <!-- Header Bar -->
         <child type="top">
           <object class="AdwHeaderBar">
+            <property name="show-start-title-buttons">false</property>
+            <property name="show-end-title-buttons">false</property>
+            <style>
+              <class name="bookmark-editor-header"/>
+            </style>
             <property name="title-widget">
               <object class="AdwWindowTitle" id="window_title">
                 <property name="title">New Bookmark</property>
-                <property name="subtitle">Reusable script and command template</property>
               </object>
             </property>
           </object>
@@ -25,8 +32,8 @@
             <property name="spacing">10</property>
             <property name="margin-start">16</property>
             <property name="margin-end">16</property>
-            <property name="margin-top">8</property>
-            <property name="margin-bottom">10</property>
+            <property name="margin-top">4</property>
+            <property name="margin-bottom">12</property>
             <child>
               <object class="GtkBox">
                 <property name="orientation">horizontal</property>

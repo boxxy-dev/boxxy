@@ -146,5 +146,12 @@ mod tests {
         assert!(tab_builder.object::<gtk4::Button>("header_new_btn").is_some());
         assert!(tab_builder.object::<gtk4::Button>("header_close_btn").is_some());
         assert!(tab_builder.object::<gtk4::Button>("empty_close_btn").is_some());
+
+        let editor_ui = include_str!("../../../resources/ui/bookmark_editor.ui");
+        let editor_builder = gtk4::Builder::from_string(editor_ui);
+        let dialog = editor_builder
+            .object::<libadwaita::Dialog>("editor_dialog")
+            .expect("editor_dialog parses");
+        assert!(gtk4::prelude::WidgetExt::has_css_class(&dialog, "bookmark-editor-dialog"));
     }
 }

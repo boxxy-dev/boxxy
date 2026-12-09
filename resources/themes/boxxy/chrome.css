@@ -107,6 +107,18 @@ navigation-split-view > .content-pane headerbar {
     box-shadow: none;
 }
 
+/* Bookmark Editor: unify the HeaderBar with the Script Metadata Bar below it
+   so there is no lighter grey top band or double horizontal border. */
+adw-dialog.bookmark-editor-dialog headerbar.bookmark-editor-header,
+dialog.bookmark-editor-dialog headerbar.bookmark-editor-header {
+    background-color: transparent;
+    border-bottom: none;
+    box-shadow: none;
+    min-height: 36px;
+    padding-top: 4px;
+    padding-bottom: 0;
+}
+
 /* HeaderBar & TabOverview Detached Background Shells Status Pill:
    Styled as a compact, shadowless status indicator capsule (matching Pending Tasks /
    Phase pills) rather than a 32x32 3D window-chrome button. Includes `.flat.detached-shells-pill`

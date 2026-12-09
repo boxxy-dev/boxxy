@@ -949,10 +949,6 @@ tabbox separator {
     font-weight: 600;
 }
 
-.bookmark-template-bar {
-    background-color: alpha(currentColor, 0.03);
-}
-
 .bookmark-insert-var-btn {
     border: 1px solid alpha(currentColor, 0.14);
     border-radius: 6px;

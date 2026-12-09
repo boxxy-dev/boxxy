@@ -56,16 +56,16 @@ impl BookmarkEditor {
             .object("insert_var_btn")
             .expect("insert_var_btn in bookmark_editor.ui");
 
-        if let Some(bm) = &bookmark {
+        let initial_name = if let Some(bm) = &bookmark {
             window_title.set_title("Edit Bookmark");
-            window_title.set_subtitle(&bm.filename);
             name_entry.set_text(&bm.name);
             save_btn.set_sensitive(!bm.name.trim().is_empty());
+            bm.name.clone()
         } else {
             window_title.set_title("New Bookmark");
-            window_title.set_subtitle("Bash or Python script with optional {{{variable}}} inputs");
             save_btn.set_sensitive(false);
-        }
+            String::new()
+        };
 
         let dialog_cancel = dialog.clone();
         cancel_btn.connect_clicked(move |_| {
@@ -82,14 +82,17 @@ impl BookmarkEditor {
         let is_dark = adw::StyleManager::default().is_dark();
         boxxy_themes::apply_sourceview_palette(&buffer, palette.as_ref(), is_dark);
 
-        if let Some(bm) = &bookmark {
+        let initial_script = if let Some(bm) = &bookmark {
             let script = if bm.script.is_empty() {
                 BookmarksManager::get_script(&bm.filename).unwrap_or_default()
             } else {
                 bm.script.clone()
             };
             buffer.set_text(&script);
-        }
+            script
+        } else {
+            String::new()
+        };
 
         let source_view = sourceview5::View::with_buffer(&buffer);
         source_view.set_show_line_numbers(true);
@@ -148,10 +151,13 @@ impl BookmarkEditor {
 
         editor_scroll.set_child(Some(&source_view));
 
-        // ─── Live Language & Placeholder Detection ───────────────────────────
+        // ─── Live Language, Placeholder & Dirty-State Detection ──────────────
         let sync_metadata = {
+            let dialog = dialog.clone();
             let name_entry = name_entry.clone();
             let buffer = buffer.clone();
+            let initial_name = initial_name;
+            let initial_script = initial_script;
             let lang_icon = lang_icon;
             let lang_badge = lang_badge;
             let save_btn = save_btn.clone();
@@ -164,6 +170,9 @@ impl BookmarkEditor {
                 let script = buffer
                     .text(&buffer.start_iter(), &buffer.end_iter(), false)
                     .to_string();
+
+                let is_dirty = name.as_str() != initial_name || script != initial_script;
+                dialog.set_can_close(!is_dirty);
 
                 let lang = ScriptLanguage::detect(&name, &script);
                 lang_icon.set_icon_name(Some(lang.icon_name()));
@@ -228,6 +237,36 @@ impl BookmarkEditor {
         // ─── AI Generation Popover ───────────────────────────────────────────
         Self::setup_ai_popover(&ai_btn, &buffer, &name_entry);
 
+        // ─── Unsaved-Changes Close Guard ─────────────────────────────────────
+        let confirm_open = Rc::new(Cell::new(false));
+        dialog.connect_close_attempt(move |dlg| {
+            if confirm_open.get() {
+                return;
+            }
+            confirm_open.set(true);
+
+            let alert = adw::AlertDialog::builder()
+                .heading("Discard Unsaved Changes?")
+                .body("You have unsaved edits to this bookmark. Closing now will discard them.")
+                .build();
+            alert.add_response("keep", "Keep Editing");
+            alert.add_response("discard", "Discard");
+            alert.set_default_response(Some("keep"));
+            alert.set_close_response("keep");
+            alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+
+            let dlg_weak = dlg.downgrade();
+            let confirm_flag = confirm_open.clone();
+            alert.choose(Some(dlg), gtk::gio::Cancellable::NONE, move |response| {
+                confirm_flag.set(false);
+                if response == "discard"
+                    && let Some(d) = dlg_weak.upgrade()
+                {
+                    d.force_close();
+                }
+            });
+        });
+
         // ─── Save Logic ──────────────────────────────────────────────────────
         let id = bookmark.map(|b| b.id);
         let dialog_save = dialog.clone();
@@ -249,7 +288,7 @@ impl BookmarkEditor {
             } else {
                 BookmarksManager::add(name, script);
             }
-            dialog_save.close();
+            dialog_save.force_close();
         });
 
         let do_save_btn = do_save;
