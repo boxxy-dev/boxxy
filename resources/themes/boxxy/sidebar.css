@@ -63,6 +63,9 @@
     border: none;
     border-radius: var(--boxxy-radius-pill);
     box-shadow: none;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
 }
 
 .navigation-sidebar > row button.past-session-options-btn:hover,

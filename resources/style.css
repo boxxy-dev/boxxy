@@ -2105,6 +2105,9 @@ frame.avatar-crop-well {
 row.past-session-row button.past-session-options-btn {
     opacity: 0;
     transition: opacity 150ms ease;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
 }
 
 row.past-session-row:hover button.past-session-options-btn,

@@ -230,30 +230,47 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 row.set_focusable(false);
             }
 
-            let outer_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let outer_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             outer_hbox.set_margin_top(6);
             outer_hbox.set_margin_bottom(6);
-            outer_hbox.set_margin_start(10);
-            outer_hbox.set_margin_end(6);
+            outer_hbox.set_margin_start(2);
+            outer_hbox.set_margin_end(2);
             outer_hbox.set_hexpand(true);
-
-            let resume_btn_content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            resume_btn_content.set_hexpand(true);
             if is_active_session {
-                resume_btn_content.set_tooltip_text(Some(if is_in_background {
+                outer_hbox.set_tooltip_text(Some(if is_in_background {
                     "Reattach active background session"
                 } else {
                     "Focus active session"
                 }));
             } else if is_disabled_row {
-                resume_btn_content.set_tooltip_text(Some(if is_in_background {
+                outer_hbox.set_tooltip_text(Some(if is_in_background {
                     "Character is already running in the background"
                 } else {
                     "Character is currently in use"
                 }));
             }
 
-            let avatar = adw::Avatar::new(28, Some(&char_display), true);
+            let text_vbox = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            text_vbox.set_hexpand(true);
+            text_vbox.set_valign(gtk::Align::Center);
+            if is_disabled_row {
+                text_vbox.set_opacity(0.5);
+            }
+
+            let title_lbl = gtk::Label::builder()
+                .label(&title)
+                .halign(gtk::Align::Start)
+                .hexpand(true)
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            text_vbox.append(&title_lbl);
+
+            let sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            sub_hbox.set_hexpand(true);
+            sub_hbox.set_halign(gtk::Align::Fill);
+
+            let avatar = adw::Avatar::new(22, Some(&char_display), true);
             avatar.set_valign(gtk::Align::Center);
             if let Some(info) = char_info
                 && let Some(ref dir) = chars_dir
@@ -265,34 +282,13 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
             {
                 avatar.set_custom_image(Some(&texture));
             }
-            resume_btn_content.append(&avatar);
+            sub_hbox.append(&avatar);
 
-            let text_vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            text_vbox.set_hexpand(true);
-            text_vbox.set_valign(gtk::Align::Center);
-            if is_disabled_row {
-                text_vbox.set_opacity(0.5);
-            }
-
-            let title_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            title_hbox.set_hexpand(true);
-            let title_lbl = gtk::Label::builder()
-                .label(&title)
-                .css_classes(["caption", "heading"])
-                .halign(gtk::Align::Start)
-                .hexpand(true)
-                .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .build();
-            title_hbox.append(&title_lbl);
-            text_vbox.append(&title_hbox);
-
-            let sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            sub_hbox.set_halign(gtk::Align::Start);
             let sub_lbl = gtk::Label::builder()
                 .label(&subtitle_text)
                 .css_classes(["caption", "dim-label"])
                 .halign(gtk::Align::Start)
+                .valign(gtk::Align::Center)
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .build();
@@ -316,9 +312,7 @@ pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
                 sub_hbox.append(&bolt_icon);
             }
             text_vbox.append(&sub_hbox);
-
-            resume_btn_content.append(&text_vbox);
-            outer_hbox.append(&resume_btn_content);
+            outer_hbox.append(&text_vbox);
 
             let options_btn = gtk::Button::builder()
                 .icon_name("view-more-symbolic")
