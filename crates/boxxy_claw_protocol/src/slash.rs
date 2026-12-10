@@ -13,6 +13,7 @@ pub enum SlashCommand {
     Stop,
     Undo,
     Models,
+    Store,
     Vibe,
     Sleep,
     Pin,
@@ -74,6 +75,8 @@ impl SlashCommand {
             Self::Undo
         } else if head.eq_ignore_ascii_case("models") {
             Self::Models
+        } else if head.eq_ignore_ascii_case("store") {
+            Self::Store
         } else if head.eq_ignore_ascii_case("vibe") {
             Self::Vibe
         } else if head.eq_ignore_ascii_case("sleep") {
@@ -127,6 +130,7 @@ impl SlashCommand {
             | Self::Stop
             | Self::Undo
             | Self::Models
+            | Self::Store
             | Self::Vibe
             | Self::Sleep
             | Self::Pin
@@ -142,6 +146,7 @@ impl SlashCommand {
     pub const fn submit_effect(self, args: &str) -> SlashSubmitEffect {
         match self {
             Self::Models
+            | Self::Store
             | Self::Vibe
             | Self::Sleep
             | Self::Pin
@@ -255,6 +260,10 @@ mod tests {
         );
         assert_eq!(
             classify_submit_effect("/code"),
+            SlashSubmitEffect::FrontendOnly
+        );
+        assert_eq!(
+            classify_submit_effect("/store"),
             SlashSubmitEffect::FrontendOnly
         );
         assert_eq!(

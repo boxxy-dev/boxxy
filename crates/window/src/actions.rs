@@ -40,6 +40,18 @@ pub fn setup_actions(
 
     add_action!("command-palette", AppInput::CommandPalette);
     add_action!("model-selection", AppInput::ModelSelection);
+    add_action!(
+        "boxxy-store",
+        AppInput::OpenStore {
+            initial_tab: None
+        }
+    );
+    add_action!(
+        "boxxy-store-themes",
+        AppInput::OpenStore {
+            initial_tab: Some("themes".to_string())
+        }
+    );
     add_action!("themes", AppInput::ShowThemesSidebar);
     add_action!("terminal-colors", AppInput::ShowThemesSidebar);
     add_action!("app-themes", AppInput::OpenThemesPreferences);

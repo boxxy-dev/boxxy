@@ -2711,6 +2711,46 @@ button.claw-task-dismiss-btn:active {
     margin-top: 2px;
 }
 
+/* --- Boxxy Store Dialog (Layer 1 Fallback — Adwaita) --- */
+.store-filter-card {
+    padding: 8px 10px;
+}
+
+.store-portrait-banner {
+    background-color: alpha(currentColor, 0.06);
+    border: 1px solid alpha(currentColor, 0.14);
+    border-radius: 10px;
+}
+
+.store-action-bar {
+    background-color: alpha(currentColor, 0.04);
+    border: 1px solid alpha(currentColor, 0.10);
+    border-radius: 10px;
+    padding: 8px 10px;
+}
+
+.store-greeting-quote {
+    background-color: alpha(currentColor, 0.04);
+    border: 1px solid alpha(currentColor, 0.10);
+    border-left: 3px solid @accent_bg_color;
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 0.92em;
+}
+
+.store-prompt-frame {
+    background-color: alpha(currentColor, 0.05);
+    border: 1px solid alpha(currentColor, 0.12);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.store-prompt-label {
+    font-family: monospace;
+    font-size: 0.86em;
+    line-height: 1.45;
+}
+
 /* ── Preferences -> Shortcuts & Graphical Override Indicators ────────────── */
 
 .shortcut-pill {

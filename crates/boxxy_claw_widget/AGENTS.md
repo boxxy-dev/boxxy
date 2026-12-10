@@ -13,7 +13,7 @@ boxxy_claw_widget/
 │                       /dev/boxxy/BoxxyTerminal/ui/claw_overlay.ui
 ├── btw_dialog.rs       ephemeral /btw button + AdwDialog (claw_btw_dialog.ui)
 ├── zoom.rs             display-wide overlay font-size zoom CSS provider
-├── character_picker.rs centered empty-state character banner cards (model + thinking pills) + left-aligned Models Selection • Open Characters links
+├── character_picker.rs centered empty-state character banner cards (model + thinking pills) + left-aligned Models Selection • Open Characters • Boxxy Store links
 ├── claw_indicator.rs   floating status pill / badge (ClawIndicator)
 ├── msgbar/             merged input bar (formerly a crate)
 │   ├── mod.rs          MsgBarComponent constructor + status / update_ui + TextTag highlighting

@@ -145,6 +145,10 @@ pub enum AppInput {
     ModelSelection,
     ModelSelectionFor(Option<String>),
     ModelSelectionDreams,
+    OpenStore {
+        initial_tab: Option<String>,
+    },
+    StoreClosed,
     FocusPaneById(String),
     ThemeSelected(Box<boxxy_themes::ParsedPaletteStatic>),
     CommandPalette,
@@ -254,6 +258,7 @@ pub struct AppWindowInner {
     pub active_update_notification: Option<Notification>,
     pub active_broadcast_toast: Option<crate::update::broadcast::ActiveBroadcastToast>,
     pub open_news_dialog: Option<crate::update::broadcast_dialog::BoxxyNewsDialogHandle>,
+    pub open_store_dialog: Option<boxxy_store::BoxxyStoreDialog>,
     pub pending_daemon_notifications:
         std::collections::VecDeque<boxxy_claw_protocol::DaemonNotification>,
     pub last_notified_broken_default: Option<String>,

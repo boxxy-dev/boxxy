@@ -514,6 +514,7 @@ impl AppWindow {
             active_update_notification: None,
             active_broadcast_toast: None,
             open_news_dialog: None,
+            open_store_dialog: None,
             pending_daemon_notifications: std::collections::VecDeque::new(),
             last_notified_broken_default: None,
             initial_launch: Some(crate::init::TabLaunchSpec {

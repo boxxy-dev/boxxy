@@ -368,10 +368,18 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
     chars_group.set_title("Available Characters");
     chars_group.set_description(Some(
         "Edits to manifest.toml, CHARACTER.toml, avatar.png, or portrait.webp (16:9) take effect immediately. \
-        You can drop community character packages into the characters folder or ask Boxxy directly to create new ones.\n\n\
+        Browse community characters in Boxxy Store, drop character packages into the characters folder, or ask Boxxy directly to create new ones.\n\n\
         Note: If a character is removed, any of their past sessions \
         will automatically be reassigned to the first available character.",
     ));
+    let browse_store_btn = gtk::Button::builder()
+        .label("Browse Store…")
+        .action_name("win.boxxy-store")
+        .valign(gtk::Align::Center)
+        .tooltip_text("Browse and install community characters from Boxxy Store")
+        .css_classes(["suggested-action"])
+        .build();
+    chars_group.set_header_suffix(Some(&browse_store_btn));
     page.add(&chars_group);
 
     render_characters(
@@ -532,7 +540,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         user_group.set_visible(user_vis);
 
         let static_chars_match = query.is_empty()
-            || "characters avatar personality agent niko levi kuro manage folder reset autonomous turn limit"
+            || "characters avatar personality agent niko levi kuro manage folder reset autonomous turn limit store marketplace community"
                 .contains(query);
         let mut any_char_vis = static_chars_match;
         for row_data in rows.borrow().iter() {

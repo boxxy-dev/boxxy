@@ -68,6 +68,7 @@ pub enum ShortcutId {
     Preferences,
     DetachedSessions,
     ModelSelection,
+    BoxxyStore,
     Bookmarks,
 
     // Terminal
@@ -120,7 +121,7 @@ pub enum ShortcutId {
 }
 
 impl ShortcutId {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::NewWindow,
         Self::CommandPalette,
         Self::ToggleSidebar,
@@ -131,6 +132,7 @@ impl ShortcutId {
         Self::Preferences,
         Self::DetachedSessions,
         Self::ModelSelection,
+        Self::BoxxyStore,
         Self::Bookmarks,
         Self::Copy,
         Self::Paste,
@@ -190,6 +192,7 @@ impl ShortcutId {
             Self::Preferences => "preferences",
             Self::DetachedSessions => "detached-sessions",
             Self::ModelSelection => "model-selection",
+            Self::BoxxyStore => "boxxy-store",
             Self::Bookmarks => "bookmarks",
             Self::Copy => "copy",
             Self::Paste => "paste",
@@ -286,6 +289,7 @@ impl FromStr for ShortcutId {
             "tabs-overview" | "overview" => Ok(Self::TabOverview),
             "previous-prompt" => Ok(Self::PrevPrompt),
             "vi-mode" | "vim-mode" | "copy-mode" => Ok(Self::ToggleViMode),
+            "store" | "marketplace" => Ok(Self::BoxxyStore),
             _ => Err(UnknownShortcutIdError(normalized.to_string())),
         }
     }

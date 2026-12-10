@@ -17,7 +17,7 @@ pub struct ActionSpec {
     pub keywords: &'static [&'static str],
 }
 
-pub const ACTION_SPECS: [ActionSpec; 53] = [
+pub const ACTION_SPECS: [ActionSpec; 54] = [
     // ── General ──────────────────────────────────────────────────────────────
     ActionSpec {
         id: ShortcutId::NewWindow,
@@ -129,6 +129,23 @@ pub const ACTION_SPECS: [ActionSpec; 53] = [
         default_triggers: &[],
         implicit_aliases: &[],
         keywords: &["llm", "ai", "provider", "models"],
+    },
+    ActionSpec {
+        id: ShortcutId::BoxxyStore,
+        category: ShortcutCategory::General,
+        scope: ActionScope::GlobalWindow,
+        title: "Boxxy Store",
+        action_name: "win.boxxy-store",
+        default_triggers: &[],
+        implicit_aliases: &[],
+        keywords: &[
+            "store",
+            "marketplace",
+            "characters",
+            "themes",
+            "community",
+            "download",
+        ],
     },
     ActionSpec {
         id: ShortcutId::Bookmarks,

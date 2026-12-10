@@ -174,6 +174,16 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         propagate_raw_to_daemon: false,
         scrub_from_child_pty: true,
     },
+    EnvVarSpec {
+        name: "BOXXY_STORE_URL",
+        category: EnvCategory::Diagnostics,
+        cli_flag: None,
+        value_hint: "<URL>",
+        summary: "Override the Boxxy Store static registry base URL for local testing.",
+        secret: false,
+        propagate_raw_to_daemon: false,
+        scrub_from_child_pty: true,
+    },
     // --- Built-in Provider API Keys ---
     EnvVarSpec {
         name: "GEMINI_API_KEY",
@@ -517,6 +527,12 @@ pub fn broadcast_endpoint() -> Option<String> {
     non_empty_trimmed_env("BOXXY_BROADCAST_ENDPOINT")
 }
 
+/// Returns the custom `BOXXY_STORE_URL` base URL override if set and non-empty.
+#[must_use]
+pub fn store_url() -> Option<String> {
+    non_empty_trimmed_env("BOXXY_STORE_URL")
+}
+
 /// Returns the `LLAMACPP_API_BASE_URL` environment override if set and non-empty.
 #[must_use]
 pub fn llamacpp_api_base_url() -> Option<String> {
@@ -744,10 +760,15 @@ mod tests {
             "BOXXY_BROADCAST_ENDPOINT",
             "https://news.example.com/rest/v1/rpc/get_broadcast_feed",
         );
+        guard.set_extra_var("BOXXY_STORE_URL", " https://store.example.com/custom ");
         guard.set_extra_var("LLAMACPP_API_BASE_URL", " http://127.0.0.1:8081/v1 ");
         assert_eq!(
             broadcast_endpoint().as_deref(),
             Some("https://news.example.com/rest/v1/rpc/get_broadcast_feed")
+        );
+        assert_eq!(
+            store_url().as_deref(),
+            Some("https://store.example.com/custom")
         );
         assert_eq!(
             llamacpp_api_base_url().as_deref(),
@@ -776,6 +797,10 @@ mod tests {
             (
                 "BOXXY_BROADCAST_ENDPOINT".to_string(),
                 "https://news.example.com/rpc".to_string(),
+            ),
+            (
+                "BOXXY_STORE_URL".to_string(),
+                "https://store.example.com/custom".to_string(),
             ),
             ("BOXXY_ORIG_ZDOTDIR".to_string(), "/tmp/zdot".to_string()),
             ("BOXXY_SHELL_INTEGRATION".to_string(), "false".to_string()),

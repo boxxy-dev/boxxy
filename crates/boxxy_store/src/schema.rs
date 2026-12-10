@@ -1,0 +1,375 @@
+//! Static JSON registry schemas (`v1/store.json`, `v1/characters.json`), URL normalizers,
+//! and local installation/update classification types.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+/// Default live GitHub Pages base URL for the static `boxxy-store` registry.
+pub const DEFAULT_STORE_BASE_URL: &str = "https://boxxy-dev.github.io/boxxy-store";
+
+/// Public web storefront hub URL (`boxxy.dev/store/`).
+pub const CANONICAL_STORE_WEB_URL: &str = "https://boxxy.dev/store/";
+
+/// Public web characters catalog URL (`boxxy.dev/store/characters/`).
+pub const CANONICAL_CHARACTERS_WEB_URL: &str = "https://boxxy.dev/store/characters/";
+
+/// Known canonical origins emitted by `boxxy-store/scripts/build_index.py` that should
+/// transparently remap to [`active_store_base_url`] when overridden or mirrored.
+const KNOWN_STORE_ORIGINS: &[&str] = &[
+    "https://store.boxxy.dev",
+    "https://boxxy-dev.github.io/boxxy-store",
+];
+
+/// Resolves the active store base URL (consulting `$BOXXY_STORE_URL` before falling back
+/// to [`DEFAULT_STORE_BASE_URL`]), trimmed of trailing slashes.
+#[must_use]
+pub fn active_store_base_url() -> String {
+    boxxy_sys_utils::env::store_url().map_or_else(
+        || DEFAULT_STORE_BASE_URL.to_string(),
+        |raw| raw.trim_end_matches('/').to_string(),
+    )
+}
+
+/// Rewrites canonical `boxxy-store` origins (`https://store.boxxy.dev/...` or
+/// `https://boxxy-dev.github.io/boxxy-store/...`) and relative registry paths to `base_url`.
+#[must_use]
+pub fn normalize_store_url_with_base(raw_url: &str, base_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let base = base_url.trim().trim_end_matches('/');
+
+    for origin in KNOWN_STORE_ORIGINS {
+        if let Some(rest) = trimmed.strip_prefix(origin)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return format!("{base}{rest}");
+        }
+    }
+
+    if trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("file://")
+    {
+        return trimmed.to_string();
+    }
+
+    let rel = trimmed.trim_start_matches('/');
+    format!("{base}/{rel}")
+}
+
+/// Appends a short content-hash cache-buster (`?v=<sha256[..12]>`) to HTTP(S) asset URLs so
+/// CDN caches never serve stale `AVATAR.png` or `portrait.webp` after an artwork-only update.
+#[must_use]
+pub fn append_cache_buster(url: &str, sha256: &str) -> String {
+    let trimmed_url = url.trim();
+    let trimmed_sha = sha256.trim();
+    if (!trimmed_url.starts_with("https://") && !trimmed_url.starts_with("http://"))
+        || trimmed_sha.len() < 12
+        || !trimmed_sha.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return trimmed_url.to_string();
+    }
+    let short = &trimmed_sha[..12];
+    let sep = if trimmed_url.contains('?') { '&' } else { '?' };
+    format!("{trimmed_url}{sep}v={short}")
+}
+
+/// Top-level `v1/store.json` manifest.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoreIndex {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub categories: HashMap<String, StoreCategoryMeta>,
+}
+
+/// Per-category entry in `v1/store.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoreCategoryMeta {
+    pub status: String,
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub index_url: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// Characters catalog (`v1/characters.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CharactersCatalog {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub catalog_sha256: String,
+    #[serde(default)]
+    pub universes: Vec<UniverseMeta>,
+    #[serde(default)]
+    pub items: Vec<CharacterCatalogItem>,
+}
+
+/// Active universe metadata in `v1/characters.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UniverseMeta {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub count: usize,
+}
+
+/// Single character package entry in `v1/characters.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CharacterCatalogItem {
+    pub slug: String,
+    pub id: String,
+    pub display_name: String,
+    pub duties: String,
+    #[serde(default)]
+    pub description: String,
+    pub personality: String,
+    #[serde(default)]
+    pub greetings: Vec<String>,
+    pub version: String,
+    pub package_sha256: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
+    pub assets: CharacterAssetUrls,
+    pub download: CharacterDownloadSpec,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub universe: Option<String>,
+    #[serde(default)]
+    pub universe_slug: Option<String>,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub min_boxxy_version: Option<String>,
+}
+
+fn default_accent_color() -> String {
+    "#8035D4".to_string()
+}
+
+impl CharacterCatalogItem {
+    /// Returns the public web detail deep-link (`https://boxxy.dev/store/characters/#<slug>`).
+    #[must_use]
+    pub fn web_detail_url(&self) -> String {
+        format!("{CANONICAL_CHARACTERS_WEB_URL}#{}", self.slug)
+    }
+
+    /// Lowercase search haystack covering display name, slug, duties, description, universe,
+    /// authors, and tags for 0ms client-side filtering.
+    #[must_use]
+    pub fn build_search_haystack(&self) -> String {
+        let mut out = String::with_capacity(256);
+        out.push_str(&self.display_name);
+        out.push(' ');
+        out.push_str(&self.slug);
+        out.push(' ');
+        out.push_str(&self.duties);
+        out.push(' ');
+        out.push_str(&self.description);
+        if let Some(ref u) = self.universe {
+            out.push(' ');
+            out.push_str(u);
+        }
+        for author in &self.authors {
+            out.push(' ');
+            out.push_str(author);
+        }
+        for tag in &self.tags {
+            out.push(' ');
+            out.push_str(tag);
+        }
+        out.to_lowercase()
+    }
+}
+
+/// Content-addressed preview image URLs and checksums for a character entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CharacterAssetUrls {
+    pub avatar_url: String,
+    pub avatar_sha256: String,
+    #[serde(default)]
+    pub avatar_size: u64,
+    pub portrait_url: String,
+    pub portrait_sha256: String,
+    #[serde(default)]
+    pub portrait_size: u64,
+}
+
+/// Archive download metadata and per-file SHA-256 manifest for a character package.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CharacterDownloadSpec {
+    pub tar_gz_url: String,
+    pub tar_gz_sha256: String,
+    #[serde(default)]
+    pub tar_gz_size: u64,
+    #[serde(default)]
+    pub zip_url: String,
+    #[serde(default)]
+    pub zip_sha256: String,
+    #[serde(default)]
+    pub zip_size: u64,
+    #[serde(default)]
+    pub uncompressed_size: u64,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub file_sha256: BTreeMap<String, String>,
+}
+
+/// High-level package facets that changed between the installed version and upstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChangedAspect {
+    /// `CHARACTER.toml` changed (personality prompt, duties, or greetings).
+    Persona,
+    /// `manifest.toml` or `LICENSE` changed (tags, description, attribution).
+    Metadata,
+    /// Square `avatar` image changed.
+    Avatar,
+    /// Landscape `16:9` `portrait` image changed.
+    Portrait,
+}
+
+/// Formats a human-friendly change summary (e.g. `"Persona and artwork updated"`).
+#[must_use]
+pub fn format_changed_aspects(aspects: &[ChangedAspect]) -> String {
+    let has_persona = aspects.contains(&ChangedAspect::Persona);
+    let has_artwork =
+        aspects.contains(&ChangedAspect::Avatar) || aspects.contains(&ChangedAspect::Portrait);
+    let has_meta = aspects.contains(&ChangedAspect::Metadata);
+
+    match (has_persona, has_artwork, has_meta) {
+        (true, true, _) => "Persona and artwork updated".to_string(),
+        (true, false, true) => "Persona and metadata updated".to_string(),
+        (true, false, false) => "Persona updated".to_string(),
+        (false, true, true) => "Artwork and metadata updated".to_string(),
+        (false, true, false) => {
+            if aspects.contains(&ChangedAspect::Portrait)
+                && !aspects.contains(&ChangedAspect::Avatar)
+            {
+                "Portrait artwork updated".to_string()
+            } else if aspects.contains(&ChangedAspect::Avatar)
+                && !aspects.contains(&ChangedAspect::Portrait)
+            {
+                "Avatar artwork updated".to_string()
+            } else {
+                "Artwork updated".to_string()
+            }
+        }
+        (false, false, true) => "Metadata updated".to_string(),
+        (false, false, false) => "Package updated".to_string(),
+    }
+}
+
+/// Evaluated local status of a remote [`CharacterCatalogItem`] against `<config_dir>/boxxyclaw/characters/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalInstallState {
+    /// Not present in the local characters directory.
+    NotInstalled,
+    /// Requires a newer Boxxy Terminal release (`min_boxxy_version`).
+    Incompatible { required_version: String },
+    /// Installed locally and matches the upstream Store version (`modified_locally` is `true`
+    /// when the user hand-edited local package files while upstream remained unchanged).
+    Installed {
+        local_slug: String,
+        version: String,
+        modified_locally: bool,
+    },
+    /// Installed locally and a newer upstream version or `package_sha256` is available.
+    UpdateAvailable {
+        local_slug: String,
+        installed_version: String,
+        new_version: String,
+        changed_aspects: Vec<ChangedAspect>,
+        modified_locally: bool,
+    },
+}
+
+impl LocalInstallState {
+    #[must_use]
+    pub const fn is_installed(&self) -> bool {
+        matches!(self, Self::Installed { .. } | Self::UpdateAvailable { .. })
+    }
+
+    #[must_use]
+    pub const fn has_update(&self) -> bool {
+        matches!(self, Self::UpdateAvailable { .. })
+    }
+
+    #[must_use]
+    pub const fn local_slug(&self) -> Option<&str> {
+        match self {
+            Self::Installed { local_slug, .. } | Self::UpdateAvailable { local_slug, .. } => {
+                Some(local_slug.as_str())
+            }
+            Self::NotInstalled | Self::Incompatible { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_normalization_rewrites_canonical_origins_and_preserves_custom_hosts() {
+        let mirror = "https://mirror.example.com/boxxy-store/";
+        assert_eq!(
+            normalize_store_url_with_base("https://store.boxxy.dev/v1/characters.json", mirror),
+            "https://mirror.example.com/boxxy-store/v1/characters.json"
+        );
+        assert_eq!(
+            normalize_store_url_with_base(
+                "https://boxxy-dev.github.io/boxxy-store/assets/characters/alpha/AVATAR.png",
+                "http://127.0.0.1:9123"
+            ),
+            "http://127.0.0.1:9123/assets/characters/alpha/AVATAR.png"
+        );
+        assert_eq!(
+            normalize_store_url_with_base("v1/store.json", mirror),
+            "https://mirror.example.com/boxxy-store/v1/store.json"
+        );
+        assert_eq!(
+            normalize_store_url_with_base("https://cdn.example.org/custom.tar.gz", mirror),
+            "https://cdn.example.org/custom.tar.gz"
+        );
+    }
+
+    #[test]
+    fn cache_buster_and_aspect_summaries_format_cleanly() {
+        let sha = "cb6bf7821f35dfcd31ca5b0ba681dcc0485eefa60b51c00ed1f57397935547df";
+        assert_eq!(
+            append_cache_buster("https://example.com/AVATAR.png", sha),
+            "https://example.com/AVATAR.png?v=cb6bf7821f35"
+        );
+        assert_eq!(
+            append_cache_buster("https://example.com/AVATAR.png?raw=1", sha),
+            "https://example.com/AVATAR.png?raw=1&v=cb6bf7821f35"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Persona, ChangedAspect::Portrait]),
+            "Persona and artwork updated"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Portrait]),
+            "Portrait artwork updated"
+        );
+    }
+}

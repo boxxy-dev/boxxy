@@ -151,6 +151,7 @@ impl CharacterPicker {
         let greeting_lbl: gtk::Label = builder.object("character_greeting_lbl").unwrap();
         let models_link_lbl: gtk::Label = builder.object("picker_models_link_lbl").unwrap();
         let characters_link_lbl: gtk::Label = builder.object("picker_characters_link_lbl").unwrap();
+        let store_link_lbl: gtk::Label = builder.object("picker_store_link_lbl").unwrap();
 
         models_link_lbl.set_cursor_from_name(Some("pointer"));
         let click = gtk::GestureClick::new();
@@ -180,6 +181,19 @@ impl CharacterPicker {
             }
         });
         characters_link_lbl.add_controller(chars_click);
+
+        store_link_lbl.set_cursor_from_name(Some("pointer"));
+        let store_click = gtk::GestureClick::new();
+        let store_lbl_weak = store_link_lbl.downgrade();
+        store_click.connect_released(move |_, _, x, y| {
+            if let Some(w) = store_lbl_weak.upgrade()
+                && w.contains(x, y)
+                && let Some(root) = w.root()
+            {
+                let _ = gtk::prelude::WidgetExt::activate_action(&root, "win.boxxy-store", None);
+            }
+        });
+        store_link_lbl.add_controller(store_click);
 
         Self {
             scroll,

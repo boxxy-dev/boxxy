@@ -382,6 +382,21 @@ impl CompletionProvider for CommandCompletionProvider {
             });
         }
 
+        if "store".contains(&query_lower) {
+            items.push(CompletionItem {
+                display_name: "/store".to_string(),
+                replacement_text: "/store".to_string(),
+                icon_name: None,
+                icon_path: None,
+                secondary_text: Some(
+                    "Browse community characters and themes in Boxxy Store".to_string(),
+                ),
+                badge_text: None,
+                badge_color: None,
+                disabled: false,
+            });
+        }
+
         if "vibe".contains(&query_lower) {
             let subtitle = if self.vibe_state.get() {
                 "Disable Vibe Mode"

@@ -1,0 +1,1191 @@
+//! `BoxxyStoreDialog` controller (`resources/ui/store_dialog.ui`).
+
+use crate::client::{CatalogSource, StoreClient};
+use crate::installer::{
+    InstallKind, classify_catalog_items, install_character_tarball, remove_installed_character,
+};
+use crate::schema::{
+    CANONICAL_STORE_WEB_URL, CharacterCatalogItem, CharactersCatalog, LocalInstallState,
+};
+use crate::ui::banner::StoreTextureCache;
+use crate::ui::detail::DetailView;
+use gtk4 as gtk;
+use gtk4::gio;
+use gtk4::glib;
+use gtk4::pango;
+use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const THEME_API_DOCS_URL: &str = "https://boxxy.dev/theme-api/";
+const STANDALONE_UNIVERSE_KEY: &str = "_standalone";
+
+type VoidCallbackSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusFilter {
+    All,
+    Installed,
+    Updates,
+}
+
+impl StatusFilter {
+    fn from_name(raw: Option<&str>) -> Self {
+        match raw {
+            Some("installed") => Self::Installed,
+            Some("updates") => Self::Updates,
+            _ => Self::All,
+        }
+    }
+}
+
+struct RowEntry {
+    item: CharacterCatalogItem,
+    haystack: String,
+    row: gtk::ListBoxRow,
+    subtitle_lbl: gtk::Label,
+    badge_lbl: gtk::Label,
+}
+
+struct StoreDialogState {
+    client: StoreClient,
+    tex_cache: StoreTextureCache,
+    toast_overlay: adw::ToastOverlay,
+    characters_stack_page: adw::ViewStackPage,
+    status_banner: gtk::Box,
+    status_banner_lbl: gtk::Label,
+    search_entry: gtk::SearchEntry,
+    status_filter_group: adw::ToggleGroup,
+    universe_dropdown: gtk::DropDown,
+    refresh_btn: gtk::Button,
+    characters_body_stack: gtk::Stack,
+    error_detail_lbl: gtk::Label,
+    list_stack: gtk::Stack,
+    empty_list_lbl: gtk::Label,
+    character_list: gtk::ListBox,
+    character_detail_card: gtk::Box,
+    update_all_btn: gtk::Button,
+    detail: DetailView,
+
+    rows: RefCell<Vec<RowEntry>>,
+    local_states: RefCell<HashMap<String, LocalInstallState>>,
+    busy_slugs: RefCell<HashSet<String>>,
+    universe_keys: RefCell<Vec<String>>,
+    selected_slug: RefCell<Option<String>>,
+    fetch_gen: Cell<u64>,
+    is_syncing_list: Cell<bool>,
+    is_syncing_universe: Cell<bool>,
+    on_catalog_mutated: VoidCallbackSlot,
+}
+
+/// Native GTK4 / Libadwaita Boxxy Store browser dialog (`Characters` and `Themes`).
+#[derive(Clone)]
+pub struct BoxxyStoreDialog {
+    dialog: adw::Dialog,
+    main_stack: adw::ViewStack,
+    state: Rc<StoreDialogState>,
+}
+
+impl Default for BoxxyStoreDialog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BoxxyStoreDialog {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_client(StoreClient::new())
+    }
+
+    /// Constructs a `BoxxyStoreDialog` backed by `client`.
+    ///
+    /// # Panics
+    /// Panics if `/dev/boxxy/BoxxyTerminal/ui/store_dialog.ui` is missing from `GResources`.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn with_client(client: StoreClient) -> Self {
+        adw::Avatar::ensure_type();
+        adw::WrapBox::ensure_type();
+        adw::ToggleGroup::ensure_type();
+        adw::Toggle::ensure_type();
+
+        let builder = gtk::Builder::from_resource("/dev/boxxy/BoxxyTerminal/ui/store_dialog.ui");
+        let dialog: adw::Dialog = builder.object("store_dialog").unwrap();
+        let toast_overlay: adw::ToastOverlay = builder.object("toast_overlay").unwrap();
+        let main_stack: adw::ViewStack = builder.object("main_stack").unwrap();
+        let characters_stack_page: adw::ViewStackPage =
+            builder.object("characters_stack_page").unwrap();
+        let status_banner: gtk::Box = builder.object("status_banner").unwrap();
+        let status_banner_lbl: gtk::Label = builder.object("status_banner_lbl").unwrap();
+        let banner_retry_btn: gtk::Button = builder.object("banner_retry_btn").unwrap();
+        let search_entry: gtk::SearchEntry = builder.object("search_entry").unwrap();
+        let status_filter_group: adw::ToggleGroup = builder.object("status_filter_group").unwrap();
+        let universe_dropdown: gtk::DropDown = builder.object("universe_dropdown").unwrap();
+        let refresh_btn: gtk::Button = builder.object("refresh_btn").unwrap();
+        let characters_body_stack: gtk::Stack = builder.object("characters_body_stack").unwrap();
+        let error_detail_lbl: gtk::Label = builder.object("error_detail_lbl").unwrap();
+        let error_retry_btn: gtk::Button = builder.object("error_retry_btn").unwrap();
+        let list_stack: gtk::Stack = builder.object("list_stack").unwrap();
+        let empty_list_lbl: gtk::Label = builder.object("empty_list_lbl").unwrap();
+        let character_list: gtk::ListBox = builder.object("character_list").unwrap();
+        let character_detail_card: gtk::Box = builder.object("character_detail_card").unwrap();
+        let open_themes_folder_btn: gtk::Button = builder.object("open_themes_folder_btn").unwrap();
+        let open_theme_docs_btn: gtk::Button = builder.object("open_theme_docs_btn").unwrap();
+        let browse_web_link_lbl: gtk::Label = builder.object("browse_web_link_lbl").unwrap();
+        let open_chars_folder_link_lbl: gtk::Label =
+            builder.object("open_chars_folder_link_lbl").unwrap();
+        let update_all_btn: gtk::Button = builder.object("update_all_btn").unwrap();
+        let done_btn: gtk::Button = builder.object("done_btn").unwrap();
+
+        browse_web_link_lbl.set_cursor_from_name(Some("pointer"));
+        open_chars_folder_link_lbl.set_cursor_from_name(Some("pointer"));
+
+        universe_dropdown.set_model(Some(&gtk::StringList::new(&["All Universes"])));
+
+        let detail = DetailView::from_builder(&builder);
+
+        let state = Rc::new(StoreDialogState {
+            client,
+            tex_cache: StoreTextureCache::new(),
+            toast_overlay,
+            characters_stack_page,
+            status_banner,
+            status_banner_lbl,
+            search_entry: search_entry.clone(),
+            status_filter_group: status_filter_group.clone(),
+            universe_dropdown: universe_dropdown.clone(),
+            refresh_btn: refresh_btn.clone(),
+            characters_body_stack,
+            error_detail_lbl,
+            list_stack,
+            empty_list_lbl,
+            character_list: character_list.clone(),
+            character_detail_card,
+            update_all_btn: update_all_btn.clone(),
+            detail,
+            rows: RefCell::new(Vec::new()),
+            local_states: RefCell::new(HashMap::new()),
+            busy_slugs: RefCell::new(HashSet::new()),
+            universe_keys: RefCell::new(vec!["all".to_string()]),
+            selected_slug: RefCell::new(None),
+            fetch_gen: Cell::new(0),
+            is_syncing_list: Cell::new(false),
+            is_syncing_universe: Cell::new(false),
+            on_catalog_mutated: Rc::new(RefCell::new(None)),
+        });
+
+        Self::wire_controls(
+            &dialog,
+            &state,
+            &banner_retry_btn,
+            &error_retry_btn,
+            &search_entry,
+            &status_filter_group,
+            &universe_dropdown,
+            &refresh_btn,
+            &character_list,
+            &open_themes_folder_btn,
+            &open_theme_docs_btn,
+            &browse_web_link_lbl,
+            &open_chars_folder_link_lbl,
+            &update_all_btn,
+            &done_btn,
+        );
+
+        Self::spawn_live_registry_listener(&dialog, &state);
+        Self::trigger_catalog_fetch(&state, false);
+
+        Self {
+            dialog,
+            main_stack,
+            state,
+        }
+    }
+
+    /// Selects the initial visible tab (`"characters"` or `"themes"`).
+    pub fn set_visible_tab(&self, tab_name: &str) {
+        self.main_stack.set_visible_child_name(tab_name);
+    }
+
+    /// Registers a callback invoked whenever an install, update, or removal mutates the local
+    /// characters folder.
+    pub fn connect_catalog_mutated<F: Fn() + 'static>(&self, cb: F) {
+        *self.state.on_catalog_mutated.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    /// Registers a callback invoked when the dialog closes.
+    pub fn connect_closed<F: Fn() + 'static>(&self, cb: F) {
+        self.dialog.connect_closed(move |_| cb());
+    }
+
+    pub fn present(&self, parent: Option<&impl IsA<gtk::Widget>>) {
+        self.dialog.present(parent);
+    }
+
+    pub fn close(&self) {
+        self.dialog.close();
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn wire_controls(
+        dialog: &adw::Dialog,
+        state: &Rc<StoreDialogState>,
+        banner_retry_btn: &gtk::Button,
+        error_retry_btn: &gtk::Button,
+        search_entry: &gtk::SearchEntry,
+        status_filter_group: &adw::ToggleGroup,
+        universe_dropdown: &gtk::DropDown,
+        refresh_btn: &gtk::Button,
+        character_list: &gtk::ListBox,
+        open_themes_folder_btn: &gtk::Button,
+        open_theme_docs_btn: &gtk::Button,
+        browse_web_link_lbl: &gtk::Label,
+        open_chars_folder_link_lbl: &gtk::Label,
+        update_all_btn: &gtk::Button,
+        done_btn: &gtk::Button,
+    ) {
+        let dialog_done = dialog.clone();
+        done_btn.connect_clicked(move |_| {
+            dialog_done.close();
+        });
+
+        {
+            let st_weak = Rc::downgrade(state);
+            refresh_btn.connect_clicked(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::trigger_catalog_fetch(&st, true);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(state);
+            banner_retry_btn.connect_clicked(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::trigger_catalog_fetch(&st, true);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(state);
+            error_retry_btn.connect_clicked(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::trigger_catalog_fetch(&st, true);
+                }
+            });
+        }
+
+        {
+            let st_weak = Rc::downgrade(state);
+            search_entry.connect_search_changed(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::apply_filters(&st);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(state);
+            status_filter_group.connect_active_name_notify(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::apply_filters(&st);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(state);
+            universe_dropdown.connect_selected_notify(move |_| {
+                if let Some(st) = st_weak.upgrade() {
+                    if st.is_syncing_universe.get() {
+                        return;
+                    }
+                    Self::apply_filters(&st);
+                }
+            });
+        }
+
+        {
+            let st_weak = Rc::downgrade(state);
+            character_list.connect_row_selected(move |_, opt_row| {
+                let Some(st) = st_weak.upgrade() else {
+                    return;
+                };
+                if st.is_syncing_list.get() {
+                    return;
+                }
+                let Some(row) = opt_row else {
+                    return;
+                };
+                let idx = usize::try_from(row.index()).ok();
+                let selected_item = idx.and_then(|i| st.rows.borrow().get(i).map(|r| r.item.clone()));
+                if let Some(item) = selected_item {
+                    *st.selected_slug.borrow_mut() = Some(item.slug.clone());
+                    Self::refresh_selected_detail(&st, &item);
+                }
+            });
+        }
+
+        // Primary Install / Update button
+        {
+            let st_weak = Rc::downgrade(state);
+            state
+                .detail
+                .primary_action_btn
+                .connect_clicked(move |btn| {
+                    let Some(st) = st_weak.upgrade() else {
+                        return;
+                    };
+                    let Some(item) = Self::current_selected_item(&st) else {
+                        return;
+                    };
+                    let local_state = st
+                        .local_states
+                        .borrow()
+                        .get(&item.slug)
+                        .cloned()
+                        .unwrap_or(LocalInstallState::NotInstalled);
+
+                    if let LocalInstallState::UpdateAvailable {
+                        modified_locally: true,
+                        ..
+                    } = local_state
+                    {
+                        Self::confirm_overwrite_local_edits(btn, &st, item);
+                    } else {
+                        Self::run_install_or_update(&st, item);
+                    }
+                });
+        }
+
+        // Remove button
+        {
+            let st_weak = Rc::downgrade(state);
+            state.detail.remove_btn.connect_clicked(move |btn| {
+                let Some(st) = st_weak.upgrade() else {
+                    return;
+                };
+                let Some(item) = Self::current_selected_item(&st) else {
+                    return;
+                };
+                let local_slug = st
+                    .local_states
+                    .borrow()
+                    .get(&item.slug)
+                    .and_then(LocalInstallState::local_slug)
+                    .unwrap_or(item.slug.as_str())
+                    .to_string();
+                Self::confirm_and_remove_character(btn, &st, item, local_slug);
+            });
+        }
+
+        // View on Web button
+        {
+            let st_weak = Rc::downgrade(state);
+            state.detail.web_detail_btn.connect_clicked(move |btn| {
+                if let Some(st) = st_weak.upgrade()
+                    && let Some(item) = Self::current_selected_item(&st)
+                {
+                    launch_uri(btn, &item.web_detail_url());
+                }
+            });
+        }
+
+        // Batch Update All button
+        {
+            let st_weak = Rc::downgrade(state);
+            update_all_btn.connect_clicked(move |_| {
+                let Some(st) = st_weak.upgrade() else {
+                    return;
+                };
+                let candidates: Vec<CharacterCatalogItem> = {
+                    let rows = st.rows.borrow();
+                    let states = st.local_states.borrow();
+                    let busy = st.busy_slugs.borrow();
+                    rows.iter()
+                        .filter(|r| {
+                            !busy.contains(&r.item.slug)
+                                && matches!(
+                                    states.get(&r.item.slug),
+                                    Some(LocalInstallState::UpdateAvailable {
+                                        modified_locally: false,
+                                        ..
+                                    })
+                                )
+                        })
+                        .map(|r| r.item.clone())
+                        .collect()
+                };
+                for item in candidates {
+                    Self::run_install_or_update(&st, item);
+                }
+            });
+        }
+
+        // Footer & Themes links
+        {
+            let click = gtk::GestureClick::new();
+            let lbl_for_uri = browse_web_link_lbl.clone();
+            click.connect_released(move |_, _, _, _| {
+                launch_uri(&lbl_for_uri, CANONICAL_STORE_WEB_URL);
+            });
+            browse_web_link_lbl.add_controller(click);
+        }
+        {
+            let click = gtk::GestureClick::new();
+            let lbl_for_dir = open_chars_folder_link_lbl.clone();
+            let st_weak = Rc::downgrade(state);
+            click.connect_released(move |_, _, _, _| {
+                if let Ok(dir) = boxxy_claw_protocol::character_loader::get_characters_dir() {
+                    let st_inner = st_weak.clone();
+                    launch_directory(&lbl_for_dir, dir, move |msg| {
+                        if let Some(st) = st_inner.upgrade() {
+                            show_store_toast(&st.toast_overlay, msg);
+                        }
+                    });
+                }
+            });
+            open_chars_folder_link_lbl.add_controller(click);
+        }
+        {
+            let st_weak = Rc::downgrade(state);
+            open_themes_folder_btn.connect_clicked(move |btn| {
+                let dir = boxxy_sys_utils::get_config_dir().join("themes");
+                let st_inner = st_weak.clone();
+                launch_directory(btn, dir, move |msg| {
+                    if let Some(st) = st_inner.upgrade() {
+                        show_store_toast(&st.toast_overlay, msg);
+                    }
+                });
+            });
+        }
+        open_theme_docs_btn.connect_clicked(move |btn| {
+            launch_uri(btn, THEME_API_DOCS_URL);
+        });
+    }
+
+    fn spawn_live_registry_listener(dialog: &adw::Dialog, state: &Rc<StoreDialogState>) {
+        let mut rx = boxxy_claw_protocol::characters::subscribe_registry_changes();
+        let dialog_weak = dialog.downgrade();
+        let st_weak = Rc::downgrade(state);
+
+        glib::spawn_future_local(async move {
+            while rx.changed().await.is_ok() {
+                let (Some(_dlg), Some(st)) = (dialog_weak.upgrade(), st_weak.upgrade()) else {
+                    break;
+                };
+                Self::reclassify_local_states_async(&st);
+            }
+        });
+    }
+
+    fn trigger_catalog_fetch(state: &Rc<StoreDialogState>, force_refresh: bool) {
+        let fetch_seq = state.fetch_gen.get().wrapping_add(1);
+        state.fetch_gen.set(fetch_seq);
+        state.refresh_btn.set_sensitive(false);
+
+        if state.rows.borrow().is_empty() {
+            state.characters_body_stack.set_visible_child_name("loading");
+        }
+
+        let client = state.client.clone();
+        let st_weak = Rc::downgrade(state);
+
+        glib::spawn_future_local(async move {
+            let fetch_res = client.fetch_characters_catalog(force_refresh).await;
+            let Some(st) = st_weak.upgrade() else {
+                return;
+            };
+            if st.fetch_gen.get() != fetch_seq {
+                return;
+            }
+            st.refresh_btn.set_sensitive(true);
+
+            match fetch_res {
+                Ok(fetched) => {
+                    let items_for_scan = fetched.catalog.items.clone();
+                    let local_states = boxxy_sys_utils::runtime()
+                        .spawn_blocking(move || classify_catalog_items(&items_for_scan))
+                        .await
+                        .unwrap_or_default();
+
+                    if st.fetch_gen.get() != fetch_seq {
+                        return;
+                    }
+                    Self::populate_catalog(&st, fetched.catalog, &fetched.source, local_states);
+                }
+                Err(err) => {
+                    if st.rows.borrow().is_empty() {
+                        st.error_detail_lbl.set_text(&err.to_string());
+                        st.characters_body_stack.set_visible_child_name("error");
+                    } else {
+                        st.status_banner_lbl
+                            .set_text(&format!("Refresh failed ({err}) — showing cached catalog."));
+                        st.status_banner.set_visible(true);
+                    }
+                }
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn populate_catalog(
+        state: &Rc<StoreDialogState>,
+        catalog: CharactersCatalog,
+        source: &CatalogSource,
+        local_states: HashMap<String, LocalInstallState>,
+    ) {
+        match source {
+            CatalogSource::OfflineCache { .. } => {
+                state
+                    .status_banner_lbl
+                    .set_text("Offline — showing cached Boxxy Store catalog.");
+                state.status_banner.set_visible(true);
+            }
+            CatalogSource::NetworkFresh | CatalogSource::CacheNotModified => {
+                state.status_banner.set_visible(false);
+            }
+        }
+
+        // Populate universe dropdown while preserving active selection if still present
+        let prev_universe_key = Self::selected_universe_key(state);
+        let standalone_count = catalog
+            .items
+            .iter()
+            .filter(|i| i.universe_slug.is_none())
+            .count();
+
+        let mut labels: Vec<String> = Vec::with_capacity(catalog.universes.len() + 2);
+        let mut keys: Vec<String> = Vec::with_capacity(catalog.universes.len() + 2);
+        labels.push(format!("All Universes ({})", catalog.items.len()));
+        keys.push("all".to_string());
+
+        for u in &catalog.universes {
+            labels.push(format!("{} ({})", u.name, u.count));
+            keys.push(u.slug.clone());
+        }
+        if standalone_count > 0 {
+            labels.push(format!("Standalone ({standalone_count})"));
+            keys.push(STANDALONE_UNIVERSE_KEY.to_string());
+        }
+
+        let restored_idx = keys
+            .iter()
+            .position(|k| k == &prev_universe_key)
+            .unwrap_or(0);
+        state.is_syncing_universe.set(true);
+        let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        state
+            .universe_dropdown
+            .set_model(Some(&gtk::StringList::new(&label_refs)));
+        state
+            .universe_dropdown
+            .set_selected(u32::try_from(restored_idx).unwrap_or(0));
+        state.universe_dropdown.set_visible(keys.len() > 1);
+        *state.universe_keys.borrow_mut() = keys;
+        state.is_syncing_universe.set(false);
+
+        *state.local_states.borrow_mut() = local_states;
+
+        // Rebuild left-hand list rows
+        state.is_syncing_list.set(true);
+        while let Some(child) = state.character_list.first_child() {
+            state.character_list.remove(&child);
+        }
+
+        let mut built_rows = Vec::with_capacity(catalog.items.len());
+        for item in catalog.items {
+            let row = gtk::ListBoxRow::new();
+            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            hbox.set_margin_top(4);
+            hbox.set_margin_bottom(4);
+            hbox.set_margin_start(4);
+            hbox.set_margin_end(4);
+
+            let avatar = adw::Avatar::new(36, Some(&item.display_name), true);
+            avatar.set_valign(gtk::Align::Center);
+            state.tex_cache.load_avatar(
+                &state.client,
+                &avatar,
+                &item.assets.avatar_url,
+                &item.assets.avatar_sha256,
+                None,
+            );
+
+            let text_box = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            text_box.set_valign(gtk::Align::Center);
+            text_box.set_hexpand(true);
+
+            let title_lbl = gtk::Label::new(Some(&item.display_name));
+            title_lbl.set_use_markup(false);
+            title_lbl.set_xalign(0.0);
+            title_lbl.set_ellipsize(pango::EllipsizeMode::End);
+            title_lbl.add_css_class("heading");
+
+            let sub_text = item
+                .universe
+                .as_deref()
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or(&item.duties);
+            let subtitle_lbl = gtk::Label::new(Some(sub_text));
+            subtitle_lbl.set_use_markup(false);
+            subtitle_lbl.set_xalign(0.0);
+            subtitle_lbl.set_ellipsize(pango::EllipsizeMode::End);
+            subtitle_lbl.add_css_class("caption");
+            subtitle_lbl.add_css_class("dim-label");
+
+            text_box.append(&title_lbl);
+            text_box.append(&subtitle_lbl);
+
+            let badge_lbl = gtk::Label::new(None);
+            badge_lbl.set_use_markup(false);
+            badge_lbl.set_valign(gtk::Align::Center);
+            badge_lbl.set_visible(false);
+
+            hbox.append(&avatar);
+            hbox.append(&text_box);
+            hbox.append(&badge_lbl);
+            row.set_child(Some(&hbox));
+            state.character_list.append(&row);
+
+            let haystack = item.build_search_haystack();
+            built_rows.push(RowEntry {
+                item,
+                haystack,
+                row,
+                subtitle_lbl,
+                badge_lbl,
+            });
+        }
+        *state.rows.borrow_mut() = built_rows;
+        state.is_syncing_list.set(false);
+
+        state.characters_body_stack.set_visible_child_name("content");
+        Self::sync_badges_and_counters(state);
+        Self::apply_filters(state);
+    }
+
+    fn reclassify_local_states_async(state: &Rc<StoreDialogState>) {
+        let items: Vec<CharacterCatalogItem> = state
+            .rows
+            .borrow()
+            .iter()
+            .map(|r| r.item.clone())
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let st_weak = Rc::downgrade(state);
+        glib::spawn_future_local(async move {
+            let updated_states = boxxy_sys_utils::runtime()
+                .spawn_blocking(move || classify_catalog_items(&items))
+                .await
+                .unwrap_or_default();
+            let Some(st) = st_weak.upgrade() else {
+                return;
+            };
+            *st.local_states.borrow_mut() = updated_states;
+            Self::sync_badges_and_counters(&st);
+            Self::apply_filters(&st);
+            if let Some(item) = Self::current_selected_item(&st) {
+                Self::refresh_selected_detail(&st, &item);
+            }
+        });
+    }
+
+    fn sync_badges_and_counters(state: &Rc<StoreDialogState>) {
+        let mut updates_count: u32 = 0;
+        let mut auto_updatable_count: u32 = 0;
+
+        {
+            let rows = state.rows.borrow();
+            let states = state.local_states.borrow();
+            let busy = state.busy_slugs.borrow();
+
+            for entry in rows.iter() {
+                let st = states
+                    .get(&entry.item.slug)
+                    .unwrap_or(&LocalInstallState::NotInstalled);
+                let is_busy = busy.contains(&entry.item.slug);
+                apply_row_badge(&entry.badge_lbl, st, is_busy);
+
+                let base_sub = entry
+                    .item
+                    .universe
+                    .as_deref()
+                    .filter(|u| !u.trim().is_empty())
+                    .unwrap_or(&entry.item.duties);
+                entry.subtitle_lbl.set_text(base_sub);
+
+                if let LocalInstallState::UpdateAvailable {
+                    modified_locally, ..
+                } = st
+                {
+                    updates_count = updates_count.saturating_add(1);
+                    if !modified_locally && !is_busy {
+                        auto_updatable_count = auto_updatable_count.saturating_add(1);
+                    }
+                }
+            }
+        }
+
+        state.characters_stack_page.set_badge_number(updates_count);
+        state
+            .characters_stack_page
+            .set_needs_attention(updates_count > 0);
+
+        if auto_updatable_count >= 2 {
+            state
+                .update_all_btn
+                .set_label(&format!("Update All ({auto_updatable_count})"));
+            state.update_all_btn.set_visible(true);
+            state.update_all_btn.set_sensitive(true);
+        } else {
+            state.update_all_btn.set_visible(false);
+        }
+    }
+
+    fn apply_filters(state: &Rc<StoreDialogState>) {
+        let query = state.search_entry.text().trim().to_lowercase();
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let status_filter =
+            StatusFilter::from_name(state.status_filter_group.active_name().as_deref());
+        let universe_key = Self::selected_universe_key(state);
+
+        let prev_selected = state.selected_slug.borrow().clone();
+        let mut first_visible_idx: Option<usize> = None;
+        let mut selected_still_visible_idx: Option<usize> = None;
+        let mut visible_count = 0usize;
+
+        {
+            let rows = state.rows.borrow();
+            let states = state.local_states.borrow();
+
+            for (idx, entry) in rows.iter().enumerate() {
+                let item_state = states
+                    .get(&entry.item.slug)
+                    .unwrap_or(&LocalInstallState::NotInstalled);
+
+                let status_ok = match status_filter {
+                    StatusFilter::All => true,
+                    StatusFilter::Installed => item_state.is_installed(),
+                    StatusFilter::Updates => item_state.has_update(),
+                };
+                let universe_ok = if universe_key == "all" {
+                    true
+                } else if universe_key == STANDALONE_UNIVERSE_KEY {
+                    entry.item.universe_slug.is_none()
+                } else {
+                    entry.item.universe_slug.as_deref() == Some(universe_key.as_str())
+                };
+                let query_ok =
+                    tokens.is_empty() || tokens.iter().all(|tok| entry.haystack.contains(tok));
+
+                let vis = status_ok && universe_ok && query_ok;
+                entry.row.set_visible(vis);
+                if vis {
+                    visible_count += 1;
+                    if first_visible_idx.is_none() {
+                        first_visible_idx = Some(idx);
+                    }
+                    if prev_selected.as_deref() == Some(entry.item.slug.as_str()) {
+                        selected_still_visible_idx = Some(idx);
+                    }
+                }
+            }
+        }
+
+        if visible_count == 0 {
+            let empty_msg = match status_filter {
+                StatusFilter::Installed if tokens.is_empty() => {
+                    "No Boxxy Store characters installed yet."
+                }
+                StatusFilter::Updates if tokens.is_empty() => {
+                    "All installed characters are up to date."
+                }
+                _ => "No characters match your current filter.",
+            };
+            state.empty_list_lbl.set_text(empty_msg);
+            state.list_stack.set_visible_child_name("empty");
+            state.character_detail_card.set_sensitive(false);
+            return;
+        }
+
+        state.list_stack.set_visible_child_name("list");
+        state.character_detail_card.set_sensitive(true);
+
+        let target_idx = selected_still_visible_idx.or(first_visible_idx);
+        if let Some(idx) = target_idx {
+            let (row_to_select, item_to_bind, slug_changed) = {
+                let rows = state.rows.borrow();
+                let r = &rows[idx];
+                let changed = prev_selected.as_deref() != Some(r.item.slug.as_str());
+                (r.row.clone(), r.item.clone(), changed)
+            };
+
+            state.is_syncing_list.set(true);
+            state.character_list.select_row(Some(&row_to_select));
+            state.is_syncing_list.set(false);
+
+            if slug_changed || prev_selected.is_none() {
+                *state.selected_slug.borrow_mut() = Some(item_to_bind.slug.clone());
+                Self::refresh_selected_detail(state, &item_to_bind);
+            }
+        }
+    }
+
+    fn selected_universe_key(state: &StoreDialogState) -> String {
+        let idx = state.universe_dropdown.selected() as usize;
+        state
+            .universe_keys
+            .borrow()
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| "all".to_string())
+    }
+
+    fn current_selected_item(state: &StoreDialogState) -> Option<CharacterCatalogItem> {
+        let slug = state.selected_slug.borrow().clone()?;
+        state
+            .rows
+            .borrow()
+            .iter()
+            .find(|r| r.item.slug == slug)
+            .map(|r| r.item.clone())
+    }
+
+    fn refresh_selected_detail(state: &StoreDialogState, item: &CharacterCatalogItem) {
+        let local_state = state
+            .local_states
+            .borrow()
+            .get(&item.slug)
+            .cloned()
+            .unwrap_or(LocalInstallState::NotInstalled);
+        let is_busy = state.busy_slugs.borrow().contains(&item.slug);
+        state.detail.bind_item(
+            item,
+            &local_state,
+            is_busy,
+            &state.client,
+            &state.tex_cache,
+        );
+    }
+
+    fn sync_selected_action_only(state: &StoreDialogState, slug: &str) {
+        if state.selected_slug.borrow().as_deref() != Some(slug) {
+            return;
+        }
+        let Some(item) = Self::current_selected_item(state) else {
+            return;
+        };
+        let local_state = state
+            .local_states
+            .borrow()
+            .get(slug)
+            .cloned()
+            .unwrap_or(LocalInstallState::NotInstalled);
+        let is_busy = state.busy_slugs.borrow().contains(slug);
+        state
+            .detail
+            .sync_action_controls(&item, &local_state, is_busy);
+    }
+
+    fn run_install_or_update(state: &Rc<StoreDialogState>, item: CharacterCatalogItem) {
+        if !state.busy_slugs.borrow_mut().insert(item.slug.clone()) {
+            return;
+        }
+        Self::sync_badges_and_counters(state);
+        Self::sync_selected_action_only(state, &item.slug);
+
+        let client = state.client.clone();
+        let st_weak = Rc::downgrade(state);
+        let slug = item.slug.clone();
+        let display_name = item.display_name.clone();
+
+        glib::spawn_future_local(async move {
+            let dl_res = client
+                .download_tarball_verified(
+                    &item.download.tar_gz_url,
+                    &item.download.tar_gz_sha256,
+                    item.download.tar_gz_size,
+                )
+                .await;
+
+            let outcome = match dl_res {
+                Ok(tar_bytes) => {
+                    let item_for_install = item.clone();
+                    boxxy_sys_utils::runtime()
+                        .spawn_blocking(move || {
+                            let res = install_character_tarball(&item_for_install, &tar_bytes)?;
+                            let reloaded =
+                                boxxy_claw_protocol::character_loader::load_characters().ok();
+                            Ok::<_, crate::client::StoreError>((res, reloaded))
+                        })
+                        .await
+                        .map_err(|e| format!("Installer task panicked: {e}"))
+                        .and_then(|r| r.map_err(|e| e.to_string()))
+                }
+                Err(e) => Err(e.to_string()),
+            };
+
+            let Some(st) = st_weak.upgrade() else {
+                return;
+            };
+            st.busy_slugs.borrow_mut().remove(&slug);
+
+            match outcome {
+                Ok((install_info, reloaded)) => {
+                    if let Some(chars) = reloaded {
+                        boxxy_claw_protocol::characters::update_catalog_preserving_claims(chars);
+                    }
+                    st.local_states.borrow_mut().insert(
+                        slug.clone(),
+                        LocalInstallState::Installed {
+                            local_slug: install_info.slug,
+                            version: install_info.version,
+                            modified_locally: false,
+                        },
+                    );
+                    Self::sync_badges_and_counters(&st);
+                    Self::apply_filters(&st);
+                    Self::sync_selected_action_only(&st, &slug);
+
+                    let msg = match install_info.kind {
+                        InstallKind::FreshInstall => format!("Installed {display_name}"),
+                        InstallKind::Updated => format!("Updated {display_name}"),
+                    };
+                    show_store_toast(&st.toast_overlay, &msg);
+                    if let Some(cb) = st.on_catalog_mutated.borrow().clone() {
+                        cb();
+                    }
+                }
+                Err(err) => {
+                    log::error!("Boxxy Store install failed for '{slug}': {err}");
+                    Self::sync_badges_and_counters(&st);
+                    Self::sync_selected_action_only(&st, &slug);
+                    show_store_toast(
+                        &st.toast_overlay,
+                        &format!("Failed to install {display_name}: {err}"),
+                    );
+                }
+            }
+        });
+    }
+
+    fn confirm_overwrite_local_edits(
+        anchor: &gtk::Button,
+        state: &Rc<StoreDialogState>,
+        item: CharacterCatalogItem,
+    ) {
+        let alert = adw::AlertDialog::new(
+            Some(&format!("Overwrite Local Edits to {}?", item.display_name)),
+            Some(
+                "You have local modifications in CHARACTER.toml. Updating will replace CHARACTER.toml \
+                 with the new Store version while preserving your custom color and custom avatar overrides.",
+            ),
+        );
+        alert.add_response("cancel", "Cancel");
+        alert.add_response("update", "Update Character");
+        alert.set_response_appearance("update", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+
+        let st_weak = Rc::downgrade(state);
+        alert.connect_response(None, move |_, resp| {
+            if resp == "update"
+                && let Some(st) = st_weak.upgrade()
+            {
+                Self::run_install_or_update(&st, item.clone());
+            }
+        });
+        alert.present(Some(anchor));
+    }
+
+    fn confirm_and_remove_character(
+        anchor: &gtk::Button,
+        state: &Rc<StoreDialogState>,
+        item: CharacterCatalogItem,
+        local_slug: String,
+    ) {
+        let is_claimed = boxxy_claw_protocol::characters::CLAIMS_CACHE
+            .load()
+            .iter()
+            .any(|c| c.character_id == item.id);
+
+        let body = if is_claimed {
+            format!(
+                "{} is currently active in an open session. Removing this character will delete \
+                 the package from your characters folder and reassign active or past sessions to \
+                 another available character.",
+                item.display_name
+            )
+        } else {
+            format!(
+                "Remove {} from your local characters folder? Any past conversations with this \
+                 character will be reassigned to your first available character.",
+                item.display_name
+            )
+        };
+
+        let alert = adw::AlertDialog::new(
+            Some(&format!("Remove {}?", item.display_name)),
+            Some(&body),
+        );
+        alert.add_response("cancel", "Cancel");
+        alert.add_response("remove", "Remove");
+        alert.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+
+        let st_weak = Rc::downgrade(state);
+        let item_slug = item.slug.clone();
+        let display_name = item.display_name;
+
+        alert.connect_response(None, move |_, resp| {
+            if resp != "remove" {
+                return;
+            }
+            let Some(st) = st_weak.upgrade() else {
+                return;
+            };
+            if !st.busy_slugs.borrow_mut().insert(item_slug.clone()) {
+                return;
+            }
+            Self::sync_badges_and_counters(&st);
+            Self::sync_selected_action_only(&st, &item_slug);
+
+            let st_inner = Rc::downgrade(&st);
+            let slug_to_remove = local_slug.clone();
+            let catalog_slug = item_slug.clone();
+            let name_for_toast = display_name.clone();
+
+            glib::spawn_future_local(async move {
+                let res = boxxy_sys_utils::runtime()
+                    .spawn_blocking(move || {
+                        remove_installed_character(&slug_to_remove)?;
+                        let reloaded =
+                            boxxy_claw_protocol::character_loader::load_characters().ok();
+                        Ok::<_, crate::client::StoreError>(reloaded)
+                    })
+                    .await;
+
+                let Some(st_done) = st_inner.upgrade() else {
+                    return;
+                };
+                st_done.busy_slugs.borrow_mut().remove(&catalog_slug);
+
+                match res {
+                    Ok(Ok(reloaded)) => {
+                        if let Some(chars) = reloaded {
+                            boxxy_claw_protocol::characters::update_catalog_preserving_claims(
+                                chars,
+                            );
+                        }
+                        st_done
+                            .local_states
+                            .borrow_mut()
+                            .insert(catalog_slug.clone(), LocalInstallState::NotInstalled);
+                        Self::sync_badges_and_counters(&st_done);
+                        Self::apply_filters(&st_done);
+                        Self::sync_selected_action_only(&st_done, &catalog_slug);
+                        show_store_toast(
+                            &st_done.toast_overlay,
+                            &format!("Removed {name_for_toast}"),
+                        );
+                        if let Some(cb) = st_done.on_catalog_mutated.borrow().clone() {
+                            cb();
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        Self::sync_badges_and_counters(&st_done);
+                        Self::sync_selected_action_only(&st_done, &catalog_slug);
+                        show_store_toast(
+                            &st_done.toast_overlay,
+                            &format!("Failed to remove {name_for_toast}: {e}"),
+                        );
+                    }
+                    Err(e) => {
+                        log::error!("Remove character task panicked: {e}");
+                        Self::sync_badges_and_counters(&st_done);
+                        Self::sync_selected_action_only(&st_done, &catalog_slug);
+                    }
+                }
+            });
+        });
+
+        alert.present(Some(anchor));
+    }
+}
+
+fn apply_row_badge(badge: &gtk::Label, state: &LocalInstallState, is_busy: bool) {
+    badge.remove_css_class("model-badge-default");
+    badge.remove_css_class("model-badge-custom");
+    badge.remove_css_class("boxxy-badge-highlight");
+
+    if is_busy {
+        badge.set_label("…");
+        badge.add_css_class("model-badge-custom");
+        badge.set_visible(true);
+        return;
+    }
+
+    match state {
+        LocalInstallState::NotInstalled | LocalInstallState::Incompatible { .. } => {
+            badge.set_visible(false);
+        }
+        LocalInstallState::Installed { .. } => {
+            badge.set_label("Installed");
+            badge.add_css_class("model-badge-default");
+            badge.set_visible(true);
+        }
+        LocalInstallState::UpdateAvailable { .. } => {
+            badge.set_label("Update");
+            badge.add_css_class("boxxy-badge-highlight");
+            badge.set_visible(true);
+        }
+    }
+}
+
+fn show_store_toast(overlay: &adw::ToastOverlay, message: &str) {
+    let toast = adw::Toast::builder()
+        .title(message)
+        .use_markup(false)
+        .timeout(3)
+        .build();
+    overlay.add_toast(toast);
+}
+
+fn launch_uri(widget: &impl IsA<gtk::Widget>, url: &str) {
+    let win = widget.root().and_downcast::<gtk::Window>();
+    let launcher = gtk::UriLauncher::new(url);
+    glib::spawn_future_local(async move {
+        if let Err(err) = launcher.launch_future(win.as_ref()).await {
+            log::warn!("Failed launching URI: {err}");
+        }
+    });
+}
+
+fn launch_directory<F: Fn(&str) + 'static>(
+    widget: &impl IsA<gtk::Widget>,
+    dir: PathBuf,
+    on_error: F,
+) {
+    let widget_weak = widget.downgrade();
+    glib::spawn_future_local(async move {
+        if let Err(err) = tokio::fs::create_dir_all(&dir).await {
+            log::warn!("Failed creating directory {}: {err}", dir.display());
+        }
+        let Some(w) = widget_weak.upgrade() else {
+            return;
+        };
+        let win = w.root().and_downcast::<gtk::Window>();
+        let file = gio::File::for_path(&dir);
+        let launcher = gtk::FileLauncher::new(Some(&file));
+        if let Err(err) = launcher.launch_future(win.as_ref()).await {
+            log::warn!("Failed opening folder {}: {err}", dir.display());
+            on_error("Could not open folder in file manager.");
+        }
+    });
+}

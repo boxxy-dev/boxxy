@@ -6,6 +6,7 @@ pub mod detached_sessions;
 pub mod events;
 pub mod notifications;
 pub mod split;
+pub mod store;
 pub mod tab_bar_sync;
 pub mod tabs;
 pub mod welcome_dialog;
@@ -423,6 +424,12 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         }
         AppInput::ModelSelectionDreams => {
             claw::open_model_selection(&inner, None, true);
+        }
+        AppInput::OpenStore { initial_tab } => {
+            store::open_store_dialog(&mut inner, initial_tab.as_deref());
+        }
+        AppInput::StoreClosed => {
+            store::handle_store_closed(&mut inner);
         }
         AppInput::FocusPaneById(pane_id) => {
             notifications::focus_pane_by_id(&mut inner, &pane_id);

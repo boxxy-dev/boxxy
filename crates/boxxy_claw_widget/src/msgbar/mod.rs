@@ -539,6 +539,18 @@ impl MsgBarComponent {
                     return;
                 }
 
+                if trimmed_input.eq_ignore_ascii_case("/store") && no_attachments {
+                    if !is_incognito_active {
+                        history.borrow_mut().push(original_text, Vec::new());
+                    }
+                    buf.set_text("");
+                    if let Some(root) = entry.root() {
+                        let _ =
+                            gtk::prelude::WidgetExt::activate_action(&root, "win.boxxy-store", None);
+                    }
+                    return;
+                }
+
                 if trimmed_input.eq_ignore_ascii_case("/resume") && no_attachments {
                     if is_incognito_active {
                         buf.set_text("");

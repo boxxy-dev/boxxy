@@ -1,0 +1,56 @@
+[package]
+name = "boxxy-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["ui"]
+ui = [
+    "dep:gtk4",
+    "dep:libadwaita",
+    "dep:gio",
+    "dep:glib",
+    "dep:pango",
+    "dep:boxxy-core-widgets",
+    "dep:boxxy-themes",
+]
+
+[dependencies]
+anyhow.workspace = true
+boxxy-assets = { path = "../boxxy_assets" }
+boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
+boxxy-sys-utils.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+libc.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+uuid.workspace = true
+
+# Optional GTK4 / Libadwaita Store Dialog UI
+boxxy-core-widgets = { workspace = true, optional = true }
+boxxy-themes = { workspace = true, optional = true }
+gio = { workspace = true, optional = true }
+glib = { workspace = true, optional = true }
+gtk4 = { workspace = true, optional = true }
+libadwaita = { workspace = true, optional = true }
+pango = { workspace = true, optional = true }
+
+[dev-dependencies]
+image.workspace = true
+serial_test.workspace = true
+tempfile.workspace = true

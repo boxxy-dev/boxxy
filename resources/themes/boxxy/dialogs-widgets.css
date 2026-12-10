@@ -54,6 +54,37 @@ dialog-host > dialog sheet {
     box-shadow: 1.5px 2px 0px @boxxy_shadow;
 }
 
+/* ── Boxxy Store Dialog Surfaces ─────────────────────────────────────────── */
+
+.store-portrait-banner {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-lg);
+    box-shadow: 2px 3px 0px @boxxy_shadow;
+}
+
+.store-action-bar {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-md);
+    padding: 8px 10px;
+}
+
+.store-greeting-quote {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-left: 3px solid @accent_bg_color;
+    border-radius: var(--boxxy-radius-input);
+    padding: 7px 11px;
+}
+
+.store-prompt-frame {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-md);
+    padding: 10px 12px;
+}
+
 /* ── Editable Avatar & Badges (Protected from `preferencespage button` padding) */
 
 preferencespage button.editable-avatar-btn,
