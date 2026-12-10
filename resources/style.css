@@ -2712,10 +2712,6 @@ button.claw-task-dismiss-btn:active {
 }
 
 /* --- Boxxy Store Dialog (Layer 1 Fallback — Adwaita) --- */
-.store-filter-card {
-    padding: 8px 10px;
-}
-
 .store-portrait-banner {
     background-color: alpha(currentColor, 0.06);
     border: 1px solid alpha(currentColor, 0.14);

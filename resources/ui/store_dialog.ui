@@ -4,8 +4,8 @@
   <requires lib="libadwaita" version="1.0"/>
   <object class="AdwDialog" id="store_dialog">
     <property name="title">Boxxy Store</property>
-    <property name="content-width">880</property>
-    <property name="content-height">640</property>
+    <property name="content-width">940</property>
+    <property name="content-height">680</property>
     <property name="default-widget">done_btn</property>
     <child>
       <object class="AdwToastOverlay" id="toast_overlay">
@@ -34,6 +34,17 @@
                     <property name="policy">wide</property>
                   </object>
                 </property>
+                <child type="end">
+                  <object class="GtkButton" id="refresh_btn">
+                    <style>
+                      <class name="flat"/>
+                      <class name="circular"/>
+                    </style>
+                    <property name="icon-name">view-refresh-symbolic</property>
+                    <property name="valign">center</property>
+                    <property name="tooltip-text">Refresh catalog from Boxxy Store</property>
+                  </object>
+                </child>
               </object>
             </child>
 
@@ -95,63 +106,58 @@
                           </object>
                         </child>
 
-                        <!-- Filter Bar Card -->
+                        <!-- Search & Filter Toolbar -->
                         <child>
-                          <object class="GtkBox" id="filter_bar_card">
-                            <style>
-                              <class name="model-default-card"/>
-                              <class name="store-filter-card"/>
-                            </style>
-                            <property name="orientation">horizontal</property>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property>
                             <property name="spacing">8</property>
                             <child>
                               <object class="GtkSearchEntry" id="search_entry">
                                 <property name="hexpand">true</property>
-                                <property name="placeholder-text">Search characters, universes, roles, authors, or tags…</property>
+                                <property name="placeholder-text">Search characters, roles, authors, or tags…</property>
                               </object>
                             </child>
                             <child>
-                              <object class="AdwToggleGroup" id="status_filter_group">
-                                <property name="homogeneous">false</property>
-                                <property name="valign">center</property>
-                                <property name="active-name">all</property>
+                              <object class="GtkBox">
+                                <property name="orientation">horizontal</property>
+                                <property name="spacing">10</property>
                                 <child>
-                                  <object class="AdwToggle">
-                                    <property name="name">all</property>
-                                    <property name="label">All</property>
-                                    <property name="tooltip">Show all community characters</property>
+                                  <object class="AdwToggleGroup" id="status_filter_group">
+                                    <property name="homogeneous">false</property>
+                                    <property name="valign">center</property>
+                                    <property name="halign">start</property>
+                                    <property name="active-name">all</property>
+                                    <child>
+                                      <object class="AdwToggle">
+                                        <property name="name">all</property>
+                                        <property name="label">All</property>
+                                        <property name="tooltip">Show all community characters</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="AdwToggle">
+                                        <property name="name">installed</property>
+                                        <property name="label">Installed</property>
+                                        <property name="tooltip">Show installed store characters</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="AdwToggle">
+                                        <property name="name">updates</property>
+                                        <property name="label">Updates</property>
+                                        <property name="tooltip">Show installed characters with updates available</property>
+                                      </object>
+                                    </child>
                                   </object>
                                 </child>
                                 <child>
-                                  <object class="AdwToggle">
-                                    <property name="name">installed</property>
-                                    <property name="label">Installed</property>
-                                    <property name="tooltip">Show installed store characters</property>
+                                  <object class="GtkDropDown" id="universe_dropdown">
+                                    <property name="valign">center</property>
+                                    <property name="halign">end</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="tooltip-text">Filter by universe</property>
                                   </object>
                                 </child>
-                                <child>
-                                  <object class="AdwToggle">
-                                    <property name="name">updates</property>
-                                    <property name="label">Updates</property>
-                                    <property name="tooltip">Show installed characters with updates available</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkDropDown" id="universe_dropdown">
-                                <property name="valign">center</property>
-                                <property name="tooltip-text">Filter by universe</property>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="refresh_btn">
-                                <style>
-                                  <class name="flat"/>
-                                </style>
-                                <property name="icon-name">view-refresh-symbolic</property>
-                                <property name="valign">center</property>
-                                <property name="tooltip-text">Refresh catalog from Boxxy Store</property>
                               </object>
                             </child>
                           </object>
@@ -287,15 +293,20 @@
                                         <style>
                                           <class name="model-character-list-frame"/>
                                         </style>
-                                        <property name="width-request">272</property>
+                                        <property name="width-request">280</property>
+                                        <property name="hexpand">false</property>
+                                        <property name="hhomogeneous">true</property>
                                         <property name="vexpand">true</property>
                                         <child>
                                           <object class="GtkStackPage">
                                             <property name="name">list</property>
                                             <property name="child">
                                               <object class="GtkScrolledWindow">
-                                                <property name="hscrollbar-policy">never</property>
+                                                <property name="hscrollbar-policy">external</property>
                                                 <property name="vscrollbar-policy">automatic</property>
+                                                <property name="propagate-natural-width">false</property>
+                                                <property name="min-content-width">280</property>
+                                                <property name="max-content-width">280</property>
                                                 <property name="vexpand">true</property>
                                                 <child>
                                                   <object class="GtkListBox" id="character_list">
@@ -328,6 +339,7 @@
                                                     </style>
                                                     <property name="label">No characters match your current filter.</property>
                                                     <property name="wrap">true</property>
+                                                    <property name="max-width-chars">24</property>
                                                     <property name="justify">center</property>
                                                   </object>
                                                 </child>

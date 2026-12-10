@@ -197,6 +197,13 @@ impl BoxxyStoreDialog {
             &done_btn,
         );
 
+        let refresh_weak = refresh_btn.downgrade();
+        main_stack.connect_visible_child_name_notify(move |stack| {
+            if let Some(btn) = refresh_weak.upgrade() {
+                btn.set_visible(stack.visible_child_name().as_deref() == Some("characters"));
+            }
+        });
+
         Self::spawn_live_registry_listener(&dialog, &state);
         Self::trigger_catalog_fetch(&state, false);
 

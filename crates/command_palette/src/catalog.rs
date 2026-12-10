@@ -452,6 +452,7 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
     ));
     items.push(cmd_for_id(&km, Id::Bookmarks, None));
     items.push(cmd_for_id(&km, Id::ModelSelection, None));
+    items.push(cmd_for_id(&km, Id::BoxxyStore, None));
     items.push(
         CommandItem::action("Terminal Colors", "win.terminal-colors").with_keywords([
             "palette",

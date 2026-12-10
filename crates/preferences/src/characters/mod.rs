@@ -372,14 +372,6 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         Note: If a character is removed, any of their past sessions \
         will automatically be reassigned to the first available character.",
     ));
-    let browse_store_btn = gtk::Button::builder()
-        .label("Browse Store…")
-        .action_name("win.boxxy-store")
-        .valign(gtk::Align::Center)
-        .tooltip_text("Browse and install community characters from Boxxy Store")
-        .css_classes(["suggested-action"])
-        .build();
-    chars_group.set_header_suffix(Some(&browse_store_btn));
     page.add(&chars_group);
 
     render_characters(
@@ -478,6 +470,20 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
     // === Management group ===
     let manage_group = adw::PreferencesGroup::new();
     manage_group.set_title("Manage");
+
+    let store_row = adw::ActionRow::new();
+    store_row.set_title("Boxxy Store");
+    store_row.set_subtitle("Browse and install community characters with 1-click updates");
+    let browse_store_btn = gtk::Button::builder()
+        .label("Browse Store…")
+        .action_name("win.boxxy-store")
+        .valign(gtk::Align::Center)
+        .tooltip_text("Browse and install community characters from Boxxy Store")
+        .css_classes(["suggested-action"])
+        .build();
+    store_row.add_suffix(&browse_store_btn);
+    store_row.set_activatable_widget(Some(&browse_store_btn));
+    manage_group.add(&store_row);
 
     let open_row = adw::ActionRow::new();
     open_row.set_title("Open Characters Folder");

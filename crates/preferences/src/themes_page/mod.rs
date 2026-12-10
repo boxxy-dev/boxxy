@@ -219,13 +219,19 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     community_group.set_description(Some(
         "Color-only TOML themes loaded from your Boxxy configuration directory.",
     ));
+
+    let store_themes_row = adw::ActionRow::new();
+    store_themes_row.set_title("Boxxy Store");
+    store_themes_row.set_subtitle("Browse community color schemes in Boxxy Store");
     let browse_themes_store_btn = gtk::Button::builder()
-        .label("Boxxy Store…")
+        .label("Browse Store…")
         .action_name("win.boxxy-store-themes")
         .valign(gtk::Align::Center)
         .tooltip_text("Open Themes in Boxxy Store")
         .build();
-    community_group.set_header_suffix(Some(&browse_themes_store_btn));
+    store_themes_row.add_suffix(&browse_themes_store_btn);
+    store_themes_row.set_activatable_widget(Some(&browse_themes_store_btn));
+    community_group.add(&store_themes_row);
 
     let open_folder_row = adw::ActionRow::new();
     open_folder_row.set_title("Open Themes Folder");
