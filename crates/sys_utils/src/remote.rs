@@ -16,8 +16,12 @@ use std::time::{Duration, Instant};
 /// Requesting explicit `fields` minimizes cleartext response size and omits raw public IP/ISP fields.
 const LOCATION_API_URL: &str =
     "http://ip-api.com/json/?fields=status,message,city,country,timezone";
-const FRANKFURTER_RATES_URL: &str =
-    "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,CNY,INR,BRL";
+/// Tried in order until one returns usable rates. Both serve ECB reference rates in the same
+/// JSON shape, so the second host only matters when the first is unreachable.
+const EXCHANGE_RATES_URLS: &[&str] = &[
+    "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,CNY,INR,BRL",
+    "https://allratestoday.com/api/compat/frankfurter/latest?base=USD&symbols=EUR,CNY,INR,BRL",
+];
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
@@ -257,8 +261,8 @@ async fn fetch_location_from_url(
     }
 }
 
-async fn fetch_rates_from_url(
-    url: &str,
+async fn fetch_rates_from_urls(
+    urls: &[&str],
     cache: &RwLock<CachedResource<HashMap<String, f64>>>,
     fetch_lock: &tokio::sync::Mutex<()>,
 ) {
@@ -276,20 +280,22 @@ async fn fetch_rates_from_url(
         return;
     };
 
-    match fetch_bounded_json::<FrankfurterResponse>(client, url).await {
-        Ok(payload) => {
-            if let Some(rates) = sanitize_exchange_rates(payload.rates) {
-                cache.write().record_success(rates);
-            } else {
+    for url in urls {
+        match fetch_bounded_json::<FrankfurterResponse>(client, url).await {
+            Ok(payload) => {
+                if let Some(rates) = sanitize_exchange_rates(payload.rates) {
+                    cache.write().record_success(rates);
+                    return;
+                }
                 log::warn!("Exchange rate response contained no valid positive finite rates");
-                cache.write().record_failure(Instant::now());
+            }
+            Err(e) => {
+                log::warn!("Failed to fetch live exchange rates: {e}");
             }
         }
-        Err(e) => {
-            log::warn!("Failed to fetch live exchange rates: {e}");
-            cache.write().record_failure(Instant::now());
-        }
     }
+    // Start the retry cooldown only once every source has failed.
+    cache.write().record_failure(Instant::now());
 }
 
 /// Fetches the current location context in the background (`http://ip-api.com/json/`).
@@ -306,11 +312,13 @@ pub fn get_location_context() -> Option<LocationContext> {
 /// Fetches live USD exchange rates from the ECB/Frankfurter API (`api.frankfurter.dev`)
 /// in the background and caches them in memory for the lifetime of the process.
 ///
+/// Falls through to the next entry of `EXCHANGE_RATES_URLS` when a host fails.
+///
 /// This is a mechanism-only helper: callers decide the policy (e.g. only invoking
 /// this when the user's selected currency is not USD).
 pub async fn fetch_exchange_rates() {
-    fetch_rates_from_url(
-        FRANKFURTER_RATES_URL,
+    fetch_rates_from_urls(
+        EXCHANGE_RATES_URLS,
         &EXCHANGE_RATES_CACHE,
         &FETCH_RATES_LOCK,
     )
@@ -503,14 +511,35 @@ mod tests {
             let rates_cache = RwLock::new(CachedResource::new());
             let rates_lock = tokio::sync::Mutex::new(());
 
-            fetch_rates_from_url(&rates_url, &rates_cache, &rates_lock).await;
-            fetch_rates_from_url(&rates_url, &rates_cache, &rates_lock).await;
+            fetch_rates_from_urls(&[&rates_url], &rates_cache, &rates_lock).await;
+            fetch_rates_from_urls(&[&rates_url], &rates_cache, &rates_lock).await;
             assert_eq!(rates_hits.load(Ordering::SeqCst), 1);
             let map = rates_cache.read().value.clone().expect("cached rates");
             assert_eq!(map.get("EUR"), Some(&0.91));
             assert_eq!(map.get("BRL"), Some(&5.45));
             assert!(!map.contains_key("BAD"));
             assert!(!map.contains_key("bad_lower"));
+
+            // 4. A failing first source falls through to the next one without a cooldown
+            let (down_url, down_hits) =
+                spawn_mock_http_server("503 Service Unavailable", b"{}".to_vec()).await;
+            let fallback_cache = RwLock::new(CachedResource::new());
+            let fallback_lock = tokio::sync::Mutex::new(());
+
+            fetch_rates_from_urls(&[&down_url, &rates_url], &fallback_cache, &fallback_lock).await;
+            assert_eq!(down_hits.load(Ordering::SeqCst), 1);
+            assert_eq!(rates_hits.load(Ordering::SeqCst), 2);
+            assert!(fallback_cache.read().value.is_some());
+            assert!(fallback_cache.read().last_failed_at.is_none());
+
+            // 5. The cooldown starts once every source has failed
+            let down_cache = RwLock::new(CachedResource::new());
+            let down_lock = tokio::sync::Mutex::new(());
+
+            fetch_rates_from_urls(&[&down_url, &down_url], &down_cache, &down_lock).await;
+            fetch_rates_from_urls(&[&down_url, &down_url], &down_cache, &down_lock).await;
+            assert_eq!(down_hits.load(Ordering::SeqCst), 3);
+            assert!(down_cache.read().last_failed_at.is_some());
         });
     }
 }
