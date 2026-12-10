@@ -6,21 +6,25 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub const TIPS: &[&str] = &[
-    "There is a Boxxy Extension for GNOME Shell",
-    "Type `@file` to attach files or `:character` to mention another character",
-    "Use `/resume: session` to pick up where you left off",
-    "You can change `Ctrl+/` from preferences",
+    "Get the GNOME Shell extension in Desktop Integrations",
+    "Type `@file` to attach a file or folder",
+    "Type `:character` to bring another character into the chat",
+    "Use `/resume` to pick up a past conversation",
+    "Press Enter while a character works to queue a message",
+    "Press Esc twice to interrupt a character",
+    "Press `Ctrl+Shift+B` to ask a side question while you wait",
+    "Paste or drop images and files right into the chat",
+    "Start a new chat with `/incognito` to keep it private",
+    "Use `/debate` to have two characters argue a topic",
+    "Find community characters in the Boxxy Store with `/store`",
+    "Ask a character to remind you of something in 2 minutes",
     "You can ask a character to go to sleep",
-    "Hold `Shift` while clicking an image or video to preview",
     "Characters can see your terminal output",
-    "You can DnD images to conversation if your model supports it",
-    "You can disable these tips from preferences",
-    "You can ask a character to remind you something in 2 mins",
-    "You can disable sounds from preferences",
-    "Are you using Arch, btw?",
-    "You can press Esc in the Okay state",
+    "Hold `Shift` and click a link to preview images and videos",
+    "Press `Ctrl+Shift+P` to search every Boxxy command",
     "Try editing the personality of your characters",
-    "Click BTW or press Ctrl+Shift+B to ask a side question while working",
+    "Turn off these tips and sounds in Preferences",
+    "Are you using Arch, btw?",
 ];
 
 pub const PENDING_TIPS: &[&str] = &[
