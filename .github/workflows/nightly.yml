@@ -30,7 +30,7 @@ jobs:
       - name: Build in Fedora Container
         uses: addnab/docker-run-action@v3
         with:
-          image: fedora:rawhide
+          image: fedora:44
           options: --platform linux/${{ matrix.arch }} -v ${{ github.workspace }}:/workspace -e GIT_HASH=${{ env.sha_short }}
           run: |
             set -euo pipefail
@@ -85,6 +85,15 @@ jobs:
             done
 
             echo "OK: Boxxy binaries have no direct OpenSSL dependency."
+
+            # Log highest required GLIBC symbol versions for visibility
+            for binary in boxxy-terminal boxxy-agent; do
+              echo "Highest GLIBC symbol versions for $binary:"
+              readelf -V "target/release/$binary" \
+                | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' \
+                | sort -Vu \
+                | tail -n 5 || true
+            done
 
             PKG_NAME="boxxy-terminal-nightly-linux-${{ matrix.arch }}"
             mkdir -p "${PKG_NAME}/bin"
