@@ -225,6 +225,8 @@
             <child>
               <object class="GtkCenterBox" id="action_row">
                 <property name="margin-top">4</property>
+                <!-- Shrink the centered tip before the action buttons in narrow panes -->
+                <property name="shrink-center-last">false</property>
                 <child type="start">
                   <object class="GtkBox" id="action_row_start">
                     <property name="orientation">horizontal</property>
@@ -318,6 +320,12 @@
                     <child>
                       <object class="GtkLabel" id="tip_label">
                         <property name="visible">true</property>
+                        <property name="ellipsize">end</property>
+                        <property name="max-width-chars">60</property>
+                        <property name="margin-start">12</property>
+                        <property name="margin-end">12</property>
+                        <!-- Keep the full tip reachable on hover when it is truncated -->
+                        <property name="tooltip-text" bind-source="tip_label" bind-property="label" bind-flags="sync-create"/>
                         <style>
                           <class name="dimmed"/>
                           <class name="caption"/>
