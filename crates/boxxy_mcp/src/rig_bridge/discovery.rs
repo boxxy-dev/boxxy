@@ -49,7 +49,7 @@ impl Tool for SearchMcpToolsTool {
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of tool schemas to return (default: 8, max: 20)."
+                    "description": "Maximum number of tool schemas to return (default: 8, max: 12)."
                 },
                 "offset": {
                     "type": "integer",

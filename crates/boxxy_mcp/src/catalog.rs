@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Weak};
 
@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::config::MIN_TIMEOUT_MS;
 use crate::manager::{McpClientManager, McpClientWrapper};
 use crate::rig_bridge::discovery::{CallMcpTool, SearchMcpToolsTool};
-use crate::rig_bridge::schema::translate_schema;
+use crate::rig_bridge::schema::{compact_schema_for_discovery, translate_schema};
 use crate::rig_bridge::tool::{
     DynamicMcpTool, McpToolObserver, extract_tool_description, sanitize_segment, sanitize_tool_name,
 };
@@ -30,7 +30,10 @@ pub const MAX_PINNED_INLINE_TOOLS: usize = 24;
 pub const DEFAULT_SEARCH_LIMIT: usize = 8;
 
 /// Maximum page size returned by `search_mcp_tools`.
-pub const MAX_SEARCH_LIMIT: usize = 20;
+pub const MAX_SEARCH_LIMIT: usize = 12;
+
+/// Maximum distinct tool namespace prefixes rendered per deferred server in `[MCP SERVERS]`.
+pub const MAX_DEFERRED_NAMESPACE_HINTS: usize = 36;
 
 const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -218,6 +221,7 @@ pub fn assemble_catalog_plan(
     let mut inline_tools: Vec<DynamicTool> = Vec::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut deferred_servers: Vec<(String, usize)> = Vec::new();
+    let mut deferred_with_namespaces: Vec<(String, usize, Vec<String>)> = Vec::new();
     let mut hash = FNV1A_64_OFFSET;
 
     hash = fnv1a_64_str(hash, if all_fit_inline { "inline_all" } else { "adaptive" });
@@ -240,7 +244,7 @@ pub fn assemble_catalog_plan(
                 );
             }
         } else if server.always_inline {
-            let mut deferred_overflow = 0usize;
+            let mut overflow_tools: Vec<&CatalogToolEntry> = Vec::new();
             for entry in &server.tools {
                 if inline_tools.len() < MAX_PINNED_INLINE_TOOLS {
                     try_push_inline_tool(
@@ -253,27 +257,31 @@ pub fn assemble_catalog_plan(
                         &mut hash,
                     );
                 } else {
-                    deferred_overflow += 1;
+                    overflow_tools.push(entry);
                 }
             }
-            if deferred_overflow > 0 {
-                deferred_servers.push((server.server_name.clone(), deferred_overflow));
+            if !overflow_tools.is_empty() {
+                let count = overflow_tools.len();
+                let namespaces = summarize_tool_namespaces(overflow_tools.into_iter());
+                deferred_servers.push((server.server_name.clone(), count));
+                deferred_with_namespaces.push((server.server_name.clone(), count, namespaces));
             }
         } else {
-            deferred_servers.push((server.server_name.clone(), server.tools.len()));
+            let count = server.tools.len();
+            let namespaces = summarize_tool_namespaces(server.tools.iter());
+            deferred_servers.push((server.server_name.clone(), count));
+            deferred_with_namespaces.push((server.server_name.clone(), count, namespaces));
         }
     }
 
+    let preamble_section = render_deferred_preamble_with_namespaces(&deferred_with_namespaces);
+
     hash = fnv1a_64_str(hash, "deferred_section");
-    for (srv_name, count) in &deferred_servers {
-        hash = fnv1a_64_str(hash, srv_name);
-        hash = fnv1a_64_u64(hash, *count as u64);
-    }
+    hash = fnv1a_64_str(hash, &preamble_section);
     if hash == 0 {
         hash = 1;
     }
 
-    let preamble_section = render_deferred_preamble(&deferred_servers);
     let discovery_tools = (!deferred_servers.is_empty()).then(|| {
         (
             SearchMcpToolsTool {
@@ -334,9 +342,43 @@ fn try_push_inline_tool(
     }
 }
 
+/// Extracts sorted, deduplicated leading tool namespace prefixes (e.g. `app`, `window`, `mail`)
+/// from a server's tools so deferred discovery preambles orient the LLM on Turn 1.
+fn summarize_tool_namespaces<'a>(tools: impl Iterator<Item = &'a CatalogToolEntry>) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for entry in tools {
+        let raw = entry.mcp_tool.name.trim();
+        let Some(first_seg) = raw
+            .split(['_', '-', '.', '/'])
+            .find(|seg| !seg.is_empty())
+        else {
+            continue;
+        };
+        // Only record a prefix when the tool name actually uses a multi-segment namespace
+        // (e.g. `app_launch` -> `app`, `window_list` -> `window`).
+        if first_seg.len() < raw.len() {
+            set.insert(first_seg.to_lowercase());
+        }
+    }
+    set.into_iter().collect()
+}
+
 /// Renders the compact, byte-stable `[MCP SERVERS]` system prompt block for deferred servers.
 #[must_use]
 pub fn render_deferred_preamble(deferred_servers: &[(String, usize)]) -> String {
+    let lifted: Vec<(String, usize, Vec<String>)> = deferred_servers
+        .iter()
+        .map(|(name, count)| (name.clone(), *count, Vec::new()))
+        .collect();
+    render_deferred_preamble_with_namespaces(&lifted)
+}
+
+/// Renders the byte-stable `[MCP SERVERS]` system prompt block including sorted tool namespace
+/// prefixes per deferred server so models query exact domains on the first `search_mcp_tools` call.
+#[must_use]
+pub fn render_deferred_preamble_with_namespaces(
+    deferred_servers: &[(String, usize, Vec<String>)],
+) -> String {
     if deferred_servers.is_empty() {
         return String::new();
     }
@@ -345,9 +387,19 @@ pub fn render_deferred_preamble(deferred_servers: &[(String, usize)]) -> String 
         "[MCP SERVERS]\n\
         The following MCP servers are connected via deferred discovery. Call `search_mcp_tools` to inspect a tool's exact name and JSON schema before invoking it with `call_mcp_tool`:",
     );
-    for (server_name, count) in deferred_servers {
+    for (server_name, count, namespaces) in deferred_servers {
         let noun = if *count == 1 { "tool" } else { "tools" };
         let _ = write!(out, "\n- {server_name} ({count} {noun})");
+        if !namespaces.is_empty() {
+            let shown = namespaces.len().min(MAX_DEFERRED_NAMESPACE_HINTS);
+            let joined = namespaces[..shown].join(", ");
+            let extra = namespaces.len().saturating_sub(shown);
+            if extra > 0 {
+                let _ = write!(out, " — prefixes: {joined}, +{extra} more");
+            } else {
+                let _ = write!(out, " — prefixes: {joined}");
+            }
+        }
     }
     out
 }
@@ -368,11 +420,16 @@ pub fn search_catalog(snapshot: &[ServerCatalogEntry], query: &McpSearchQuery) -
         .split_once("__")
         .map_or(q_lower.as_str(), |(_, rest)| rest.trim());
 
-    let tokens: Vec<&str> = q_lower
+    let mut tokens: Vec<&str> = Vec::new();
+    for tok in q_lower
         .split(char::is_whitespace)
-        .map(str::trim)
+        .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric() && c != '_'))
         .filter(|t| !t.is_empty())
-        .collect();
+    {
+        if !tokens.contains(&tok) {
+            tokens.push(tok);
+        }
+    }
 
     let mut scored: Vec<(u32, &ServerCatalogEntry, &CatalogToolEntry)> = Vec::new();
 
@@ -430,7 +487,7 @@ pub fn search_catalog(snapshot: &[ServerCatalogEntry], query: &McpSearchQuery) -
             tool: t.mcp_tool.name.to_string(),
             description: t.description.clone(),
             read_only: t.read_only,
-            input_schema: t.translated_schema.clone(),
+            input_schema: compact_schema_for_discovery(&t.translated_schema),
         })
         .collect();
 
@@ -444,6 +501,146 @@ pub fn search_catalog(snapshot: &[ServerCatalogEntry], query: &McpSearchQuery) -
     }
 }
 
+struct IndexedToolFields {
+    name_lower: String,
+    full_norm_lower: String,
+    title_lower: String,
+    desc_lower: String,
+    name_segments: Vec<String>,
+    name_stems: Vec<String>,
+    title_words: Vec<String>,
+    title_stems: Vec<String>,
+    prop_names: Vec<String>,
+    prop_segments: Vec<String>,
+    prop_stems: Vec<String>,
+    desc_words: Vec<String>,
+    desc_stems: Vec<String>,
+}
+
+impl IndexedToolFields {
+    fn from_tool(tool: &CatalogToolEntry) -> Self {
+        let name_lower = tool.mcp_tool.name.to_lowercase();
+        let full_norm_lower = tool.normalized_name.to_lowercase();
+        let title_lower = tool
+            .mcp_tool
+            .title
+            .as_deref()
+            .or_else(|| {
+                tool.mcp_tool
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| a.title.as_deref())
+            })
+            .unwrap_or("")
+            .to_lowercase();
+        let desc_lower = tool.description.to_lowercase();
+
+        let name_segments: Vec<String> = name_lower
+            .split(['_', '-', '.', '/'])
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        let name_stems = name_segments.iter().map(|s| stem_search_token(s)).collect();
+
+        let title_words: Vec<String> = split_word_tokens(&title_lower)
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        let title_stems = title_words.iter().map(|w| stem_search_token(w)).collect();
+
+        let prop_names: Vec<String> = tool
+            .translated_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map_or_default(|props| props.keys().map(|k| k.to_lowercase()).collect());
+        let prop_segments: Vec<String> = prop_names
+            .iter()
+            .flat_map(|p| p.split(['_', '-', '.', '/']))
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        let prop_stems = prop_segments.iter().map(|s| stem_search_token(s)).collect();
+
+        let desc_words: Vec<String> = split_word_tokens(&desc_lower)
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        let desc_stems = desc_words.iter().map(|w| stem_search_token(w)).collect();
+
+        Self {
+            name_lower,
+            full_norm_lower,
+            title_lower,
+            desc_lower,
+            name_segments,
+            name_stems,
+            title_words,
+            title_stems,
+            prop_names,
+            prop_segments,
+            prop_stems,
+            desc_words,
+            desc_stems,
+        }
+    }
+
+    fn score_token(&self, tok: &str) -> u32 {
+        let sub_tokens = split_word_tokens(tok);
+        let tok_stem = stem_search_token(tok);
+        let has_non_ascii = !tok.is_ascii();
+        let mut pts = 0u32;
+
+        // 1. Tool name match (exact segment > stem segment > compound token > long substring).
+        if self.name_segments.iter().any(|s| s == tok) {
+            pts += 900;
+        } else if !tok_stem.is_empty() && self.name_stems.iter().any(|s| s == &tok_stem) {
+            pts += 720;
+        } else if sub_tokens.len() > 1
+            && sub_tokens.iter().all(|st| {
+                self.name_segments.iter().any(|s| s == st)
+                    || self.name_stems.contains(&stem_search_token(st))
+            })
+        {
+            pts += 850;
+        } else if (tok.len() >= 4 || has_non_ascii) && self.name_lower.contains(tok) {
+            pts += 380;
+        }
+
+        // 2. Human-readable tool title match (word-boundary / stem).
+        if !self.title_words.is_empty() {
+            if self.title_words.iter().any(|w| w == tok) {
+                pts += 350;
+            } else if (!tok_stem.is_empty() && self.title_stems.iter().any(|s| s == &tok_stem))
+                || (has_non_ascii && self.title_lower.contains(tok))
+            {
+                pts += 260;
+            }
+        }
+
+        // 3. Input schema property match (exact property > segment > stem).
+        if self.prop_names.iter().any(|p| p == tok) {
+            pts += 320;
+        } else if self.prop_segments.iter().any(|s| s == tok) {
+            pts += 220;
+        } else if !tok_stem.is_empty() && self.prop_stems.iter().any(|s| s == &tok_stem) {
+            pts += 170;
+        }
+
+        // 4. Description word-boundary & stem match (prevents substring false positives such as
+        // `"files"` matching `"PowerProfilesDaemon"` or `"open"` matching `"unopened"`).
+        // Non-ASCII / CJK scripts without whitespace boundaries retain direct substring matching.
+        if self.desc_words.iter().any(|w| w == tok) {
+            pts += 130;
+        } else if !tok_stem.is_empty() && self.desc_stems.iter().any(|s| s == &tok_stem) {
+            pts += 95;
+        } else if has_non_ascii && self.desc_lower.contains(tok) {
+            pts += 110;
+        }
+
+        pts
+    }
+}
+
 fn score_tool_match(
     server_lower: &str,
     server_slug: &str,
@@ -452,91 +649,47 @@ fn score_tool_match(
     q_stripped: &str,
     tokens: &[&str],
 ) -> u32 {
-    let name_lower = tool.mcp_tool.name.to_lowercase();
-    let full_norm_lower = tool.normalized_name.to_lowercase();
-    let title_lower = tool
-        .mcp_tool
-        .title
-        .as_deref()
-        .or_else(|| {
-            tool.mcp_tool
-                .annotations
-                .as_ref()
-                .and_then(|a| a.title.as_deref())
-        })
-        .unwrap_or("")
-        .to_lowercase();
-    let desc_lower = tool.description.to_lowercase();
-
-    let prop_names: Vec<String> = tool
-        .translated_schema
-        .get("properties")
-        .and_then(Value::as_object)
-        .map_or_default(|props| props.keys().map(|k| k.to_lowercase()).collect());
+    let fields = IndexedToolFields::from_tool(tool);
 
     let mut score = 0u32;
-    let mut substantive_hit = false;
-
-    if name_lower == q_lower || name_lower == q_stripped || full_norm_lower == q_lower {
-        score += 10_000;
-        substantive_hit = true;
-    } else if name_lower.starts_with(q_lower) || (!q_stripped.is_empty() && name_lower.starts_with(q_stripped)) {
-        score += 5_000;
-        substantive_hit = true;
-    } else if name_lower.contains(q_lower) || (!q_stripped.is_empty() && name_lower.contains(q_stripped)) {
-        score += 2_500;
-        substantive_hit = true;
-    }
-
+    let mut substantive_tokens = 0usize;
     let mut matched_tokens = 0usize;
     let mut server_bonus = 0u32;
+
+    if fields.name_lower == q_lower
+        || fields.name_lower == q_stripped
+        || fields.full_norm_lower == q_lower
+    {
+        score += 10_000;
+        substantive_tokens = tokens.len().max(1);
+    } else if fields.name_lower.starts_with(q_lower)
+        || (!q_stripped.is_empty() && fields.name_lower.starts_with(q_stripped))
+    {
+        score += 5_000;
+        substantive_tokens = 1;
+    } else if fields.name_lower.contains(q_lower)
+        || (!q_stripped.is_empty() && fields.name_lower.contains(q_stripped))
+    {
+        score += 2_500;
+        substantive_tokens = 1;
+    }
 
     for &raw_tok in tokens {
         let tok = raw_tok
             .split_once("__")
             .map_or(raw_tok, |(_, rest)| if rest.is_empty() { raw_tok } else { rest });
-        let mut tok_matched = false;
-
-        if name_lower
-            .split(['_', '-', '.', '/'])
-            .any(|seg| !seg.is_empty() && seg == tok)
-        {
-            score += 800;
-            substantive_hit = true;
-            tok_matched = true;
-        } else if name_lower.contains(tok) {
-            score += 500;
-            substantive_hit = true;
-            tok_matched = true;
-        }
-
-        if !title_lower.is_empty() && title_lower.contains(tok) {
-            score += 350;
-            substantive_hit = true;
-            tok_matched = true;
-        }
-
-        if prop_names.iter().any(|p| p == tok) {
-            score += 250;
-            substantive_hit = true;
-            tok_matched = true;
-        } else if prop_names.iter().any(|p| p.contains(tok)) {
-            score += 150;
-            substantive_hit = true;
-            tok_matched = true;
-        }
-
-        if desc_lower.contains(tok) {
-            score += 80;
-            substantive_hit = true;
-            tok_matched = true;
+        let tok_pts = fields.score_token(tok);
+        let mut tok_matched = tok_pts > 0;
+        if tok_pts > 0 {
+            score += tok_pts;
+            substantive_tokens += 1;
         }
 
         let tok_slug = normalize_lookup_slug(tok);
         if server_lower == tok || (!tok_slug.is_empty() && server_slug == tok_slug) {
             server_bonus += 40;
             tok_matched = true;
-        } else if server_lower.contains(tok) {
+        } else if (tok.len() >= 3 || !tok.is_ascii()) && server_lower.contains(tok) {
             server_bonus += 20;
             tok_matched = true;
         }
@@ -546,7 +699,7 @@ fn score_tool_match(
         }
     }
 
-    if !substantive_hit {
+    if substantive_tokens == 0 {
         // Allow single-token server-name queries (e.g. `query: "blender"`) to list that server's tools.
         if tokens.len() == 1 && server_bonus > 0 {
             return server_bonus;
@@ -555,11 +708,87 @@ fn score_tool_match(
     }
 
     score += server_bonus;
+
+    // Progressive multi-token coverage bonus so tools matching 3/4 query concepts outrank
+    // tools matching only 1/4 concepts, even before 100% coverage is reached.
+    if substantive_tokens > 1 {
+        let extra = u32::try_from(substantive_tokens - 1).unwrap_or(0);
+        score += extra.saturating_mul(550);
+    }
     if tokens.len() > 1 && matched_tokens == tokens.len() {
-        score += 1_200;
+        score += 900;
     }
 
     score
+}
+
+/// Splits lowercase text into contiguous alphanumeric word tokens (treating `_`, `-`, `/`, `.`,
+/// punctuation, and whitespace as word boundaries so `"org.gnome.Nautilus"` yields
+/// `["org", "gnome", "nautilus"]` while `"PowerProfilesDaemon"` stays `"powerprofilesdaemon"`).
+fn split_word_tokens(lower: &str) -> Vec<&str> {
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Lightweight deterministic ASCII plural/inflection normalizer for tool discovery queries.
+///
+/// Maps common English inflections (`files` <-> `file`, `windows` <-> `window`,
+/// `directories` <-> `directory`, `launching`/`launched`/`launches` <-> `launch`,
+/// `opening`/`opened` <-> `open`) to a shared stem without false-matching unrelated roots
+/// (e.g. `files` -> `file` does NOT match `profiles` -> `profil`).
+fn stem_search_token(word: &str) -> String {
+    if word.len() < 4 || !word.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return word.to_string();
+    }
+
+    let mut s = if word.len() >= 5 && let Some(prefix) = word.strip_suffix("ies") {
+        format!("{prefix}y")
+    } else if word.len() >= 6 && let Some(prefix) = word.strip_suffix("ing") {
+        collapse_doubled_stop(prefix).to_string()
+    } else if word.len() >= 5 && let Some(prefix) = word.strip_suffix("ed") {
+        collapse_doubled_stop(prefix).to_string()
+    } else if word.len() >= 5 && word.ends_with("es") {
+        if word.ends_with("ches")
+            || word.ends_with("shes")
+            || word.ends_with("xes")
+            || word.ends_with("zes")
+            || word.ends_with("sses")
+        {
+            word[..word.len() - 2].to_string()
+        } else {
+            word[..word.len() - 1].to_string()
+        }
+    } else if !word.ends_with("ss")
+        && !word.ends_with("us")
+        && !word.ends_with("is")
+        && let Some(prefix) = word.strip_suffix('s')
+    {
+        prefix.to_string()
+    } else {
+        word.to_string()
+    };
+
+    // Align silent-e verb roots (`close` <-> `closing`, `create` <-> `creating`, `workspace` <-> `workspaces`)
+    // while keeping 4-char roots (`file`, `move`, `name`, `code`, `node`, `pane`) intact.
+    if s.len() >= 5 && s.ends_with('e') && !s.ends_with("ee") {
+        s.pop();
+    }
+
+    s
+}
+
+fn collapse_doubled_stop(stem: &str) -> &str {
+    let bytes = stem.as_bytes();
+    if bytes.len() >= 4 {
+        let last = bytes[bytes.len() - 1];
+        let prev = bytes[bytes.len() - 2];
+        if last == prev && matches!(last, b'b' | b'd' | b'g' | b'm' | b'n' | b'p' | b'r' | b't') {
+            return &stem[..stem.len() - 1];
+        }
+    }
+    stem
 }
 
 /// Resolves a server entry by exact name, case-insensitive name, `sanitize_segment` slug, or
@@ -1064,5 +1293,115 @@ mod tests {
         let suggestions = suggest_closest_tools(&entry, "get_scne_info", 3);
         assert_ne!(suggestions, [] as [String; 0]);
         assert_eq!(suggestions[0], "get_scene_info");
+    }
+
+    #[test]
+    fn search_catalog_enforces_word_boundaries_stemming_and_multi_concept_coverage() {
+        let tools = vec![
+            make_tool(
+                "item_activate",
+                "Activate or open an installed catalog entry in a dedicated pane or directory.",
+                &json!({
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" },
+                        "new_pane": { "type": ["boolean", "null"] }
+                    },
+                    "required": ["target"]
+                }),
+            ),
+            make_tool(
+                "pane_inspect",
+                "Inspect geometry of an active pane by numeric identifier.",
+                &json!({
+                    "type": "object",
+                    "properties": {
+                        "pane_id": { "type": "integer", "format": "uint64", "minimum": 0 }
+                    },
+                    "required": ["pane_id"]
+                }),
+            ),
+            make_tool(
+                "profile_set_mode",
+                "Switch background PowerProfilesService profile without opening dialogs.",
+                &json!({
+                    "type": "object",
+                    "properties": {
+                        "profile": { "type": "string" }
+                    },
+                    "required": ["profile"]
+                }),
+            ),
+            make_tool(
+                "adapter_status",
+                "Inspect StorageManager link profiles and active connection status.",
+                &json!({ "type": "object", "properties": {} }),
+            ),
+        ];
+
+        let suite = ServerCatalogEntry::from_raw_tools(
+            "Workspace Suite".to_string(),
+            5_000,
+            false,
+            Weak::new(),
+            tools,
+        );
+
+        // `"files"` must NOT false-match `"PowerProfilesService"` or `"profiles"`,
+        // and `"manager"` must NOT false-match `"StorageManager"`.
+        let noise_check = search_catalog(
+            std::slice::from_ref(&suite),
+            &McpSearchQuery {
+                server: Some("Workspace Suite".to_string()),
+                query: Some("files manager".to_string()),
+                limit: Some(8),
+                offset: Some(0),
+            },
+        );
+        assert_eq!(noise_check.total, 0);
+
+        // Multi-token inflection query (`"entries opening panes directories"`) matches stems
+        // (`entry`, `open`, `pane`, `directory`) and ranks the 4-concept tool above the 1-concept tool.
+        let ranked = search_catalog(
+            std::slice::from_ref(&suite),
+            &McpSearchQuery {
+                server: Some("Workspace Suite".to_string()),
+                query: Some("entries opening panes directories".to_string()),
+                limit: Some(8),
+                offset: Some(0),
+            },
+        );
+        assert_eq!(ranked.items[0].tool, "item_activate");
+        // Optional nullable property is compacted in discovery output.
+        assert_eq!(
+            ranked.items[0].input_schema["properties"]["new_pane"]["type"],
+            "boolean"
+        );
+
+        // Deferred preamble advertises sorted tool namespace prefixes.
+        let extra_tools: Vec<McpToolDefinition> = (1..=9)
+            .map(|i| {
+                let prefix = if i % 2 == 0 { "catalog" } else { "panel" };
+                make_tool(&format!("{prefix}_action_{i}"), "Action", &json!({}))
+            })
+            .collect();
+        let deferred_srv = ServerCatalogEntry::from_raw_tools(
+            "Workspace Suite".to_string(),
+            5_000,
+            false,
+            Weak::new(),
+            extra_tools,
+        );
+        let plan = assemble_catalog_plan(
+            std::slice::from_ref(&deferred_srv),
+            McpClientManager::new(),
+            None,
+        );
+        assert!(
+            plan.preamble_section
+                .contains("- Workspace Suite (9 tools) — prefixes: catalog, panel"),
+            "unexpected preamble: {}",
+            plan.preamble_section
+        );
     }
 }

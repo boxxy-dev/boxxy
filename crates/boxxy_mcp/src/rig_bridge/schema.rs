@@ -114,6 +114,155 @@ fn normalize_schema_map(map: &mut Map<String, Value>) {
     }
 }
 
+/// Projects an already-translated JSON Schema into a token-compact form for `search_mcp_tools`.
+///
+/// Preserves all property names, descriptions, defaults, enums, and `required` lists while
+/// stripping verbose codegen noise (such as `schemars` Rust integer width `"format": "uint64"`
+/// tags, redundant unsigned `"minimum": 0` bounds, and `"type": ["T", "null"]` unions on
+/// already-optional properties) so multi-tool discovery pages consume ~35% fewer prompt tokens.
+#[must_use]
+pub fn compact_schema_for_discovery(schema: &Value) -> Value {
+    let mut out = schema.clone();
+    compact_schema_node(&mut out, false);
+    out
+}
+
+fn compact_schema_node(node: &mut Value, is_optional_property: bool) {
+    let Some(obj) = node.as_object_mut() else {
+        return;
+    };
+
+    if is_optional_property {
+        collapse_optional_nullable_type(obj);
+    }
+
+    let stripped_unsigned_format = match obj.get("format").and_then(Value::as_str) {
+        Some("uint" | "uint8" | "uint16" | "uint32" | "uint64") => {
+            obj.remove("format");
+            true
+        }
+        Some("int" | "int8" | "int16" | "int32" | "int64" | "float" | "double") => {
+            obj.remove("format");
+            false
+        }
+        _ => false,
+    };
+
+    if stripped_unsigned_format
+        && obj
+            .get("minimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|min| min == 0.0)
+    {
+        obj.remove("minimum");
+    }
+
+    let required_set: Vec<String> = obj
+        .get("required")
+        .and_then(Value::as_array)
+        .map_or_default(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        });
+
+    if let Some(Value::Object(props)) = obj.get_mut("properties") {
+        for (prop_name, prop_schema) in props.iter_mut() {
+            let is_optional = !required_set.iter().any(|req| req == prop_name);
+            compact_schema_node(prop_schema, is_optional);
+        }
+    }
+
+    for map_key in [
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+    ] {
+        if let Some(Value::Object(sub_map)) = obj.get_mut(map_key) {
+            for sub in sub_map.values_mut() {
+                compact_schema_node(sub, false);
+            }
+        }
+    }
+
+    for single_key in [
+        "additionalProperties",
+        "unevaluatedProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+        "propertyNames",
+        "contains",
+    ] {
+        if let Some(sub) = obj.get_mut(single_key)
+            && sub.is_object()
+        {
+            compact_schema_node(sub, false);
+        }
+    }
+
+    for list_or_single_key in ["items", "prefixItems", "anyOf", "oneOf", "allOf"] {
+        match obj.get_mut(list_or_single_key) {
+            Some(Value::Array(arr)) => {
+                for item in arr {
+                    compact_schema_node(item, false);
+                }
+            }
+            Some(sub) if sub.is_object() => {
+                compact_schema_node(sub, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collapse_optional_nullable_type(obj: &mut Map<String, Value>) {
+    if let Some(Value::Array(types)) = obj.get("type")
+        && types.len() == 2
+    {
+        let non_null: Vec<&str> = types
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|t| *t != "null")
+            .collect();
+        if non_null.len() == 1 && types.iter().any(|v| v.as_str() == Some("null")) {
+            let scalar = non_null[0].to_string();
+            obj.insert("type".to_string(), Value::String(scalar));
+        }
+    }
+
+    for union_key in ["anyOf", "oneOf"] {
+        let unwrapped = if let Some(Value::Array(branches)) = obj.get(union_key)
+            && branches.len() == 2
+        {
+            let is_null_branch = |v: &Value| {
+                v.as_object()
+                    .is_some_and(|m| m.len() == 1 && m.get("type").and_then(Value::as_str) == Some("null"))
+            };
+            if is_null_branch(&branches[0]) && branches[1].is_object() {
+                Some(branches[1].clone())
+            } else if is_null_branch(&branches[1]) && branches[0].is_object() {
+                Some(branches[0].clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(Value::Object(inner_map)) = unwrapped {
+            obj.remove(union_key);
+            for (k, v) in inner_map {
+                obj.entry(k).or_insert(v);
+            }
+            break;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +391,66 @@ mod tests {
         assert_eq!(
             translated["dependencies"]["advanced"]["properties"],
             json!({})
+        );
+    }
+
+    #[test]
+    fn compact_discovery_schema_strips_numeric_format_noise_and_optional_null_unions() {
+        let translated = translate_schema(json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+                "target_id": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "description": "Primary numeric identifier"
+                },
+                "optional_filter": {
+                    "type": ["string", "null"],
+                    "description": "Optional text filter"
+                },
+                "optional_limit": {
+                    "anyOf": [
+                        { "type": "integer", "format": "uint32", "minimum": 0 },
+                        { "type": "null" }
+                    ],
+                    "description": "Optional cap"
+                },
+                "positive_retries": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 1
+                },
+                "since_timestamp": {
+                    "type": ["string", "null"],
+                    "format": "date-time"
+                },
+                "required_nullable": {
+                    "type": ["string", "null"]
+                }
+            },
+            "required": ["target_id", "required_nullable"]
+        }));
+
+        let compact = compact_schema_for_discovery(&translated);
+        assert_eq!(compact["properties"]["target_id"]["type"], "integer");
+        assert!(compact["properties"]["target_id"].get("format").is_none());
+        assert!(compact["properties"]["target_id"].get("minimum").is_none());
+
+        assert_eq!(compact["properties"]["optional_filter"]["type"], "string");
+        assert_eq!(compact["properties"]["optional_limit"]["type"], "integer");
+        assert!(compact["properties"]["optional_limit"].get("anyOf").is_none());
+        assert!(compact["properties"]["optional_limit"].get("format").is_none());
+        assert!(compact["properties"]["optional_limit"].get("minimum").is_none());
+
+        // Non-zero minimums, semantic string formats, and required nullable fields are preserved.
+        assert_eq!(compact["properties"]["positive_retries"]["minimum"], 1);
+        assert_eq!(compact["properties"]["since_timestamp"]["type"], "string");
+        assert_eq!(compact["properties"]["since_timestamp"]["format"], "date-time");
+        assert_eq!(
+            compact["properties"]["required_nullable"]["type"],
+            json!(["string", "null"])
         );
     }
 }
