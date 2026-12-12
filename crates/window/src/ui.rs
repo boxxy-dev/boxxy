@@ -537,7 +537,6 @@ impl AppWindow {
             active_broadcast_toast: None,
             active_asset_update_toast: None,
             open_news_dialog: None,
-            open_asset_updates_dialog: None,
             open_store_dialog: None,
             pending_daemon_notifications: std::collections::VecDeque::new(),
             last_notified_broken_default: None,

@@ -1,5 +1,4 @@
 pub mod asset_updates;
-pub mod asset_updates_dialog;
 pub mod broadcast;
 pub mod broadcast_dialog;
 pub mod claw;
@@ -225,11 +224,11 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             drop(inner);
             asset_updates::check_pending_asset_updates(inner_ref);
         }
-        AppInput::OpenAssetUpdates => {
-            asset_updates_dialog::open_asset_updates_dialog(inner_ref, &mut inner);
+        AppInput::OpenAssetUpdates { force_check } => {
+            store::open_store_dialog(&mut inner, Some("updates"), None, force_check);
         }
-        AppInput::AssetUpdatesClosed => {
-            asset_updates_dialog::handle_asset_updates_closed(&mut inner);
+        AppInput::DismissActiveAssetUpdateToast => {
+            asset_updates::teardown_active_toast_programmatically(&mut inner);
         }
         AppInput::OpenInFiles => {
             if let Some(tc) = inner.active_tab() {
@@ -441,7 +440,12 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
             initial_tab,
             focus_slug,
         } => {
-            store::open_store_dialog(&mut inner, initial_tab.as_deref(), focus_slug.as_deref());
+            store::open_store_dialog(
+                &mut inner,
+                initial_tab.as_deref(),
+                focus_slug.as_deref(),
+                false,
+            );
         }
         AppInput::StoreClosed => {
             store::handle_store_closed(&mut inner);

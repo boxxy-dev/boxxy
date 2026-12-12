@@ -9,6 +9,7 @@ use crate::schema::{
 };
 use crate::ui::banner::StoreTextureCache;
 use crate::ui::detail::DetailView;
+use crate::ui::updates::UpdatesTabController;
 use gtk4 as gtk;
 use gtk4::gio;
 use gtk4::glib;
@@ -25,6 +26,7 @@ const THEME_API_DOCS_URL: &str = "https://boxxy.dev/theme-api/";
 const STANDALONE_UNIVERSE_KEY: &str = "_standalone";
 
 type VoidCallbackSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+type BadgeCallbackSlot = RefCell<Option<Rc<dyn Fn(u32)>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusFilter {
@@ -54,8 +56,8 @@ struct RowEntry {
 struct StoreDialogState {
     client: StoreClient,
     tex_cache: StoreTextureCache,
+    main_stack: adw::ViewStack,
     toast_overlay: adw::ToastOverlay,
-    characters_stack_page: adw::ViewStackPage,
     status_banner: gtk::Box,
     status_banner_lbl: gtk::Label,
     search_entry: gtk::SearchEntry,
@@ -68,6 +70,7 @@ struct StoreDialogState {
     empty_list_lbl: gtk::Label,
     character_list: gtk::ListBox,
     character_detail_card: gtk::Box,
+    store_footer_links_box: gtk::Box,
     update_all_btn: gtk::Button,
     detail: DetailView,
 
@@ -77,17 +80,20 @@ struct StoreDialogState {
     universe_keys: RefCell<Vec<String>>,
     selected_slug: RefCell<Option<String>>,
     fetch_gen: Cell<u64>,
+    is_fetching_catalog: Cell<bool>,
     is_syncing_list: Cell<bool>,
     is_syncing_universe: Cell<bool>,
     on_catalog_mutated: VoidCallbackSlot,
+    fallback_updates_badge: BadgeCallbackSlot,
 }
 
-/// Native GTK4 / Libadwaita Boxxy Store browser dialog (`Characters` and `Themes`).
+/// Native GTK4 / Libadwaita Boxxy Store browser dialog (`Characters`, `Themes`, and `Asset Updates`).
 #[derive(Clone)]
 pub struct BoxxyStoreDialog {
     dialog: adw::Dialog,
     main_stack: adw::ViewStack,
     state: Rc<StoreDialogState>,
+    updates: Rc<UpdatesTabController>,
 }
 
 impl Default for BoxxyStoreDialog {
@@ -118,8 +124,6 @@ impl BoxxyStoreDialog {
         let dialog: adw::Dialog = builder.object("store_dialog").unwrap();
         let toast_overlay: adw::ToastOverlay = builder.object("toast_overlay").unwrap();
         let main_stack: adw::ViewStack = builder.object("main_stack").unwrap();
-        let characters_stack_page: adw::ViewStackPage =
-            builder.object("characters_stack_page").unwrap();
         let status_banner: gtk::Box = builder.object("status_banner").unwrap();
         let status_banner_lbl: gtk::Label = builder.object("status_banner_lbl").unwrap();
         let banner_retry_btn: gtk::Button = builder.object("banner_retry_btn").unwrap();
@@ -136,6 +140,7 @@ impl BoxxyStoreDialog {
         let character_detail_card: gtk::Box = builder.object("character_detail_card").unwrap();
         let open_themes_folder_btn: gtk::Button = builder.object("open_themes_folder_btn").unwrap();
         let open_theme_docs_btn: gtk::Button = builder.object("open_theme_docs_btn").unwrap();
+        let store_footer_links_box: gtk::Box = builder.object("store_footer_links_box").unwrap();
         let browse_web_link_lbl: gtk::Label = builder.object("browse_web_link_lbl").unwrap();
         let open_chars_folder_link_lbl: gtk::Label =
             builder.object("open_chars_folder_link_lbl").unwrap();
@@ -152,8 +157,8 @@ impl BoxxyStoreDialog {
         let state = Rc::new(StoreDialogState {
             client,
             tex_cache: StoreTextureCache::new(),
-            toast_overlay,
-            characters_stack_page,
+            main_stack: main_stack.clone(),
+            toast_overlay: toast_overlay.clone(),
             status_banner,
             status_banner_lbl,
             search_entry: search_entry.clone(),
@@ -166,6 +171,7 @@ impl BoxxyStoreDialog {
             empty_list_lbl,
             character_list: character_list.clone(),
             character_detail_card,
+            store_footer_links_box,
             update_all_btn: update_all_btn.clone(),
             detail,
             rows: RefCell::new(Vec::new()),
@@ -174,14 +180,51 @@ impl BoxxyStoreDialog {
             universe_keys: RefCell::new(vec!["all".to_string()]),
             selected_slug: RefCell::new(None),
             fetch_gen: Cell::new(0),
+            is_fetching_catalog: Cell::new(false),
             is_syncing_list: Cell::new(false),
             is_syncing_universe: Cell::new(false),
             on_catalog_mutated: Rc::new(RefCell::new(None)),
+            fallback_updates_badge: RefCell::new(None),
         });
+
+        let updates = {
+            let st_weak = Rc::downgrade(&state);
+            let on_focus_character: Rc<dyn Fn(&str)> = Rc::new(move |slug| {
+                if let Some(st) = st_weak.upgrade() {
+                    Self::focus_character_in_state(&st, slug);
+                }
+            });
+            let stack_weak = main_stack.downgrade();
+            let on_switch_tab: Rc<dyn Fn(&str)> = Rc::new(move |tab| {
+                if let Some(stack) = stack_weak.upgrade() {
+                    stack.set_visible_child_name(tab);
+                }
+            });
+            UpdatesTabController::from_builder(
+                &builder,
+                &dialog,
+                &main_stack,
+                &toast_overlay,
+                &refresh_btn,
+                &done_btn,
+                on_focus_character,
+                on_switch_tab,
+            )
+        };
+
+        {
+            let updates_weak = Rc::downgrade(&updates);
+            *state.fallback_updates_badge.borrow_mut() = Some(Rc::new(move |count| {
+                if let Some(u) = updates_weak.upgrade() {
+                    u.set_fallback_character_updates_badge(count);
+                }
+            }));
+        }
 
         Self::wire_controls(
             &dialog,
             &state,
+            &updates,
             &banner_retry_btn,
             &error_retry_btn,
             &search_entry,
@@ -197,12 +240,41 @@ impl BoxxyStoreDialog {
             &done_btn,
         );
 
-        let refresh_weak = refresh_btn.downgrade();
-        main_stack.connect_visible_child_name_notify(move |stack| {
-            if let Some(btn) = refresh_weak.upgrade() {
-                btn.set_visible(stack.visible_child_name().as_deref() == Some("characters"));
-            }
-        });
+        {
+            let refresh_weak = refresh_btn.downgrade();
+            let st_weak = Rc::downgrade(&state);
+            let updates_weak = Rc::downgrade(&updates);
+            main_stack.connect_visible_child_name_notify(move |stack| {
+                let visible = stack.visible_child_name();
+                let tab = visible.as_deref();
+                if let Some(btn) = refresh_weak.upgrade() {
+                    match tab {
+                        Some("characters") => {
+                            btn.set_visible(true);
+                            btn.set_tooltip_text(Some("Refresh catalog from Boxxy Store"));
+                            let busy = st_weak.upgrade().is_some_and(|s| s.is_fetching_catalog.get());
+                            btn.set_sensitive(!busy);
+                        }
+                        Some("updates") => {
+                            btn.set_visible(true);
+                            btn.set_tooltip_text(Some("Check again for asset updates"));
+                            let busy = updates_weak.upgrade().is_some_and(|u| u.is_checking());
+                            btn.set_sensitive(!busy);
+                        }
+                        _ => {
+                            btn.set_visible(false);
+                        }
+                    }
+                }
+                if let Some(st) = st_weak.upgrade() {
+                    st.store_footer_links_box.set_visible(tab != Some("updates"));
+                    Self::sync_badges_and_counters(&st);
+                }
+                if let Some(u) = updates_weak.upgrade() {
+                    u.sync_for_visible_tab(false);
+                }
+            });
+        }
 
         Self::spawn_live_registry_listener(&dialog, &state);
         Self::trigger_catalog_fetch(&state, false);
@@ -211,38 +283,67 @@ impl BoxxyStoreDialog {
             dialog,
             main_stack,
             state,
+            updates,
         }
     }
 
-    /// Selects the initial visible tab (`"characters"` or `"themes"`).
+    /// Selects the visible tab (`"characters"`, `"themes"`, or `"updates"`).
     pub fn set_visible_tab(&self, tab_name: &str) {
         self.main_stack.set_visible_child_name(tab_name);
+    }
+
+    /// Switches directly to the unified **Asset Updates** tab, optionally forcing an immediate
+    /// manual update check across all providers.
+    pub fn open_asset_updates(&self, force_check: bool) {
+        if self.main_stack.visible_child_name().as_deref() == Some("updates") {
+            self.updates.sync_for_visible_tab(force_check);
+        } else {
+            self.main_stack.set_visible_child_name("updates");
+            if force_check {
+                self.updates.trigger_manual_check();
+            }
+        }
     }
 
     /// Deep-links into the Characters catalog and focuses `slug` (immediately if loaded, or
     /// automatically once the in-flight catalog fetch completes).
     pub fn focus_character(&self, slug: &str) {
+        Self::focus_character_in_state(&self.state, slug);
+    }
+
+    fn focus_character_in_state(state: &Rc<StoreDialogState>, slug: &str) {
         let trimmed = slug.trim();
         if trimmed.is_empty() {
             return;
         }
-        self.main_stack.set_visible_child_name("characters");
-        *self.state.selected_slug.borrow_mut() = Some(trimmed.to_string());
-        if !self.state.search_entry.text().is_empty() {
-            self.state.search_entry.set_text("");
+        state.main_stack.set_visible_child_name("characters");
+        *state.selected_slug.borrow_mut() = Some(trimmed.to_string());
+        if !state.search_entry.text().is_empty() {
+            state.search_entry.set_text("");
         }
-        if self.state.status_filter_group.active_name().as_deref() != Some("all") {
-            self.state.status_filter_group.set_active_name(Some("all"));
+        if state.status_filter_group.active_name().as_deref() != Some("all") {
+            state.status_filter_group.set_active_name(Some("all"));
         }
-        if self.state.universe_dropdown.selected() != 0 {
-            self.state.universe_dropdown.set_selected(0);
+        if state.universe_dropdown.selected() != 0 {
+            state.universe_dropdown.set_selected(0);
         }
-        if !self.state.rows.borrow().is_empty() {
-            Self::apply_filters(&self.state);
-            if let Some(item) = Self::current_selected_item(&self.state) {
-                Self::refresh_selected_detail(&self.state, &item);
+        if !state.rows.borrow().is_empty() {
+            Self::apply_filters(state);
+            if let Some(item) = Self::current_selected_item(state) {
+                Self::refresh_selected_detail(state, &item);
             }
         }
+    }
+
+    /// Registers a callback invoked when an Asset Updates row requests navigating to a
+    /// Preferences page (e.g. `"integrations"`).
+    pub fn connect_open_preferences_page<F: Fn(String) + 'static>(&self, cb: F) {
+        self.updates.set_open_preferences_callback(cb);
+    }
+
+    /// Registers a callback invoked whenever the user switches to the **Asset Updates** tab.
+    pub fn connect_updates_tab_visited<F: Fn() + 'static>(&self, cb: F) {
+        self.updates.set_tab_visited_callback(cb);
     }
 
     /// Registers a callback invoked whenever an install, update, or removal mutates the local
@@ -268,6 +369,7 @@ impl BoxxyStoreDialog {
     fn wire_controls(
         dialog: &adw::Dialog,
         state: &Rc<StoreDialogState>,
+        updates: &Rc<UpdatesTabController>,
         banner_retry_btn: &gtk::Button,
         error_retry_btn: &gtk::Button,
         search_entry: &gtk::SearchEntry,
@@ -289,9 +391,23 @@ impl BoxxyStoreDialog {
 
         {
             let st_weak = Rc::downgrade(state);
+            let updates_weak = Rc::downgrade(updates);
             refresh_btn.connect_clicked(move |_| {
-                if let Some(st) = st_weak.upgrade() {
-                    Self::trigger_catalog_fetch(&st, true);
+                let active_tab = st_weak
+                    .upgrade()
+                    .and_then(|st| st.main_stack.visible_child_name());
+                match active_tab.as_deref() {
+                    Some("updates") => {
+                        if let Some(u) = updates_weak.upgrade() {
+                            u.trigger_manual_check();
+                        }
+                    }
+                    Some("characters") => {
+                        if let Some(st) = st_weak.upgrade() {
+                            Self::trigger_catalog_fetch(&st, true);
+                        }
+                    }
+                    _ => {}
                 }
             });
         }
@@ -517,7 +633,10 @@ impl BoxxyStoreDialog {
     fn trigger_catalog_fetch(state: &Rc<StoreDialogState>, force_refresh: bool) {
         let fetch_seq = state.fetch_gen.get().wrapping_add(1);
         state.fetch_gen.set(fetch_seq);
-        state.refresh_btn.set_sensitive(false);
+        state.is_fetching_catalog.set(true);
+        if state.main_stack.visible_child_name().as_deref() == Some("characters") {
+            state.refresh_btn.set_sensitive(false);
+        }
 
         if state.rows.borrow().is_empty() {
             state.characters_body_stack.set_visible_child_name("loading");
@@ -534,7 +653,10 @@ impl BoxxyStoreDialog {
             if st.fetch_gen.get() != fetch_seq {
                 return;
             }
-            st.refresh_btn.set_sensitive(true);
+            st.is_fetching_catalog.set(false);
+            if st.main_stack.visible_child_name().as_deref() == Some("characters") {
+                st.refresh_btn.set_sensitive(true);
+            }
 
             match fetch_res {
                 Ok(fetched) => {
@@ -764,12 +886,12 @@ impl BoxxyStoreDialog {
             }
         }
 
-        state.characters_stack_page.set_badge_number(updates_count);
-        state
-            .characters_stack_page
-            .set_needs_attention(updates_count > 0);
+        if let Some(cb) = state.fallback_updates_badge.borrow().clone() {
+            cb(updates_count);
+        }
 
-        if auto_updatable_count >= 2 {
+        let on_characters = state.main_stack.visible_child_name().as_deref() == Some("characters");
+        if on_characters && auto_updatable_count >= 2 {
             state
                 .update_all_btn
                 .set_label(&format!("Update All ({auto_updatable_count})"));
@@ -1232,4 +1354,36 @@ fn launch_directory<F: Fn(&str) + 'static>(
             on_error("Could not open folder in file manager.");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_dialog_ui_xml_parses_and_exposes_store_and_updates_widgets() {
+        let xml = include_str!("../../../../resources/ui/store_dialog.ui");
+        assert!(
+            !xml.contains(" & "),
+            "UI XML must not contain raw unescaped ampersands"
+        );
+        if adw::init().is_err() {
+            return;
+        }
+        adw::Avatar::ensure_type();
+        adw::WrapBox::ensure_type();
+        adw::ToggleGroup::ensure_type();
+        adw::Toggle::ensure_type();
+
+        let builder = gtk::Builder::from_string(xml);
+        assert!(builder.object::<adw::Dialog>("store_dialog").is_some());
+        assert!(builder.object::<adw::ViewStack>("main_stack").is_some());
+        assert!(builder.object::<adw::ViewStackPage>("characters_stack_page").is_some());
+        assert!(builder.object::<adw::ViewStackPage>("updates_stack_page").is_some());
+        assert!(builder.object::<gtk::Stack>("updates_state_stack").is_some());
+        assert!(builder.object::<gtk::Box>("updates_groups_container").is_some());
+        assert!(builder.object::<gtk::Button>("updates_apply_btn").is_some());
+        assert!(builder.object::<gtk::Box>("store_footer_links_box").is_some());
+        assert!(builder.object::<gtk::Label>("updates_footer_hint_lbl").is_some());
+    }
 }

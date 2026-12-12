@@ -121,9 +121,9 @@ pub fn check_pending_asset_updates(inner_ref: &Rc<RefCell<AppWindowInner>>) {
         return;
     };
 
-    // Never stack a nag toast while the Asset Updates dialog (or any other modal dialog) is open;
+    // Never stack a nag toast while Boxxy Store (or any other modal dialog) is open;
     // `connect_visible_dialog_notify` re-evaluates automatically when dialogs close.
-    if inner.open_asset_updates_dialog.is_some() || inner.window.visible_dialog().is_some() {
+    if inner.open_store_dialog.is_some() || inner.window.visible_dialog().is_some() {
         return;
     }
 
@@ -168,7 +168,7 @@ pub fn check_pending_asset_updates(inner_ref: &Rc<RefCell<AppWindowInner>>) {
         let tx_open = inner.tx.clone();
         toast.connect_button_clicked(move |_| {
             exit_click.set(AssetToastExitReason::ReviewClicked);
-            let _ = tx_open.send_blocking(AppInput::OpenAssetUpdates);
+            let _ = tx_open.send_blocking(AppInput::OpenAssetUpdates { force_check: false });
         });
     }
 

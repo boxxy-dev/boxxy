@@ -1,14 +1,26 @@
 use crate::state::{AppInput, AppWindowInner};
+use crate::update::asset_updates::{
+    ensure_asset_updater_initialized, teardown_active_toast_programmatically,
+};
 
-/// Opens the in-app **Boxxy Store** dialog (`Characters` and `Themes`), reusing any
-/// already-open instance on this window instead of stacking duplicate modal sheets.
+/// Opens the in-app **Boxxy Store** dialog (`Characters`, `Themes`, and `Asset Updates`),
+/// reusing any already-open instance on this window instead of stacking duplicate modal sheets.
 pub fn open_store_dialog(
     inner: &mut AppWindowInner,
     initial_tab: Option<&str>,
     focus_slug: Option<&str>,
+    force_updates_check: bool,
 ) {
+    let _ = ensure_asset_updater_initialized();
+
+    if initial_tab == Some("updates") {
+        teardown_active_toast_programmatically(inner);
+    }
+
     if let Some(ref existing) = inner.open_store_dialog {
-        if let Some(tab) = initial_tab {
+        if initial_tab == Some("updates") {
+            existing.open_asset_updates(force_updates_check);
+        } else if let Some(tab) = initial_tab {
             existing.set_visible_tab(tab);
         }
         if let Some(slug) = focus_slug {
@@ -18,7 +30,24 @@ pub fn open_store_dialog(
     }
 
     let dialog = boxxy_store::BoxxyStoreDialog::new();
-    if let Some(tab) = initial_tab {
+
+    {
+        let tx_prefs = inner.tx.clone();
+        dialog.connect_open_preferences_page(move |page_id| {
+            let _ = tx_prefs.send_blocking(AppInput::OpenPreferencesPage(page_id));
+        });
+    }
+
+    {
+        let tx_toast = inner.tx.clone();
+        dialog.connect_updates_tab_visited(move || {
+            let _ = tx_toast.send_blocking(AppInput::DismissActiveAssetUpdateToast);
+        });
+    }
+
+    if initial_tab == Some("updates") {
+        dialog.open_asset_updates(force_updates_check);
+    } else if let Some(tab) = initial_tab {
         dialog.set_visible_tab(tab);
     }
     if let Some(slug) = focus_slug {

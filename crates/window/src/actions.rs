@@ -54,7 +54,10 @@ pub fn setup_actions(
             focus_slug: None,
         }
     );
-    add_action!("asset-updates", AppInput::OpenAssetUpdates);
+    add_action!(
+        "asset-updates",
+        AppInput::OpenAssetUpdates { force_check: true }
+    );
     add_action!("themes", AppInput::ShowThemesSidebar);
     add_action!("terminal-colors", AppInput::ShowThemesSidebar);
     add_action!("app-themes", AppInput::OpenThemesPreferences);

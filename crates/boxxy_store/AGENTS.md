@@ -21,7 +21,8 @@ src/
     ├── mod.rs
     ├── banner.rs      # HeightForWidth 16:9 StorePortraitBanner & generation-guarded async GdkTexture cache
     ├── detail.rs      # Right-hand character detail view, tags, greetings, prompt preview & action controls
-    └── dialog.rs      # BoxxyStoreDialog controller (resources/ui/store_dialog.ui)
+    ├── dialog.rs      # BoxxyStoreDialog controller (Characters, Themes & Asset Updates in resources/ui/store_dialog.ui)
+    └── updates.rs     # Unified Asset Updates tab controller (Store packages, Desktop Integrations & batch updates)
 ```
 
 ## Key Invariants & Security

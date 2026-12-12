@@ -317,6 +317,74 @@ statuspage button.secondary-action:not(.flat):not(.circular):active {
     box-shadow: 1px 1px 0px @boxxy_shadow;
 }
 
+button.highlight-action:not(.flat):not(.circular),
+headerbar button.highlight-action:not(.flat):not(.circular),
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn),
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn),
+popover button.highlight-action:not(.flat):not(.model):not(.circular),
+.claw-drawer button.highlight-action:not(.flat):not(.circular):not(.character-btn),
+.bookmarks-gallery button.highlight-action:not(.flat):not(.circular),
+statuspage button.highlight-action:not(.flat):not(.circular) {
+    background-color: @boxxy_highlight_bg_color;
+    background-image: none;
+    color: @boxxy_highlight_fg_color;
+    border-radius: var(--boxxy-radius-md);
+    outline: var(--boxxy-border-width) solid @boxxy_ink;
+    outline-offset: -2px;
+    box-shadow: 2px 3px 0px @boxxy_shadow;
+    font-weight: 700;
+}
+
+button.highlight-action:not(.flat):not(.circular) label,
+button.highlight-action:not(.flat):not(.circular) image,
+headerbar button.highlight-action:not(.flat):not(.circular) label,
+headerbar button.highlight-action:not(.flat):not(.circular) image,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn) label,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn) image,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn) label,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn) image,
+popover button.highlight-action:not(.flat):not(.model):not(.circular) label,
+popover button.highlight-action:not(.flat):not(.model):not(.circular) image,
+button.highlight-action:not(.flat):not(.circular):hover label,
+button.highlight-action:not(.flat):not(.circular):hover image,
+headerbar button.highlight-action:not(.flat):not(.circular):hover label,
+headerbar button.highlight-action:not(.flat):not(.circular):hover image,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover label,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover image,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover label,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover image,
+popover button.highlight-action:not(.flat):not(.model):not(.circular):hover label,
+popover button.highlight-action:not(.flat):not(.model):not(.circular):hover image {
+    color: @boxxy_highlight_fg_color;
+    font-weight: 700;
+}
+
+button.highlight-action:not(.flat):not(.circular):hover,
+headerbar button.highlight-action:not(.flat):not(.circular):hover,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):hover,
+popover button.highlight-action:not(.flat):not(.model):not(.circular):hover,
+.claw-drawer button.highlight-action:not(.flat):not(.circular):not(.character-btn):hover,
+.bookmarks-gallery button.highlight-action:not(.flat):not(.circular):hover,
+statuspage button.highlight-action:not(.flat):not(.circular):hover {
+    background-color: mix(@boxxy_highlight_bg_color, white, 0.16);
+    color: @boxxy_highlight_fg_color;
+}
+
+button.highlight-action:not(.flat):not(.circular):active,
+headerbar button.highlight-action:not(.flat):not(.circular):active,
+dialog button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):active,
+preferencespage button.highlight-action:not(.flat):not(.circular):not(.color-dot-btn):active,
+popover button.highlight-action:not(.flat):not(.model):not(.circular):active,
+.claw-drawer button.highlight-action:not(.flat):not(.circular):not(.character-btn):active,
+.bookmarks-gallery button.highlight-action:not(.flat):not(.circular):active,
+statuspage button.highlight-action:not(.flat):not(.circular):active {
+    background-color: @boxxy_highlight_bg_color;
+    color: @boxxy_highlight_fg_color;
+    transform: var(--boxxy-press-translate);
+    box-shadow: 1px 1px 0px @boxxy_shadow;
+}
+
 button.destructive-action:not(.flat):not(.circular),
 headerbar button.destructive-action:not(.flat):not(.circular),
 dialog button.destructive-action:not(.flat):not(.circular):not(.color-dot-btn),

@@ -550,5 +550,15 @@ mod tests {
         sync_integrations(&s);
         assert!(filter_integrations("gnome mcp"));
         assert!(filter_integrations("companion"));
+
+        let sidebar_store_btn: gtk::Button = builder
+            .object("sidebar_store_btn")
+            .expect("sidebar_store_btn must exist in preferences.ui");
+        assert_eq!(
+            sidebar_store_btn.action_name().as_deref(),
+            Some("win.boxxy-store")
+        );
+        assert!(sidebar_store_btn.has_css_class("highlight-action"));
+        assert!(sidebar_store_btn.has_css_class("pill"));
     }
 }

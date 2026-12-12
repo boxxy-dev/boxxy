@@ -129,8 +129,10 @@ pub enum AppInput {
     OpenBroadcastArticle(String),
     CheckPendingBroadcast,
     CheckPendingAssetUpdates,
-    OpenAssetUpdates,
-    AssetUpdatesClosed,
+    OpenAssetUpdates {
+        force_check: bool,
+    },
+    DismissActiveAssetUpdateToast,
     OpenAbout,
     OpenInFiles,
     SettingsChanged(Box<Settings>),
@@ -263,8 +265,6 @@ pub struct AppWindowInner {
     pub active_broadcast_toast: Option<crate::update::broadcast::ActiveBroadcastToast>,
     pub active_asset_update_toast: Option<crate::update::asset_updates::ActiveAssetUpdateToast>,
     pub open_news_dialog: Option<crate::update::broadcast_dialog::BoxxyNewsDialogHandle>,
-    pub open_asset_updates_dialog:
-        Option<crate::update::asset_updates_dialog::AssetUpdatesDialogHandle>,
     pub open_store_dialog: Option<boxxy_store::BoxxyStoreDialog>,
     pub pending_daemon_notifications:
         std::collections::VecDeque<boxxy_claw_protocol::DaemonNotification>,

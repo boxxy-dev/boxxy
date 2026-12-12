@@ -18,7 +18,7 @@
             <property name="orientation">vertical</property>
             <property name="spacing">0</property>
 
-            <!-- HeaderBar with Centered ViewSwitcher (Characters | Themes) -->
+            <!-- HeaderBar with Centered ViewSwitcher (Characters | Themes | Asset Updates) -->
             <child>
               <object class="AdwHeaderBar">
                 <style>
@@ -106,7 +106,7 @@
                           </object>
                         </child>
 
-                        <!-- Search & Filter Toolbar -->
+                        <!-- Search and Filter Toolbar -->
                         <child>
                           <object class="GtkBox">
                             <property name="orientation">vertical</property>
@@ -678,6 +678,230 @@
                     </property>
                   </object>
                 </child>
+
+                <!-- Page 3: Unified Asset Updates (Store Packages and Desktop Integrations) -->
+                <child>
+                  <object class="AdwViewStackPage" id="updates_stack_page">
+                    <property name="name">updates</property>
+                    <property name="title">Asset Updates</property>
+                    <property name="icon-name">boxxy-up-arrow-in-a-star-symbolic</property>
+                    <property name="child">
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">10</property>
+                        <property name="margin-start">18</property>
+                        <property name="margin-end">18</property>
+                        <property name="margin-top">6</property>
+                        <property name="margin-bottom">8</property>
+                        <property name="vexpand">true</property>
+
+                        <!-- Status Summary Line -->
+                        <child>
+                          <object class="GtkLabel" id="updates_status_label">
+                            <style>
+                              <class name="dim-label"/>
+                              <class name="caption"/>
+                            </style>
+                            <property name="label">Checking installed Store packages and desktop integrations…</property>
+                            <property name="use-markup">false</property>
+                            <property name="halign">start</property>
+                            <property name="xalign">0</property>
+                            <property name="wrap">true</property>
+                          </object>
+                        </child>
+
+                        <!-- Optional Wayland Relogin Notice Banner -->
+                        <child>
+                          <object class="GtkBox" id="updates_relogin_banner">
+                            <style>
+                              <class name="model-broken-banner"/>
+                            </style>
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">8</property>
+                            <property name="visible">false</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-dialog-warning-symbolic</property>
+                                <property name="pixel-size">15</property>
+                                <property name="valign">center</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="updates_relogin_banner_lbl">
+                                <property name="use-markup">false</property>
+                                <property name="xalign">0</property>
+                                <property name="hexpand">true</property>
+                                <property name="wrap">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Main State Stack: loading | empty | content -->
+                        <child>
+                          <object class="GtkStack" id="updates_state_stack">
+                            <property name="transition-type">crossfade</property>
+                            <property name="transition-duration">150</property>
+                            <property name="vexpand">true</property>
+                            <property name="hexpand">true</property>
+
+                            <!-- Loading State -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">loading</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <style>
+                                      <class name="model-override-card"/>
+                                    </style>
+                                    <property name="orientation">vertical</property>
+                                    <property name="vexpand">true</property>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">vertical</property>
+                                        <property name="spacing">12</property>
+                                        <property name="halign">center</property>
+                                        <property name="valign">center</property>
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="GtkSpinner">
+                                            <property name="spinning">true</property>
+                                            <property name="width-request">28</property>
+                                            <property name="height-request">28</property>
+                                            <property name="halign">center</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <style>
+                                              <class name="dim-label"/>
+                                            </style>
+                                            <property name="label">Checking installed assets for updates…</property>
+                                            <property name="halign">center</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+
+                            <!-- Empty / Up-to-Date State -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">empty</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <style>
+                                      <class name="model-override-card"/>
+                                    </style>
+                                    <property name="orientation">vertical</property>
+                                    <property name="vexpand">true</property>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">vertical</property>
+                                        <property name="spacing">10</property>
+                                        <property name="halign">center</property>
+                                        <property name="valign">center</property>
+                                        <property name="vexpand">true</property>
+                                        <property name="margin-start">32</property>
+                                        <property name="margin-end">32</property>
+                                        <child>
+                                          <object class="GtkImage">
+                                            <style>
+                                              <class name="dim-label"/>
+                                            </style>
+                                            <property name="icon-name">boxxy-check-round-symbolic</property>
+                                            <property name="pixel-size">42</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <style>
+                                              <class name="title-3"/>
+                                            </style>
+                                            <property name="label">Everything is Up to Date</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <style>
+                                              <class name="dim-label"/>
+                                              <class name="caption"/>
+                                            </style>
+                                            <property name="label">All installed Boxxy Store packages and user-space desktop integrations are current.</property>
+                                            <property name="justify">center</property>
+                                            <property name="wrap">true</property>
+                                            <property name="max-width-chars">56</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkBox">
+                                            <property name="orientation">horizontal</property>
+                                            <property name="spacing">10</property>
+                                            <property name="halign">center</property>
+                                            <property name="margin-top">8</property>
+                                            <child>
+                                              <object class="GtkButton" id="updates_empty_browse_btn">
+                                                <style>
+                                                  <class name="pill"/>
+                                                </style>
+                                                <property name="label">Browse Characters</property>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="GtkButton" id="updates_empty_integrations_btn">
+                                                <style>
+                                                  <class name="flat"/>
+                                                  <class name="pill"/>
+                                                </style>
+                                                <property name="label">Desktop Integrations</property>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+
+                            <!-- Available Updates Content -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">content</property>
+                                <property name="child">
+                                  <object class="GtkScrolledWindow">
+                                    <property name="hscrollbar-policy">never</property>
+                                    <property name="vscrollbar-policy">automatic</property>
+                                    <property name="vexpand">true</property>
+                                    <child>
+                                      <object class="GtkViewport">
+                                        <property name="scroll-to-focus">false</property>
+                                        <child>
+                                          <object class="GtkBox" id="updates_groups_container">
+                                            <property name="orientation">vertical</property>
+                                            <property name="spacing">16</property>
+                                            <property name="valign">start</property>
+                                            <property name="margin-top">2</property>
+                                            <property name="margin-bottom">6</property>
+                                            <property name="margin-end">3</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </property>
+                  </object>
+                </child>
               </object>
             </child>
 
@@ -691,7 +915,7 @@
                 <property name="margin-top">6</property>
                 <property name="margin-bottom">14</property>
                 <child>
-                  <object class="GtkBox">
+                  <object class="GtkBox" id="store_footer_links_box">
                     <property name="orientation">horizontal</property>
                     <property name="spacing">6</property>
                     <property name="hexpand">true</property>
@@ -733,6 +957,20 @@
                   </object>
                 </child>
                 <child>
+                  <object class="GtkLabel" id="updates_footer_hint_lbl">
+                    <style>
+                      <class name="dim-label"/>
+                      <class name="caption"/>
+                    </style>
+                    <property name="use-markup">false</property>
+                    <property name="xalign">0</property>
+                    <property name="hexpand">true</property>
+                    <property name="valign">center</property>
+                    <property name="ellipsize">end</property>
+                    <property name="visible">false</property>
+                  </object>
+                </child>
+                <child>
                   <object class="GtkButton" id="update_all_btn">
                     <property name="label">Update All</property>
                     <property name="valign">center</property>
@@ -747,6 +985,17 @@
                     </style>
                     <property name="label">Done</property>
                     <property name="valign">center</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="updates_apply_btn">
+                    <style>
+                      <class name="suggested-action"/>
+                      <class name="pill"/>
+                    </style>
+                    <property name="label">Update Selected</property>
+                    <property name="valign">center</property>
+                    <property name="visible">false</property>
                   </object>
                 </child>
               </object>
