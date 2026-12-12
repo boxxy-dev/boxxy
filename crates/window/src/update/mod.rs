@@ -532,7 +532,9 @@ pub fn update(inner_ref: &Rc<RefCell<AppWindowInner>>, input: AppInput) {
         AppInput::PreferencesClosed => {
             inner.preferences = None;
             boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
-            if let Some(tc) = inner.active_tab() {
+            if !AppWindowInner::is_dialog_or_popover_open(&inner.window)
+                && let Some(tc) = inner.active_tab()
+            {
                 tc.grab_focus();
             }
         }

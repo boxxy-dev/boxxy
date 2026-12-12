@@ -13,6 +13,10 @@ pub fn open_store_dialog(
 ) {
     let _ = ensure_asset_updater_initialized();
 
+    if let Some(ref prefs) = inner.preferences {
+        prefs.hide();
+    }
+
     if initial_tab == Some("updates") {
         teardown_active_toast_programmatically(inner);
     }

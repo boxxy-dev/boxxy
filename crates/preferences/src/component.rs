@@ -395,7 +395,7 @@ impl PreferencesComponent {
             self.category_list.select_row(Some(&first.row));
         }
 
-        let target_width = (parent_win.width() - 40).clamp(600, 950);
+        let target_width = (parent_win.width() - 40).clamp(600, 980);
         let target_height = (parent_win.height() - 40).max(300);
         self.dialog.set_content_width(target_width);
         self.dialog.set_content_height(target_height);

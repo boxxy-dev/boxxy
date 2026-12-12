@@ -4,7 +4,7 @@
   <requires lib="libadwaita" version="1.0"/>
   <object class="AdwDialog" id="store_dialog">
     <property name="title">Boxxy Store</property>
-    <property name="content-width">940</property>
+    <property name="content-width">980</property>
     <property name="content-height">680</property>
     <property name="default-widget">done_btn</property>
     <child>
@@ -109,55 +109,50 @@
                         <!-- Search and Filter Toolbar -->
                         <child>
                           <object class="GtkBox">
-                            <property name="orientation">vertical</property>
-                            <property name="spacing">8</property>
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">10</property>
+                            <child>
+                              <object class="AdwToggleGroup" id="status_filter_group">
+                                <property name="homogeneous">false</property>
+                                <property name="valign">center</property>
+                                <property name="halign">start</property>
+                                <property name="active-name">all</property>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">all</property>
+                                    <property name="label">All</property>
+                                    <property name="tooltip">Show all community characters</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">installed</property>
+                                    <property name="label">Installed</property>
+                                    <property name="tooltip">Show installed store characters</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">updates</property>
+                                    <property name="label">Updates</property>
+                                    <property name="tooltip">Show installed characters with updates available</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
                             <child>
                               <object class="GtkSearchEntry" id="search_entry">
                                 <property name="hexpand">true</property>
+                                <property name="valign">center</property>
                                 <property name="placeholder-text">Search characters, roles, authors, or tags…</property>
                               </object>
                             </child>
                             <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">10</property>
-                                <child>
-                                  <object class="AdwToggleGroup" id="status_filter_group">
-                                    <property name="homogeneous">false</property>
-                                    <property name="valign">center</property>
-                                    <property name="halign">start</property>
-                                    <property name="active-name">all</property>
-                                    <child>
-                                      <object class="AdwToggle">
-                                        <property name="name">all</property>
-                                        <property name="label">All</property>
-                                        <property name="tooltip">Show all community characters</property>
-                                      </object>
-                                    </child>
-                                    <child>
-                                      <object class="AdwToggle">
-                                        <property name="name">installed</property>
-                                        <property name="label">Installed</property>
-                                        <property name="tooltip">Show installed store characters</property>
-                                      </object>
-                                    </child>
-                                    <child>
-                                      <object class="AdwToggle">
-                                        <property name="name">updates</property>
-                                        <property name="label">Updates</property>
-                                        <property name="tooltip">Show installed characters with updates available</property>
-                                      </object>
-                                    </child>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkDropDown" id="universe_dropdown">
-                                    <property name="valign">center</property>
-                                    <property name="halign">end</property>
-                                    <property name="hexpand">true</property>
-                                    <property name="tooltip-text">Filter by universe</property>
-                                  </object>
-                                </child>
+                              <object class="GtkDropDown" id="universe_dropdown">
+                                <property name="valign">center</property>
+                                <property name="halign">end</property>
+                                <property name="hexpand">false</property>
+                                <property name="tooltip-text">Filter by universe</property>
                               </object>
                             </child>
                           </object>

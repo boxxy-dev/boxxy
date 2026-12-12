@@ -2,7 +2,7 @@
 <interface>
   <object class="AdwDialog" id="dialog">
     <property name="title" translatable="yes">Preferences</property>
-    <property name="content-width">850</property>
+    <property name="content-width">980</property>
     <property name="content-height">600</property>
     <property name="child">
       <object class="AdwToastOverlay" id="toast_overlay">

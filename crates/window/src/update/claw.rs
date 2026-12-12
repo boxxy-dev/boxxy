@@ -109,6 +109,10 @@ pub fn open_model_selection(
     initial_character_id: Option<String>,
     open_dreams: bool,
 ) {
+    if let Some(ref prefs) = inner.preferences {
+        prefs.hide();
+    }
+
     let tx_apis = inner.tx.clone();
     let tx_model_close = inner.tx.clone();
 
