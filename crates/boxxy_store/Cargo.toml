@@ -23,6 +23,8 @@ ui = [
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+boxxy-asset-updater.workspace = true
 boxxy-assets = { path = "../boxxy_assets" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-sys-utils.workspace = true

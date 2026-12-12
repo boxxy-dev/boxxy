@@ -30,7 +30,7 @@ pub use memory::{
 };
 pub use platform::{
     ProcessFootprint, can_self_update, classify_package_type, detect_package_type, is_flatpak,
-    read_process_footprint,
+    is_system_managed_path, is_user_managed_path, read_process_footprint,
 };
 pub use remote::{
     LocationContext, fetch_exchange_rates, fetch_location_context, get_exchange_rate,

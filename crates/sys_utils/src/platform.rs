@@ -34,6 +34,26 @@ fn is_system_managed_exe_path(path: &Path) -> bool {
         .any(|prefix| path.starts_with(prefix))
 }
 
+/// Returns `true` if `path` (or its canonical symlink target when resolvable) resides under
+/// a system-managed prefix (`/nix/store`, `/usr`, `/opt`, `/snap`, `/bin`, `/sbin`, `/app`).
+///
+/// Checking `canonicalize` in addition to the raw path ensures NixOS `home-manager` symlinks
+/// (such as `~/.local/bin/...` -> `/nix/store/...`) are recognized as system-managed.
+#[must_use]
+pub fn is_system_managed_path(path: &Path) -> bool {
+    if is_system_managed_exe_path(path) {
+        return true;
+    }
+    std::fs::canonicalize(path).is_ok_and(|canon| is_system_managed_exe_path(&canon))
+}
+
+/// Returns `true` if `path` is an absolute user-managed path outside system package prefixes
+/// (and does not symlink into `/nix/store`, `/usr`, etc.).
+#[must_use]
+pub fn is_user_managed_path(path: &Path) -> bool {
+    path.is_absolute() && !is_system_managed_path(path)
+}
+
 fn canonical_current_exe() -> Option<&'static Path> {
     CANONICAL_EXE_PATH
         .get_or_init(|| {
@@ -305,6 +325,36 @@ mod tests {
             !can_self_update(),
             "Self-update must be disabled in dev mode"
         );
+    }
+
+    #[test]
+    fn test_system_and_user_managed_path_classification() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let user_bin = tmp.path().join(".local/bin/gnome-mcp-server");
+        std::fs::create_dir_all(user_bin.parent().unwrap()).unwrap();
+        std::fs::write(&user_bin, b"#!/bin/sh\n").unwrap();
+
+        assert!(is_user_managed_path(&user_bin));
+        assert!(!is_system_managed_path(&user_bin));
+
+        assert!(is_system_managed_path(Path::new("/usr/bin/gnome-mcp-server")));
+        assert!(!is_user_managed_path(Path::new("/usr/bin/gnome-mcp-server")));
+        assert!(is_system_managed_path(Path::new(
+            "/nix/store/00000000000000000000000000000000-ext/share/gnome-shell/extensions/boxxy@boxxy.dev"
+        )));
+        assert!(!is_user_managed_path(Path::new("relative/bin/tool")));
+
+        #[cfg(unix)]
+        if Path::new("/bin/sh").exists() {
+            // Symlink inside a user directory pointing into `/bin/sh` (simulating NixOS home-manager)
+            let symlink_path = tmp.path().join(".local/bin/managed-link");
+            std::os::unix::fs::symlink("/bin/sh", &symlink_path).unwrap();
+            assert!(
+                is_system_managed_path(&symlink_path),
+                "Symlink into system prefix must be recognized as system-managed"
+            );
+            assert!(!is_user_managed_path(&symlink_path));
+        }
     }
 
     #[test]

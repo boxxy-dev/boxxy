@@ -1,12 +1,18 @@
 use super::github::{
-    GITHUB_API_BASE, GithubRelease, build_host_command, commits_match, download_to_path_bounded,
-    fetch_nightly_release, is_hex_sha, load_json_stamp, resolve_checksum_source,
-    resolve_release_commit, save_json_stamp, shorten_sha, verify_archive_checksum,
+    GitHubReleaseClient, GithubRelease, ReleaseManifest, build_github_details_url,
+    build_host_command, commits_match, is_hex_sha, is_wayland_session, load_json_stamp,
+    resolve_checksum_source, save_json_stamp, shared_github_client, shorten_sha,
 };
 use crate::config::Settings;
 use crate::mcp::make_unique_mcp_name;
+use async_trait::async_trait;
+use boxxy_asset_updater::{
+    ApplyOutcome, AssetCategory, AssetIcon, AssetKey, AssetUpdateProvider, AvailableAssetUpdate,
+    CheckContext, ManualManageTarget, PostUpdateAction, ProgressSink, UpdateError,
+    satisfies_min_version,
+};
 use boxxy_mcp::config::{BackoffConfig, McpServerConfig, McpTransport};
-use boxxy_sys_utils::is_flatpak;
+use boxxy_sys_utils::{is_flatpak, is_user_managed_path};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -16,6 +22,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
+pub const GNOME_MCP_PROVIDER_ID: &str = "integration.gnome-mcp-server";
 const REPO_OWNER: &str = "boxxy-dev";
 const REPO_NAME: &str = "gnome-mcp-server";
 const BINARY_NAME: &str = "gnome-mcp-server";
@@ -49,13 +56,19 @@ impl LocalGnomeMcpStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct NightlyReleaseAsset {
     pub commit: String,
     pub published_at: String,
     pub asset_name: String,
     pub download_url: String,
     pub checksum_source: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub min_boxxy_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +85,7 @@ pub(super) enum UpdateCheckOutcome {
 pub(super) struct InstallOutcome {
     pub status: LocalGnomeMcpStatus,
     pub bridge_active: bool,
+    pub extension_changed: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -368,6 +382,8 @@ fn select_release_asset_for_arch(
     release: &GithubRelease,
     arch: &str,
     commit: String,
+    summary: Option<String>,
+    manifest: Option<&ReleaseManifest>,
 ) -> Result<NightlyReleaseAsset, String> {
     let asset = release
         .assets
@@ -386,9 +402,9 @@ fn select_release_asset_for_arch(
         .unwrap_or(&asset.url)
         .to_string();
 
-    let published_at = release
-        .published_at
-        .as_deref()
+    let published_at = manifest
+        .and_then(|m| m.published_at.as_deref())
+        .or(release.published_at.as_deref())
         .unwrap_or(&release.created_at)
         .trim()
         .to_string();
@@ -399,23 +415,46 @@ fn select_release_asset_for_arch(
         asset_name: asset.name.clone(),
         download_url,
         checksum_source,
+        summary,
+        size_bytes: asset.size.filter(|&n| n > 0),
+        min_boxxy_version: manifest.and_then(|m| m.min_boxxy_version.clone()),
     })
 }
 
-pub(super) async fn fetch_nightly_asset() -> Result<NightlyReleaseAsset, String> {
-    let release = fetch_nightly_release(GITHUB_API_BASE, REPO_OWNER, REPO_NAME).await?;
-    let commit = resolve_release_commit(GITHUB_API_BASE, REPO_OWNER, REPO_NAME, &release).await;
-    select_release_asset_for_arch(&release, std::env::consts::ARCH, commit)
+async fn fetch_nightly_asset_with(
+    github: &GitHubReleaseClient,
+) -> Result<NightlyReleaseAsset, String> {
+    let resolved = github
+        .fetch_release_by_tag(REPO_OWNER, REPO_NAME, "nightly")
+        .await
+        .map_err(|e| e.to_string())?;
+    select_release_asset_for_arch(
+        &resolved.release,
+        std::env::consts::ARCH,
+        resolved.commit,
+        resolved.summary,
+        resolved.manifest.as_ref(),
+    )
 }
 
 /// Checks GitHub manually when the user clicks `Check for Updates`.
 pub(super) async fn check_for_updates(settings: &Settings) -> Result<UpdateCheckOutcome, String> {
+    check_for_updates_with(&shared_github_client(), settings).await
+}
+
+async fn check_for_updates_with(
+    github: &GitHubReleaseClient,
+    settings: &Settings,
+) -> Result<UpdateCheckOutcome, String> {
     let mut local = probe_local_status(settings).await;
     if !local.is_installed() {
         return Ok(UpdateCheckOutcome::NotInstalled);
     }
 
-    let remote = fetch_nightly_asset().await?;
+    let remote = fetch_nightly_asset_with(github).await?;
+    if !satisfies_min_version(env!("CARGO_PKG_VERSION"), remote.min_boxxy_version.as_deref()) {
+        return Ok(UpdateCheckOutcome::UpToDate(local));
+    }
 
     let commit_matches = local
         .commit
@@ -622,20 +661,40 @@ fn install_staged_binary_native_blocking(staged_src: &Path, dest: &Path) -> Resu
     Ok(())
 }
 
-async fn run_extension_setup_and_probe_bridge(bin: &Path) -> bool {
+fn parse_extension_install_changed(stdout: &str) -> bool {
+    for line in stdout.lines() {
+        if let Some(val) = line.trim().strip_prefix("extension_changed:") {
+            let trimmed = val.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                return true;
+            }
+            if trimmed.eq_ignore_ascii_case("false") {
+                return false;
+            }
+        }
+    }
+    !stdout.contains("is already up to date")
+}
+
+async fn run_extension_setup_and_probe_bridge(bin: &Path) -> (bool, bool) {
+    let mut extension_changed = true;
+
     for sub in ["install", "enable"] {
         let mut cmd = build_host_command(bin, &["+extension", sub]);
         cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        if let Ok(Ok(out)) = tokio::time::timeout(CLI_EXT_TIMEOUT, cmd.output()).await
-            && !out.status.success()
-        {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            log::warn!(
-                "`gnome-mcp-server +extension {sub}` exited with {}: {}",
-                out.status,
-                stderr.trim()
-            );
+        if let Ok(Ok(out)) = tokio::time::timeout(CLI_EXT_TIMEOUT, cmd.output()).await {
+            if sub == "install" && out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                extension_changed = parse_extension_install_changed(&stdout);
+            }
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                log::warn!(
+                    "`gnome-mcp-server +extension {sub}` exited with {}: {}",
+                    out.status,
+                    stderr.trim()
+                );
+            }
         }
     }
 
@@ -645,11 +704,12 @@ async fn run_extension_setup_and_probe_bridge(bin: &Path) -> bool {
         && out.status.success()
     {
         let text = String::from_utf8_lossy(&out.stdout);
-        return text
+        let active = text
             .lines()
             .any(|l| l.trim_start().starts_with("Bridge D-Bus") && l.contains(": ACTIVE"));
+        return (active, extension_changed);
     }
-    false
+    (false, extension_changed)
 }
 
 /// Pings the running `boxxy-agent` daemon over Session D-Bus so it reloads `settings.json`
@@ -686,7 +746,7 @@ pub(super) async fn enable_existing_installation(
         return Err(format!("Executable not found at {}", bin_path.display()));
     }
 
-    let bridge_active = run_extension_setup_and_probe_bridge(&bin_path).await;
+    let (bridge_active, extension_changed) = run_extension_setup_and_probe_bridge(&bin_path).await;
     let updated = Settings::update(|s| {
         upsert_gnome_mcp_server(&mut s.mcp_servers, &bin_path);
     });
@@ -696,6 +756,7 @@ pub(super) async fn enable_existing_installation(
     Ok(InstallOutcome {
         status,
         bridge_active,
+        extension_changed,
     })
 }
 
@@ -708,11 +769,12 @@ pub(super) async fn install_or_update_nightly<F>(
 where
     F: FnMut(ProgressStep),
 {
+    let github = shared_github_client();
     let asset = if let Some(a) = known_asset {
         a
     } else {
         on_progress(ProgressStep::FetchingRelease);
-        fetch_nightly_asset().await?
+        fetch_nightly_asset_with(&github).await?
     };
 
     on_progress(ProgressStep::DownloadingArchive);
@@ -722,10 +784,16 @@ where
         .map_err(|e| format!("Failed creating temporary staging directory: {e}"))?;
 
     let archive_path = temp_dir.path().join(&asset.asset_name);
-    download_to_path_bounded(&asset.download_url, &archive_path, MAX_ARCHIVE_BYTES).await?;
+    github
+        .download_to_path_bounded(&asset.download_url, &archive_path, MAX_ARCHIVE_BYTES)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if let Some(ref checksum_src) = asset.checksum_source {
-        verify_archive_checksum(checksum_src, &asset.asset_name, &archive_path).await?;
+        github
+            .verify_archive_checksum(checksum_src, &asset.asset_name, &archive_path)
+            .await
+            .map_err(|e| e.to_string())?;
     } else {
         log::warn!("No checksum source attached to gnome-mcp-server nightly asset");
     }
@@ -743,7 +811,7 @@ where
     install_staged_binary_atomically(&extracted_bin, &dest_bin).await?;
 
     on_progress(ProgressStep::ConfiguringExtensionAndMcp);
-    let bridge_active = run_extension_setup_and_probe_bridge(&dest_bin).await;
+    let (bridge_active, extension_changed) = run_extension_setup_and_probe_bridge(&dest_bin).await;
 
     let stamp = InstalledStamp {
         binary_path: dest_bin.to_string_lossy().into_owned(),
@@ -764,7 +832,132 @@ where
     Ok(InstallOutcome {
         status,
         bridge_active,
+        extension_changed,
     })
+}
+
+/// Pluggable [`AssetUpdateProvider`] for user-managed `gnome-mcp-server` installations.
+#[derive(Default)]
+pub struct GnomeMcpProvider;
+
+impl GnomeMcpProvider {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    #[must_use]
+    pub fn asset_key() -> AssetKey {
+        AssetKey::new(GNOME_MCP_PROVIDER_ID, BINARY_NAME)
+    }
+}
+
+#[async_trait]
+impl AssetUpdateProvider for GnomeMcpProvider {
+    fn id(&self) -> &'static str {
+        GNOME_MCP_PROVIDER_ID
+    }
+
+    fn category(&self) -> AssetCategory {
+        AssetCategory::DesktopIntegrations
+    }
+
+    async fn has_installed_assets(&self) -> bool {
+        let settings = Settings::load();
+        detect_installed_binary_path(&settings)
+            .await
+            .is_some_and(|p| is_user_managed_path(&p))
+    }
+
+    async fn check_updates(
+        &self,
+        ctx: &CheckContext,
+    ) -> Result<Vec<AvailableAssetUpdate>, UpdateError> {
+        let settings = Settings::load();
+        let local_check = probe_local_status(&settings).await;
+        let Some(ref bin_path) = local_check.binary_path else {
+            return Ok(Vec::new());
+        };
+        if !is_user_managed_path(bin_path) {
+            return Ok(Vec::new());
+        }
+        // Protect local unstamped developer builds (`cargo build` without GIT_HASH or stamp)
+        // from automatic background update nags while keeping manual checks available.
+        if !ctx.trigger.is_manual()
+            && local_check.commit.is_none()
+            && local_check.published_at.is_none()
+        {
+            return Ok(Vec::new());
+        }
+
+        match check_for_updates_with(&ctx.github, &settings)
+            .await
+            .map_err(UpdateError::Network)?
+        {
+            UpdateCheckOutcome::NotInstalled | UpdateCheckOutcome::UpToDate(_) => Ok(Vec::new()),
+            UpdateCheckOutcome::UpdateAvailable { local, remote } => {
+                let payload = serde_json::to_value(&remote)
+                    .map_err(|e| UpdateError::Verification(e.to_string()))?;
+                let current_version = local
+                    .version_label
+                    .or_else(|| local.commit.as_deref().map(|c| format!("nightly+{c}")))
+                    .unwrap_or_else(|| "installed".to_string());
+                let details_url = Some(build_github_details_url(
+                    REPO_OWNER,
+                    REPO_NAME,
+                    local.commit.as_deref(),
+                    &remote.commit,
+                ));
+
+                Ok(vec![AvailableAssetUpdate {
+                    key: Self::asset_key(),
+                    category: AssetCategory::DesktopIntegrations,
+                    display_name: DEFAULT_MCP_NAME.to_string(),
+                    icon: AssetIcon::Symbolic("boxxy-build-circle-symbolic"),
+                    current_version,
+                    target_version: format!("nightly+{}", remote.commit),
+                    target_revision_id: remote.commit,
+                    change_summary: remote.summary,
+                    details_url,
+                    download_size_bytes: remote.size_bytes,
+                    has_local_modifications: false,
+                    manage_target: ManualManageTarget::PreferencesPage {
+                        page_id: "integrations".to_string(),
+                    },
+                    provider_payload: payload,
+                }])
+            }
+        }
+    }
+
+    async fn apply_update(
+        &self,
+        update: &AvailableAssetUpdate,
+        progress: ProgressSink,
+    ) -> Result<ApplyOutcome, UpdateError> {
+        let asset: NightlyReleaseAsset = serde_json::from_value(update.provider_payload.clone())
+            .map_err(|e| UpdateError::Verification(format!("Invalid release payload: {e}")))?;
+        let target_ver = format!("nightly+{}", asset.commit);
+
+        let outcome = install_or_update_nightly(Some(asset), |step| {
+            progress.report(step.subtitle());
+        })
+        .await
+        .map_err(UpdateError::Install)?;
+
+        let post_action = if is_wayland_session() && outcome.extension_changed {
+            PostUpdateAction::WaylandReloginRecommended {
+                reason: "GNOME Shell extension files changed — log out and back in on Wayland so GNOME Shell loads the updated bridge.".to_string(),
+            }
+        } else {
+            PostUpdateAction::None
+        };
+
+        Ok(ApplyOutcome {
+            installed_version: outcome.status.version_label.unwrap_or(target_ver),
+            post_action,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -848,6 +1041,22 @@ mod tests {
             }
             McpTransport::Http { .. } => panic!("expected Stdio transport"),
         }
+    }
+
+    #[test]
+    fn parses_extension_install_changed_output() {
+        assert!(parse_extension_install_changed(
+            "Installed gnome-mcp-bridge@boxxy.dev to ~/.local/share/...\nextension_changed: true\n"
+        ));
+        assert!(!parse_extension_install_changed(
+            "gnome-mcp-bridge@boxxy.dev is already up to date.\nextension_changed: false\n"
+        ));
+        assert!(!parse_extension_install_changed(
+            "gnome-mcp-bridge@boxxy.dev in /tmp/ext is already up to date.\n"
+        ));
+        assert!(parse_extension_install_changed(
+            "Installed gnome-mcp-bridge@boxxy.dev to /tmp/ext\n"
+        ));
     }
 
     #[test]

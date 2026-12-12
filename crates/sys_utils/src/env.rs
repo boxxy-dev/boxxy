@@ -184,6 +184,16 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         propagate_raw_to_daemon: false,
         scrub_from_child_pty: true,
     },
+    EnvVarSpec {
+        name: "BOXXY_ASSET_UPDATES_FORCE",
+        category: EnvCategory::Diagnostics,
+        cli_flag: None,
+        value_hint: "0|1",
+        summary: "Force automatic asset update polling inside `--ephemeral` sessions for QA testing.",
+        secret: false,
+        propagate_raw_to_daemon: false,
+        scrub_from_child_pty: true,
+    },
     // --- Built-in Provider API Keys ---
     EnvVarSpec {
         name: "GEMINI_API_KEY",
@@ -531,6 +541,12 @@ pub fn broadcast_endpoint() -> Option<String> {
 #[must_use]
 pub fn store_url() -> Option<String> {
     non_empty_trimmed_env("BOXXY_STORE_URL")
+}
+
+/// Returns `true` when `BOXXY_ASSET_UPDATES_FORCE` is truthy (`1`/`true`/`yes`/`on`).
+#[must_use]
+pub fn asset_updates_force() -> bool {
+    env_truthy("BOXXY_ASSET_UPDATES_FORCE")
 }
 
 /// Returns the `LLAMACPP_API_BASE_URL` environment override if set and non-empty.

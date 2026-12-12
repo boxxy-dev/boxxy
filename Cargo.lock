@@ -845,6 +845,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxxy-asset-updater"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "boxxy-sys-utils",
+ "futures-util",
+ "log",
+ "parking_lot 0.13.0",
+ "rand 0.10.4",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "boxxy-assets"
 version = "1.0.0"
 dependencies = [
@@ -1148,7 +1168,9 @@ name = "boxxy-preferences"
 version = "1.0.0"
 dependencies = [
  "arc-swap",
+ "async-trait",
  "boxxy-ai-core",
+ "boxxy-asset-updater",
  "boxxy-assets",
  "boxxy-claw-protocol",
  "boxxy-core-widgets",
@@ -1207,6 +1229,8 @@ name = "boxxy-store"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "boxxy-asset-updater",
  "boxxy-assets",
  "boxxy-claw-protocol",
  "boxxy-core-widgets",
@@ -1383,6 +1407,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "boxxy-asset-updater",
  "boxxy-bookmarks",
  "boxxy-broadcast",
  "boxxy-claw-protocol",

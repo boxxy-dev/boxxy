@@ -30,6 +30,7 @@ members = [
     "crates/broadcast",
     "crates/shaders",
     "crates/boxxy_store",
+    "crates/asset_updater",
     ]
 
 [workspace.package]
@@ -139,6 +140,7 @@ boxxy-cli = { path = "crates/cli" }
 boxxy-broadcast = { path = "crates/broadcast" }
 boxxy-shaders = { path = "crates/shaders", default-features = false }
 boxxy-store = { path = "crates/boxxy_store" }
+boxxy-asset-updater = { path = "crates/asset_updater" }
 naga = { version = "30.0.2", default-features = false, features = ["glsl-in", "glsl-out"] }
 glow = { version = "0.18.0", default-features = false }
 bytemuck = { version = "1.25.2", features = ["derive"] }

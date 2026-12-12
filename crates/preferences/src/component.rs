@@ -400,7 +400,9 @@ impl PreferencesComponent {
         self.dialog.set_content_width(target_width);
         self.dialog.set_content_height(target_height);
         self.dialog.set_focus(Some(&self.search_entry));
-        self.dialog.present(Some(parent_win));
+        if self.dialog.parent().is_none() {
+            self.dialog.present(Some(parent_win));
+        }
         self.search_entry.grab_focus();
     }
 

@@ -16,6 +16,7 @@ src/
 ├── installer/
 │   ├── mod.rs         # LocalInstallState classification, tar hardening, RENAME_EXCHANGE swap & safe removal
 │   └── tests.rs       # Synthetic archive, provenance, metadata-update & security rejection unit tests
+├── updater.rs         # StoreCharactersProvider (boxxy-asset-updater AssetUpdateProvider adapter)
 └── ui/                # #[cfg(feature = "ui")]
     ├── mod.rs
     ├── banner.rs      # HeightForWidth 16:9 StorePortraitBanner & generation-guarded async GdkTexture cache

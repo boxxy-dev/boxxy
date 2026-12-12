@@ -10,6 +10,8 @@ name = "boxxy-preferences"
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+boxxy-asset-updater.workspace = true
 gtk4.workspace = true
 libadwaita.workspace = true
 serde_json.workspace = true

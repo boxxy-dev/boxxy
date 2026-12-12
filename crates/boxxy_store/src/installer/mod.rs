@@ -135,35 +135,39 @@ pub fn validate_store_slug(slug: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Parses a `major.minor.patch` version string (ignoring leading `v` or `-pre`/`+build` suffixes).
-#[must_use]
-pub fn parse_semver_triplet(raw: &str) -> Option<(u32, u32, u32)> {
-    let trimmed = raw.trim();
-    let without_v = trimmed
-        .strip_prefix('v')
-        .or_else(|| trimmed.strip_prefix('V'))
-        .unwrap_or(trimmed);
-    let core = without_v.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    parts.next().is_none().then_some((major, minor, patch))
-}
+pub use boxxy_asset_updater::{parse_semver_triplet, satisfies_min_version};
 
-/// Returns `true` if `app_version` satisfies `min_required`.
+/// Fast zero-hashing check returning `true` if `<config_dir>/boxxyclaw/characters/` contains
+/// at least one non-reserved character folder with a `CHARACTER.toml` file.
 #[must_use]
-pub fn satisfies_min_version(app_version: &str, min_required: Option<&str>) -> bool {
-    let Some(req_raw) = min_required.map(str::trim).filter(|s| !s.is_empty()) else {
-        return true;
-    };
-    let Some(req) = parse_semver_triplet(req_raw) else {
+pub fn has_any_non_reserved_installed_character() -> bool {
+    let Ok(chars_dir) = get_characters_dir() else {
         return false;
     };
-    let Some(cur) = parse_semver_triplet(app_version) else {
-        return true;
+    has_any_non_reserved_installed_character_in(&chars_dir)
+}
+
+/// Directory-parameterized variant of [`has_any_non_reserved_installed_character`].
+#[must_use]
+pub fn has_any_non_reserved_installed_character_in(characters_dir: &Path) -> bool {
+    let Ok(read_dir) = fs::read_dir(characters_dir) else {
+        return false;
     };
-    cur >= req
+    for entry in read_dir.flatten() {
+        let name_os = entry.file_name();
+        let Some(slug) = name_os.to_str() else {
+            continue;
+        };
+        if slug.is_empty() || slug.starts_with('.') || is_reserved_character_slug(slug) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|ft| ft.is_dir())
+            && entry.path().join("CHARACTER.toml").is_file()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Classifies every catalog item against the active `<config_dir>/boxxyclaw/characters/` directory.

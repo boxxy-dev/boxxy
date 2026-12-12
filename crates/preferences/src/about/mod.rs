@@ -126,6 +126,47 @@ pub(crate) fn populate_about_page(
     news_group.add(&read_news_row);
     page.add(&news_group);
 
+    // Asset Updates Group
+    let asset_updates_group = adw::PreferencesGroup::builder()
+        .title("Asset Updates")
+        .description("Keep installed Boxxy Store packages and user-space desktop integrations up to date.")
+        .build();
+
+    let asset_updates_switch = adw::SwitchRow::builder()
+        .title("Automatic Asset Update Checks")
+        .subtitle("Show an in-app notification when installed Store characters or desktop integrations have updates.")
+        .active(Settings::load().enable_asset_update_checks)
+        .build();
+
+    {
+        let is_syncing = is_syncing.clone();
+        asset_updates_switch.connect_active_notify(move |row| {
+            if is_syncing.get() {
+                return;
+            }
+            let active = row.is_active();
+            Settings::update(|s| {
+                s.enable_asset_update_checks = active;
+            });
+        });
+    }
+
+    let check_updates_btn = gtk::Button::builder()
+        .label("Check Now…")
+        .action_name("win.asset-updates")
+        .valign(gtk::Align::Center)
+        .build();
+    let check_asset_updates_row = adw::ActionRow::builder()
+        .title("Check for Asset Updates")
+        .subtitle("Review and apply available updates across Store characters and desktop integrations.")
+        .build();
+    check_asset_updates_row.add_suffix(&check_updates_btn);
+    check_asset_updates_row.set_activatable_widget(Some(&check_updates_btn));
+
+    asset_updates_group.add(&asset_updates_switch);
+    asset_updates_group.add(&check_asset_updates_row);
+    page.add(&asset_updates_group);
+
     // Telemetry Group
     let telemetry_group = adw::PreferencesGroup::builder()
         .title("Telemetry")
@@ -172,6 +213,16 @@ pub(crate) fn populate_about_page(
         ),
         SearchRow::new(&read_news_row, "news broadcasts announcements updates"),
     ];
+    let asset_update_rows = vec![
+        SearchRow::new(
+            &asset_updates_switch,
+            "asset updates automatic store characters desktop integrations gnome mcp companion plugins",
+        ),
+        SearchRow::new(
+            &check_asset_updates_row,
+            "asset updates check store characters desktop integrations gnome mcp companion plugins",
+        ),
+    ];
     let telem_rows = vec![
         SearchRow::new(&telemetry_switch, "telemetry privacy metrics"),
         SearchRow::new(&view_stats_row, "telemetry metrics"),
@@ -181,6 +232,9 @@ pub(crate) fn populate_about_page(
         is_syncing.set(true);
         if news_switch.is_active() != s.enable_broadcasts {
             news_switch.set_active(s.enable_broadcasts);
+        }
+        if asset_updates_switch.is_active() != s.enable_asset_update_checks {
+            asset_updates_switch.set_active(s.enable_asset_update_checks);
         }
         if telemetry_switch.is_active() != s.enable_telemetry {
             telemetry_switch.set_active(s.enable_telemetry);
@@ -197,6 +251,10 @@ pub(crate) fn populate_about_page(
         for r in &news_rows {
             news_vis |= r.apply(query);
         }
+        let mut asset_upd_vis = false;
+        for r in &asset_update_rows {
+            asset_upd_vis |= r.apply(query);
+        }
         let mut telem_vis = false;
         for r in &telem_rows {
             telem_vis |= r.apply(query);
@@ -204,8 +262,9 @@ pub(crate) fn populate_about_page(
         header_group.set_visible(query.is_empty());
         group.set_visible(meta_vis);
         news_group.set_visible(news_vis);
+        asset_updates_group.set_visible(asset_upd_vis);
         telemetry_group.set_visible(telem_vis);
-        meta_vis || news_vis || telem_vis
+        meta_vis || news_vis || asset_upd_vis || telem_vis
     });
 
     (sync, filter)

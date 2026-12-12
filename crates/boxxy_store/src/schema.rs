@@ -159,6 +159,8 @@ pub struct CharacterCatalogItem {
     pub homepage: Option<String>,
     #[serde(default)]
     pub min_boxxy_version: Option<String>,
+    #[serde(default)]
+    pub change_summary: Option<String>,
 }
 
 fn default_accent_color() -> String {

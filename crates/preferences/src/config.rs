@@ -465,6 +465,8 @@ pub struct Settings {
     pub claw_msgbar_shortcut: String,
     #[serde(default = "default_enable_broadcasts")]
     pub enable_broadcasts: bool,
+    #[serde(default = "default_enable_asset_update_checks")]
+    pub enable_asset_update_checks: bool,
     pub enable_telemetry: bool,
     pub install_id: Option<String>,
     pub mcp_servers: Vec<boxxy_mcp::config::McpServerConfig>,
@@ -568,6 +570,7 @@ impl Default for Settings {
             currency: Currency::Usd,
             claw_msgbar_shortcut: "<Ctrl>slash".to_string(),
             enable_broadcasts: default_enable_broadcasts(),
+            enable_asset_update_checks: default_enable_asset_update_checks(),
             enable_telemetry: true, // ON by default during Preview
             install_id: None,
             mcp_servers: vec![],
@@ -631,6 +634,10 @@ const fn default_max_roundtable_turns() -> u32 {
 }
 
 const fn default_enable_broadcasts() -> bool {
+    true
+}
+
+const fn default_enable_asset_update_checks() -> bool {
     true
 }
 

@@ -128,6 +128,9 @@ pub enum AppInput {
     OpenBroadcasts,
     OpenBroadcastArticle(String),
     CheckPendingBroadcast,
+    CheckPendingAssetUpdates,
+    OpenAssetUpdates,
+    AssetUpdatesClosed,
     OpenAbout,
     OpenInFiles,
     SettingsChanged(Box<Settings>),
@@ -147,6 +150,7 @@ pub enum AppInput {
     ModelSelectionDreams,
     OpenStore {
         initial_tab: Option<String>,
+        focus_slug: Option<String>,
     },
     StoreClosed,
     FocusPaneById(String),
@@ -257,7 +261,10 @@ pub struct AppWindowInner {
     pub frosted_container: crate::widgets::frosted_glass::FrostedGlassContainer,
     pub active_update_notification: Option<Notification>,
     pub active_broadcast_toast: Option<crate::update::broadcast::ActiveBroadcastToast>,
+    pub active_asset_update_toast: Option<crate::update::asset_updates::ActiveAssetUpdateToast>,
     pub open_news_dialog: Option<crate::update::broadcast_dialog::BoxxyNewsDialogHandle>,
+    pub open_asset_updates_dialog:
+        Option<crate::update::asset_updates_dialog::AssetUpdatesDialogHandle>,
     pub open_store_dialog: Option<boxxy_store::BoxxyStoreDialog>,
     pub pending_daemon_notifications:
         std::collections::VecDeque<boxxy_claw_protocol::DaemonNotification>,

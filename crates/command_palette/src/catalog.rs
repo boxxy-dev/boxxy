@@ -518,6 +518,19 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
         ]),
     );
     items.push(
+        CommandItem::action("Check for Asset Updates", "win.asset-updates").with_keywords([
+            "updates",
+            "assets",
+            "characters",
+            "store",
+            "gnome",
+            "mcp",
+            "extension",
+            "companion",
+            "plugins",
+        ]),
+    );
+    items.push(
         CommandItem::action("GTK Inspector", "app.inspector")
             .with_keywords(["debug", "css", "devtools"]),
     );

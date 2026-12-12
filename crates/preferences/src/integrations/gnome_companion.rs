@@ -1,9 +1,15 @@
 use super::github::{
-    GITHUB_API_BASE, GithubRelease, build_host_command, commits_match, download_to_path_bounded,
-    fetch_nightly_release, is_hex_sha, load_json_stamp, resolve_checksum_source,
-    resolve_release_commit, save_json_stamp, shorten_sha, verify_archive_checksum,
+    GitHubReleaseClient, GithubRelease, ReleaseManifest, build_github_details_url,
+    build_host_command, commits_match, is_hex_sha, is_wayland_session, load_json_stamp,
+    resolve_checksum_source, save_json_stamp, shared_github_client, shorten_sha,
 };
-use boxxy_sys_utils::is_flatpak;
+use async_trait::async_trait;
+use boxxy_asset_updater::{
+    ApplyOutcome, AssetCategory, AssetIcon, AssetKey, AssetUpdateProvider, AvailableAssetUpdate,
+    CheckContext, ManualManageTarget, PostUpdateAction, ProgressSink, UpdateError,
+    satisfies_min_version,
+};
+use boxxy_sys_utils::{is_flatpak, is_user_managed_path};
 use gtk4::glib;
 use gtk4::glib::variant::ToVariant;
 use serde::{Deserialize, Serialize};
@@ -12,9 +18,11 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
+pub const GNOME_COMPANION_PROVIDER_ID: &str = "integration.gnome-shell-companion";
 const REPO_OWNER: &str = "boxxy-dev";
 const REPO_NAME: &str = "gnome-shell-boxxy-companion";
 const EXTENSION_UUID: &str = "boxxy@boxxy.dev";
+const DISPLAY_NAME: &str = "GNOME Shell Companion";
 const BUNDLE_NAME: &str = "boxxy@boxxy.dev.shell-extension.zip";
 const STAMP_FILE_NAME: &str = "gnome_shell_companion.json";
 
@@ -51,15 +59,24 @@ impl LocalCompanionStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct NightlyReleaseAsset {
     pub commit: String,
     pub published_at: String,
     pub asset_name: String,
     pub download_url: String,
     pub checksum_source: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub shell_versions: Vec<String>,
+    #[serde(default)]
+    pub min_boxxy_version: Option<String>,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum UpdateCheckOutcome {
     NotInstalled,
@@ -395,9 +412,43 @@ pub(super) async fn probe_local_status() -> LocalCompanionStatus {
     }
 }
 
+fn parse_gnome_shell_major(version_stdout: &str) -> Option<String> {
+    // Matches `GNOME Shell 51.0`, `GNOME Shell 50.1`, or `GNOME Shell 48.rc`.
+    let rest = version_stdout.trim().strip_prefix("GNOME Shell ")?;
+    let major = rest.trim().split(['.', ' ', '-']).next()?.trim();
+    (!major.is_empty() && major.chars().all(|c| c.is_ascii_digit())).then(|| major.to_string())
+}
+
+fn is_shell_version_compatible(supported: &[String], host_major: Option<&str>) -> bool {
+    if supported.is_empty() {
+        return true;
+    }
+    let Some(host) = host_major.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    supported.iter().any(|ver| {
+        let major = ver.trim().split('.').next().unwrap_or_default();
+        major == host
+    })
+}
+
+async fn probe_host_gnome_shell_major() -> Option<String> {
+    let mut cmd = build_host_command(Path::new("gnome-shell"), &["--version"]);
+    cmd.stdin(Stdio::null());
+    let Ok(Ok(out)) = tokio::time::timeout(CLI_PROBE_TIMEOUT, cmd.output()).await else {
+        return None;
+    };
+    if !out.status.success() {
+        return None;
+    }
+    parse_gnome_shell_major(&String::from_utf8_lossy(&out.stdout))
+}
+
 fn select_extension_release_asset(
     release: &GithubRelease,
     commit: String,
+    summary: Option<String>,
+    manifest: Option<&ReleaseManifest>,
 ) -> Result<NightlyReleaseAsset, String> {
     let asset = release
         .assets
@@ -420,9 +471,9 @@ fn select_extension_release_asset(
         .unwrap_or(&asset.url)
         .to_string();
 
-    let published_at = release
-        .published_at
-        .as_deref()
+    let published_at = manifest
+        .and_then(|m| m.published_at.as_deref())
+        .or(release.published_at.as_deref())
         .unwrap_or(&release.created_at)
         .trim()
         .to_string();
@@ -433,23 +484,57 @@ fn select_extension_release_asset(
         asset_name: asset.name.clone(),
         download_url,
         checksum_source,
+        summary,
+        size_bytes: asset.size.filter(|&n| n > 0),
+        shell_versions: manifest.map_or_else(Vec::new, |m| m.shell_versions.clone()),
+        min_boxxy_version: manifest.and_then(|m| m.min_boxxy_version.clone()),
     })
 }
 
-pub(super) async fn fetch_nightly_asset() -> Result<NightlyReleaseAsset, String> {
-    let release = fetch_nightly_release(GITHUB_API_BASE, REPO_OWNER, REPO_NAME).await?;
-    let commit = resolve_release_commit(GITHUB_API_BASE, REPO_OWNER, REPO_NAME, &release).await;
-    select_extension_release_asset(&release, commit)
+async fn fetch_nightly_asset_with(
+    github: &GitHubReleaseClient,
+) -> Result<NightlyReleaseAsset, String> {
+    let resolved = github
+        .fetch_release_by_tag(REPO_OWNER, REPO_NAME, "nightly")
+        .await
+        .map_err(|e| e.to_string())?;
+    select_extension_release_asset(
+        &resolved.release,
+        resolved.commit,
+        resolved.summary,
+        resolved.manifest.as_ref(),
+    )
 }
 
 /// Checks GitHub manually when the user clicks `Check for Updates`.
 pub(super) async fn check_for_updates() -> Result<UpdateCheckOutcome, String> {
+    check_for_updates_with(&shared_github_client()).await
+}
+
+async fn check_for_updates_with(
+    github: &GitHubReleaseClient,
+) -> Result<UpdateCheckOutcome, String> {
     let mut local = probe_local_status().await;
     if !local.is_installed() {
         return Ok(UpdateCheckOutcome::NotInstalled);
     }
 
-    let remote = fetch_nightly_asset().await?;
+    let remote = fetch_nightly_asset_with(github).await?;
+    if !satisfies_min_version(env!("CARGO_PKG_VERSION"), remote.min_boxxy_version.as_deref()) {
+        return Ok(UpdateCheckOutcome::UpToDate(local));
+    }
+    if !remote.shell_versions.is_empty() {
+        let host_major = probe_host_gnome_shell_major().await;
+        if !is_shell_version_compatible(&remote.shell_versions, host_major.as_deref()) {
+            log::debug!(
+                "Skipping GNOME Shell Companion update ({}) — requires GNOME Shell {:?}, host is {:?}",
+                remote.commit,
+                remote.shell_versions,
+                host_major
+            );
+            return Ok(UpdateCheckOutcome::UpToDate(local));
+        }
+    }
 
     let commit_matches = local
         .commit
@@ -628,11 +713,12 @@ pub(super) async fn install_or_update_nightly<F>(
 where
     F: FnMut(ProgressStep),
 {
+    let github = shared_github_client();
     let asset = if let Some(a) = known_asset {
         a
     } else {
         on_progress(ProgressStep::FetchingRelease);
-        fetch_nightly_asset().await?
+        fetch_nightly_asset_with(&github).await?
     };
 
     on_progress(ProgressStep::DownloadingArchive);
@@ -642,10 +728,16 @@ where
         .map_err(|e| format!("Failed creating temporary staging directory: {e}"))?;
 
     let zip_path = temp_dir.path().join(&asset.asset_name);
-    download_to_path_bounded(&asset.download_url, &zip_path, MAX_EXTENSION_ZIP_BYTES).await?;
+    github
+        .download_to_path_bounded(&asset.download_url, &zip_path, MAX_EXTENSION_ZIP_BYTES)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if let Some(ref checksum_src) = asset.checksum_source {
-        verify_archive_checksum(checksum_src, &asset.asset_name, &zip_path).await?;
+        github
+            .verify_archive_checksum(checksum_src, &asset.asset_name, &zip_path)
+            .await
+            .map_err(|e| e.to_string())?;
     } else {
         log::warn!("No checksum source attached to gnome-shell-boxxy-companion nightly asset");
     }
@@ -687,10 +779,151 @@ where
     Ok(InstallOutcome { status, active })
 }
 
+/// Pluggable [`AssetUpdateProvider`] for user-managed `boxxy@boxxy.dev` GNOME Shell Companion installs.
+#[derive(Default)]
+pub struct GnomeCompanionProvider;
+
+impl GnomeCompanionProvider {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    #[must_use]
+    pub fn asset_key() -> AssetKey {
+        AssetKey::new(GNOME_COMPANION_PROVIDER_ID, EXTENSION_UUID)
+    }
+}
+
+#[async_trait]
+impl AssetUpdateProvider for GnomeCompanionProvider {
+    fn id(&self) -> &'static str {
+        GNOME_COMPANION_PROVIDER_ID
+    }
+
+    fn category(&self) -> AssetCategory {
+        AssetCategory::DesktopIntegrations
+    }
+
+    async fn has_installed_assets(&self) -> bool {
+        let local = probe_local_status().await;
+        local.is_installed()
+            && local
+                .extension_dir
+                .as_deref()
+                .is_some_and(is_user_managed_path)
+    }
+
+    async fn check_updates(
+        &self,
+        ctx: &CheckContext,
+    ) -> Result<Vec<AvailableAssetUpdate>, UpdateError> {
+        let local_check = probe_local_status().await;
+        if !local_check.is_installed() {
+            return Ok(Vec::new());
+        }
+        let Some(ref ext_dir) = local_check.extension_dir else {
+            return Ok(Vec::new());
+        };
+        if !is_user_managed_path(ext_dir) {
+            return Ok(Vec::new());
+        }
+        if !ctx.trigger.is_manual()
+            && local_check.commit.is_none()
+            && local_check.published_at.is_none()
+        {
+            return Ok(Vec::new());
+        }
+
+        match check_for_updates_with(&ctx.github)
+            .await
+            .map_err(UpdateError::Network)?
+        {
+            UpdateCheckOutcome::NotInstalled | UpdateCheckOutcome::UpToDate(_) => Ok(Vec::new()),
+            UpdateCheckOutcome::UpdateAvailable { local, remote } => {
+                let payload = serde_json::to_value(&remote)
+                    .map_err(|e| UpdateError::Verification(e.to_string()))?;
+                let current_version = local
+                    .version_label
+                    .or_else(|| local.commit.as_deref().map(|c| format!("nightly+{c}")))
+                    .unwrap_or_else(|| "installed".to_string());
+                let details_url = Some(build_github_details_url(
+                    REPO_OWNER,
+                    REPO_NAME,
+                    local.commit.as_deref(),
+                    &remote.commit,
+                ));
+
+                Ok(vec![AvailableAssetUpdate {
+                    key: Self::asset_key(),
+                    category: AssetCategory::DesktopIntegrations,
+                    display_name: DISPLAY_NAME.to_string(),
+                    icon: AssetIcon::Symbolic("boxxy-build-circle-symbolic"),
+                    current_version,
+                    target_version: format!("nightly+{}", remote.commit),
+                    target_revision_id: remote.commit,
+                    change_summary: remote.summary,
+                    details_url,
+                    download_size_bytes: remote.size_bytes,
+                    has_local_modifications: false,
+                    manage_target: ManualManageTarget::PreferencesPage {
+                        page_id: "integrations".to_string(),
+                    },
+                    provider_payload: payload,
+                }])
+            }
+        }
+    }
+
+    async fn apply_update(
+        &self,
+        update: &AvailableAssetUpdate,
+        progress: ProgressSink,
+    ) -> Result<ApplyOutcome, UpdateError> {
+        let asset: NightlyReleaseAsset = serde_json::from_value(update.provider_payload.clone())
+            .map_err(|e| UpdateError::Verification(format!("Invalid release payload: {e}")))?;
+        let target_ver = format!("nightly+{}", asset.commit);
+
+        let outcome = install_or_update_nightly(Some(asset), |step| {
+            progress.report(step.subtitle());
+        })
+        .await
+        .map_err(UpdateError::Install)?;
+
+        let post_action = if is_wayland_session() {
+            PostUpdateAction::WaylandReloginRecommended {
+                reason: "GNOME Shell Companion updated — log out and back in on Wayland so GNOME Shell loads the new version.".to_string(),
+            }
+        } else {
+            PostUpdateAction::None
+        };
+
+        Ok(ApplyOutcome {
+            installed_version: outcome.status.version_label.unwrap_or(target_ver),
+            post_action,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::github::GithubAsset;
+    use boxxy_asset_updater::GithubAsset;
     use super::*;
+
+    #[test]
+    fn parses_gnome_shell_major_and_checks_compatibility() {
+        assert_eq!(parse_gnome_shell_major("GNOME Shell 51.0\n").as_deref(), Some("51"));
+        assert_eq!(parse_gnome_shell_major("GNOME Shell 50.2").as_deref(), Some("50"));
+        assert_eq!(parse_gnome_shell_major("GNOME Shell 49.rc").as_deref(), Some("49"));
+        assert!(parse_gnome_shell_major("Unknown Shell").is_none());
+
+        let supported = vec!["50".to_string(), "51".to_string()];
+        assert!(is_shell_version_compatible(&supported, Some("51")));
+        assert!(is_shell_version_compatible(&supported, Some("50")));
+        assert!(!is_shell_version_compatible(&supported, Some("48")));
+        assert!(is_shell_version_compatible(&supported, None));
+        assert!(is_shell_version_compatible(&[], Some("48")));
+    }
 
     #[test]
     fn parses_gnome_extensions_info_output_and_states() {
@@ -795,6 +1028,7 @@ boxxy@boxxy.dev
             tag_name: "nightly".to_string(),
             name: Some("Nightly (2026-12-02 - 63ef57b)".to_string()),
             body: None,
+            html_url: None,
             target_commitish: Some("main".to_string()),
             created_at: "2026-12-02T09:48:09Z".to_string(),
             published_at: Some("2026-12-02T09:48:09Z".to_string()),
@@ -804,6 +1038,7 @@ boxxy@boxxy.dev
                     url: "https://example.com/sums".to_string(),
                     browser_download_url: Some("https://example.com/SHA256SUMS.txt".to_string()),
                     digest: None,
+                    size: None,
                 },
                 GithubAsset {
                     name: BUNDLE_NAME.to_string(),
@@ -815,11 +1050,13 @@ boxxy@boxxy.dev
                         "sha256:26e88cd597c4255fc9cad8fc8f876897eeba930a312dac8c3f74e8164679daa3"
                             .to_string(),
                     ),
+                    size: Some(42_000),
                 },
             ],
         };
 
-        let asset = select_extension_release_asset(&release, "63ef57b".to_string()).unwrap();
+        let asset =
+            select_extension_release_asset(&release, "63ef57b".to_string(), None, None).unwrap();
         assert_eq!(asset.asset_name, BUNDLE_NAME);
         assert_eq!(
             asset.checksum_source.as_deref(),

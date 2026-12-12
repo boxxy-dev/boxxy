@@ -219,6 +219,32 @@ impl BoxxyStoreDialog {
         self.main_stack.set_visible_child_name(tab_name);
     }
 
+    /// Deep-links into the Characters catalog and focuses `slug` (immediately if loaded, or
+    /// automatically once the in-flight catalog fetch completes).
+    pub fn focus_character(&self, slug: &str) {
+        let trimmed = slug.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.main_stack.set_visible_child_name("characters");
+        *self.state.selected_slug.borrow_mut() = Some(trimmed.to_string());
+        if !self.state.search_entry.text().is_empty() {
+            self.state.search_entry.set_text("");
+        }
+        if self.state.status_filter_group.active_name().as_deref() != Some("all") {
+            self.state.status_filter_group.set_active_name(Some("all"));
+        }
+        if self.state.universe_dropdown.selected() != 0 {
+            self.state.universe_dropdown.set_selected(0);
+        }
+        if !self.state.rows.borrow().is_empty() {
+            Self::apply_filters(&self.state);
+            if let Some(item) = Self::current_selected_item(&self.state) {
+                Self::refresh_selected_detail(&self.state, &item);
+            }
+        }
+    }
+
     /// Registers a callback invoked whenever an install, update, or removal mutates the local
     /// characters folder.
     pub fn connect_catalog_mutated<F: Fn() + 'static>(&self, cb: F) {
@@ -832,11 +858,14 @@ impl BoxxyStoreDialog {
                 (r.row.clone(), r.item.clone(), changed)
             };
 
+            let needs_detail_bind = state.character_list.selected_row().is_none()
+                || slug_changed
+                || prev_selected.is_none();
             state.is_syncing_list.set(true);
             state.character_list.select_row(Some(&row_to_select));
             state.is_syncing_list.set(false);
 
-            if slug_changed || prev_selected.is_none() {
+            if needs_detail_bind {
                 *state.selected_slug.borrow_mut() = Some(item_to_bind.slug.clone());
                 Self::refresh_selected_detail(state, &item_to_bind);
             }
@@ -964,6 +993,9 @@ impl BoxxyStoreDialog {
                         InstallKind::Updated => format!("Updated {display_name}"),
                     };
                     show_store_toast(&st.toast_overlay, &msg);
+                    if let Some(svc) = boxxy_asset_updater::AssetUpdateService::try_global() {
+                        svc.notify_asset_mutated(&crate::StoreCharactersProvider::asset_key(&slug));
+                    }
                     if let Some(cb) = st.on_catalog_mutated.borrow().clone() {
                         cb();
                     }
@@ -1101,6 +1133,11 @@ impl BoxxyStoreDialog {
                             &st_done.toast_overlay,
                             &format!("Removed {name_for_toast}"),
                         );
+                        if let Some(svc) = boxxy_asset_updater::AssetUpdateService::try_global() {
+                            svc.notify_asset_mutated(&crate::StoreCharactersProvider::asset_key(
+                                &catalog_slug,
+                            ));
+                        }
                         if let Some(cb) = st_done.on_catalog_mutated.borrow().clone() {
                             cb();
                         }

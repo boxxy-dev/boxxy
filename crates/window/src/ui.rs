@@ -299,6 +299,7 @@ impl AppWindow {
                     let _ = tx_idle.send_blocking(AppInput::FocusActiveTerminal);
                     let _ = tx_idle.send_blocking(AppInput::FlushDeferredNotifications);
                     let _ = tx_idle.send_blocking(AppInput::CheckPendingBroadcast);
+                    let _ = tx_idle.send_blocking(AppInput::CheckPendingAssetUpdates);
                 });
             }
         });
@@ -479,6 +480,27 @@ impl AppWindow {
             }
         });
 
+        let mut asset_update_rx =
+            crate::update::asset_updates::ensure_asset_updater_initialized().subscribe();
+        let tx_asset_updates = tx.clone();
+        boxxy_sys_utils::runtime().spawn(async move {
+            loop {
+                match asset_update_rx.recv().await {
+                    Ok(boxxy_asset_updater::AssetUpdateEvent::SnapshotUpdated(_))
+                    | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+                if tx_asset_updates
+                    .send(AppInput::CheckPendingAssetUpdates)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
         let inner = AppWindowInner {
             window: window.clone(),
             tabs: Vec::new(),
@@ -513,7 +535,9 @@ impl AppWindow {
             frosted_container,
             active_update_notification: None,
             active_broadcast_toast: None,
+            active_asset_update_toast: None,
             open_news_dialog: None,
+            open_asset_updates_dialog: None,
             open_store_dialog: None,
             pending_daemon_notifications: std::collections::VecDeque::new(),
             last_notified_broken_default: None,
@@ -761,6 +785,9 @@ impl AppWindow {
                     && let Ok(mut inner) = inner_rc.try_borrow_mut()
                 {
                     crate::update::broadcast::teardown_active_toast_programmatically(&mut inner);
+                    crate::update::asset_updates::teardown_active_toast_programmatically(
+                        &mut inner,
+                    );
                     inner.command_palette.unparent();
                     inner.sidebar_menu.unparent();
                     if let Some(tm) = inner.tab_menu.take() {
@@ -1017,6 +1044,7 @@ impl AppWindow {
 
         if !is_drag_window {
             boxxy_broadcast::start_background_poller();
+            crate::update::asset_updates::start_background_poller();
         }
 
         window.present();

@@ -27,3 +27,6 @@ pub use config::{
     SETTINGS_EVENT_BUS, Settings, ShaderAnimationMode, ShaderExecutionMode,
     take_first_boot_pending,
 };
+pub use integrations::{
+    GNOME_COMPANION_PROVIDER_ID, GNOME_MCP_PROVIDER_ID, GnomeCompanionProvider, GnomeMcpProvider,
+};

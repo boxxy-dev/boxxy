@@ -20,6 +20,7 @@ pub fn save_window_state(inner: &mut AppWindowInner, width: i32, height: i32, is
 fn prepare_window_close(inner: &mut AppWindowInner) -> libadwaita::ApplicationWindow {
     inner.force_close.set(true);
     super::broadcast::teardown_active_toast_programmatically(inner);
+    super::asset_updates::teardown_active_toast_programmatically(inner);
     inner.command_palette.unparent();
     inner.window.clone()
 }
@@ -156,6 +157,7 @@ fn only_ui_chrome_changed(prev: &Settings, next: &Settings) -> bool {
     probe.dim_inactive_panes = next.dim_inactive_panes;
     probe.pane_move_handle = next.pane_move_handle;
     probe.enable_broadcasts = next.enable_broadcasts;
+    probe.enable_asset_update_checks = next.enable_asset_update_checks;
     probe == *next
 }
 
@@ -315,6 +317,12 @@ pub fn settings_changed(inner: &mut AppWindowInner, settings: Settings) {
         super::broadcast::teardown_active_toast_programmatically(inner);
     } else if !prev.enable_broadcasts && settings.enable_broadcasts {
         let _ = inner.tx.send_blocking(AppInput::CheckPendingBroadcast);
+    }
+
+    if prev.enable_asset_update_checks && !settings.enable_asset_update_checks {
+        super::asset_updates::teardown_active_toast_programmatically(inner);
+    } else if !prev.enable_asset_update_checks && settings.enable_asset_update_checks {
+        let _ = inner.tx.send_blocking(AppInput::CheckPendingAssetUpdates);
     }
 }
 

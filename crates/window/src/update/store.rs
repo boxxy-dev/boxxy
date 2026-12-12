@@ -2,10 +2,17 @@ use crate::state::{AppInput, AppWindowInner};
 
 /// Opens the in-app **Boxxy Store** dialog (`Characters` and `Themes`), reusing any
 /// already-open instance on this window instead of stacking duplicate modal sheets.
-pub fn open_store_dialog(inner: &mut AppWindowInner, initial_tab: Option<&str>) {
+pub fn open_store_dialog(
+    inner: &mut AppWindowInner,
+    initial_tab: Option<&str>,
+    focus_slug: Option<&str>,
+) {
     if let Some(ref existing) = inner.open_store_dialog {
         if let Some(tab) = initial_tab {
             existing.set_visible_tab(tab);
+        }
+        if let Some(slug) = focus_slug {
+            existing.focus_character(slug);
         }
         return;
     }
@@ -13,6 +20,9 @@ pub fn open_store_dialog(inner: &mut AppWindowInner, initial_tab: Option<&str>) 
     let dialog = boxxy_store::BoxxyStoreDialog::new();
     if let Some(tab) = initial_tab {
         dialog.set_visible_tab(tab);
+    }
+    if let Some(slug) = focus_slug {
+        dialog.focus_character(slug);
     }
 
     let tx_close = inner.tx.clone();

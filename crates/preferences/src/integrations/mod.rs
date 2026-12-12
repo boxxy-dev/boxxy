@@ -2,9 +2,13 @@ mod github;
 mod gnome_companion;
 mod gnome_mcp;
 
+pub use gnome_companion::{GNOME_COMPANION_PROVIDER_ID, GnomeCompanionProvider};
+pub use gnome_mcp::{GNOME_MCP_PROVIDER_ID, GnomeMcpProvider};
+
 use crate::config::Settings;
 use crate::ui_utils::{PageHooks, SearchRow, open_uri, show_toast};
 use adw::prelude::*;
+use boxxy_asset_updater::AssetUpdateService;
 use gtk4 as gtk;
 use gtk4::glib;
 use libadwaita as adw;
@@ -174,6 +178,17 @@ impl GnomeMcpController {
             {
                 if !status.is_installed() {
                     *this.action_mode.borrow_mut() = McpActionMode::Install;
+                } else if let Some(pending) = AssetUpdateService::try_global()
+                    .and_then(|svc| svc.pending_update_for(&GnomeMcpProvider::asset_key()))
+                    && let Ok(asset) = serde_json::from_value::<gnome_mcp::NightlyReleaseAsset>(
+                        pending.provider_payload,
+                    )
+                    && !status
+                        .commit
+                        .as_deref()
+                        .is_some_and(|c| github::commits_match(c, &asset.commit))
+                {
+                    *this.action_mode.borrow_mut() = McpActionMode::UpdateNow(asset);
                 }
                 *this.local_status.borrow_mut() = status;
                 this.apply_idle_ui();
@@ -229,9 +244,12 @@ impl GnomeMcpController {
                                 this.up_to_date_verified.set(true);
                                 *this.local_status.borrow_mut() = outcome.status;
                                 this.apply_idle_ui();
+                                if let Some(svc) = AssetUpdateService::try_global() {
+                                    svc.notify_asset_mutated(&GnomeMcpProvider::asset_key());
+                                }
 
                                 let action_word = if was_update { "updated" } else { "installed" };
-                                if outcome.bridge_active {
+                                if outcome.bridge_active || (was_update && !outcome.extension_changed) {
                                     show_toast(
                                         &this.group,
                                         &format!("GNOME MCP Server {action_word} and enabled."),
@@ -287,6 +305,9 @@ impl GnomeMcpController {
                     *this.action_mode.borrow_mut() = McpActionMode::CheckForUpdates;
                     this.up_to_date_verified.set(true);
                     this.apply_idle_ui();
+                    if let Some(svc) = AssetUpdateService::try_global() {
+                        svc.notify_asset_mutated(&GnomeMcpProvider::asset_key());
+                    }
                     show_toast(&this.group, "GNOME MCP Server is already up to date.");
                 }
                 Ok(gnome_mcp::UpdateCheckOutcome::UpdateAvailable { local, remote }) => {
@@ -402,6 +423,7 @@ impl GnomeMcpController {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum CompanionActionMode {
     Install,
     CheckForUpdates,
@@ -572,6 +594,18 @@ impl GnomeCompanionController {
             {
                 if !status.is_installed() {
                     *this.action_mode.borrow_mut() = CompanionActionMode::Install;
+                } else if let Some(pending) = AssetUpdateService::try_global()
+                    .and_then(|svc| svc.pending_update_for(&GnomeCompanionProvider::asset_key()))
+                    && let Ok(asset) =
+                        serde_json::from_value::<gnome_companion::NightlyReleaseAsset>(
+                            pending.provider_payload,
+                        )
+                    && !status
+                        .commit
+                        .as_deref()
+                        .is_some_and(|c| github::commits_match(c, &asset.commit))
+                {
+                    *this.action_mode.borrow_mut() = CompanionActionMode::UpdateNow(asset);
                 }
                 *this.local_status.borrow_mut() = status;
                 this.apply_idle_ui();
@@ -628,6 +662,9 @@ impl GnomeCompanionController {
                                 this.up_to_date_verified.set(true);
                                 *this.local_status.borrow_mut() = outcome.status;
                                 this.apply_idle_ui();
+                                if let Some(svc) = AssetUpdateService::try_global() {
+                                    svc.notify_asset_mutated(&GnomeCompanionProvider::asset_key());
+                                }
 
                                 if was_update {
                                     show_toast(
@@ -691,6 +728,9 @@ impl GnomeCompanionController {
                     *this.action_mode.borrow_mut() = CompanionActionMode::CheckForUpdates;
                     this.up_to_date_verified.set(true);
                     this.apply_idle_ui();
+                    if let Some(svc) = AssetUpdateService::try_global() {
+                        svc.notify_asset_mutated(&GnomeCompanionProvider::asset_key());
+                    }
                     show_toast(&this.group, "GNOME Shell Companion is already up to date.");
                 }
                 Ok(gnome_companion::UpdateCheckOutcome::UpdateAvailable { local, remote }) => {

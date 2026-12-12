@@ -128,6 +128,7 @@ fn build_synthetic_package(
         universe_slug: Some("synthetic-universe".to_string()),
         homepage: None,
         min_boxxy_version: None,
+        change_summary: None,
     };
 
     (item, tar_buf)
