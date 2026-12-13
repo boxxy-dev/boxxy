@@ -21,7 +21,7 @@ crates/db/
     ├── models.rs       # Session, SessionUpsert, Interaction, Memory, SkillRecord, MsgBarHistory, McpToolCacheRecord, TelemetryJournal*, Broadcast*, HygieneStats
     └── store/
         ├── mod.rs          # Store<'a> handle & SQLITE_BIND_CHUNK_SIZE batch ceiling
-        ├── assets.rs       # find_referenced_names: asset file-name lookups across all conversation text columns (+doctor)
+        ├── assets.rs       # find_referenced_names: single-pass streaming SIMD memmem asset file-name lookups across conversation text columns (+doctor)
         ├── broadcasts.rs   # Transactional Boxxy News reconciliation, 4-row cache cap, permanent per-UUID receipts
         ├── mcp_cache.rs    # Secret-free fingerprinted MCP tool catalog cache CRUD & TTL/staleness pruning
         ├── sessions.rs     # Sessions, transactional character migration, pending tasks, claw_events

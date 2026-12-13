@@ -6,18 +6,31 @@ description.workspace = true
 license.workspace = true
 name = "boxxy-themes"
 
+[features]
+default = ["ui"]
+ui = [
+    "dep:gtk4",
+    "dep:libadwaita",
+    "dep:sourceview5",
+    "dep:pango",
+    "dep:gio",
+    "dep:glib",
+]
+
 [dependencies]
 boxxy-sys-utils.workspace = true
-pango.workspace = true
-gtk4.workspace = true
-gio.workspace = true
-libadwaita.workspace = true
-sourceview5.workspace = true
-glib.workspace = true
 uuid.workspace = true
 parking_lot.workspace = true
 serde = { workspace = true, features = ["derive"] }
 toml.workspace = true
+
+# Optional GTK4 / Libadwaita / SourceView UI layer
+pango = { workspace = true, optional = true }
+gtk4 = { workspace = true, optional = true }
+gio = { workspace = true, optional = true }
+libadwaita = { workspace = true, optional = true }
+sourceview5 = { workspace = true, optional = true }
+glib = { workspace = true, optional = true }
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }

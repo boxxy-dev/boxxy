@@ -2766,6 +2766,31 @@ button.claw-task-dismiss-btn:active {
     line-height: 1.45;
 }
 
+.store-pairing-bar {
+    background-color: alpha(currentColor, 0.04);
+    border: 1px solid alpha(currentColor, 0.12);
+    border-left: 3px solid @boxxy_secondary_bg_color;
+    border-radius: 8px;
+    padding: 8px 11px;
+}
+
+.store-theme-preview-frame {
+    border-radius: 10px;
+    border: 1px solid alpha(currentColor, 0.14);
+    background-color: alpha(currentColor, 0.04);
+}
+
+button.store-swatch-chip {
+    padding: 5px 9px;
+    border-radius: 8px;
+    font-size: 0.84em;
+}
+
+.store-swatch-hex {
+    font-family: monospace;
+    font-size: 0.90em;
+}
+
 /* ── Preferences -> Shortcuts & Graphical Override Indicators ────────────── */
 
 .shortcut-pill {

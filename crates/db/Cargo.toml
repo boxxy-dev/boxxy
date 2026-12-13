@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 log.workspace = true
+memchr.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 boxxy-sys-utils.workspace = true

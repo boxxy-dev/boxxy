@@ -3,10 +3,12 @@
 //! Displays and applies updates across all registered [`boxxy_asset_updater::AssetUpdateProvider`]s
 //! (Boxxy Store packages, Desktop Integrations, and future add-ons) directly inside `BoxxyStoreDialog`.
 
+use crate::schema::ThemeCatalogItem;
 use boxxy_asset_updater::{
     AssetCategory, AssetIcon, AssetKey, AssetUpdateEvent, AssetUpdateService, AvailableAssetUpdate,
     CheckTrigger, ManualManageTarget, PostUpdateAction,
 };
+use boxxy_themes::ColorDot;
 use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::gio;
@@ -62,6 +64,7 @@ pub(super) struct UpdatesTabController {
     visited: Cell<bool>,
 
     on_focus_character: Rc<dyn Fn(&str)>,
+    on_focus_theme: Rc<dyn Fn(&str)>,
     on_switch_tab: Rc<dyn Fn(&str)>,
     on_open_preferences_page: StringCallbackSlot,
     on_tab_visited: VoidCallbackSlot,
@@ -77,6 +80,7 @@ impl UpdatesTabController {
         refresh_btn: &gtk::Button,
         done_btn: &gtk::Button,
         on_focus_character: Rc<dyn Fn(&str)>,
+        on_focus_theme: Rc<dyn Fn(&str)>,
         on_switch_tab: Rc<dyn Fn(&str)>,
     ) -> Rc<Self> {
         let updates_stack_page: adw::ViewStackPage = builder.object("updates_stack_page").unwrap();
@@ -110,6 +114,7 @@ impl UpdatesTabController {
             checking: Cell::new(false),
             visited: Cell::new(false),
             on_focus_character,
+            on_focus_theme,
             on_switch_tab,
             on_open_preferences_page: Rc::new(RefCell::new(None)),
             on_tab_visited: Rc::new(RefCell::new(None)),
@@ -444,6 +449,25 @@ impl UpdatesTabController {
             avatar.set_valign(gtk::Align::Center);
             load_local_avatar_async(&avatar, path.clone());
             row.add_prefix(&avatar);
+        } else if item.category == AssetCategory::StoreThemes
+            && let Ok(theme_item) = serde_json::from_value::<ThemeCatalogItem>(item.provider_payload.clone())
+        {
+            let colors = theme_item.sanitized_colors();
+            let dots = colors.preview_dots();
+            let grid = gtk::Grid::new();
+            grid.set_row_spacing(3);
+            grid.set_column_spacing(3);
+            grid.set_valign(gtk::Align::Center);
+            grid.attach(&ColorDot::new(dots[0], 13), 0, 0, 1, 1);
+            grid.attach(&ColorDot::new(dots[1], 13), 1, 0, 1, 1);
+            grid.attach(&ColorDot::new(dots[2], 13), 0, 1, 1, 1);
+            grid.attach(&ColorDot::new(dots[3], 13), 1, 1, 1, 1);
+            row.add_prefix(&grid);
+        } else if let AssetIcon::Symbolic(icon_name) = item.icon {
+            let img = gtk::Image::from_icon_name(icon_name);
+            img.set_pixel_size(24);
+            img.set_valign(gtk::Align::Center);
+            row.add_prefix(&img);
         }
 
         row.add_prefix(&checkbox);
@@ -729,8 +753,8 @@ impl UpdatesTabController {
                 // Switch directly inside the open Store dialog with zero close/reopen flicker.
                 (self.on_focus_character)(slug);
             }
-            ManualManageTarget::BoxxyStoreThemes { .. } => {
-                (self.on_switch_tab)("themes");
+            ManualManageTarget::BoxxyStoreThemes { slug } => {
+                (self.on_focus_theme)(slug);
             }
             ManualManageTarget::PreferencesPage { page_id } => {
                 self.open_preferences_page(page_id);

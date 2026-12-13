@@ -1,8 +1,11 @@
+#[cfg(feature = "ui")]
 pub mod cascade;
 pub mod colors;
 pub mod community;
+pub mod manifest;
 pub mod oklch;
 
+#[cfg(feature = "ui")]
 pub use cascade::{active_mention_colors, apply_app_theme};
 pub use colors::{
     ACCENT_PRESETS, ADWAITA_DARK_HIGHLIGHT, ADWAITA_DARK_HIGHLIGHT_FG, ADWAITA_DARK_SECONDARY,
@@ -13,8 +16,16 @@ pub use colors::{
     generate_adwaita_tokens_css,
 };
 pub use community::{
-    discover_community_themes, discover_community_themes_in, ensure_app_themes_dir,
-    get_app_themes_dir, parse_community_theme_toml, resolve_app_theme,
+    diagnose_themes_dir, discover_community_themes, discover_community_themes_in,
+    ensure_app_themes_dir, get_app_themes_dir, invalidate_community_theme_cache,
+    parse_community_theme_toml, resolve_app_theme,
+};
+pub use manifest::{
+    CUSTOM_THEME_OVERRIDES_FILE, RESERVED_THEME_SLUGS, RawThemeColorsToml,
+    THEME_SCHEMA_VERSION_V2, ThemeCustomOverrides, ThemeDirDiagnostic, ThemeDocToml,
+    ThemeManifest, ThemePackageMeta, ThemePairingMeta, is_reserved_theme_slug, is_valid_semver,
+    is_valid_theme_slug, load_theme_package_dir, parse_uuid_v4, validate_theme_package_dir,
+    validate_theme_relative_path,
 };
 pub use oklch::{
     Oklch, contrast_fg_for_hex, hex_to_oklch, is_hex_dark, oklch_to_hex,
@@ -24,9 +35,6 @@ pub use oklch::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gtk::prelude::*;
-    use gtk4 as gtk;
-    use std::cell::RefCell;
     use std::fs;
     use std::path::Path;
 
@@ -78,12 +86,18 @@ mod tests {
         // Pale yellow on a white card must darken to remain readable as standalone text
         let clamped_light = readable_color_on_surface("#ffe066", false);
         let l_light = hex_to_oklch(&clamped_light).unwrap().l;
-        assert!(l_light <= 0.53, "expected L <= 0.53 on light card, got {l_light}");
+        assert!(
+            l_light <= 0.53,
+            "expected L <= 0.53 on light card, got {l_light}"
+        );
 
         // Deep cobalt blue on a dark card must lighten to remain readable as standalone text
         let clamped_dark = readable_color_on_surface("#1d4ed8", true);
         let l_dark = hex_to_oklch(&clamped_dark).unwrap().l;
-        assert!(l_dark >= 0.73, "expected L >= 0.73 on dark card, got {l_dark}");
+        assert!(
+            l_dark >= 0.73,
+            "expected L >= 0.73 on dark card, got {l_dark}"
+        );
     }
 
     #[test]
@@ -111,6 +125,8 @@ highlight = "#ffe066"
         assert_eq!(parsed.author, "tester");
         assert!(!parsed.is_dark);
         assert!(!parsed.is_builtin);
+        assert!(!parsed.is_v2_package);
+        assert_eq!(parsed.schema_version, 1);
         assert_eq!(parsed.colors.window_bg, "#fff5f8");
         assert_eq!(parsed.colors.sidebar_bg, "#fff5f8");
         assert_eq!(parsed.colors.card_bg, "#fff5f8");
@@ -155,7 +171,9 @@ highlight_fg = "#20160a"
         assert!(css.contains("@define-color boxxy_secondary_fg_color #101828;"));
         assert!(css.contains("@define-color boxxy_highlight_bg_color #f5b971;"));
         assert!(css.contains("@define-color boxxy_highlight_fg_color #20160a;"));
-        assert!(css.contains("@define-color boxxy_search_match_bg alpha(@boxxy_highlight_bg_color, 0.32);"));
+        assert!(
+            css.contains("@define-color boxxy_search_match_bg alpha(@boxxy_highlight_bg_color, 0.32);")
+        );
     }
 
     #[test]
@@ -199,6 +217,171 @@ highlight = "#fcbf49"
     }
 
     #[test]
+    fn test_themes_v2_package_precedence_custom_overrides_and_diagnostics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. Valid Themes v2 package (`nordic-slate/`) + shadowed legacy v1 (`nordic-slate.toml`)
+        let pkg_dir = dir.path().join("nordic-slate");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        fs::write(
+            pkg_dir.join("manifest.toml"),
+            r#"
+schema_version = 2
+
+[package]
+version = "1.2.0"
+authors = ["alpha", "beta"]
+description = "Cool slate surfaces with glacier cyan."
+license = "MIT"
+homepage = "https://example.com/nordic-slate"
+tags = ["dark", "slate"]
+
+[pairing]
+recommended_palette = "Dracula"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            pkg_dir.join("THEME.toml"),
+            r##"
+id = "e9b5c624-1f8d-4a37-b54c-3c4d5e6f7a03"
+name = "Nordic Slate"
+mode = "dark"
+
+[colors]
+window_bg = "#1c2026"
+window_fg = "#eef2f6"
+accent = "#1d4ed8"
+secondary = "#7aa2f7"
+highlight = "#f5b971"
+"##,
+        )
+        .unwrap();
+        // Pre-derivation custom.toml override: bright pink accent must auto-derive dark `#111418` accent_fg!
+        fs::write(
+            pkg_dir.join("custom.toml"),
+            r##"
+[colors]
+accent = "#ff7eb6"
+"##,
+        )
+        .unwrap();
+
+        // Shadowed legacy v1 file with the same slug
+        fs::write(
+            dir.path().join("nordic-slate.toml"),
+            r##"
+[meta]
+name = "Old Nordic V1"
+mode = "dark"
+
+[colors]
+window_bg = "#000000"
+window_fg = "#ffffff"
+accent = "#111111"
+secondary = "#222222"
+highlight = "#333333"
+"##,
+        )
+        .unwrap();
+
+        // Standalone legacy v1 file
+        fs::write(
+            dir.path().join("vintage-paper.toml"),
+            r##"
+[meta]
+name = "Vintage Paper"
+mode = "light"
+
+[colors]
+window_bg = "#faf6ee"
+window_fg = "#1d1a16"
+accent = "#b5651d"
+secondary = "#5b8e7d"
+highlight = "#f4a261"
+"##,
+        )
+        .unwrap();
+
+        let themes = discover_community_themes_in(dir.path());
+        assert_eq!(themes.len(), 2);
+
+        let v2 = themes.iter().find(|t| t.id == "nordic-slate").unwrap();
+        assert!(v2.is_v2_package);
+        assert_eq!(v2.schema_version, 2);
+        assert_eq!(
+            v2.uuid.as_deref(),
+            Some("e9b5c624-1f8d-4a37-b54c-3c4d5e6f7a03")
+        );
+        assert_eq!(v2.version.as_deref(), Some("1.2.0"));
+        assert_eq!(v2.author, "alpha, beta");
+        assert_eq!(v2.recommended_palette.as_deref(), Some("Dracula"));
+        // custom.toml accent override took precedence AND derived `#111418` contrast fg instead of `#ffffff`
+        assert_eq!(v2.colors.accent, "#ff7eb6");
+        assert_eq!(v2.colors.accent_fg, "#111418");
+
+        let v1 = themes.iter().find(|t| t.id == "vintage-paper").unwrap();
+        assert!(!v1.is_v2_package);
+        assert_eq!(v1.schema_version, 1);
+
+        // Verify `+doctor` diagnostics report v2 cleanly while warning on shadowed + standalone v1 files
+        let diags = diagnose_themes_dir(dir.path());
+        assert_eq!(diags.len(), 3);
+        let v2_diag = diags
+            .iter()
+            .find(|d| d.slug == "nordic-slate" && !d.is_legacy_v1)
+            .unwrap();
+        assert!(v2_diag.error.is_none());
+        assert!(v2_diag.warnings.is_empty(), "got warnings: {:?}", v2_diag.warnings);
+
+        let shadowed_diag = diags
+            .iter()
+            .find(|d| d.slug == "nordic-slate" && d.is_legacy_v1)
+            .unwrap();
+        assert!(shadowed_diag.error.is_none());
+        assert!(shadowed_diag.warnings[0].contains("shadowed by Themes v2 folder"));
+
+        let legacy_diag = diags
+            .iter()
+            .find(|d| d.slug == "vintage-paper" && d.is_legacy_v1)
+            .unwrap();
+        assert!(legacy_diag.error.is_none());
+        assert!(legacy_diag.warnings[0].contains("legacy v1"));
+    }
+
+    #[test]
+    fn test_validate_theme_package_dir_catches_reserved_slugs_bad_hex_and_duplicate_uuids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let reserved = dir.path().join("boxxy-dark");
+        fs::create_dir_all(&reserved).unwrap();
+        assert!(validate_theme_package_dir(&reserved).error.is_some());
+
+        let dup_a = dir.path().join("alpha-theme");
+        let dup_b = dir.path().join("beta-theme");
+        for p in [&dup_a, &dup_b] {
+            fs::create_dir_all(p).unwrap();
+            fs::write(
+                p.join("manifest.toml"),
+                "schema_version = 2\n[package]\nversion = \"1.0.0\"\nauthors = [\"tester\"]\ndescription = \"Synthetic\"\nlicense = \"MIT\"\ntags = [\"dark\"]\n",
+            )
+            .unwrap();
+            fs::write(
+                p.join("THEME.toml"),
+                "id = \"11111111-2222-4333-8444-555555555555\"\nname = \"Dup\"\nmode = \"dark\"\n[colors]\nwindow_bg = \"#1d1d20\"\nwindow_fg = \"#f2f4f2\"\naccent = \"#7ec868\"\nsecondary = \"#7dc4e4\"\nhighlight = \"#f5b971\"\n",
+            )
+            .unwrap();
+        }
+
+        let diags = diagnose_themes_dir(dir.path());
+        assert_eq!(
+            diags.iter().filter(|d| d.error.is_some()).count(),
+            2,
+            "reserved slug + duplicate UUID should both report errors: {diags:?}"
+        );
+    }
+
+    #[test]
     fn test_adwaita_tokens_css_preserves_system_accent_and_clamps_contrast() {
         for (is_dark, expected_hi) in [
             (true, ADWAITA_DARK_HIGHLIGHT),
@@ -224,11 +407,23 @@ highlight = "#fcbf49"
             let l_sec = hex_to_oklch(&sec_readable).unwrap().l;
             let l_hi = hex_to_oklch(&hi_readable).unwrap().l;
             if is_dark {
-                assert!(l_sec >= 0.73, "expected dark secondary L >= 0.73, got {l_sec}");
-                assert!(l_hi >= 0.73, "expected dark highlight L >= 0.73, got {l_hi}");
+                assert!(
+                    l_sec >= 0.73,
+                    "expected dark secondary L >= 0.73, got {l_sec}"
+                );
+                assert!(
+                    l_hi >= 0.73,
+                    "expected dark highlight L >= 0.73, got {l_hi}"
+                );
             } else {
-                assert!(l_sec <= 0.53, "expected light secondary L <= 0.53, got {l_sec}");
-                assert!(l_hi <= 0.53, "expected light highlight L <= 0.53, got {l_hi}");
+                assert!(
+                    l_sec <= 0.53,
+                    "expected light secondary L <= 0.53, got {l_sec}"
+                );
+                assert!(
+                    l_hi <= 0.53,
+                    "expected light highlight L <= 0.53, got {l_hi}"
+                );
             }
         }
     }
@@ -288,8 +483,13 @@ highlight = "#fcbf49"
         }
     }
 
+    #[cfg(feature = "ui")]
     #[test]
     fn test_gtk_css_provider_parses_style_skeleton_and_tokens_without_errors() {
+        use gtk::prelude::*;
+        use gtk4 as gtk;
+        use std::cell::RefCell;
+
         if gtk::init().is_err() {
             return;
         }
@@ -372,15 +572,27 @@ highlight = "#f4b400"
         );
     }
 
+    #[cfg(feature = "ui")]
     #[test]
     fn test_adw_viewswitcher_buttons_match_flat_toggle_contract() {
+        use gtk::prelude::*;
+        use gtk4 as gtk;
+
         if libadwaita::init().is_err() {
             return;
         }
 
         let stack = libadwaita::ViewStack::new();
-        stack.add_titled(&gtk::Box::new(gtk::Orientation::Vertical, 0), Some("first"), "First");
-        stack.add_titled(&gtk::Box::new(gtk::Orientation::Vertical, 0), Some("second"), "Second");
+        stack.add_titled(
+            &gtk::Box::new(gtk::Orientation::Vertical, 0),
+            Some("first"),
+            "First",
+        );
+        stack.add_titled(
+            &gtk::Box::new(gtk::Orientation::Vertical, 0),
+            Some("second"),
+            "Second",
+        );
 
         let switcher = libadwaita::ViewSwitcher::builder()
             .stack(&stack)
@@ -401,11 +613,17 @@ highlight = "#f4b400"
             }
             child = widget.next_sibling();
         }
-        assert_eq!(button_count, 2, "expected 2 direct child buttons in ViewSwitcher");
+        assert_eq!(
+            button_count, 2,
+            "expected 2 direct child buttons in ViewSwitcher"
+        );
     }
 
+    #[cfg(feature = "ui")]
     #[test]
     fn test_adw_toggle_group_nodes_match_inputs_css_contract() {
+        use gtk4::prelude::*;
+
         if libadwaita::init().is_err() {
             return;
         }
@@ -434,6 +652,9 @@ highlight = "#f4b400"
             }
             child = widget.next_sibling();
         }
-        assert_eq!(toggle_count, 3, "expected 3 direct toggle children in AdwToggleGroup");
+        assert_eq!(
+            toggle_count, 3,
+            "expected 3 direct toggle children in AdwToggleGroup"
+        );
     }
 }

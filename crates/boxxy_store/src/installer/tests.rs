@@ -1,8 +1,20 @@
+use super::archive::STAGING_DIR_NAME;
 use super::*;
-use crate::schema::{CharacterAssetUrls, CharacterDownloadSpec};
+use crate::client::StoreError;
+use crate::receipt::sha256_hex;
+use crate::schema::{
+    ChangedAspect, CharacterAssetUrls, CharacterCatalogItem, CharacterDownloadSpec,
+    LocalInstallState, PackageDownloadSpec, ThemeCatalogItem,
+};
+use boxxy_claw_protocol::character_loader::save_character_order_in;
+use boxxy_themes::app_theme::AppThemeColors;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use image::{ImageFormat, Rgba, RgbaImage};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
 use std::io::Cursor;
 
 fn synthetic_png(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
@@ -128,6 +140,122 @@ fn build_synthetic_package(
         universe_slug: Some("synthetic-universe".to_string()),
         homepage: None,
         min_boxxy_version: None,
+        change_summary: None,
+    };
+
+    (item, tar_buf)
+}
+
+fn build_synthetic_theme_package(
+    slug: &str,
+    id: &str,
+    version: &str,
+    accent: &str,
+    description: &str,
+) -> (ThemeCatalogItem, Vec<u8>) {
+    let manifest_toml = format!(
+        "schema_version = 2\n\n[package]\nversion = \"{version}\"\nauthors = [\"tester\"]\ndescription = \"{description}\"\nlicense = \"MIT\"\ntags = [\"dark\", \"slate\"]\n\n[pairing]\nrecommended_palette = \"Dracula\"\n"
+    );
+    let theme_toml = format!(
+        "id = \"{id}\"\nname = \"Slate Ocean\"\nmode = \"dark\"\n\n[colors]\nwindow_bg = \"#202326\"\nwindow_fg = \"#fcfcfc\"\naccent = \"{accent}\"\nsecondary = \"#9b59b6\"\nhighlight = \"#fdbc4b\"\n"
+    );
+
+    let mut files_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    files_map.insert("THEME.toml".to_string(), theme_toml.into_bytes());
+    files_map.insert("manifest.toml".to_string(), manifest_toml.into_bytes());
+
+    let mut file_sha256 = BTreeMap::new();
+    let mut pkg_hasher = Sha256::new();
+    let mut uncompressed_size = 0u64;
+
+    let mut tar_buf = Vec::new();
+    {
+        let gz = GzEncoder::new(&mut tar_buf, Compression::default());
+        let mut builder = tar::Builder::new(gz);
+        for (name, data) in &files_map {
+            let sha = sha256_hex(data);
+            pkg_hasher.update(format!("{name}\0{sha}\n").as_bytes());
+            file_sha256.insert(name.clone(), sha);
+            uncompressed_size += data.len() as u64;
+
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_mtime(0);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("{slug}/{name}"), data.as_slice())
+                .unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    let pkg_sha = {
+        let d = pkg_hasher.finalize();
+        let mut s = String::with_capacity(64);
+        for b in d {
+            let _ = write!(&mut s, "{b:02x}");
+        }
+        s
+    };
+    let tar_sha = sha256_hex(&tar_buf);
+
+    let colors = AppThemeColors {
+        window_bg: "#202326".to_string(),
+        window_fg: "#fcfcfc".to_string(),
+        sidebar_bg: "#202326".to_string(),
+        sidebar_fg: "#fcfcfc".to_string(),
+        card_bg: "#202326".to_string(),
+        card_fg: "#fcfcfc".to_string(),
+        headerbar_bg: "#202326".to_string(),
+        headerbar_fg: "#fcfcfc".to_string(),
+        popover_bg: "#202326".to_string(),
+        popover_fg: "#fcfcfc".to_string(),
+        accent: accent.to_lowercase(),
+        accent_fg: "#111418".to_string(),
+        secondary: "#9b59b6".to_string(),
+        secondary_fg: "#ffffff".to_string(),
+        highlight: "#fdbc4b".to_string(),
+        highlight_fg: "#111418".to_string(),
+        ink_border: "#07080c".to_string(),
+        shadow: "#07080c".to_string(),
+    };
+
+    let item = ThemeCatalogItem {
+        slug: slug.to_string(),
+        id: id.to_string(),
+        display_name: "Slate Ocean".to_string(),
+        name: "Slate Ocean".to_string(),
+        mode: "dark".to_string(),
+        description: description.to_string(),
+        version: version.to_string(),
+        package_sha256: pkg_sha,
+        authors: vec!["tester".to_string()],
+        license: "MIT".to_string(),
+        tags: vec!["dark".to_string(), "slate".to_string()],
+        preview_dots: vec![
+            "#202326".to_string(),
+            accent.to_lowercase(),
+            "#9b59b6".to_string(),
+            "#fdbc4b".to_string(),
+        ],
+        colors,
+        download: PackageDownloadSpec {
+            tar_gz_url: "https://example.com/theme.tar.gz".to_string(),
+            tar_gz_sha256: tar_sha,
+            tar_gz_size: tar_buf.len() as u64,
+            zip_url: String::new(),
+            zip_sha256: String::new(),
+            zip_size: 0,
+            uncompressed_size,
+            files: files_map.keys().cloned().collect(),
+            file_sha256,
+        },
+        source_url: "https://example.com/themes/slate-ocean".to_string(),
+        updated_at: "2026-12-10T00:00:00Z".to_string(),
+        homepage: None,
+        min_boxxy_version: None,
+        recommended_palette: Some("Dracula".to_string()),
         change_summary: None,
     };
 
@@ -396,4 +524,118 @@ fn rejects_checksum_mismatch_traversal_symlinks_undeclared_files_and_min_version
         Err(StoreError::InvalidPackage(_))
     ));
     assert!(!chars_dir.join("beta-pilot").exists());
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn theme_installer_preserves_custom_toml_diffs_colors_and_enforces_strict_allowlist() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let themes_dir = tmp.path().join("themes");
+    let theme_uuid = "e9b5c624-1f8d-4a37-b54c-3c4d5e6f7a03";
+
+    assert!(!has_any_non_reserved_installed_theme_in(&themes_dir));
+
+    let (theme_v1, tar_v1) = build_synthetic_theme_package(
+        "slate-ocean",
+        theme_uuid,
+        "1.0.0",
+        "#3daee9",
+        "Initial slate palette.",
+    );
+
+    // 1. Fresh install
+    let outcome = install_theme_tarball_in(&themes_dir, &theme_v1, &tar_v1, "1.0.0").unwrap();
+    assert_eq!(outcome.kind, InstallKind::FreshInstall);
+    assert_eq!(outcome.package_id(), theme_uuid);
+    assert!(has_any_non_reserved_installed_theme_in(&themes_dir));
+
+    // 2. Adding user `custom.toml` does not trigger a false update
+    let installed_dir = themes_dir.join("slate-ocean");
+    fs::write(
+        installed_dir.join("custom.toml"),
+        "[colors]\naccent = \"#ff7eb6\"\n",
+    )
+    .unwrap();
+    let states =
+        classify_theme_catalog_items_in(&themes_dir, std::slice::from_ref(&theme_v1), "1.0.0");
+    assert_eq!(
+        states["slate-ocean"],
+        LocalInstallState::Installed {
+            local_slug: "slate-ocean".to_string(),
+            version: "1.0.0".to_string(),
+            modified_locally: false,
+        }
+    );
+
+    // 3. Upstream updates colors & metadata -> `ChangedAspect::Colors` + `ChangedAspect::Metadata`
+    let (theme_v2, tar_v2) = build_synthetic_theme_package(
+        "slate-ocean",
+        theme_uuid,
+        "1.1.0",
+        "#00acc1",
+        "Refined cyan contrast.",
+    );
+    let states_upd =
+        classify_theme_catalog_items_in(&themes_dir, std::slice::from_ref(&theme_v2), "1.0.0");
+    assert_eq!(
+        states_upd["slate-ocean"],
+        LocalInstallState::UpdateAvailable {
+            local_slug: "slate-ocean".to_string(),
+            installed_version: "1.0.0".to_string(),
+            new_version: "1.1.0".to_string(),
+            changed_aspects: vec![ChangedAspect::Colors, ChangedAspect::Metadata],
+            modified_locally: false,
+        }
+    );
+
+    // 4. Atomic swap updates THEME.toml while preserving user `custom.toml`
+    let upd_outcome = install_theme_tarball_in(&themes_dir, &theme_v2, &tar_v2, "1.0.0").unwrap();
+    assert_eq!(upd_outcome.kind, InstallKind::Updated);
+    assert_eq!(
+        fs::read_to_string(installed_dir.join("custom.toml")).unwrap(),
+        "[colors]\naccent = \"#ff7eb6\"\n"
+    );
+
+    // 5. Reserved theme slugs (`boxxy-dark`, `boxxy-light`) are blocked for install & remove
+    let mut reserved_item = theme_v2.clone();
+    reserved_item.slug = "boxxy-dark".to_string();
+    assert!(matches!(
+        install_theme_tarball_in(&themes_dir, &reserved_item, &tar_v2, "1.0.0"),
+        Err(StoreError::ReservedTheme(_))
+    ));
+    assert!(matches!(
+        remove_installed_theme_in(&themes_dir, "boxxy-light"),
+        Err(StoreError::ReservedTheme(_))
+    ));
+
+    // 6. Disallowed file declared in theme manifest (`preview.png`) is rejected by strict allowlist
+    let mut disallowed_tar = Vec::new();
+    {
+        let gz = GzEncoder::new(&mut disallowed_tar, Compression::default());
+        let mut builder = tar::Builder::new(gz);
+        let bad_payload = b"unexpected-image";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bad_payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "slate-ocean/preview.png", &bad_payload[..])
+            .unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+    let mut bad_file_item = theme_v2;
+    bad_file_item
+        .download
+        .file_sha256
+        .insert("preview.png".to_string(), sha256_hex(b"unexpected-image"));
+    bad_file_item.download.tar_gz_sha256 = sha256_hex(&disallowed_tar);
+    assert!(matches!(
+        install_theme_tarball_in(&themes_dir, &bad_file_item, &disallowed_tar, "1.0.0"),
+        Err(StoreError::InvalidPackage(_))
+    ));
+
+    // 7. Clean removal deletes `<themes_dir>/slate-ocean/`
+    remove_installed_theme_in(&themes_dir, "slate-ocean").unwrap();
+    assert!(!installed_dir.exists());
+    assert!(!has_any_non_reserved_installed_theme_in(&themes_dir));
 }

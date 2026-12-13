@@ -18,7 +18,7 @@ ui = [
     "dep:glib",
     "dep:pango",
     "dep:boxxy-core-widgets",
-    "dep:boxxy-themes",
+    "boxxy-themes/ui",
 ]
 
 [dependencies]
@@ -28,6 +28,7 @@ boxxy-asset-updater.workspace = true
 boxxy-assets = { path = "../boxxy_assets" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-sys-utils.workspace = true
+boxxy-themes = { path = "../themes", default-features = false }
 chrono.workspace = true
 flate2.workspace = true
 libc.workspace = true
@@ -45,7 +46,6 @@ uuid.workspace = true
 
 # Optional GTK4 / Libadwaita Store Dialog UI
 boxxy-core-widgets = { workspace = true, optional = true }
-boxxy-themes = { workspace = true, optional = true }
 gio = { workspace = true, optional = true }
 glib = { workspace = true, optional = true }
 gtk4 = { workspace = true, optional = true }

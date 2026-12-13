@@ -85,6 +85,37 @@ dialog-host > dialog sheet {
     padding: 10px 12px;
 }
 
+.store-pairing-bar {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-left: 3px solid @boxxy_secondary_bg_color;
+    border-radius: var(--boxxy-radius-md);
+    padding: 8px 11px;
+}
+
+.store-theme-preview-frame {
+    background-color: @window_bg_color;
+    border: var(--boxxy-border-width) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-lg);
+}
+
+dialog button.store-swatch-chip,
+button.store-swatch-chip {
+    min-height: 22px;
+    padding: 4px 9px;
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+    border: var(--boxxy-border-thin) solid @boxxy_ink;
+    border-radius: var(--boxxy-radius-input);
+    box-shadow: 1.5px 2px 0px @boxxy_shadow;
+}
+
+dialog button.store-swatch-chip:hover,
+button.store-swatch-chip:hover {
+    background-color: @boxxy_surface_hover;
+    color: @accent_fg_color;
+}
+
 /* ── Editable Avatar & Badges (Protected from `preferencespage button` padding) */
 
 preferencespage button.editable-avatar-btn,

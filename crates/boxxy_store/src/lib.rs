@@ -15,22 +15,33 @@ pub mod ui;
 pub use client::{CatalogSource, FetchedCatalog, StoreClient, StoreError};
 pub use installer::{
     InstallKind, InstallOutcome, RESERVED_CHARACTER_IDS, RESERVED_CHARACTER_SLUGS,
-    classify_catalog_items, classify_catalog_items_in, format_byte_size,
+    RESERVED_THEME_SLUGS, classify_catalog_items, classify_catalog_items_in,
+    classify_theme_catalog_items, classify_theme_catalog_items_in, format_byte_size,
     has_any_non_reserved_installed_character, has_any_non_reserved_installed_character_in,
-    install_character_tarball, install_character_tarball_in, is_reserved_character_slug,
-    remove_installed_character, remove_installed_character_in,
+    has_any_non_reserved_installed_theme, has_any_non_reserved_installed_theme_in,
+    install_character_tarball, install_character_tarball_in, install_theme_tarball,
+    install_theme_tarball_in, is_reserved_character_slug, remove_installed_character,
+    remove_installed_character_in, remove_installed_theme, remove_installed_theme_in,
+    validate_theme_store_slug,
 };
 pub use receipt::{
     LocalPackageInventory, STORE_RECEIPT_FILENAME, StoreReceipt, USER_OVERRIDE_FILES,
     compute_local_package_inventory, sha256_hex,
 };
 pub use schema::{
-    CANONICAL_CHARACTERS_WEB_URL, CANONICAL_STORE_WEB_URL, ChangedAspect, CharacterAssetUrls,
-    CharacterCatalogItem, CharacterDownloadSpec, CharactersCatalog, DEFAULT_STORE_BASE_URL,
-    LocalInstallState, StoreCategoryMeta, StoreIndex, UniverseMeta, active_store_base_url,
+    CANONICAL_CHARACTERS_WEB_URL, CANONICAL_STORE_WEB_URL, CANONICAL_THEMES_WEB_URL, ChangedAspect,
+    CharacterAssetUrls, CharacterCatalogItem, CharacterDownloadSpec, CharactersCatalog,
+    DEFAULT_STORE_BASE_URL, LocalInstallState, PackageDownloadSpec, StoreCategoryMeta, StoreIndex,
+    ThemeCatalogItem, ThemeResolvedColors, ThemesCatalog, UniverseMeta, active_store_base_url,
     append_cache_buster, format_changed_aspects, normalize_store_url_with_base,
 };
-pub use updater::{STORE_CHARACTERS_PROVIDER_ID, StoreCharactersProvider};
+pub use updater::{
+    STORE_CHARACTERS_PROVIDER_ID, STORE_THEMES_PROVIDER_ID, StoreCharactersProvider,
+    StoreThemesProvider,
+};
 
 #[cfg(feature = "ui")]
-pub use ui::BoxxyStoreDialog;
+pub use ui::{
+    ApplyNamedThemeFn, BoxxyStoreDialog, QueryActiveThemeFn, StoreThemeHost, ThemeMiniPreview,
+    ThemesChangedFn,
+};

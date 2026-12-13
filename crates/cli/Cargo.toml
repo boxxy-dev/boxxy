@@ -19,7 +19,7 @@ boxxy-mcp.workspace = true
 boxxy-preferences = { path = "../preferences" }
 boxxy-shaders.workspace = true
 boxxy-sys-utils.workspace = true
-boxxy-themes.workspace = true
+boxxy-themes = { path = "../themes", default-features = false }
 clap.workspace = true
 clap_complete.workspace = true
 log.workspace = true

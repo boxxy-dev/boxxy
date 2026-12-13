@@ -1,13 +1,18 @@
-use super::colors::{AppThemeColors, AppThemeDefinition, builtin_app_themes};
-use super::oklch::{contrast_fg_for_hex, is_hex_dark, sanitize_hex_color};
+use super::colors::{AppThemeDefinition, builtin_app_themes};
+use super::manifest::{
+    CUSTOM_THEME_OVERRIDES_FILE, RawThemeColorsToml, ThemeDirDiagnostic, is_reserved_theme_slug,
+    load_theme_package_dir, validate_theme_package_dir,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Deserialize, Serialize)]
 struct CommunityThemeToml {
     meta: Option<CommunityMetaToml>,
-    colors: CommunityColorsToml,
+    colors: RawThemeColorsToml,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -19,32 +24,21 @@ struct CommunityMetaToml {
     tags: Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct CommunityColorsToml {
-    window_bg: String,
-    window_fg: String,
-    sidebar_bg: Option<String>,
-    sidebar_fg: Option<String>,
-    card_bg: Option<String>,
-    card_fg: Option<String>,
-    headerbar_bg: Option<String>,
-    headerbar_fg: Option<String>,
-    popover_bg: Option<String>,
-    popover_fg: Option<String>,
-    accent: String,
-    accent_fg: Option<String>,
-    secondary: String,
-    secondary_fg: Option<String>,
-    highlight: String,
-    highlight_fg: Option<String>,
-    ink_border: Option<String>,
-    shadow: Option<String>,
-}
+const SEEDED_README: &str = r##"# Boxxy Community App Themes (v2)
 
-const SEEDED_README: &str = r##"# Boxxy Community App Themes
+Install curated themes directly from **Boxxy Store** (`Preferences → Themes → Browse Store…`), or drop your own **Themes v2** package folders into this directory!
+Boxxy themes strictly define hex color tokens (`#RRGGBB`) so they never break layout, padding, or geometry.
 
-Drop `.toml` theme files into this directory to customize Boxxy's application chrome!
-Community themes strictly define color tokens (`#RRGGBB`) so they never break layout or padding.
+## Package Structure (`<slug>/`)
+
+```text
+my-theme/
+├── manifest.toml     # Package metadata, SemVer version, authors, tags & optional terminal palette pairing
+├── THEME.toml        # Stable UUIDv4 id, display name, mode ("dark" | "light") & [colors]
+└── custom.toml       # Optional local color/name overrides (preserved across Boxxy Store updates!)
+```
+
+Legacy v1 single-file `<slug>.toml` themes remain supported (`schema_version = 1`), though migrating to a v2 `<slug>/` folder enables Boxxy Store metadata, palette pairing, and non-destructive `custom.toml` overrides.
 
 ## Theme Color Roles
 
@@ -53,15 +47,28 @@ Every Boxxy theme defines a 3-color identity triad alongside surface and ink tok
 - `secondary` *(Required)*: Supporting identity — category tag pills, status pills, the Claw `Okay` button, and `@file` input tags.
 - `highlight` *(Required)*: Attention & discovery — `FRESH UPDATE` badges, Vibe Mode badge, live active interval laps, search matches, and `:character` mention tags.
 
-## Minimal & Full Example (`my-theme.toml`)
+## Minimal `manifest.toml`
 
 ```toml
-[meta]
+schema_version = 2
+
+[package]
+version = "1.0.0"
+authors = ["your-handle"]
+description = "Soft pastels in baby pink, sky blue, and lemon candy."
+license = "MIT"
+tags = ["pastel", "pink", "light"]
+
+[pairing]
+recommended_palette = "Catppuccin Latte" # optional built-in terminal ANSI palette hint
+```
+
+## Minimal `THEME.toml`
+
+```toml
+id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05" # fresh UUIDv4
 name = "Cotton Candy"
-author = "boxxy-community"
-description = "Soft pastels in baby pink, sky blue, and lemon candy"
 mode = "light" # "light" or "dark"
-tags = ["pastel", "pink", "cute"]
 
 [colors]
 # Required (5 fields)
@@ -71,9 +78,10 @@ accent    = "#ff7eb6"
 secondary = "#7cc6fe"
 highlight = "#ffe066"
 
-# Optional surfaces, foregrounds & ink (derived automatically if omitted)
+# Optional surfaces, foregrounds & ink (derived automatically via WCAG fallback chain if omitted)
 sidebar_bg   = "#fce8ef"
 card_bg      = "#ffffff"
+popover_bg   = "#fce8ef"
 accent_fg    = "#1e1b24"
 secondary_fg = "#1e1b24"
 highlight_fg = "#1e1b24"
@@ -119,28 +127,58 @@ pub fn ensure_app_themes_dir() -> PathBuf {
     dir
 }
 
-type CommunityFileMeta = (std::ffi::OsString, Option<std::time::SystemTime>, u64);
+type CommunityFileMeta = (OsString, Option<std::time::SystemTime>, u64);
 type CommunityDirStamp = (PathBuf, Vec<CommunityFileMeta>);
 type CachedCommunityThemes = Option<(CommunityDirStamp, Vec<AppThemeDefinition>)>;
 
 static COMMUNITY_CACHE: std::sync::LazyLock<parking_lot::Mutex<CachedCommunityThemes>> =
     std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
 
+/// Clears the cached community themes list so subsequent [`discover_community_themes`] or
+/// [`resolve_app_theme`] calls re-read disk immediately (used after Boxxy Store install/update/remove).
+pub fn invalidate_community_theme_cache() {
+    *COMMUNITY_CACHE.lock() = None;
+}
+
+fn stat_file_meta(path: &Path) -> (Option<std::time::SystemTime>, u64) {
+    fs::symlink_metadata(path).ok().map_or((None, 0), |m| {
+        if m.file_type().is_file() {
+            (m.modified().ok(), m.len())
+        } else {
+            (None, 0)
+        }
+    })
+}
+
 fn compute_dir_stamp(dir: &Path) -> CommunityDirStamp {
     let mut meta_list = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.filter_map(Result::ok) {
+            let name_os = entry.file_name();
+            let name_lossy = name_os.to_string_lossy();
+            if name_lossy.starts_with('.') {
+                continue;
+            }
             let path = entry.path();
-            if path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+            let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if sym_meta.file_type().is_dir() {
+                for tracked in ["manifest.toml", "THEME.toml", CUSTOM_THEME_OVERRIDES_FILE] {
+                    let sub_path = path.join(tracked);
+                    let (mtime, len) = stat_file_meta(&sub_path);
+                    let mut key = name_os.clone();
+                    key.push("/");
+                    key.push(tracked);
+                    meta_list.push((key, mtime, len));
+                }
+            } else if sym_meta.file_type().is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
             {
-                let (mtime, len) = entry
-                    .metadata()
-                    .ok()
-                    .map_or((None, 0), |m| (m.modified().ok(), m.len()));
-                meta_list.push((entry.file_name(), mtime, len));
+                meta_list.push((name_os, sym_meta.modified().ok(), sym_meta.len()));
             }
         }
         meta_list.sort_by(|a, b| a.0.cmp(&b.0));
@@ -148,7 +186,8 @@ fn compute_dir_stamp(dir: &Path) -> CommunityDirStamp {
     (dir.to_path_buf(), meta_list)
 }
 
-/// Discovers and parses all valid `.toml` community themes in `<config_dir>/themes`.
+/// Discovers and parses all valid Themes v2 folders and legacy `.toml` community themes in `<config_dir>/themes`.
+///
 /// Uses an mtime/size metadata cache so repeated calls on unchanged directories do zero file reads.
 #[must_use]
 pub fn discover_community_themes() -> Vec<AppThemeDefinition> {
@@ -167,140 +206,92 @@ pub fn discover_community_themes() -> Vec<AppThemeDefinition> {
     parsed
 }
 
-/// Pure directory scanner for community `.toml` themes (used by runtime and unit tests).
+/// Pure directory scanner for Themes v2 `<slug>/` folders and legacy v1 `<slug>.toml` files.
+///
+/// If both `<slug>/` (v2) and `<slug>.toml` (v1) exist, the v2 package folder takes precedence.
 #[must_use]
 pub fn discover_community_themes_in(dir: &Path) -> Vec<AppThemeDefinition> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
 
-    let mut files: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.path()
+    let mut v2_dirs = Vec::new();
+    let mut v1_files = Vec::new();
+
+    for entry in entries.filter_map(Result::ok) {
+        let name_os = entry.file_name();
+        let Some(name_str) = name_os.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if sym_meta.file_type().is_dir() {
+            if path.join("manifest.toml").is_file() || path.join("THEME.toml").is_file() {
+                v2_dirs.push((name_str.to_string(), path));
+            }
+        } else if sym_meta.file_type().is_file()
+            && path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
-        })
-        .collect();
+        {
+            v1_files.push(path);
+        }
+    }
 
-    files.sort_by_key(|e| e.file_name());
+    v2_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    v1_files.sort();
 
-    let builtin_ids: Vec<String> = builtin_app_themes().into_iter().map(|t| t.id).collect();
+    let mut loaded_slugs = HashSet::new();
     let mut themes = Vec::new();
 
-    for entry in files {
-        let path = entry.path();
+    // 1. Themes v2 package folders take precedence
+    for (raw_dir_name, dir_path) in v2_dirs {
+        let slug = raw_dir_name.trim().to_lowercase().replace(' ', "-");
+        if slug.is_empty() || is_reserved_theme_slug(&slug) || loaded_slugs.contains(&slug) {
+            continue;
+        }
+        if let Ok(theme) = load_theme_package_dir(&dir_path, &slug) {
+            loaded_slugs.insert(slug);
+            themes.push(theme);
+        }
+    }
+
+    // 2. Legacy v1 flat `<slug>.toml` files (unless shadowed by a v2 folder)
+    for path in v1_files {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
         let slug = stem.trim().to_lowercase().replace(' ', "-");
-        if slug.is_empty() || builtin_ids.contains(&slug) {
+        if slug.is_empty() || is_reserved_theme_slug(&slug) || loaded_slugs.contains(&slug) {
             continue;
         }
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
         if let Some(theme) = parse_community_theme_toml(&slug, &content) {
+            loaded_slugs.insert(slug);
             themes.push(theme);
         }
     }
 
+    themes.sort_by(|a, b| a.id.cmp(&b.id));
     themes
 }
 
-/// Parses a single community `.toml` string into an `AppThemeDefinition`.
+/// Parses a single legacy v1 community `.toml` string into an `AppThemeDefinition`.
 /// Returns `None` if required colors (`window_bg`, `window_fg`, `accent`, `secondary`, `highlight`)
 /// are missing or invalid hex.
 #[must_use]
 pub fn parse_community_theme_toml(slug: &str, content: &str) -> Option<AppThemeDefinition> {
     let parsed: CommunityThemeToml = toml::from_str(content).ok()?;
     let meta = parsed.meta.unwrap_or_default();
-    let c = parsed.colors;
-
-    let window_bg = sanitize_hex_color(&c.window_bg)?;
-    let window_fg = sanitize_hex_color(&c.window_fg)?;
-    let accent = sanitize_hex_color(&c.accent)?;
-    let secondary = sanitize_hex_color(&c.secondary)?;
-    let highlight = sanitize_hex_color(&c.highlight)?;
-
-    let is_dark = match meta.mode.as_deref().map(str::trim) {
-        Some(m) if m.eq_ignore_ascii_case("light") => false,
-        Some(m) if m.eq_ignore_ascii_case("dark") => true,
-        _ => is_hex_dark(&window_bg),
-    };
-
-    let sidebar_bg = c
-        .sidebar_bg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| window_bg.clone());
-    let sidebar_fg = c
-        .sidebar_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| window_fg.clone());
-
-    let card_bg = c
-        .card_bg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| window_bg.clone());
-    let card_fg = c
-        .card_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| window_fg.clone());
-
-    let headerbar_bg = c
-        .headerbar_bg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| sidebar_bg.clone());
-    let headerbar_fg = c
-        .headerbar_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| sidebar_fg.clone());
-
-    let popover_bg = c
-        .popover_bg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| sidebar_bg.clone());
-    let popover_fg = c
-        .popover_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| sidebar_fg.clone());
-
-    let accent_fg = c
-        .accent_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| contrast_fg_for_hex(&accent));
-    let secondary_fg = c
-        .secondary_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| contrast_fg_for_hex(&secondary));
-    let highlight_fg = c
-        .highlight_fg
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| contrast_fg_for_hex(&highlight));
-
-    let default_ink = if is_dark { "#07080c" } else { "#111418" };
-    let ink_border = c
-        .ink_border
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| default_ink.to_string());
-    let shadow = c
-        .shadow
-        .as_deref()
-        .and_then(sanitize_hex_color)
-        .unwrap_or_else(|| ink_border.clone());
+    let (is_dark, colors) = parsed.colors.resolve_colors(meta.mode.as_deref()).ok()?;
 
     let name = meta
         .name
@@ -312,10 +303,10 @@ pub fn parse_community_theme_toml(slug: &str, content: &str) -> Option<AppThemeD
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "community".to_string());
+    let authors = vec![author.clone()];
     let description = meta
         .description
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+        .map_or_else(String::new, |s| s.trim().to_string());
     let tags = meta
         .tags
         .unwrap_or_default()
@@ -327,33 +318,176 @@ pub fn parse_community_theme_toml(slug: &str, content: &str) -> Option<AppThemeD
 
     Some(AppThemeDefinition {
         id: slug.to_string(),
+        uuid: None,
         name,
         author,
+        authors,
         description,
         is_dark,
         is_builtin: false,
+        is_v2_package: false,
+        schema_version: 1,
+        version: None,
+        license: None,
+        homepage: None,
+        recommended_palette: None,
         tags,
-        colors: AppThemeColors {
-            window_bg,
-            window_fg,
-            sidebar_bg,
-            sidebar_fg,
-            card_bg,
-            card_fg,
-            headerbar_bg,
-            headerbar_fg,
-            popover_bg,
-            popover_fg,
-            accent,
-            accent_fg,
-            secondary,
-            secondary_fg,
-            highlight,
-            highlight_fg,
-            ink_border,
-            shadow,
-        },
+        colors,
     })
+}
+
+/// Inspects every Themes v2 folder and legacy v1 `.toml` file in `themes_dir` for `boxxy-terminal +doctor`.
+///
+/// Validates syntax, schemas, hex tokens, duplicate UUIDs, reserved slug collisions, and emits
+/// actionable warnings for legacy v1 `.toml` themes and shadowed v1 files.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn diagnose_themes_dir(themes_dir: &Path) -> Vec<ThemeDirDiagnostic> {
+    let Ok(entries) = fs::read_dir(themes_dir) else {
+        return Vec::new();
+    };
+
+    let mut v2_dirs = Vec::new();
+    let mut v1_files = Vec::new();
+
+    for entry in entries.filter_map(Result::ok) {
+        let name_os = entry.file_name();
+        let name_lossy = name_os.to_string_lossy();
+        if name_lossy.starts_with('.') || name_lossy.eq_ignore_ascii_case("README.md") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if sym_meta.file_type().is_symlink() || sym_meta.file_type().is_dir() {
+            v2_dirs.push(path);
+        } else if sym_meta.file_type().is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        {
+            v1_files.push(path);
+        }
+    }
+
+    v2_dirs.sort();
+    v1_files.sort();
+
+    let mut diagnostics = Vec::new();
+    let mut valid_v2_slugs = HashSet::new();
+    let mut seen_uuids: HashMap<String, String> = HashMap::new();
+
+    for dir_path in v2_dirs {
+        let mut diag = validate_theme_package_dir(&dir_path);
+        if diag.error.is_none() {
+            if let Some(ref uuid_str) = diag.uuid {
+                if let Some(prev_slug) = seen_uuids.get(uuid_str) {
+                    diag.error = Some(format!(
+                        "{}/THEME.toml: duplicate id '{uuid_str}' (already used by '{prev_slug}')",
+                        diag.slug
+                    ));
+                } else {
+                    seen_uuids.insert(uuid_str.clone(), diag.slug.clone());
+                    valid_v2_slugs.insert(diag.slug.clone());
+                }
+            } else {
+                valid_v2_slugs.insert(diag.slug.clone());
+            }
+        }
+        diagnostics.push(diag);
+    }
+
+    for file_path in v1_files {
+        let raw_stem = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown");
+        let slug = raw_stem.trim().to_lowercase().replace(' ', "-");
+        let file_name = file_path
+            .file_name()
+            .map_or_else(|| format!("{slug}.toml"), |n| n.to_string_lossy().into_owned());
+
+        if is_reserved_theme_slug(&slug) {
+            diagnostics.push(ThemeDirDiagnostic {
+                slug,
+                uuid: None,
+                schema_version: 1,
+                is_legacy_v1: true,
+                warnings: Vec::new(),
+                error: Some(format!(
+                    "{}: slug is reserved by a built-in Boxxy Terminal theme",
+                    file_path.display()
+                )),
+            });
+            continue;
+        }
+
+        let content = match fs::read_to_string(&file_path) {
+            Ok(c) => c,
+            Err(e) => {
+                diagnostics.push(ThemeDirDiagnostic {
+                    slug,
+                    uuid: None,
+                    schema_version: 1,
+                    is_legacy_v1: true,
+                    warnings: Vec::new(),
+                    error: Some(format!("{}: read error ({e})", file_path.display())),
+                });
+                continue;
+            }
+        };
+
+        if let Err(toml_err) = toml::from_str::<toml::Value>(&content) {
+            diagnostics.push(ThemeDirDiagnostic {
+                slug,
+                uuid: None,
+                schema_version: 1,
+                is_legacy_v1: true,
+                warnings: Vec::new(),
+                error: Some(format!("{}: TOML syntax error ({toml_err})", file_path.display())),
+            });
+            continue;
+        }
+
+        if parse_community_theme_toml(&slug, &content).is_none() {
+            diagnostics.push(ThemeDirDiagnostic {
+                slug,
+                uuid: None,
+                schema_version: 1,
+                is_legacy_v1: true,
+                warnings: Vec::new(),
+                error: Some(format!(
+                    "{}: missing required hex color fields or invalid #RRGGBB values",
+                    file_path.display()
+                )),
+            });
+            continue;
+        }
+
+        let warning = if valid_v2_slugs.contains(&slug) {
+            format!(
+                "{file_name}: legacy v1 theme is shadowed by Themes v2 folder '{slug}/' and ignored (remove '{file_name}' to clean up)"
+            )
+        } else {
+            format!(
+                "{file_name}: legacy v1 single-file theme (still supported; migrate to '{slug}/manifest.toml' + '{slug}/THEME.toml' or install from Boxxy Store for auto-updates)"
+            )
+        };
+
+        diagnostics.push(ThemeDirDiagnostic {
+            slug,
+            uuid: None,
+            schema_version: 1,
+            is_legacy_v1: true,
+            warnings: vec![warning],
+            error: None,
+        });
+    }
+
+    diagnostics.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.is_legacy_v1.cmp(&b.is_legacy_v1)));
+    diagnostics
 }
 
 /// Resolves a theme by ID across built-in themes and community themes, falling back to `boxxy-dark`.

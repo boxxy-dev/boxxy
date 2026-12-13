@@ -185,7 +185,32 @@ pub fn maybe_notify_broken_default_model(inner: &mut AppWindowInner) {
     inner.toast_overlay.add_toast(toast);
 }
 
+fn sync_active_app_theme(settings: &Settings) {
+    let fallback_scheme = match settings.color_scheme {
+        boxxy_preferences::config::ColorScheme::Default => libadwaita::ColorScheme::Default,
+        boxxy_preferences::config::ColorScheme::Light => libadwaita::ColorScheme::ForceLight,
+        boxxy_preferences::config::ColorScheme::Dark => libadwaita::ColorScheme::ForceDark,
+    };
+    boxxy_themes::app_theme::apply_app_theme(
+        settings.app_theme_mode == boxxy_preferences::AppThemeMode::Boxxy,
+        &settings.app_theme_id,
+        settings.custom_accent_color.as_deref(),
+        fallback_scheme,
+    );
+}
+
 pub fn settings_changed(inner: &mut AppWindowInner, settings: Settings) {
+    // Always let `apply_app_theme` inspect the active theme before the struct-equality fast path:
+    // `Settings::notify_changed()` fires without mutating `settings.json` when a Themes v2 package
+    // or `.toml` file updates in-place on disk, while `COMMUNITY_CACHE` + `LAST_APPLIED_STATE`
+    // make unchanged calls an O(1) zero-I/O no-op.
+    if settings.app_theme_mode == boxxy_preferences::AppThemeMode::Boxxy {
+        sync_active_app_theme(&settings);
+    }
+    if let Some(ref store_dlg) = inner.open_store_dialog {
+        store_dlg.notify_external_settings_changed();
+    }
+
     let effective_keys = settings.get_effective_api_keys();
     let creds_changed = inner.last_effective_keys != effective_keys;
 
@@ -227,17 +252,7 @@ pub fn settings_changed(inner: &mut AppWindowInner, settings: Settings) {
         || prev.color_scheme != settings.color_scheme;
 
     if app_theme_changed {
-        let fallback_scheme = match settings.color_scheme {
-            boxxy_preferences::config::ColorScheme::Default => libadwaita::ColorScheme::Default,
-            boxxy_preferences::config::ColorScheme::Light => libadwaita::ColorScheme::ForceLight,
-            boxxy_preferences::config::ColorScheme::Dark => libadwaita::ColorScheme::ForceDark,
-        };
-        boxxy_themes::app_theme::apply_app_theme(
-            settings.app_theme_mode == boxxy_preferences::AppThemeMode::Boxxy,
-            &settings.app_theme_id,
-            settings.custom_accent_color.as_deref(),
-            fallback_scheme,
-        );
+        sync_active_app_theme(&settings);
     }
 
     let is_dark = style_manager.is_dark();

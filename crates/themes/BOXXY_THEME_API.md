@@ -165,25 +165,50 @@ To maintain full compatibility with both **Boxxy Custom Themes** (`AppThemeMode:
 
 ---
 
-## 6. Community Theme `.toml` API Specification
+## 6. Themes v2 Package API & Legacy v1 `.toml` Compatibility
 
-Users and community authors can drop `.toml` files into `~/.config/boxxy-terminal/themes/` (or `$BOXXY_CONFIG_DIR/themes/`), or install curated themes directly from **Boxxy Store**. On first launch, Boxxy seeds `README.md` into this folder.
+Users and community authors can install curated **Themes v2** packages directly from **Boxxy Store** (`Preferences → Themes → Browse Store…` / `win.boxxy-store-themes`), or drop `<slug>/` package folders into `~/.config/boxxy-terminal/themes/` (or `$BOXXY_CONFIG_DIR/themes/`). Legacy v1 flat `<slug>.toml` files remain 100% supported (`schema_version = 1`), with Themes v2 `<slug>/` folders taking precedence on slug collision.
 
-### 6.1 File Naming & Discovery
-- **Location:** `boxxy_sys_utils::get_config_dir().join("themes")`
-- **Theme ID (`slug`):** Derived from the filename stem (lowercased, spaces replaced with `-`, e.g., `cotton-candy.toml` → `cotton-candy`).
-- **Reserved IDs:** Files whose slug collides with a built-in ID (`boxxy-dark`, `boxxy-light`) are ignored so built-in presets can never be shadowed.
-- **Zero-I/O Caching & Live Hot-Reload:** `discover_community_themes()` caches parsed themes keyed by `(filename, mtime, size)`. While Preferences → Themes is open, a 500 ms timer polls the directory and immediately hot-reloads any `.toml` edits into the live application without restarting.
+### 6.1 Directory Layout & Discovery (`<config_dir>/themes/`)
 
-### 6.2 Full `.toml` Schema
+```text
+<config_dir>/themes/
+├── README.md                  # Auto-synced Themes v2 quickstart reference
+├── legacy-theme.toml          # Legacy v1 flat file (loads as schema_version = 1; flagged by +doctor)
+└── <slug>/                    # Themes v2 package folder (lowercase kebab-case, <= 48 chars)
+    ├── manifest.toml          # Package metadata, SemVer version, authors, tags & optional palette pairing
+    ├── THEME.toml             # Stable UUIDv4 id, display name, mode ("dark" | "light") & [colors]
+    ├── custom.toml            # Optional user-local override (preserved across Store updates)
+    └── .store-receipt.json    # Written by boxxy-store for provenance & update detection
+```
+
+- **Reserved IDs:** `boxxy-dark` and `boxxy-light` are ignored by the community loader and rejected by `boxxy-store` so built-in presets can never be shadowed.
+- **Zero-I/O Caching & Live Hot-Reload:** `discover_community_themes()` caches parsed themes keyed by top-level `.toml` and `<slug>/{manifest.toml,THEME.toml,custom.toml}` `(path, mtime, size)` tuples, while `invalidate_community_theme_cache()` forces immediate reload after Boxxy Store install/update/remove.
+
+### 6.2 Themes v2 `manifest.toml`, `THEME.toml` & `custom.toml` Schemas
 
 ```toml
-[meta]
-name = "Cotton Candy"                                  # Optional (defaults to filename stem with spaces)
-author = "nukeop"                                      # Optional (defaults to "community")
-description = "Soft pastels in baby pink, sky blue, and lemon candy" # Optional (defaults to "")
-mode = "light"                                         # Optional: "light" or "dark" (auto-detected from window_bg WCAG luminance if omitted)
-tags = ["pastel", "pink", "cute"]                      # Optional: up to 6 tags (first 3 shown as pills in Preferences)
+# <slug>/manifest.toml
+schema_version = 2
+
+[package]
+version = "1.0.0"
+authors = ["nukeop"]
+description = "Soft pastels in baby pink, sky blue, and lemon candy."
+license = "MIT"
+homepage = "https://example.com/theme"        # Optional (must start with https://)
+tags = ["pastel", "pink", "light", "cute"]    # 1..=6 lowercase kebab-case tags (first 3 shown in Preferences)
+min_boxxy_version = "0.1.0"                   # Optional SemVer floor
+
+[pairing]                                     # Optional
+recommended_palette = "Bauhaus Light"         # Optional built-in terminal ANSI palette hint
+```
+
+```toml
+# <slug>/THEME.toml
+id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05"   # Stable UUIDv4 (required in Boxxy Store)
+name = "Cotton Candy"
+mode = "light"                                # "light" or "dark"
 
 [colors]
 # --- REQUIRED (5 fields) ---
@@ -209,9 +234,21 @@ ink_border   = "#1e1b24"   # Defaults to "#07080c" (dark mode) or "#111418" (lig
 shadow       = "#1e1b24"   # Defaults to `ink_border`
 ```
 
+```toml
+# <slug>/custom.toml (Optional user-local overrides — preserved across Store updates & excluded from package_sha256)
+name = "My Cotton Candy"
+mode = "light"
+
+[colors]
+# Merged onto THEME.toml [colors] BEFORE running the 18-token derivation chain
+accent = "#e95420"
+```
+
+*(Legacy v1 single-file `<slug>.toml` themes using `[meta]` + `[colors]` continue to parse via `parse_community_theme_toml()` while `boxxy-terminal +doctor` emits an informational migration warning.)*
+
 ### 6.3 Automatic Surface & Foreground Fallback Chain
 
-A valid community theme requires **5 core colors** (`window_bg`, `window_fg`, `accent`, `secondary`, `highlight`). All secondary surfaces, ink borders, and readable foreground tokens derive automatically in `parse_community_theme_toml()` (`crates/themes/src/app_theme/community.rs` & `oklch.rs`):
+A valid community theme requires **5 core colors** (`window_bg`, `window_fg`, `accent`, `secondary`, `highlight`). All secondary surfaces, ink borders, and readable foreground tokens derive automatically in `RawThemeColorsToml::resolve_colors()` (`crates/themes/src/app_theme/manifest.rs` & `oklch.rs`):
 
 ```text
 window_bg ──┬──► sidebar_bg ──┬──► headerbar_bg

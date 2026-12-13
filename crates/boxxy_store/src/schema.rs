@@ -1,6 +1,7 @@
-//! Static JSON registry schemas (`v1/store.json`, `v1/characters.json`), URL normalizers,
-//! and local installation/update classification types.
+//! Static JSON registry schemas (`v1/store.json`, `v1/characters.json`, `v1/themes.json`),
+//! URL normalizers, and local installation/update classification types.
 
+use boxxy_themes::app_theme::AppThemeColors;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,6 +13,12 @@ pub const CANONICAL_STORE_WEB_URL: &str = "https://boxxy.dev/store/";
 
 /// Public web characters catalog URL (`boxxy.dev/store/characters/`).
 pub const CANONICAL_CHARACTERS_WEB_URL: &str = "https://boxxy.dev/store/characters/";
+
+/// Public web themes catalog URL (`boxxy.dev/store/themes/`).
+pub const CANONICAL_THEMES_WEB_URL: &str = "https://boxxy.dev/store/themes/";
+
+/// Resolved 18-token Boxxy App Theme color palette inside `v1/themes.json`.
+pub type ThemeResolvedColors = AppThemeColors;
 
 /// Known canonical origins emitted by `boxxy-store/scripts/build_index.py` that should
 /// transparently remap to [`active_store_base_url`] when overridden or mirrored.
@@ -146,7 +153,7 @@ pub struct CharacterCatalogItem {
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
     pub assets: CharacterAssetUrls,
-    pub download: CharacterDownloadSpec,
+    pub download: PackageDownloadSpec,
     #[serde(default)]
     pub source_url: String,
     #[serde(default)]
@@ -215,9 +222,9 @@ pub struct CharacterAssetUrls {
     pub portrait_size: u64,
 }
 
-/// Archive download metadata and per-file SHA-256 manifest for a character package.
+/// Archive download metadata and per-file SHA-256 manifest shared across Store package categories.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CharacterDownloadSpec {
+pub struct PackageDownloadSpec {
     pub tar_gz_url: String,
     pub tar_gz_sha256: String,
     #[serde(default)]
@@ -236,12 +243,140 @@ pub struct CharacterDownloadSpec {
     pub file_sha256: BTreeMap<String, String>,
 }
 
+/// Backwards-compatible alias for [`PackageDownloadSpec`].
+pub type CharacterDownloadSpec = PackageDownloadSpec;
+
+/// Themes catalog (`v1/themes.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThemesCatalog {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub catalog_sha256: String,
+    #[serde(default)]
+    pub items: Vec<ThemeCatalogItem>,
+}
+
+/// Single Themes v2 package entry in `v1/themes.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThemeCatalogItem {
+    pub slug: String,
+    pub id: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub name: String,
+    pub mode: String,
+    #[serde(default)]
+    pub description: String,
+    pub version: String,
+    pub package_sha256: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub colors: ThemeResolvedColors,
+    #[serde(default)]
+    pub preview_dots: Vec<String>,
+    pub download: PackageDownloadSpec,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub min_boxxy_version: Option<String>,
+    #[serde(default)]
+    pub recommended_palette: Option<String>,
+    #[serde(default)]
+    pub change_summary: Option<String>,
+}
+
+impl ThemeCatalogItem {
+    /// Human-readable display title (preferring `display_name`, then `name`, then `slug`).
+    #[must_use]
+    pub fn effective_name(&self) -> &str {
+        let dn = self.display_name.trim();
+        if !dn.is_empty() {
+            return dn;
+        }
+        let n = self.name.trim();
+        if !n.is_empty() {
+            return n;
+        }
+        &self.slug
+    }
+
+    /// Returns `true` when `mode` is `"dark"` (or anything other than `"light"`).
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        !self.mode.trim().eq_ignore_ascii_case("light")
+    }
+
+    /// Returns a hex-sanitized copy of `colors`, falling back to built-in `Boxxy Dark` / `Boxxy Light`
+    /// tokens if any untrusted JSON string failed hex validation.
+    #[must_use]
+    pub fn sanitized_colors(&self) -> ThemeResolvedColors {
+        if let Some(clean) = self.colors.sanitize() {
+            return clean;
+        }
+        let builtins = boxxy_themes::app_theme::builtin_app_themes();
+        let want_dark = self.is_dark();
+        if let Some(found) = builtins.iter().find(|t| t.is_dark == want_dark) {
+            return found.colors.clone();
+        }
+        builtins.into_iter().next().map_or_else(
+            || self.colors.clone(),
+            |t| t.colors,
+        )
+    }
+
+    /// Returns the public web detail deep-link (`https://boxxy.dev/store/themes/#<slug>`).
+    #[must_use]
+    pub fn web_detail_url(&self) -> String {
+        format!("{CANONICAL_THEMES_WEB_URL}#{}", self.slug)
+    }
+
+    /// Lowercase search haystack covering name, slug, mode, description, recommended palette,
+    /// authors, and tags for 0ms client-side filtering.
+    #[must_use]
+    pub fn build_search_haystack(&self) -> String {
+        let mut out = String::with_capacity(256);
+        out.push_str(self.effective_name());
+        out.push(' ');
+        out.push_str(&self.slug);
+        out.push(' ');
+        out.push_str(&self.mode);
+        out.push(' ');
+        out.push_str(&self.description);
+        if let Some(ref pal) = self.recommended_palette {
+            out.push(' ');
+            out.push_str(pal);
+        }
+        for author in &self.authors {
+            out.push(' ');
+            out.push_str(author);
+        }
+        for tag in &self.tags {
+            out.push(' ');
+            out.push_str(tag);
+        }
+        out.to_lowercase()
+    }
+}
+
 /// High-level package facets that changed between the installed version and upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ChangedAspect {
     /// `CHARACTER.toml` changed (personality prompt, duties, or greetings).
     Persona,
-    /// `manifest.toml` or `LICENSE` changed (tags, description, attribution).
+    /// `THEME.toml` changed (color tokens, mode, or display name).
+    Colors,
+    /// `manifest.toml` or `LICENSE` changed (tags, description, pairing, attribution).
     Metadata,
     /// Square `avatar` image changed.
     Avatar,
@@ -249,13 +384,22 @@ pub enum ChangedAspect {
     Portrait,
 }
 
-/// Formats a human-friendly change summary (e.g. `"Persona and artwork updated"`).
+/// Formats a human-friendly change summary (e.g. `"Persona and artwork updated"` or `"Colors and metadata updated"`).
 #[must_use]
 pub fn format_changed_aspects(aspects: &[ChangedAspect]) -> String {
+    let has_colors = aspects.contains(&ChangedAspect::Colors);
     let has_persona = aspects.contains(&ChangedAspect::Persona);
     let has_artwork =
         aspects.contains(&ChangedAspect::Avatar) || aspects.contains(&ChangedAspect::Portrait);
     let has_meta = aspects.contains(&ChangedAspect::Metadata);
+
+    if has_colors {
+        return if has_meta {
+            "Colors and metadata updated".to_string()
+        } else {
+            "Color tokens updated".to_string()
+        };
+    }
 
     match (has_persona, has_artwork, has_meta) {
         (true, true, _) => "Persona and artwork updated".to_string(),
@@ -280,10 +424,10 @@ pub fn format_changed_aspects(aspects: &[ChangedAspect]) -> String {
     }
 }
 
-/// Evaluated local status of a remote [`CharacterCatalogItem`] against `<config_dir>/boxxyclaw/characters/`.
+/// Evaluated local status of a remote Store package against the local config directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalInstallState {
-    /// Not present in the local characters directory.
+    /// Not present in the local package directory.
     NotInstalled,
     /// Requires a newer Boxxy Terminal release (`min_boxxy_version`).
     Incompatible { required_version: String },
@@ -372,6 +516,14 @@ mod tests {
         assert_eq!(
             format_changed_aspects(&[ChangedAspect::Portrait]),
             "Portrait artwork updated"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Colors, ChangedAspect::Metadata]),
+            "Colors and metadata updated"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Colors]),
+            "Color tokens updated"
         );
     }
 }

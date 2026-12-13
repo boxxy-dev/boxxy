@@ -5,13 +5,18 @@ use crate::installer::{
     InstallKind, classify_catalog_items, install_character_tarball, remove_installed_character,
 };
 use crate::schema::{
-    CANONICAL_STORE_WEB_URL, CharacterCatalogItem, CharactersCatalog, LocalInstallState,
+    CANONICAL_CHARACTERS_WEB_URL, CANONICAL_STORE_WEB_URL, CANONICAL_THEMES_WEB_URL,
+    CharacterCatalogItem, CharactersCatalog, LocalInstallState,
 };
 use crate::ui::banner::StoreTextureCache;
+use crate::ui::common::{
+    StatusFilter, StoreThemeHost, apply_row_badge, launch_directory, launch_uri, show_store_toast,
+};
 use crate::ui::detail::DetailView;
+use crate::ui::themes::ThemesTabController;
 use crate::ui::updates::UpdatesTabController;
+use boxxy_themes::app_theme::ensure_app_themes_dir;
 use gtk4 as gtk;
-use gtk4::gio;
 use gtk4::glib;
 use gtk4::pango;
 use gtk4::prelude::*;
@@ -19,31 +24,12 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 
-const THEME_API_DOCS_URL: &str = "https://boxxy.dev/theme-api/";
 const STANDALONE_UNIVERSE_KEY: &str = "_standalone";
 
 type VoidCallbackSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 type BadgeCallbackSlot = RefCell<Option<Rc<dyn Fn(u32)>>>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusFilter {
-    All,
-    Installed,
-    Updates,
-}
-
-impl StatusFilter {
-    fn from_name(raw: Option<&str>) -> Self {
-        match raw {
-            Some("installed") => Self::Installed,
-            Some("updates") => Self::Updates,
-            _ => Self::All,
-        }
-    }
-}
 
 struct RowEntry {
     item: CharacterCatalogItem,
@@ -71,6 +57,8 @@ struct StoreDialogState {
     character_list: gtk::ListBox,
     character_detail_card: gtk::Box,
     store_footer_links_box: gtk::Box,
+    browse_web_link_lbl: gtk::Label,
+    open_folder_link_lbl: gtk::Label,
     update_all_btn: gtk::Button,
     detail: DetailView,
 
@@ -83,6 +71,8 @@ struct StoreDialogState {
     is_fetching_catalog: Cell<bool>,
     is_syncing_list: Cell<bool>,
     is_syncing_universe: Cell<bool>,
+    theme_auto_updatable_count: Cell<u32>,
+    theme_total_updates_count: Cell<u32>,
     on_catalog_mutated: VoidCallbackSlot,
     fallback_updates_badge: BadgeCallbackSlot,
 }
@@ -93,6 +83,7 @@ pub struct BoxxyStoreDialog {
     dialog: adw::Dialog,
     main_stack: adw::ViewStack,
     state: Rc<StoreDialogState>,
+    themes: Rc<ThemesTabController>,
     updates: Rc<UpdatesTabController>,
 }
 
@@ -138,8 +129,6 @@ impl BoxxyStoreDialog {
         let empty_list_lbl: gtk::Label = builder.object("empty_list_lbl").unwrap();
         let character_list: gtk::ListBox = builder.object("character_list").unwrap();
         let character_detail_card: gtk::Box = builder.object("character_detail_card").unwrap();
-        let open_themes_folder_btn: gtk::Button = builder.object("open_themes_folder_btn").unwrap();
-        let open_theme_docs_btn: gtk::Button = builder.object("open_theme_docs_btn").unwrap();
         let store_footer_links_box: gtk::Box = builder.object("store_footer_links_box").unwrap();
         let browse_web_link_lbl: gtk::Label = builder.object("browse_web_link_lbl").unwrap();
         let open_chars_folder_link_lbl: gtk::Label =
@@ -155,7 +144,7 @@ impl BoxxyStoreDialog {
         let detail = DetailView::from_builder(&builder);
 
         let state = Rc::new(StoreDialogState {
-            client,
+            client: client.clone(),
             tex_cache: StoreTextureCache::new(),
             main_stack: main_stack.clone(),
             toast_overlay: toast_overlay.clone(),
@@ -172,6 +161,8 @@ impl BoxxyStoreDialog {
             character_list: character_list.clone(),
             character_detail_card,
             store_footer_links_box,
+            browse_web_link_lbl: browse_web_link_lbl.clone(),
+            open_folder_link_lbl: open_chars_folder_link_lbl.clone(),
             update_all_btn: update_all_btn.clone(),
             detail,
             rows: RefCell::new(Vec::new()),
@@ -183,15 +174,53 @@ impl BoxxyStoreDialog {
             is_fetching_catalog: Cell::new(false),
             is_syncing_list: Cell::new(false),
             is_syncing_universe: Cell::new(false),
+            theme_auto_updatable_count: Cell::new(0),
+            theme_total_updates_count: Cell::new(0),
             on_catalog_mutated: Rc::new(RefCell::new(None)),
             fallback_updates_badge: RefCell::new(None),
         });
+
+        let themes = ThemesTabController::from_builder(
+            &builder,
+            client,
+            &main_stack,
+            &toast_overlay,
+            &refresh_btn,
+        );
+
+        {
+            let st_weak = Rc::downgrade(&state);
+            let themes_weak = Rc::downgrade(&themes);
+            themes.set_counters_changed_callback(move || {
+                if let (Some(st), Some(th)) = (st_weak.upgrade(), themes_weak.upgrade()) {
+                    st.theme_auto_updatable_count.set(th.auto_updatable_count());
+                    st.theme_total_updates_count.set(th.total_updates_count());
+                    Self::sync_badges_and_counters(&st);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(&state);
+            themes.set_catalog_mutated_callback(move || {
+                if let Some(st) = st_weak.upgrade()
+                    && let Some(cb) = st.on_catalog_mutated.borrow().clone()
+                {
+                    cb();
+                }
+            });
+        }
 
         let updates = {
             let st_weak = Rc::downgrade(&state);
             let on_focus_character: Rc<dyn Fn(&str)> = Rc::new(move |slug| {
                 if let Some(st) = st_weak.upgrade() {
                     Self::focus_character_in_state(&st, slug);
+                }
+            });
+            let themes_weak = Rc::downgrade(&themes);
+            let on_focus_theme: Rc<dyn Fn(&str)> = Rc::new(move |slug| {
+                if let Some(th) = themes_weak.upgrade() {
+                    th.focus_theme(slug);
                 }
             });
             let stack_weak = main_stack.downgrade();
@@ -208,6 +237,7 @@ impl BoxxyStoreDialog {
                 &refresh_btn,
                 &done_btn,
                 on_focus_character,
+                on_focus_theme,
                 on_switch_tab,
             )
         };
@@ -224,6 +254,7 @@ impl BoxxyStoreDialog {
         Self::wire_controls(
             &dialog,
             &state,
+            &themes,
             &updates,
             &banner_retry_btn,
             &error_retry_btn,
@@ -232,8 +263,6 @@ impl BoxxyStoreDialog {
             &universe_dropdown,
             &refresh_btn,
             &character_list,
-            &open_themes_folder_btn,
-            &open_theme_docs_btn,
             &browse_web_link_lbl,
             &open_chars_folder_link_lbl,
             &update_all_btn,
@@ -243,16 +272,28 @@ impl BoxxyStoreDialog {
         {
             let refresh_weak = refresh_btn.downgrade();
             let st_weak = Rc::downgrade(&state);
+            let themes_weak = Rc::downgrade(&themes);
             let updates_weak = Rc::downgrade(&updates);
             main_stack.connect_visible_child_name_notify(move |stack| {
                 let visible = stack.visible_child_name();
                 let tab = visible.as_deref();
+                if tab == Some("themes")
+                    && let Some(th) = themes_weak.upgrade()
+                {
+                    th.ensure_loaded();
+                }
                 if let Some(btn) = refresh_weak.upgrade() {
                     match tab {
                         Some("characters") => {
                             btn.set_visible(true);
-                            btn.set_tooltip_text(Some("Refresh catalog from Boxxy Store"));
+                            btn.set_tooltip_text(Some("Refresh characters catalog from Boxxy Store"));
                             let busy = st_weak.upgrade().is_some_and(|s| s.is_fetching_catalog.get());
+                            btn.set_sensitive(!busy);
+                        }
+                        Some("themes") => {
+                            btn.set_visible(true);
+                            btn.set_tooltip_text(Some("Refresh themes catalog from Boxxy Store"));
+                            let busy = themes_weak.upgrade().is_some_and(|t| t.is_fetching());
                             btn.set_sensitive(!busy);
                         }
                         Some("updates") => {
@@ -267,7 +308,7 @@ impl BoxxyStoreDialog {
                     }
                 }
                 if let Some(st) = st_weak.upgrade() {
-                    st.store_footer_links_box.set_visible(tab != Some("updates"));
+                    Self::sync_footer_links_for_tab(&st, tab);
                     Self::sync_badges_and_counters(&st);
                 }
                 if let Some(u) = updates_weak.upgrade() {
@@ -276,6 +317,7 @@ impl BoxxyStoreDialog {
             });
         }
 
+        Self::sync_footer_links_for_tab(&state, Some("characters"));
         Self::spawn_live_registry_listener(&dialog, &state);
         Self::trigger_catalog_fetch(&state, false);
 
@@ -283,6 +325,7 @@ impl BoxxyStoreDialog {
             dialog,
             main_stack,
             state,
+            themes,
             updates,
         }
     }
@@ -309,6 +352,56 @@ impl BoxxyStoreDialog {
     /// automatically once the in-flight catalog fetch completes).
     pub fn focus_character(&self, slug: &str) {
         Self::focus_character_in_state(&self.state, slug);
+    }
+
+    /// Deep-links into the Themes catalog and focuses `slug` (triggering the initial catalog
+    /// fetch if needed).
+    pub fn focus_theme(&self, slug: &str) {
+        self.themes.focus_theme(slug);
+    }
+
+    /// Wires decoupled host callbacks for inspecting and applying active Boxxy app themes
+    /// and terminal ANSI palettes.
+    pub fn set_theme_host(&self, host: StoreThemeHost) {
+        self.themes.set_theme_host(host);
+    }
+
+    /// Refreshes active-theme and active-palette badges when preferences change externally
+    /// while the Store dialog is open.
+    pub fn notify_external_settings_changed(&self) {
+        self.themes.refresh_active_theme_ui();
+    }
+
+    fn sync_footer_links_for_tab(state: &StoreDialogState, tab: Option<&str>) {
+        match tab {
+            Some("themes") => {
+                state.store_footer_links_box.set_visible(true);
+                state
+                    .browse_web_link_lbl
+                    .set_label("Browse boxxy.dev/store/themes ↗");
+                state
+                    .open_folder_link_lbl
+                    .set_label("Open Themes Folder");
+                state.open_folder_link_lbl.set_tooltip_text(Some(
+                    "Open your local themes directory in your file manager",
+                ));
+            }
+            Some("updates") => {
+                state.store_footer_links_box.set_visible(false);
+            }
+            _ => {
+                state.store_footer_links_box.set_visible(true);
+                state
+                    .browse_web_link_lbl
+                    .set_label("Browse boxxy.dev/store ↗");
+                state
+                    .open_folder_link_lbl
+                    .set_label("Open Characters Folder");
+                state.open_folder_link_lbl.set_tooltip_text(Some(
+                    "Open your local characters directory in your file manager",
+                ));
+            }
+        }
     }
 
     fn focus_character_in_state(state: &Rc<StoreDialogState>, slug: &str) {
@@ -369,6 +462,7 @@ impl BoxxyStoreDialog {
     fn wire_controls(
         dialog: &adw::Dialog,
         state: &Rc<StoreDialogState>,
+        themes: &Rc<ThemesTabController>,
         updates: &Rc<UpdatesTabController>,
         banner_retry_btn: &gtk::Button,
         error_retry_btn: &gtk::Button,
@@ -377,8 +471,6 @@ impl BoxxyStoreDialog {
         universe_dropdown: &gtk::DropDown,
         refresh_btn: &gtk::Button,
         character_list: &gtk::ListBox,
-        open_themes_folder_btn: &gtk::Button,
-        open_theme_docs_btn: &gtk::Button,
         browse_web_link_lbl: &gtk::Label,
         open_chars_folder_link_lbl: &gtk::Label,
         update_all_btn: &gtk::Button,
@@ -391,6 +483,7 @@ impl BoxxyStoreDialog {
 
         {
             let st_weak = Rc::downgrade(state);
+            let themes_weak = Rc::downgrade(themes);
             let updates_weak = Rc::downgrade(updates);
             refresh_btn.connect_clicked(move |_| {
                 let active_tab = st_weak
@@ -400,6 +493,11 @@ impl BoxxyStoreDialog {
                     Some("updates") => {
                         if let Some(u) = updates_weak.upgrade() {
                             u.trigger_manual_check();
+                        }
+                    }
+                    Some("themes") => {
+                        if let Some(th) = themes_weak.upgrade() {
+                            th.trigger_fetch(true);
                         }
                     }
                     Some("characters") => {
@@ -542,13 +640,20 @@ impl BoxxyStoreDialog {
             });
         }
 
-        // Batch Update All button
+        // Tab-aware Batch Update All button (Characters vs Themes)
         {
             let st_weak = Rc::downgrade(state);
+            let themes_weak = Rc::downgrade(themes);
             update_all_btn.connect_clicked(move |_| {
                 let Some(st) = st_weak.upgrade() else {
                     return;
                 };
+                if st.main_stack.visible_child_name().as_deref() == Some("themes") {
+                    if let Some(th) = themes_weak.upgrade() {
+                        th.run_update_all();
+                    }
+                    return;
+                }
                 let candidates: Vec<CharacterCatalogItem> = {
                     let rows = st.rows.borrow();
                     let states = st.local_states.borrow();
@@ -573,12 +678,21 @@ impl BoxxyStoreDialog {
             });
         }
 
-        // Footer & Themes links
+        // Tab-aware Footer links
         {
             let click = gtk::GestureClick::new();
             let lbl_for_uri = browse_web_link_lbl.clone();
+            let st_weak = Rc::downgrade(state);
             click.connect_released(move |_, _, _, _| {
-                launch_uri(&lbl_for_uri, CANONICAL_STORE_WEB_URL);
+                let tab = st_weak
+                    .upgrade()
+                    .and_then(|st| st.main_stack.visible_child_name());
+                let target_url = match tab.as_deref() {
+                    Some("themes") => CANONICAL_THEMES_WEB_URL,
+                    Some("characters") => CANONICAL_CHARACTERS_WEB_URL,
+                    _ => CANONICAL_STORE_WEB_URL,
+                };
+                launch_uri(&lbl_for_uri, target_url);
             });
             browse_web_link_lbl.add_controller(click);
         }
@@ -587,32 +701,38 @@ impl BoxxyStoreDialog {
             let lbl_for_dir = open_chars_folder_link_lbl.clone();
             let st_weak = Rc::downgrade(state);
             click.connect_released(move |_, _, _, _| {
-                if let Ok(dir) = boxxy_claw_protocol::character_loader::get_characters_dir() {
-                    let st_inner = st_weak.clone();
+                let Some(st) = st_weak.upgrade() else {
+                    return;
+                };
+                let on_themes = st.main_stack.visible_child_name().as_deref() == Some("themes");
+                if on_themes {
+                    let lbl_weak = lbl_for_dir.downgrade();
+                    let st_inner = Rc::downgrade(&st);
+                    glib::spawn_future_local(async move {
+                        let dir = boxxy_sys_utils::runtime()
+                            .spawn_blocking(ensure_app_themes_dir)
+                            .await
+                            .unwrap_or_else(|_| boxxy_sys_utils::get_config_dir().join("themes"));
+                        if let Some(lbl) = lbl_weak.upgrade() {
+                            launch_directory(&lbl, dir, move |msg| {
+                                if let Some(s) = st_inner.upgrade() {
+                                    show_store_toast(&s.toast_overlay, msg);
+                                }
+                            });
+                        }
+                    });
+                } else if let Ok(dir) = boxxy_claw_protocol::character_loader::get_characters_dir()
+                {
+                    let st_inner = Rc::downgrade(&st);
                     launch_directory(&lbl_for_dir, dir, move |msg| {
-                        if let Some(st) = st_inner.upgrade() {
-                            show_store_toast(&st.toast_overlay, msg);
+                        if let Some(s) = st_inner.upgrade() {
+                            show_store_toast(&s.toast_overlay, msg);
                         }
                     });
                 }
             });
             open_chars_folder_link_lbl.add_controller(click);
         }
-        {
-            let st_weak = Rc::downgrade(state);
-            open_themes_folder_btn.connect_clicked(move |btn| {
-                let dir = boxxy_sys_utils::get_config_dir().join("themes");
-                let st_inner = st_weak.clone();
-                launch_directory(btn, dir, move |msg| {
-                    if let Some(st) = st_inner.upgrade() {
-                        show_store_toast(&st.toast_overlay, msg);
-                    }
-                });
-            });
-        }
-        open_theme_docs_btn.connect_clicked(move |btn| {
-            launch_uri(btn, THEME_API_DOCS_URL);
-        });
     }
 
     fn spawn_live_registry_listener(dialog: &adw::Dialog, state: &Rc<StoreDialogState>) {
@@ -864,7 +984,7 @@ impl BoxxyStoreDialog {
                     .get(&entry.item.slug)
                     .unwrap_or(&LocalInstallState::NotInstalled);
                 let is_busy = busy.contains(&entry.item.slug);
-                apply_row_badge(&entry.badge_lbl, st, is_busy);
+                apply_row_badge(&entry.badge_lbl, st, is_busy, false);
 
                 let base_sub = entry
                     .item
@@ -887,14 +1007,19 @@ impl BoxxyStoreDialog {
         }
 
         if let Some(cb) = state.fallback_updates_badge.borrow().clone() {
-            cb(updates_count);
+            cb(updates_count.saturating_add(state.theme_total_updates_count.get()));
         }
 
-        let on_characters = state.main_stack.visible_child_name().as_deref() == Some("characters");
-        if on_characters && auto_updatable_count >= 2 {
+        let visible_tab = state.main_stack.visible_child_name();
+        let tab_auto_updatable = match visible_tab.as_deref() {
+            Some("characters") => auto_updatable_count,
+            Some("themes") => state.theme_auto_updatable_count.get(),
+            _ => 0,
+        };
+        if tab_auto_updatable >= 2 {
             state
                 .update_all_btn
-                .set_label(&format!("Update All ({auto_updatable_count})"));
+                .set_label(&format!("Update All ({tab_auto_updatable})"));
             state.update_all_btn.set_visible(true);
             state.update_all_btn.set_sensitive(true);
         } else {
@@ -1164,6 +1289,7 @@ impl BoxxyStoreDialog {
         alert.present(Some(anchor));
     }
 
+    #[allow(clippy::too_many_lines)]
     fn confirm_and_remove_character(
         anchor: &gtk::Button,
         state: &Rc<StoreDialogState>,
@@ -1285,83 +1411,12 @@ impl BoxxyStoreDialog {
     }
 }
 
-fn apply_row_badge(badge: &gtk::Label, state: &LocalInstallState, is_busy: bool) {
-    badge.remove_css_class("model-badge-default");
-    badge.remove_css_class("model-badge-custom");
-    badge.remove_css_class("boxxy-badge-highlight");
-
-    if is_busy {
-        badge.set_label("…");
-        badge.add_css_class("model-badge-custom");
-        badge.set_visible(true);
-        return;
-    }
-
-    match state {
-        LocalInstallState::NotInstalled | LocalInstallState::Incompatible { .. } => {
-            badge.set_visible(false);
-        }
-        LocalInstallState::Installed { .. } => {
-            badge.set_label("Installed");
-            badge.add_css_class("model-badge-default");
-            badge.set_visible(true);
-        }
-        LocalInstallState::UpdateAvailable { .. } => {
-            badge.set_label("Update");
-            badge.add_css_class("boxxy-badge-highlight");
-            badge.set_visible(true);
-        }
-    }
-}
-
-fn show_store_toast(overlay: &adw::ToastOverlay, message: &str) {
-    let toast = adw::Toast::builder()
-        .title(message)
-        .use_markup(false)
-        .timeout(3)
-        .build();
-    overlay.add_toast(toast);
-}
-
-fn launch_uri(widget: &impl IsA<gtk::Widget>, url: &str) {
-    let win = widget.root().and_downcast::<gtk::Window>();
-    let launcher = gtk::UriLauncher::new(url);
-    glib::spawn_future_local(async move {
-        if let Err(err) = launcher.launch_future(win.as_ref()).await {
-            log::warn!("Failed launching URI: {err}");
-        }
-    });
-}
-
-fn launch_directory<F: Fn(&str) + 'static>(
-    widget: &impl IsA<gtk::Widget>,
-    dir: PathBuf,
-    on_error: F,
-) {
-    let widget_weak = widget.downgrade();
-    glib::spawn_future_local(async move {
-        if let Err(err) = tokio::fs::create_dir_all(&dir).await {
-            log::warn!("Failed creating directory {}: {err}", dir.display());
-        }
-        let Some(w) = widget_weak.upgrade() else {
-            return;
-        };
-        let win = w.root().and_downcast::<gtk::Window>();
-        let file = gio::File::for_path(&dir);
-        let launcher = gtk::FileLauncher::new(Some(&file));
-        if let Err(err) = launcher.launch_future(win.as_ref()).await {
-            log::warn!("Failed opening folder {}: {err}", dir.display());
-            on_error("Could not open folder in file manager.");
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn store_dialog_ui_xml_parses_and_exposes_store_and_updates_widgets() {
+    fn store_dialog_ui_xml_parses_and_exposes_characters_themes_and_updates_widgets() {
         let xml = include_str!("../../../../resources/ui/store_dialog.ui");
         assert!(
             !xml.contains(" & "),
@@ -1379,6 +1434,14 @@ mod tests {
         assert!(builder.object::<adw::Dialog>("store_dialog").is_some());
         assert!(builder.object::<adw::ViewStack>("main_stack").is_some());
         assert!(builder.object::<adw::ViewStackPage>("characters_stack_page").is_some());
+        assert!(builder.object::<adw::ViewStackPage>("themes_stack_page").is_some());
+        assert!(builder.object::<gtk::Stack>("themes_body_stack").is_some());
+        assert!(builder.object::<gtk::ListBox>("themes_list").is_some());
+        assert!(builder.object::<gtk::Box>("theme_preview_slot").is_some());
+        assert!(builder.object::<gtk::Button>("theme_primary_action_btn").is_some());
+        assert!(builder.object::<gtk::Button>("theme_install_only_btn").is_some());
+        assert!(builder.object::<gtk::Box>("theme_pairing_box").is_some());
+        assert!(builder.object::<adw::WrapBox>("theme_swatches_wrap").is_some());
         assert!(builder.object::<adw::ViewStackPage>("updates_stack_page").is_some());
         assert!(builder.object::<gtk::Stack>("updates_state_stack").is_some());
         assert!(builder.object::<gtk::Box>("updates_groups_container").is_some());

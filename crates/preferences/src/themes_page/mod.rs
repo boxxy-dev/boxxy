@@ -34,7 +34,7 @@ fn open_themes_folder(widget: &impl IsA<gtk::Widget>) {
             open_directory(
                 &w,
                 dir,
-                Some("Drop .toml theme files into the themes folder to load them."),
+                Some("Drop Themes v2 package folders or .toml theme files into the themes folder to load them."),
             );
         }
     });
@@ -217,12 +217,12 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     let community_group = adw::PreferencesGroup::new();
     community_group.set_title("Community Themes");
     community_group.set_description(Some(
-        "Color-only TOML themes loaded from your Boxxy configuration directory.",
+        "Themes v2 packages installed from Boxxy Store or custom TOML themes in your configuration directory.",
     ));
 
     let store_themes_row = adw::ActionRow::new();
     store_themes_row.set_title("Boxxy Store");
-    store_themes_row.set_subtitle("Browse community color schemes in Boxxy Store");
+    store_themes_row.set_subtitle("Browse and install community color schemes in Boxxy Store");
     let browse_themes_store_btn = gtk::Button::builder()
         .label("Browse Store…")
         .action_name("win.boxxy-store-themes")
@@ -235,7 +235,7 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
 
     let open_folder_row = adw::ActionRow::new();
     open_folder_row.set_title("Open Themes Folder");
-    open_folder_row.set_subtitle("Add or edit .toml community themes in your file manager");
+    open_folder_row.set_subtitle("Add or edit Themes v2 folders and custom.toml overrides in your file manager");
     open_folder_row.set_activatable(true);
     let folder_icon = gtk::Image::from_icon_name("boxxy-folder-open-symbolic");
     folder_icon.set_valign(gtk::Align::Center);
@@ -474,10 +474,16 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
 
                 let current = Settings::load();
                 for theme in discovered {
+                    let provenance = match theme.version.as_deref() {
+                        Some(ver) => {
+                            format!("v{} · by {}", ver.trim_start_matches('v'), theme.author)
+                        }
+                        None => format!("by {}", theme.author),
+                    };
                     let subtitle = if theme.description.is_empty() {
-                        format!("by {}", theme.author)
+                        provenance
                     } else {
-                        format!("{} · by {}", theme.description, theme.author)
+                        format!("{} · {provenance}", theme.description)
                     };
                     let is_selected = current.app_theme_mode == AppThemeMode::Boxxy
                         && current.app_theme_id.eq_ignore_ascii_case(&theme.id);

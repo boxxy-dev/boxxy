@@ -1,9 +1,10 @@
 use super::oklch::{
     contrast_fg_for_hex, is_hex_dark, readable_color_on_surface, sanitize_hex_color,
 };
+use serde::{Deserialize, Serialize};
 
 /// Resolved color tokens for a Boxxy app theme (built-in or community).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppThemeColors {
     pub window_bg: String,
     pub window_fg: String,
@@ -26,6 +27,32 @@ pub struct AppThemeColors {
 }
 
 impl AppThemeColors {
+    /// Validates and canonicalizes all 18 color tokens through [`sanitize_hex_color`],
+    /// returning `None` if any field is not a valid opaque `#RRGGBB` / `#RRGGBBFF` hex string.
+    #[must_use]
+    pub fn sanitize(&self) -> Option<Self> {
+        Some(Self {
+            window_bg: sanitize_hex_color(&self.window_bg)?,
+            window_fg: sanitize_hex_color(&self.window_fg)?,
+            sidebar_bg: sanitize_hex_color(&self.sidebar_bg)?,
+            sidebar_fg: sanitize_hex_color(&self.sidebar_fg)?,
+            card_bg: sanitize_hex_color(&self.card_bg)?,
+            card_fg: sanitize_hex_color(&self.card_fg)?,
+            headerbar_bg: sanitize_hex_color(&self.headerbar_bg)?,
+            headerbar_fg: sanitize_hex_color(&self.headerbar_fg)?,
+            popover_bg: sanitize_hex_color(&self.popover_bg)?,
+            popover_fg: sanitize_hex_color(&self.popover_fg)?,
+            accent: sanitize_hex_color(&self.accent)?,
+            accent_fg: sanitize_hex_color(&self.accent_fg)?,
+            secondary: sanitize_hex_color(&self.secondary)?,
+            secondary_fg: sanitize_hex_color(&self.secondary_fg)?,
+            highlight: sanitize_hex_color(&self.highlight)?,
+            highlight_fg: sanitize_hex_color(&self.highlight_fg)?,
+            ink_border: sanitize_hex_color(&self.ink_border)?,
+            shadow: sanitize_hex_color(&self.shadow)?,
+        })
+    }
+
     /// Returns the 4 signature preview swatches shown on theme rows:
     /// `[window_bg, accent, secondary, highlight]` — immediately communicating
     /// surface luminance alongside the theme's 3-color identity triad.
@@ -171,15 +198,29 @@ impl AppThemeColors {
     }
 }
 
-/// A built-in or community Boxxy App Theme.
+/// A built-in or community Boxxy App Theme (Themes v2 package or legacy v1 `.toml` file).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppThemeDefinition {
+    /// Stable slug used in `Settings.app_theme_id` (e.g. `"boxxy-dark"`, `"breeze-dark"`).
     pub id: String,
+    /// Optional stable `UUIDv4` declared in Themes v2 `THEME.toml` (`id`).
+    pub uuid: Option<String>,
     pub name: String,
+    /// Human-readable comma-joined author attribution (`"Boxxy Team"`, `"nukeop"`).
     pub author: String,
+    /// Structured list of package authors.
+    pub authors: Vec<String>,
     pub description: String,
     pub is_dark: bool,
     pub is_builtin: bool,
+    /// `true` when loaded from a Themes v2 `<slug>/{manifest.toml,THEME.toml}` package folder.
+    pub is_v2_package: bool,
+    /// `2` for Themes v2 packages (and built-ins), `1` for legacy flat `<slug>.toml` files.
+    pub schema_version: u32,
+    pub version: Option<String>,
+    pub license: Option<String>,
+    pub homepage: Option<String>,
+    pub recommended_palette: Option<String>,
     pub tags: Vec<String>,
     pub colors: AppThemeColors,
 }
@@ -200,13 +241,21 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
     vec![
         AppThemeDefinition {
             id: "boxxy-dark".to_string(),
+            uuid: None,
             name: "Boxxy Dark".to_string(),
             author: "Boxxy Team".to_string(),
+            authors: vec!["Boxxy Team".to_string()],
             description:
                 "Carbon dark surfaces with peanut green accents, sky cyan tags, and warm solar highlights."
                     .to_string(),
             is_dark: true,
             is_builtin: true,
+            is_v2_package: false,
+            schema_version: 2,
+            version: None,
+            license: Some("MIT".to_string()),
+            homepage: None,
+            recommended_palette: None,
             tags: vec![
                 "dark".to_string(),
                 "carbon".to_string(),
@@ -235,13 +284,21 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
         },
         AppThemeDefinition {
             id: "boxxy-light".to_string(),
+            uuid: None,
             name: "Boxxy Light".to_string(),
             author: "Boxxy Team".to_string(),
+            authors: vec!["Boxxy Team".to_string()],
             description:
                 "Crisp comic-book ink outlines on warm mint paper with cyan, iris lavender, and tangerine."
                     .to_string(),
             is_dark: false,
             is_builtin: true,
+            is_v2_package: false,
+            schema_version: 2,
+            version: None,
+            license: Some("MIT".to_string()),
+            homepage: None,
+            recommended_palette: None,
             tags: vec![
                 "light".to_string(),
                 "playful".to_string(),

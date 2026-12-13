@@ -1,10 +1,10 @@
 //! Cache & asset hygiene for `+doctor`: finds files Boxxy wrote that nothing references
-//! anymore (generated images, Store artwork, interrupted Store installs, and terminal
-//! backgrounds) and, with `+doctor --clean`, deletes them permanently.
+//! anymore (generated images, Store artwork, interrupted Store installs across characters &
+//! themes, and terminal backgrounds) and, with `+doctor --clean`, deletes them permanently.
 //!
 //! Safety rule: when in doubt, keep. A category whose reference source cannot be read
-//! (database, Store catalog, `settings.json`) is skipped entirely, recently modified entries
-//! are kept, and symbolic links are never followed or removed.
+//! (database, Store catalog JSONs, `settings.json`) is skipped entirely, recently modified
+//! entries are kept, and symbolic links are never followed or removed.
 
 use super::{CheckLevel, DiagnosticCheck};
 use std::collections::HashSet;
@@ -43,15 +43,18 @@ impl AssetCategory {
         }
     }
 
-    fn dir(self, config_dir: &Path) -> PathBuf {
+    fn dirs(self, config_dir: &Path) -> Vec<PathBuf> {
         match self {
-            Self::GeneratedImages => config_dir.join("boxxyclaw").join("generated"),
-            Self::StoreArtwork => config_dir.join("cache").join("store").join("assets"),
-            Self::StoreStaging => config_dir
-                .join("boxxyclaw")
-                .join("characters")
-                .join(".store-staging"),
-            Self::Backgrounds => config_dir.join("backgrounds"),
+            Self::GeneratedImages => vec![config_dir.join("boxxyclaw").join("generated")],
+            Self::StoreArtwork => vec![config_dir.join("cache").join("store").join("assets")],
+            Self::StoreStaging => vec![
+                config_dir
+                    .join("boxxyclaw")
+                    .join("characters")
+                    .join(".store-staging"),
+                config_dir.join("themes").join(".store-staging"),
+            ],
+            Self::Backgrounds => vec![config_dir.join("backgrounds")],
         }
     }
 
@@ -87,6 +90,28 @@ struct AssetReferences {
     active_background: Result<Option<String>, String>,
 }
 
+enum OrphanMatcher<'a> {
+    Generated(&'a HashSet<String>),
+    StoreArtwork(&'a HashSet<String>),
+    AlwaysOrphan,
+    Background(Option<&'a str>),
+}
+
+impl OrphanMatcher<'_> {
+    fn is_orphan(&self, entry: &AssetEntry) -> bool {
+        match self {
+            Self::Generated(in_use) => !in_use.contains(&entry.name),
+            Self::StoreArtwork(in_use) => {
+                // Cached artwork is named `<sha256>.<ext>`.
+                let stem = entry.name.split('.').next().unwrap_or_default();
+                !in_use.contains(&stem.to_ascii_lowercase())
+            }
+            Self::AlwaysOrphan => true,
+            Self::Background(active) => *active != Some(entry.name.as_str()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct AssetScan {
     orphans: Vec<(AssetCategory, AssetEntry)>,
@@ -100,43 +125,45 @@ pub(super) struct CleanReport {
     failures: Vec<String>,
 }
 
-/// Lists the direct children of `dir`, never following symbolic links. A missing directory
-/// simply yields no entries.
-fn list_entries(dir: &Path, allow_dirs: bool) -> Vec<AssetEntry> {
-    let Ok(read_dir) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-
+/// Lists the direct children of every directory in `dirs`, never following symbolic links.
+/// Missing directories simply yield no entries.
+fn list_entries_across_dirs(dirs: &[PathBuf], allow_dirs: bool) -> Vec<AssetEntry> {
     let mut entries = Vec::new();
-    for entry in read_dir.flatten() {
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        // Non-UTF-8 names cannot match references stored as text, so keep them.
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+    for dir in dirs {
+        let Ok(read_dir) = std::fs::read_dir(dir) else {
             continue;
         };
 
-        let file_type = meta.file_type();
-        let (is_dir, bytes) = if file_type.is_file() {
-            (false, meta.len())
-        } else if file_type.is_dir() && allow_dirs {
-            (true, dir_size(&path))
-        } else {
-            // Symlinks, sockets, and unexpected subdirectories are never touched.
-            continue;
-        };
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            // Non-UTF-8 names cannot match references stored as text, so keep them.
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                continue;
+            };
 
-        entries.push(AssetEntry {
-            path,
-            name,
-            bytes,
-            modified: meta.modified().ok(),
-            is_dir,
-        });
+            let file_type = meta.file_type();
+            let (is_dir, bytes) = if file_type.is_file() {
+                (false, meta.len())
+            } else if file_type.is_dir() && allow_dirs {
+                (true, dir_size(&path))
+            } else {
+                // Symlinks, sockets, and unexpected subdirectories are never touched.
+                continue;
+            };
+
+            entries.push(AssetEntry {
+                path,
+                name,
+                bytes,
+                modified: meta.modified().ok(),
+                is_dir,
+            });
+        }
     }
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
     entries
 }
 
@@ -159,23 +186,48 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Collects every SHA-256 digest mentioned in the cached Store catalogs. Any 64-character hex
-/// string counts, so artwork referenced from any field of either catalog is kept.
+/// Collects every SHA-256 digest mentioned across all cached `*.json` Store catalogs
+/// (`store.json`, `characters.json`, `themes.json`, and future categories).
+///
+/// Requires at least one catalog JSON file to exist and aborts with `Err` if any `.json` file
+/// cannot be read or parsed so partial/corrupt caches never cause live artwork deletion.
 fn load_store_hashes(config_dir: &Path) -> Result<HashSet<String>, String> {
     let cache_dir = config_dir.join("cache").join("store");
-    let characters_path = cache_dir.join("characters.json");
-    let raw = std::fs::read_to_string(&characters_path)
+    let read_dir = std::fs::read_dir(&cache_dir)
         .map_err(|e| format!("Store catalog cache unavailable ({e})"))?;
-    let catalog: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Store catalog cache is not valid JSON ({e})"))?;
 
     let mut hashes = HashSet::new();
-    collect_sha256_strings(&catalog, &mut hashes);
-    if let Ok(store_raw) = std::fs::read_to_string(cache_dir.join("store.json"))
-        && let Ok(store) = serde_json::from_str::<serde_json::Value>(&store_raw)
-    {
-        collect_sha256_strings(&store, &mut hashes);
+    let mut json_files_loaded = 0usize;
+
+    for entry_res in read_dir {
+        let entry = entry_res.map_err(|e| format!("Store catalog cache unreadable ({e})"))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("Store catalog cache unreadable ({e})"))?;
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        if !is_json {
+            continue;
+        }
+
+        let file_label = entry.file_name().to_string_lossy().into_owned();
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Store catalog '{file_label}' unreadable ({e})"))?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("Store catalog '{file_label}' is not valid JSON ({e})"))?;
+        collect_sha256_strings(&parsed, &mut hashes);
+        json_files_loaded += 1;
     }
+
+    if json_files_loaded == 0 {
+        return Err("Store catalog cache unavailable (no cached catalog JSON found)".to_string());
+    }
+
     Ok(hashes)
 }
 
@@ -214,24 +266,20 @@ fn classify(
         return Ok(Vec::new());
     }
 
-    let is_orphan: Box<dyn Fn(&AssetEntry) -> bool + '_> = match category {
+    let matcher = match category {
         AssetCategory::GeneratedImages => {
-            let in_use = refs.generated_names.as_ref().map_err(Clone::clone)?;
-            Box::new(move |e| !in_use.contains(&e.name))
+            OrphanMatcher::Generated(refs.generated_names.as_ref().map_err(Clone::clone)?)
         }
         AssetCategory::StoreArtwork => {
-            let in_use = refs.store_hashes.as_ref().map_err(Clone::clone)?;
-            // Cached artwork is named `<sha256>.<ext>`.
-            Box::new(move |e| {
-                let stem = e.name.split('.').next().unwrap_or_default();
-                !in_use.contains(&stem.to_ascii_lowercase())
-            })
+            OrphanMatcher::StoreArtwork(refs.store_hashes.as_ref().map_err(Clone::clone)?)
         }
-        AssetCategory::StoreStaging => Box::new(|_| true),
-        AssetCategory::Backgrounds => {
-            let active = refs.active_background.as_ref().map_err(Clone::clone)?;
-            Box::new(move |e| active.as_deref() != Some(e.name.as_str()))
-        }
+        AssetCategory::StoreStaging => OrphanMatcher::AlwaysOrphan,
+        AssetCategory::Backgrounds => OrphanMatcher::Background(
+            refs.active_background
+                .as_ref()
+                .map_err(Clone::clone)?
+                .as_deref(),
+        ),
     };
 
     let grace = category.grace();
@@ -242,7 +290,7 @@ fn classify(
                 .modified
                 .and_then(|m| now.duration_since(m).ok())
                 .is_some_and(|age| age >= grace);
-            old_enough && is_orphan(e)
+            old_enough && matcher.is_orphan(e)
         })
         .collect())
 }
@@ -257,7 +305,10 @@ pub(super) fn scan_assets(
 ) -> AssetScan {
     let listed: Vec<(AssetCategory, Vec<AssetEntry>)> = AssetCategory::ALL
         .into_iter()
-        .map(|c| (c, list_entries(&c.dir(config_dir), c.allows_dirs())))
+        .map(|c| {
+            let dirs = c.dirs(config_dir);
+            (c, list_entries_across_dirs(&dirs, c.allows_dirs()))
+        })
         .collect();
 
     let entries_of = |category: AssetCategory| {
@@ -299,11 +350,12 @@ pub(super) fn scan_assets(
 }
 
 /// Deletes every orphan in `scan`, re-checking right before removal that the entry is still a
-/// non-symlink direct child of its category directory.
+/// non-symlink direct child of one of its category's allowed directories.
 pub(super) fn clean_assets(config_dir: &Path, scan: &AssetScan) -> CleanReport {
     let mut report = CleanReport::default();
     for (category, entry) in &scan.orphans {
-        match remove_entry(&category.dir(config_dir), entry) {
+        let allowed_dirs = category.dirs(config_dir);
+        match remove_entry(&allowed_dirs, entry) {
             Ok(()) => {
                 report.removed += 1;
                 report.freed += entry.bytes;
@@ -316,7 +368,7 @@ pub(super) fn clean_assets(config_dir: &Path, scan: &AssetScan) -> CleanReport {
     report
 }
 
-fn remove_entry(category_dir: &Path, entry: &AssetEntry) -> std::io::Result<()> {
+fn remove_entry(allowed_dirs: &[PathBuf], entry: &AssetEntry) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(&entry.path)?;
     if meta.file_type().is_symlink() {
         return Err(std::io::Error::other("refusing to remove a symbolic link"));
@@ -325,7 +377,12 @@ fn remove_entry(category_dir: &Path, entry: &AssetEntry) -> std::io::Result<()> 
         .path
         .parent()
         .ok_or_else(|| std::io::Error::other("entry has no parent directory"))?;
-    if parent.canonicalize()? != category_dir.canonicalize()? {
+    let canonical_parent = parent.canonicalize()?;
+    let inside_allowed = allowed_dirs
+        .iter()
+        .filter_map(|d| d.canonicalize().ok())
+        .any(|d| d == canonical_parent);
+    if !inside_allowed {
         return Err(std::io::Error::other(
             "entry is outside its asset directory",
         ));
@@ -340,10 +397,20 @@ fn remove_entry(category_dir: &Path, entry: &AssetEntry) -> std::io::Result<()> 
     }
 }
 
+fn format_skipped_suffix(skipped_count: usize) -> String {
+    match skipped_count {
+        0 => String::new(),
+        1 => " (1 category skipped)".to_string(),
+        n => format!(" ({n} categories skipped)"),
+    }
+}
+
 /// Builds the "Cache & Assets" check, either as a report (`clean = None`) or as the result
 /// of `+doctor --clean`.
 pub(super) fn check_assets(scan: &AssetScan, clean: Option<&CleanReport>) -> DiagnosticCheck {
     let mut details: Vec<String> = Vec::new();
+    let skipped_suffix = format_skipped_suffix(scan.skipped.len());
+
     let (level, summary) = if let Some(report) = clean {
         details.extend(report.failures.iter().cloned());
         let level = if report.failures.is_empty() {
@@ -352,10 +419,10 @@ pub(super) fn check_assets(scan: &AssetScan, clean: Option<&CleanReport>) -> Dia
             CheckLevel::Warn
         };
         let summary = if scan.orphans.is_empty() {
-            "No orphaned files to remove".to_string()
+            format!("No orphaned files to remove{skipped_suffix}")
         } else {
             let freed = format!(
-                "Removed {} item(s), freed {}",
+                "Removed {} item(s), freed {}{skipped_suffix}",
                 report.removed,
                 format_bytes(report.freed)
             );
@@ -367,7 +434,12 @@ pub(super) fn check_assets(scan: &AssetScan, clean: Option<&CleanReport>) -> Dia
         };
         (level, summary)
     } else if scan.orphans.is_empty() {
-        (CheckLevel::Ok, "No orphaned files".to_string())
+        let headline = if scan.skipped.is_empty() {
+            "No orphaned files".to_string()
+        } else {
+            format!("No orphaned files found{skipped_suffix}")
+        };
+        (CheckLevel::Ok, headline)
     } else {
         for category in AssetCategory::ALL {
             let (count, bytes) = scan
@@ -387,7 +459,7 @@ pub(super) fn check_assets(scan: &AssetScan, clean: Option<&CleanReport>) -> Dia
         (
             CheckLevel::Warn,
             format!(
-                "{} orphaned item(s), {} (run +doctor --clean to remove)",
+                "{} orphaned item(s), {}{skipped_suffix} (run +doctor --clean to remove)",
                 scan.orphans.len(),
                 format_bytes(total)
             ),
@@ -428,11 +500,16 @@ mod tests {
 
     const DAY: Duration = Duration::from_hours(24);
     const SHA_IN_USE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SHA_THEME_USE: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     const SHA_STALE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     fn write(path: &Path, bytes: usize) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, vec![0u8; bytes]).unwrap();
+    }
+
+    fn first_dir(cat: AssetCategory, root: &Path) -> PathBuf {
+        cat.dirs(root).into_iter().next().unwrap()
     }
 
     /// "Now" far enough ahead that every freshly written fixture is past its grace period.
@@ -457,7 +534,7 @@ mod tests {
     #[test]
     fn generated_images_keep_referenced_and_recent_files() {
         let dir = tempfile::tempdir().unwrap();
-        let gen_dir = AssetCategory::GeneratedImages.dir(dir.path());
+        let gen_dir = first_dir(AssetCategory::GeneratedImages, dir.path());
         write(&gen_dir.join("used.png"), 10);
         write(&gen_dir.join("orphan.png"), 20);
 
@@ -477,10 +554,10 @@ mod tests {
     }
 
     #[test]
-    fn generated_images_are_skipped_when_the_database_is_unavailable() {
+    fn generated_images_are_skipped_when_the_database_is_unavailable_and_summary_reflects_skip() {
         let dir = tempfile::tempdir().unwrap();
         write(
-            &AssetCategory::GeneratedImages.dir(dir.path()).join("a.png"),
+            &first_dir(AssetCategory::GeneratedImages, dir.path()).join("a.png"),
             10,
         );
 
@@ -489,6 +566,17 @@ mod tests {
         assert!(scan.orphans.is_empty());
         assert_eq!(scan.skipped.len(), 1);
         assert_eq!(scan.skipped[0].0, AssetCategory::GeneratedImages);
+
+        let check = check_assets(&scan, None);
+        assert_eq!(check.level, CheckLevel::Ok);
+        assert_eq!(check.summary, "No orphaned files found (1 category skipped)");
+
+        let clean_report = clean_assets(dir.path(), &scan);
+        let clean_check = check_assets(&scan, Some(&clean_report));
+        assert_eq!(
+            clean_check.summary,
+            "No orphaned files to remove (1 category skipped)"
+        );
     }
 
     #[test]
@@ -502,17 +590,22 @@ mod tests {
     }
 
     #[test]
-    fn store_artwork_keeps_hashes_listed_in_the_cached_catalog() {
+    fn store_artwork_keeps_hashes_listed_in_any_cached_store_json_catalog() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache").join("store");
-        let catalog = serde_json::json!({
-            "characters": [{ "assets": { "avatar_sha256": SHA_IN_USE.to_uppercase() } }]
+        let chars_catalog = serde_json::json!({
+            "items": [{ "assets": { "avatar_sha256": SHA_IN_USE.to_uppercase() } }]
+        });
+        let themes_catalog = serde_json::json!({
+            "items": [{ "package_sha256": SHA_THEME_USE }]
         });
         write(&cache.join("characters.json"), 0);
-        std::fs::write(cache.join("characters.json"), catalog.to_string()).unwrap();
+        std::fs::write(cache.join("characters.json"), chars_catalog.to_string()).unwrap();
+        std::fs::write(cache.join("themes.json"), themes_catalog.to_string()).unwrap();
 
-        let assets = AssetCategory::StoreArtwork.dir(dir.path());
+        let assets = first_dir(AssetCategory::StoreArtwork, dir.path());
         write(&assets.join(format!("{SHA_IN_USE}.png")), 10);
+        write(&assets.join(format!("{SHA_THEME_USE}.webp")), 10);
         write(&assets.join(format!("{SHA_STALE}.webp")), 10);
 
         let scan = scan_assets(dir.path(), later(), no_generated, Ok(None));
@@ -520,15 +613,19 @@ mod tests {
             orphan_names(&scan, AssetCategory::StoreArtwork),
             [format!("{SHA_STALE}.webp")]
         );
+
+        // If any catalog JSON is corrupted, StoreArtwork is safely skipped entirely.
+        std::fs::write(cache.join("themes.json"), b"{corrupt").unwrap();
+        let scan_corrupt = scan_assets(dir.path(), later(), no_generated, Ok(None));
+        assert!(orphan_names(&scan_corrupt, AssetCategory::StoreArtwork).is_empty());
+        assert_eq!(scan_corrupt.skipped[0].0, AssetCategory::StoreArtwork);
     }
 
     #[test]
     fn store_artwork_is_skipped_without_a_cached_catalog() {
         let dir = tempfile::tempdir().unwrap();
         write(
-            &AssetCategory::StoreArtwork
-                .dir(dir.path())
-                .join(format!("{SHA_STALE}.png")),
+            &first_dir(AssetCategory::StoreArtwork, dir.path()).join(format!("{SHA_STALE}.png")),
             10,
         );
 
@@ -538,11 +635,15 @@ mod tests {
     }
 
     #[test]
-    fn store_staging_flags_old_install_directories_with_their_full_size() {
+    fn store_staging_flags_and_cleans_old_install_directories_across_characters_and_themes() {
         let dir = tempfile::tempdir().unwrap();
-        let staging = AssetCategory::StoreStaging.dir(dir.path());
-        write(&staging.join("op-1").join("nested").join("AVATAR.png"), 30);
-        write(&staging.join("op-1").join("CHARACTER.toml"), 12);
+        let staging_dirs = AssetCategory::StoreStaging.dirs(dir.path());
+        let chars_staging = &staging_dirs[0];
+        let themes_staging = &staging_dirs[1];
+
+        write(&chars_staging.join("op-1").join("nested").join("AVATAR.png"), 30);
+        write(&chars_staging.join("op-1").join("CHARACTER.toml"), 12);
+        write(&themes_staging.join("op-2").join("yaru-dark").join("THEME.toml"), 18);
 
         let scan = scan_assets(dir.path(), later(), no_generated, Ok(None));
         let staged: Vec<_> = scan
@@ -550,19 +651,28 @@ mod tests {
             .iter()
             .filter(|(c, _)| *c == AssetCategory::StoreStaging)
             .collect();
-        assert_eq!(staged.len(), 1);
-        assert!(staged[0].1.is_dir);
-        assert_eq!(staged[0].1.bytes, 42);
+        assert_eq!(staged.len(), 2);
+        assert!(staged.iter().all(|(_, e)| e.is_dir));
+        let total_bytes: u64 = staged.iter().map(|(_, e)| e.bytes).sum();
+        assert_eq!(total_bytes, 60);
 
         // An install that is still in progress (fresh) is kept.
-        let scan = scan_assets(dir.path(), SystemTime::now(), no_generated, Ok(None));
-        assert!(orphan_names(&scan, AssetCategory::StoreStaging).is_empty());
+        let fresh_scan = scan_assets(dir.path(), SystemTime::now(), no_generated, Ok(None));
+        assert!(orphan_names(&fresh_scan, AssetCategory::StoreStaging).is_empty());
+
+        // Cleaning removes both staging trees safely.
+        let report = clean_assets(dir.path(), &scan);
+        assert_eq!(report.removed, 2);
+        assert_eq!(report.freed, 60);
+        assert!(report.failures.is_empty());
+        assert!(!chars_staging.join("op-1").exists());
+        assert!(!themes_staging.join("op-2").exists());
     }
 
     #[test]
     fn backgrounds_keep_only_the_active_image() {
         let dir = tempfile::tempdir().unwrap();
-        let bg = AssetCategory::Backgrounds.dir(dir.path());
+        let bg = first_dir(AssetCategory::Backgrounds, dir.path());
         write(&bg.join("bg_active.png"), 10);
         write(&bg.join("bg_old.png"), 10);
 
@@ -599,7 +709,7 @@ mod tests {
         let outside = dir.path().join("outside.png");
         write(&outside, 10);
 
-        let gen_dir = AssetCategory::GeneratedImages.dir(dir.path());
+        let gen_dir = first_dir(AssetCategory::GeneratedImages, dir.path());
         std::fs::create_dir_all(gen_dir.join("subdir")).unwrap();
         std::os::unix::fs::symlink(&outside, gen_dir.join("link.png")).unwrap();
 
@@ -611,10 +721,10 @@ mod tests {
     #[test]
     fn clean_removes_only_orphans_and_reports_freed_bytes() {
         let dir = tempfile::tempdir().unwrap();
-        let gen_dir = AssetCategory::GeneratedImages.dir(dir.path());
+        let gen_dir = first_dir(AssetCategory::GeneratedImages, dir.path());
         write(&gen_dir.join("used.png"), 10);
         write(&gen_dir.join("orphan.png"), 2048);
-        let staging = AssetCategory::StoreStaging.dir(dir.path());
+        let staging = first_dir(AssetCategory::StoreStaging, dir.path());
         write(&staging.join("op-1").join("file.bin"), 100);
 
         let referenced = |_: &[String]| Ok(HashSet::from(["used.png".to_string()]));
@@ -633,9 +743,7 @@ mod tests {
     fn check_reports_warn_with_per_category_details_then_ok_after_clean() {
         let dir = tempfile::tempdir().unwrap();
         write(
-            &AssetCategory::Backgrounds
-                .dir(dir.path())
-                .join("bg_old.png"),
+            &first_dir(AssetCategory::Backgrounds, dir.path()).join("bg_old.png"),
             3 * 1024 * 1024,
         );
 

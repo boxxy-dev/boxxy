@@ -43,10 +43,30 @@ pub fn ensure_asset_updater_initialized() -> &'static Arc<AssetUpdateService> {
     }
     let registry = AssetUpdateRegistry::builder()
         .register(boxxy_store::StoreCharactersProvider::new())
+        .register(boxxy_store::StoreThemesProvider::new())
         .register(boxxy_preferences::GnomeMcpProvider::new())
         .register(boxxy_preferences::GnomeCompanionProvider::new())
         .build();
-    AssetUpdateService::init_global(registry)
+    let svc = AssetUpdateService::init_global(registry);
+
+    // Whenever a Boxxy Store theme update completes (background or Asset Updates tab),
+    // broadcast `Settings::notify_changed()` once so open windows re-apply updated tokens live.
+    let mut rx = svc.subscribe();
+    boxxy_sys_utils::runtime().spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(boxxy_asset_updater::AssetUpdateEvent::AssetApplied { key, .. })
+                    if key.provider_id == boxxy_store::STORE_THEMES_PROVIDER_ID =>
+                {
+                    boxxy_preferences::Settings::notify_changed();
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    svc
 }
 
 /// Returns `true` when automatic background asset update checks and toasts are enabled.

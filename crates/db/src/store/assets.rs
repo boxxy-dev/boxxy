@@ -3,23 +3,47 @@
 
 use super::Store;
 use anyhow::Result;
+use futures_util::TryStreamExt as _;
+use memchr::memmem::Finder;
+use sqlx::Row as _;
 use std::collections::HashSet;
 
-/// Every free-text column that may embed an asset path. Conversations store generated images
-/// as Markdown (`![caption](/abs/path)`) inside JSON, but scanning memories, interactions and
-/// input history too keeps the check conservative: a false "orphan" would delete user data.
-const REFERENCE_QUERY: &str = "
-    SELECT
-        EXISTS(SELECT 1 FROM sessions WHERE instr(history_json, ?1) > 0)
-        OR EXISTS(SELECT 1 FROM claw_events WHERE instr(event_json, ?1) > 0)
-        OR EXISTS(SELECT 1 FROM interactions WHERE instr(content, ?1) > 0 OR instr(metadata, ?1) > 0)
-        OR EXISTS(SELECT 1 FROM memories WHERE instr(content, ?1) > 0)
-        OR EXISTS(SELECT 1 FROM msgbar_history WHERE instr(text, ?1) > 0 OR instr(attachments_json, ?1) > 0)
-";
+/// Single-column free-text tables that may embed an asset filename (e.g. `![caption](/abs/path)`).
+const SINGLE_COLUMN_SCANS: &[&str] = &[
+    "SELECT history_json FROM sessions WHERE history_json != ''",
+    "SELECT event_json FROM claw_events WHERE event_json != ''",
+    "SELECT content FROM memories WHERE content != ''",
+];
+
+/// Two-column free-text tables scanned in a single pass per table.
+const TWO_COLUMN_SCANS: &[&str] = &[
+    "SELECT content, metadata FROM interactions",
+    "SELECT text, attachments_json FROM msgbar_history",
+];
+
+fn sweep_haystack(
+    haystack: &str,
+    pending: &mut Vec<(&str, Finder<'_>)>,
+    referenced: &mut HashSet<String>,
+) {
+    if haystack.is_empty() || pending.is_empty() {
+        return;
+    }
+    let bytes = haystack.as_bytes();
+    let mut idx = 0;
+    while idx < pending.len() {
+        if pending[idx].1.find(bytes).is_some() {
+            let (matched, _) = pending.swap_remove(idx);
+            referenced.insert(matched.to_string());
+        } else {
+            idx += 1;
+        }
+    }
+}
 
 impl Store<'_> {
     /// Returns the subset of `names` that appear verbatim anywhere in persisted conversation
-    /// data.
+    /// data, scanning each table at most once via streaming SIMD substring search.
     ///
     /// Callers should pass bare file names rather than full paths: generated image names are
     /// unique (timestamp + UUID) and ASCII-only, so they match regardless of how the absolute
@@ -27,24 +51,55 @@ impl Store<'_> {
     /// Empty names are never reported as referenced.
     pub async fn find_referenced_names(&self, names: &[String]) -> Result<HashSet<String>> {
         let mut referenced = HashSet::new();
-        if names.is_empty() {
+        let mut seen_candidates = HashSet::with_capacity(names.len());
+        let mut pending: Vec<(&str, Finder<'_>)> = Vec::with_capacity(names.len());
+
+        for name in names {
+            if !name.is_empty() && seen_candidates.insert(name.as_str()) {
+                pending.push((name.as_str(), Finder::new(name.as_bytes())));
+            }
+        }
+        if pending.is_empty() {
             return Ok(referenced);
         }
 
-        // Reuse one connection for the whole batch instead of checking one out per name.
         let mut conn = self.pool.acquire().await?;
-        for name in names {
-            if name.is_empty() || referenced.contains(name) {
-                continue;
+
+        for &sql in SINGLE_COLUMN_SCANS {
+            if pending.is_empty() {
+                break;
             }
-            let found: bool = sqlx::query_scalar(REFERENCE_QUERY)
-                .bind(name)
-                .fetch_one(&mut *conn)
-                .await?;
-            if found {
-                referenced.insert(name.clone());
+            let mut rows = sqlx::query(sql).fetch(&mut *conn);
+            while let Some(row) = rows.try_next().await? {
+                if let Some(col0) = row.try_get::<Option<&str>, _>(0)? {
+                    sweep_haystack(col0, &mut pending, &mut referenced);
+                    if pending.is_empty() {
+                        break;
+                    }
+                }
             }
         }
+
+        for &sql in TWO_COLUMN_SCANS {
+            if pending.is_empty() {
+                break;
+            }
+            let mut rows = sqlx::query(sql).fetch(&mut *conn);
+            while let Some(row) = rows.try_next().await? {
+                if let Some(col0) = row.try_get::<Option<&str>, _>(0)? {
+                    sweep_haystack(col0, &mut pending, &mut referenced);
+                }
+                if !pending.is_empty()
+                    && let Some(col1) = row.try_get::<Option<&str>, _>(1)?
+                {
+                    sweep_haystack(col1, &mut pending, &mut referenced);
+                }
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+
         Ok(referenced)
     }
 }
@@ -58,7 +113,9 @@ mod tests {
     const IN_EVENT: &str = "20260101_120100_mountain_bbbb2222.png";
     const IN_MEMORY: &str = "20260101_120200_logo_cccc3333.png";
     const IN_INTERACTION: &str = "20260101_120300_banner_dddd4444.png";
+    const IN_INTERACTION_META: &str = "20260101_120350_meta_dddd5555.png";
     const IN_MSGBAR: &str = "20260101_120400_sketch_eeee5555.png";
+    const IN_MSGBAR_ATTACH: &str = "20260101_120450_attach_eeee6666.png";
     const ORPHAN: &str = "20260101_120500_unused_ffff6666.png";
 
     fn markdown_image(name: &str) -> String {
@@ -107,11 +164,20 @@ mod tests {
             .await
             .unwrap();
         store
-            .add_interaction("sess_1", None, &markdown_image(IN_INTERACTION), None, None)
+            .add_interaction(
+                "sess_1",
+                None,
+                &markdown_image(IN_INTERACTION),
+                Some(&markdown_image(IN_INTERACTION_META)),
+                None,
+            )
             .await
             .unwrap();
         store
-            .insert_msgbar_history(&format!("look at {IN_MSGBAR}"), "[]")
+            .insert_msgbar_history(
+                &format!("look at {IN_MSGBAR}"),
+                &serde_json::json!([IN_MSGBAR_ATTACH]).to_string(),
+            )
             .await
             .unwrap();
 
@@ -120,12 +186,23 @@ mod tests {
             IN_EVENT,
             IN_MEMORY,
             IN_INTERACTION,
+            IN_INTERACTION_META,
             IN_MSGBAR,
+            IN_MSGBAR_ATTACH,
+            IN_SESSION, // duplicate candidate handled cleanly
             ORPHAN,
         ]);
         let referenced = store.find_referenced_names(&candidates).await.unwrap();
 
-        for name in [IN_SESSION, IN_EVENT, IN_MEMORY, IN_INTERACTION, IN_MSGBAR] {
+        for name in [
+            IN_SESSION,
+            IN_EVENT,
+            IN_MEMORY,
+            IN_INTERACTION,
+            IN_INTERACTION_META,
+            IN_MSGBAR,
+            IN_MSGBAR_ATTACH,
+        ] {
             assert!(referenced.contains(name), "{name} should be referenced");
         }
         assert!(

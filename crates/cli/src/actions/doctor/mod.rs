@@ -8,7 +8,7 @@ use boxxy_mcp::config::{McpServerConfig, McpTransport};
 use boxxy_preferences::Settings;
 use boxxy_preferences::config::ModelConfigState;
 use boxxy_sys_utils::env::PROVIDER_ENV_KEY_MAP;
-use boxxy_themes::app_theme::community::parse_community_theme_toml;
+use boxxy_themes::app_theme::diagnose_themes_dir;
 use clap::Args;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -306,7 +306,7 @@ fn check_keybindings_file(path: &Path) -> DiagnosticCheck {
     }
 }
 
-fn check_community_themes(themes_dir: &Path) -> DiagnosticCheck {
+pub(crate) fn check_community_themes(themes_dir: &Path) -> DiagnosticCheck {
     if !themes_dir.is_dir() {
         return DiagnosticCheck {
             id: "themes",
@@ -317,56 +317,60 @@ fn check_community_themes(themes_dir: &Path) -> DiagnosticCheck {
         };
     }
 
-    let mut valid_count = 0usize;
+    let diagnostics = diagnose_themes_dir(themes_dir);
+    let mut v2_count = 0usize;
+    let mut v1_count = 0usize;
+    let mut warnings = Vec::new();
     let mut errors = Vec::new();
 
-    if let Ok(entries) = std::fs::read_dir(themes_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            let slug = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            match std::fs::read_to_string(&p) {
-                Ok(content) => {
-                    if let Err(toml_err) = toml::from_str::<toml::Value>(&content) {
-                        errors.push(format!("{}: TOML syntax error ({toml_err})", p.display()));
-                    } else if parse_community_theme_toml(&slug, &content).is_some() {
-                        valid_count += 1;
-                    } else {
-                        errors.push(format!(
-                            "{}: missing required hex color fields or invalid #RRGGBB values",
-                            p.display()
-                        ));
-                    }
-                }
-                Err(e) => errors.push(format!("{}: read error ({e})", p.display())),
-            }
+    for diag in diagnostics {
+        warnings.extend(diag.warnings);
+        if let Some(err) = diag.error {
+            errors.push(err);
+        } else if diag.is_legacy_v1 {
+            v1_count += 1;
+        } else {
+            v2_count += 1;
         }
     }
 
-    if errors.is_empty() {
-        DiagnosticCheck {
-            id: "themes",
-            label: "Community Themes",
-            level: CheckLevel::Ok,
-            summary: format!("{valid_count} valid .toml theme(s)"),
-            details: Vec::new(),
-        }
-    } else {
+    let valid_count = v2_count + v1_count;
+
+    if !errors.is_empty() {
+        let error_count = errors.len();
+        let mut details = errors;
+        details.extend(warnings);
         DiagnosticCheck {
             id: "themes",
             label: "Community Themes",
             level: CheckLevel::Fail,
             summary: format!(
-                "{} invalid theme file(s), {valid_count} valid",
-                errors.len()
+                "{error_count} invalid theme(s), {valid_count} valid ({v2_count} v2, {v1_count} legacy v1)"
             ),
-            details: errors,
+            details,
+        }
+    } else if !warnings.is_empty() {
+        DiagnosticCheck {
+            id: "themes",
+            label: "Community Themes",
+            level: CheckLevel::Warn,
+            summary: format!(
+                "{valid_count} valid theme(s) ({v2_count} v2, {v1_count} legacy v1) with {} warning(s)",
+                warnings.len()
+            ),
+            details: warnings,
+        }
+    } else {
+        DiagnosticCheck {
+            id: "themes",
+            label: "Community Themes",
+            level: CheckLevel::Ok,
+            summary: if valid_count == 0 {
+                "0 custom themes installed".to_string()
+            } else {
+                format!("{valid_count} valid theme(s) ({v2_count} v2)")
+            },
+            details: Vec::new(),
         }
     }
 }
@@ -866,5 +870,59 @@ fn render_human_report(ctx: &ActionContext, report: &DoctorReport) {
             ctx.style
                 .red("One or more checks failed. Fix the reported issues above.")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn check_community_themes_validates_v2_warns_on_legacy_v1_and_fails_on_broken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let themes_dir = tmp.path().join("themes");
+        fs::create_dir_all(&themes_dir).unwrap();
+
+        // 1. Empty directory -> Ok
+        let empty = check_community_themes(&themes_dir);
+        assert_eq!(empty.level, CheckLevel::Ok);
+        assert_eq!(empty.summary, "0 custom themes installed");
+
+        // 2. Clean Themes v2 package -> Ok
+        let v2_dir = themes_dir.join("slate-ocean");
+        fs::create_dir_all(&v2_dir).unwrap();
+        fs::write(
+            v2_dir.join("manifest.toml"),
+            "schema_version = 2\n[package]\nversion = \"1.0.0\"\nauthors = [\"tester\"]\ndescription = \"Synthetic slate theme.\"\nlicense = \"MIT\"\ntags = [\"dark\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            v2_dir.join("THEME.toml"),
+            "id = \"e9b5c624-1f8d-4a37-b54c-3c4d5e6f7a03\"\nname = \"Slate Ocean\"\nmode = \"dark\"\n[colors]\nwindow_bg = \"#1c2026\"\nwindow_fg = \"#eef2f6\"\naccent = \"#3daee9\"\nsecondary = \"#9b59b6\"\nhighlight = \"#fdbc4b\"\n",
+        )
+        .unwrap();
+
+        let v2_only = check_community_themes(&themes_dir);
+        assert_eq!(v2_only.level, CheckLevel::Ok, "details: {:?}", v2_only.details);
+        assert_eq!(v2_only.summary, "1 valid theme(s) (1 v2)");
+
+        // 3. Adding a legacy flat `.toml` theme emits a migration Warn
+        fs::write(
+            themes_dir.join("legacy-mint.toml"),
+            "[meta]\nname = \"Legacy Mint\"\nmode = \"light\"\n[colors]\nwindow_bg = \"#f0faf4\"\nwindow_fg = \"#111418\"\naccent = \"#2ec27e\"\nsecondary = \"#6baed6\"\nhighlight = \"#f4a261\"\n",
+        )
+        .unwrap();
+
+        let with_legacy = check_community_themes(&themes_dir);
+        assert_eq!(with_legacy.level, CheckLevel::Warn);
+        assert!(with_legacy.summary.contains("2 valid theme(s) (1 v2, 1 legacy v1)"));
+        assert!(with_legacy.details[0].contains("legacy v1"));
+
+        // 4. Adding a malformed theme reports Fail
+        fs::write(themes_dir.join("broken.toml"), "[colors]\nwindow_bg = \"not-hex\"\n").unwrap();
+        let with_broken = check_community_themes(&themes_dir);
+        assert_eq!(with_broken.level, CheckLevel::Fail);
+        assert!(with_broken.summary.contains("1 invalid theme(s)"));
     }
 }

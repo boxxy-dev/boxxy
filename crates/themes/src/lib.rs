@@ -1,25 +1,37 @@
+#[cfg(feature = "ui")]
 use gtk::gdk;
+#[cfg(feature = "ui")]
 use gtk4 as gtk;
+#[cfg(feature = "ui")]
 use sourceview5::prelude::*;
+#[cfg(feature = "ui")]
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod app_theme;
+#[cfg(feature = "ui")]
 pub mod color_dot;
+#[cfg(feature = "ui")]
 pub mod preview;
+#[cfg(feature = "ui")]
 pub mod selector;
 
+#[cfg(feature = "ui")]
 pub use color_dot::ColorDot;
 
+#[cfg(feature = "ui")]
 use parking_lot::Mutex;
+#[cfg(feature = "ui")]
 use std::collections::HashMap;
-use std::path::Path;
+#[cfg(feature = "ui")]
 use std::sync::{Arc, LazyLock};
 
+#[cfg(feature = "ui")]
 static TEXTURE_CACHE: LazyLock<Arc<Mutex<HashMap<String, gdk::Texture>>>> =
     LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
 
+#[cfg(feature = "ui")]
 pub fn get_texture_from_path(path: &str) -> Option<gdk::Texture> {
     if let Some(texture) = TEXTURE_CACHE.lock().get(path).cloned() {
         return Some(texture);
@@ -35,6 +47,7 @@ pub fn get_texture_from_path(path: &str) -> Option<gdk::Texture> {
     None
 }
 
+#[cfg(feature = "ui")]
 pub fn clear_texture_cache() {
     TEXTURE_CACHE.lock().clear();
 }
@@ -63,6 +76,7 @@ pub fn delete_background_image(path: &str) {
     }
 }
 
+#[cfg(feature = "ui")]
 pub use selector::ThemeSelectorComponent;
 
 // ---------------------------------------------------------------------------
@@ -88,6 +102,7 @@ pub struct ParsedPaletteStatic {
 pub type Palette = PaletteVariantStatic;
 pub type ParsedPalette = ParsedPaletteStatic;
 
+#[cfg(feature = "ui")]
 impl PaletteVariantStatic {
     pub fn to_vte_colors(&self) -> (gdk::RGBA, gdk::RGBA, Vec<gdk::RGBA>) {
         let fg = gdk::RGBA::parse(self.foreground).unwrap_or(gdk::RGBA::WHITE);
@@ -142,6 +157,7 @@ pub fn load_palette(name: &str) -> Option<ParsedPaletteStatic> {
 // GTK / Adwaita theming
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "ui")]
 thread_local! {
     static CURRENT_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
     static LAST_PALETTE_KEY: std::cell::Cell<Option<(&'static str, bool)>> = const { std::cell::Cell::new(None) };
@@ -150,6 +166,7 @@ thread_local! {
 /// Apply a palette to GTK/Adwaita. Pass `None` for pure Adwaita (system theme).
 /// `dark_mode` selects the [Dark] or [Light] variant and forces the Adwaita
 /// colour scheme accordingly.
+#[cfg(feature = "ui")]
 pub fn apply_palette(palette: Option<&ParsedPaletteStatic>, dark_mode: bool) {
     let next_key = palette.map(|p| (p.id, dark_mode));
     if LAST_PALETTE_KEY.with(|cell| cell.get() == next_key) {
@@ -165,6 +182,7 @@ pub fn apply_palette(palette: Option<&ParsedPaletteStatic>, dark_mode: bool) {
     LAST_PALETTE_KEY.with(|cell| cell.set(next_key));
 }
 
+#[cfg(feature = "ui")]
 fn clear_css_provider() {
     if let Some(display) = gtk::gdk::Display::default() {
         CURRENT_PROVIDER.with(|p: &RefCell<Option<gtk::CssProvider>>| {
@@ -176,6 +194,7 @@ fn clear_css_provider() {
     }
 }
 
+#[cfg(feature = "ui")]
 fn load_css(css: &str) {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(css);
@@ -195,10 +214,12 @@ fn load_css(css: &str) {
 // GtkSourceView theming
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "ui")]
 static WRITTEN_SCHEMES: LazyLock<Mutex<HashMap<PathBuf, (&'static str, bool)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Apply a palette to a SourceView buffer. Pass `None` for the default scheme.
+#[cfg(feature = "ui")]
 pub fn apply_sourceview_palette(
     buffer: &sourceview5::Buffer,
     palette: Option<&ParsedPaletteStatic>,
@@ -208,6 +229,7 @@ pub fn apply_sourceview_palette(
     buffer.set_style_scheme(scheme.as_ref());
 }
 
+#[cfg(feature = "ui")]
 fn write_and_load_scheme(
     palette: &ParsedPaletteStatic,
     dark_mode: bool,
@@ -590,6 +612,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "ui")]
     #[gtk::test]
     fn generated_palette_css_parses_in_gtk_css_provider_with_zero_errors() {
         let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
