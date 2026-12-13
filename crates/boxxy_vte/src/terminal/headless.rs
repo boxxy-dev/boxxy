@@ -251,6 +251,28 @@ mod tests {
     }
 
     #[test]
+    fn osc_133_st_terminated_multiline_prompt_click_in_middle() {
+        let mut h = HeadlessTerminal::new(80, 24);
+
+        // Fish 4.x emits ST-terminated OSC 133;A;click_events=1, a two-line SGR-colored
+        // prompt, ST-terminated OSC 133;B, and syntax-highlighted command input.
+        h.feed(
+            b"\x1b]133;A;click_events=1\x1b\\\
+              \x1b[36m~/project\x1b[0m \x1b[33mmain\x1b[0m\r\n\
+              \x1b[32m> \x1b[0m\x1b]133;B\x1b\\\x1b[K\
+              \x1b[91mabcdef123456\x1b[39m",
+        );
+
+        let state = h.render_state();
+        assert_eq!(state.cl_mode.as_deref(), Some("line"));
+        assert_eq!(state.cursor_point, Point::new(Line(1), Column(14)));
+
+        // Clicking at col 8 ('1' in "abcdef123456", prompt is cols 0..2) moves left 6.
+        let nav = state.calculate_navigation_sequence(Point::new(Line(1), Column(8)));
+        assert_eq!(nav, Some("\x1b[D".repeat(6)));
+    }
+
+    #[test]
     fn chunk_boundary_invariance_for_utf8_csi_and_osc() {
         let payload = concat!(
             "\x1b]7;file://localhost/var/tmp\x07",

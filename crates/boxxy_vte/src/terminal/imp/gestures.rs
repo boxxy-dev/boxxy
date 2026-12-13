@@ -1172,15 +1172,24 @@ impl super::TerminalWidget {
                 }
             }
         ));
-        click_gesture.connect_end(glib::clone!(
-            #[weak]
-            obj,
-            move |_, _| {
-                // Ensure drags that end or are released outside the widget
-                // allocation stop auto-scrolling and finalize clipboard copy.
-                obj.imp().finish_selection_drag();
-            }
-        ));
+        // Connect `after = true` so `GtkGestureClick`'s default `end` handler emits
+        // `::released` (which reads `mouse_pressed` / `selection_dragged` for OSC 133
+        // prompt click-to-move-cursor and Vi click-to-jump) before this fallback cleanup
+        // stops auto-scrolling and finalizes drags released outside the widget or cancelled.
+        click_gesture.connect_local(
+            "end",
+            true,
+            glib::clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                None,
+                move |_| {
+                    obj.imp().finish_selection_drag();
+                    None
+                }
+            ),
+        );
         obj.add_controller(click_gesture);
 
         let motion_ctrl = gtk4::EventControllerMotion::new();
