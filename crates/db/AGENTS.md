@@ -16,11 +16,12 @@ crates/db/
 │   ├── 20261126000001_add_broadcast_tables.sql          # Boxxy News article cache, receipts, and sync metadata
 │   └── 20261209000001_add_mcp_tool_cache.sql            # Secret-free SHA-256-fingerprinted MCP tool catalog cache
 └── src/
-    ├── lib.rs          # Db pool lifecycle, 0700/0600 POSIX permissions, WAL/MEMORY pragmas, Db::open_at(), db.store()
+    ├── lib.rs          # Db pool lifecycle, 0700/0600 POSIX permissions, WAL/MEMORY pragmas, Db::open_at(), Db::open_read_only(), db.store()
     ├── migrations.rs   # OpenCode-style `migration` journal runner, pre-upgrade `.bak` snapshot, zero-drift tests
     ├── models.rs       # Session, SessionUpsert, Interaction, Memory, SkillRecord, MsgBarHistory, McpToolCacheRecord, TelemetryJournal*, Broadcast*, HygieneStats
     └── store/
         ├── mod.rs          # Store<'a> handle & SQLITE_BIND_CHUNK_SIZE batch ceiling
+        ├── assets.rs       # find_referenced_names: asset file-name lookups across all conversation text columns (+doctor)
         ├── broadcasts.rs   # Transactional Boxxy News reconciliation, 4-row cache cap, permanent per-UUID receipts
         ├── mcp_cache.rs    # Secret-free fingerprinted MCP tool catalog cache CRUD & TTL/staleness pruning
         ├── sessions.rs     # Sessions, transactional character migration, pending tasks, claw_events
@@ -32,7 +33,7 @@ crates/db/
 ```
 
 ## Connection & Security Posture (`lib.rs`)
-- **Location**: Resolves via `boxxy_sys_utils::get_config_dir().join("boxxyclaw/boxxy.db")`. Use `Db::open_at(path)` / `Db::open_at_ui_profile(path)` for isolated file-backed tests and `Db::new_in_memory()` (`max_connections = 1`, `idle_timeout = None`, `max_lifetime = None`) for unit tests.
+- **Location**: Resolves via `boxxy_sys_utils::get_config_dir().join("boxxyclaw/boxxy.db")`. Use `Db::open_at(path)` / `Db::open_at_ui_profile(path)` for isolated file-backed tests and `Db::new_in_memory()` (`max_connections = 1`, `idle_timeout = None`, `max_lifetime = None`) for unit tests. Diagnostics that must never mutate the database (e.g. `+doctor`) use `Db::open_read_only(path)`, which requires the file to exist and opens it `read_only` with no `create_if_missing`, no migrations, and no permission changes, so it is safe to run while the daemon holds the WAL database open.
 - **Role-Specific Pool Profiles (`set_ui_pool_profile`)**:
   - **Daemon profile (`boxxy-agent`, default):** `max_connections = 5`, `min_connections = 0`, `idle_timeout = 600s`, `PRAGMA cache_size = -8000` (8 MiB per connection) for concurrent swarm/FTS5/dreaming workloads.
   - **UI profile (`boxxy-app`, via `boxxy_db::set_ui_pool_profile()`):** `max_connections = 2`, `min_connections = 0`, `idle_timeout = 30s`, `PRAGMA cache_size = -2000` (2 MiB per connection), reaping idle SQLite worker threads and capping UI page-cache memory at `<= 4 MiB`.

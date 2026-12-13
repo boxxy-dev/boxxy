@@ -1,5 +1,6 @@
 //! Domain-organized SQLite data access methods over a [`sqlx::SqlitePool`].
 
+mod assets;
 mod broadcasts;
 mod interactions;
 mod mcp_cache;

@@ -14,12 +14,18 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod assets;
+
 #[derive(Args, Debug, Clone, Default)]
 #[command(about = "Validate config files, themes, characters, MCP servers, and daemon health")]
 pub struct DoctorArgs {
     /// Emit diagnostic report as JSON.
     #[arg(long)]
     pub json: bool,
+
+    /// Permanently delete orphaned cache files and assets reported under "Cache & Assets".
+    #[arg(long)]
+    pub clean: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -66,7 +72,7 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
         (Some(slug), false) => format!("dev ({slug})"),
     };
 
-    let mut checks = Vec::with_capacity(8);
+    let mut checks = Vec::with_capacity(9);
 
     // 1. Config directory & SQLite database check
     checks.push(check_paths(&config_dir, &db_path));
@@ -74,6 +80,20 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
     // 2. settings.json strict JSON syntax + schema check
     let (settings_check, loaded_settings) = check_settings_file(&config_dir);
     checks.push(settings_check);
+    // A missing settings.json means no background is configured, but an unreadable one must
+    // never be treated that way, or the active background would look like an orphan.
+    let active_background = if !config_dir.join("settings.json").exists() {
+        Ok(None)
+    } else if let Some(s) = &loaded_settings {
+        Ok(s.background_image_path.as_deref().and_then(|p| {
+            Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+        }))
+    } else {
+        Err("settings.json could not be read".to_string())
+    };
     let mut settings = loaded_settings.unwrap_or_default();
 
     // Merge host environment API keys into our local copy so model readiness matches GUI launch
@@ -101,6 +121,27 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
 
     // 8. Host daemon (`boxxy-agent`) D-Bus & binary check
     checks.push(check_agent_daemon(ctx, &config_dir));
+
+    // 9. Orphaned cache files and assets (deleted only with `--clean`)
+    let load_generated = |names: &[String]| {
+        ctx.run_async(async {
+            let db = boxxy_db::Db::open_read_only(&db_path).await?;
+            let referenced = db.store().find_referenced_names(names).await;
+            db.pool().close().await;
+            referenced
+        })
+        .map_err(|e| format!("conversation database unavailable ({e:#})"))
+    };
+    let scan = assets::scan_assets(
+        &config_dir,
+        std::time::SystemTime::now(),
+        load_generated,
+        active_background,
+    );
+    let clean_report = args
+        .clean
+        .then(|| assets::clean_assets(&config_dir, &scan));
+    checks.push(assets::check_assets(&scan, clean_report.as_ref()));
 
     let has_failures = checks.iter().any(|c| c.level == CheckLevel::Fail);
     let report = DoctorReport {

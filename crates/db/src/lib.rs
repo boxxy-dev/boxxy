@@ -145,6 +145,35 @@ impl Db {
         Ok(Self { pool })
     }
 
+    /// Opens an existing database strictly read-only, for diagnostics such as `+doctor`.
+    ///
+    /// Unlike [`Db::open_at`], this never creates the file, never runs migrations, and never
+    /// touches permissions, so inspecting a database (possibly written by another Boxxy
+    /// version that is still running) can never mutate it.
+    pub async fn open_read_only(db_path: impl AsRef<Path>) -> Result<Self> {
+        let db_path = db_path.as_ref();
+        anyhow::ensure!(
+            db_path.is_file(),
+            "Database not found at {}",
+            db_path.display()
+        );
+
+        let options = SqliteConnectOptions::new()
+            .filename(db_path)
+            .read_only(true)
+            .create_if_missing(false)
+            .busy_timeout(Duration::from_secs(5));
+
+        let pool = SqlitePoolOptions::new()
+            .min_connections(0)
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .context("Failed to open SQLite database read-only")?;
+
+        Ok(Self { pool })
+    }
+
     /// Creates an isolated in-memory SQLite database initialized with the canonical latest schema.
     pub async fn new_in_memory() -> Result<Self> {
         let options = SqliteConnectOptions::new()
@@ -262,6 +291,62 @@ mod tests {
             .unwrap()
             .expect("memory persisted across reopen");
         assert_eq!(loaded.content, "dark");
+    }
+
+    #[tokio::test]
+    async fn open_read_only_reads_existing_db_and_rejects_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("boxxy.db");
+
+        let writer = Db::open_at(&db_path).await.unwrap();
+        writer
+            .store()
+            .insert_msgbar_history("echo hello", "[]")
+            .await
+            .unwrap();
+        writer.pool().close().await;
+
+        let reader = Db::open_read_only(&db_path).await.unwrap();
+        let history = reader.store().get_recent_msgbar_history(10).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].text, "echo hello");
+
+        let write = reader
+            .store()
+            .insert_msgbar_history("should fail", "[]")
+            .await;
+        assert!(write.is_err(), "read-only handle must reject writes");
+        reader.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn open_read_only_reads_while_a_writer_holds_the_db_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("boxxy.db");
+
+        // Mirrors `+doctor` running while the daemon keeps the WAL database open.
+        let writer = Db::open_at(&db_path).await.unwrap();
+        writer
+            .store()
+            .insert_msgbar_history("from writer", "[]")
+            .await
+            .unwrap();
+
+        let reader = Db::open_read_only(&db_path).await.unwrap();
+        let history = reader.store().get_recent_msgbar_history(10).await.unwrap();
+        assert_eq!(history.len(), 1);
+
+        reader.pool().close().await;
+        writer.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn open_read_only_never_creates_a_missing_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("missing.db");
+
+        assert!(Db::open_read_only(&db_path).await.is_err());
+        assert!(!db_path.exists(), "read-only open must not create the file");
     }
 
     #[tokio::test]
