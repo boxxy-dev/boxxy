@@ -69,16 +69,22 @@ pub fn show_whats_new_dialog(
         return;
     };
 
+    if let (Some(hero_overlay), Some(hero_text_box)) = (
+        builder.object::<gtk4::Overlay>("hero_overlay"),
+        builder.object::<gtk4::Box>("hero_text_box"),
+    ) {
+        hero_overlay.set_measure_overlay(&hero_text_box, true);
+    }
+
     if let Some(banner_picture) = builder.object::<gtk4::Picture>("banner_picture") {
         banner_picture.set_resource(Some("/dev/boxxy/BoxxyTerminal/icons/whats_new_banner.png"));
     }
 
     if let Some(hero_subtitle) = builder.object::<gtk4::Label>("hero_subtitle_label") {
         if claw_ready {
-            hero_subtitle.set_label("Hot out of the compiler! Let Boxxy give you the tour.");
+            hero_subtitle.set_label("Hot out of the compiler! Take the tour.");
         } else {
-            hero_subtitle
-                .set_label("Hot out of the compiler! Copy the prompt below for your favorite AI.");
+            hero_subtitle.set_label("Hot out of the compiler! Copy the prompt below.");
         }
     }
 

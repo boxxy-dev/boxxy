@@ -1724,24 +1724,57 @@ frame.viewer-blockquote {
     letter-spacing: 0.6px;
 }
 
+.whats-new-hero-scrim {
+    background-image: linear-gradient(
+        90deg,
+        alpha(@window_bg_color, 0.56) 0%,
+        alpha(@window_bg_color, 0.24) 36%,
+        transparent 54%
+    );
+}
+
 .whats-new-hero-title {
     font-weight: 800;
     line-height: 1.08;
+    text-shadow: 0 1px 3px alpha(@window_bg_color, 0.55);
 }
 
+.whats-new-hero-subtitle {
+    background-color: alpha(@window_bg_color, 0.58);
+    color: alpha(@window_fg_color, 0.88);
+    border-radius: 6px;
+    padding: 3px 8px;
+}
+
+button.whats-new-commit-pill,
 .whats-new-commit-pill {
     background-color: alpha(currentColor, 0.10);
     border: 1px solid alpha(currentColor, 0.14);
     border-radius: 8px;
-    padding: 3px 10px;
+    padding: 2px 10px;
+    min-height: 24px;
     font-size: 0.85em;
     font-weight: 700;
 }
 
+button.whats-new-commit-pill:hover:not(:disabled) {
+    background-color: alpha(currentColor, 0.16);
+    border-color: alpha(@accent_bg_color, 0.65);
+}
+
+.whats-new-commit-edit-icon {
+    opacity: 0.65;
+    transition: opacity 120ms ease;
+}
+
+button.whats-new-commit-pill:hover .whats-new-commit-edit-icon {
+    opacity: 1.0;
+}
+
 button.whats-new-range-btn {
-    min-width: 26px;
-    min-height: 26px;
-    padding: 2px;
+    min-width: 32px;
+    min-height: 28px;
+    padding: 0;
     border-radius: 7px;
 }
 

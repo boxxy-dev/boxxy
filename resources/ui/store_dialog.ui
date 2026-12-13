@@ -4,7 +4,7 @@
   <requires lib="libadwaita" version="1.0"/>
   <object class="AdwDialog" id="store_dialog">
     <property name="title">Boxxy Store</property>
-    <property name="content-width">980</property>
+    <property name="content-width">1100</property>
     <property name="content-height">680</property>
     <property name="default-widget">done_btn</property>
     <child>
@@ -288,7 +288,7 @@
                                         <style>
                                           <class name="model-character-list-frame"/>
                                         </style>
-                                        <property name="width-request">280</property>
+                                        <property name="width-request">300</property>
                                         <property name="hexpand">false</property>
                                         <property name="hhomogeneous">true</property>
                                         <property name="vexpand">true</property>
@@ -300,8 +300,8 @@
                                                 <property name="hscrollbar-policy">external</property>
                                                 <property name="vscrollbar-policy">automatic</property>
                                                 <property name="propagate-natural-width">false</property>
-                                                <property name="min-content-width">280</property>
-                                                <property name="max-content-width">280</property>
+                                                <property name="min-content-width">300</property>
+                                                <property name="max-content-width">300</property>
                                                 <property name="vexpand">true</property>
                                                 <child>
                                                   <object class="GtkListBox" id="character_list">
@@ -818,7 +818,7 @@
                                         <style>
                                           <class name="model-character-list-frame"/>
                                         </style>
-                                        <property name="width-request">280</property>
+                                        <property name="width-request">300</property>
                                         <property name="hexpand">false</property>
                                         <property name="hhomogeneous">true</property>
                                         <property name="vexpand">true</property>
@@ -830,8 +830,8 @@
                                                 <property name="hscrollbar-policy">external</property>
                                                 <property name="vscrollbar-policy">automatic</property>
                                                 <property name="propagate-natural-width">false</property>
-                                                <property name="min-content-width">280</property>
-                                                <property name="max-content-width">280</property>
+                                                <property name="min-content-width">300</property>
+                                                <property name="max-content-width">300</property>
                                                 <property name="vexpand">true</property>
                                                 <child>
                                                   <object class="GtkListBox" id="themes_list">

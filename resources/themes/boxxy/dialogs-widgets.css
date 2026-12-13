@@ -198,12 +198,31 @@ button.editable-avatar-remove-badge:hover {
     color: @boxxy_highlight_fg_color;
 }
 
+dialog .whats-new-hero button.whats-new-commit-pill:not(.flat):not(.circular):not(.color-dot-btn),
+dialog button.whats-new-commit-pill,
+button.whats-new-commit-pill,
 .whats-new-commit-pill {
     background-color: @card_bg_color;
     color: @card_fg_color;
     border: var(--boxxy-border-width) solid @boxxy_ink;
     outline: none;
     box-shadow: 2px 2px 0px @boxxy_shadow;
+    min-height: 26px;
+    padding: 0 10px;
+}
+
+dialog .whats-new-hero button.whats-new-commit-pill:not(.flat):not(.circular):not(.color-dot-btn):hover:not(:disabled),
+dialog button.whats-new-commit-pill:hover:not(:disabled),
+button.whats-new-commit-pill:hover:not(:disabled) {
+    background-color: @boxxy_surface_hover;
+    border-color: @accent_bg_color;
+    color: @card_fg_color;
+}
+
+dialog .whats-new-hero button.whats-new-commit-pill:not(.flat):not(.circular):not(.color-dot-btn):active:not(:disabled),
+dialog button.whats-new-commit-pill:active:not(:disabled),
+button.whats-new-commit-pill:active:not(:disabled) {
+    box-shadow: 0px 0px 0px @boxxy_shadow;
 }
 
 .whats-new-stat-tile,
@@ -232,12 +251,14 @@ button.whats-new-stat-tile-btn:active {
     box-shadow: 1px 1px 0px @boxxy_shadow;
 }
 
-/* Preserve dedicated compact geometry on What's New dialog flat utility controls */
+/* Preserve dedicated compact geometry on What's New dialog flat/range utility controls */
+dialog .whats-new-hero button.suggested-action.whats-new-range-btn:not(.flat):not(.circular):not(.color-dot-btn),
+dialog .whats-new-hero button.whats-new-range-btn:not(.flat):not(.circular):not(.color-dot-btn),
 dialog button.whats-new-range-btn,
 button.whats-new-range-btn {
-    min-width: 26px;
+    min-width: 30px;
     min-height: 26px;
-    padding: 2px;
+    padding: 0;
     border-radius: 7px;
 }
 

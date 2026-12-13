@@ -451,6 +451,22 @@ impl BoxxyStoreDialog {
     }
 
     pub fn present(&self, parent: Option<&impl IsA<gtk::Widget>>) {
+        if let Some(parent_widget) = parent {
+            let root = parent_widget
+                .root()
+                .map(Cast::upcast::<gtk::Widget>)
+                .unwrap_or_else(|| parent_widget.as_ref().clone());
+            let parent_w = root.width();
+            let parent_h = root.height();
+            if parent_w > 0 {
+                let target_width = (parent_w - 40).clamp(600, 1100);
+                self.dialog.set_content_width(target_width);
+            }
+            if parent_h > 0 {
+                let target_height = (parent_h - 40).max(300);
+                self.dialog.set_content_height(target_height);
+            }
+        }
         self.dialog.present(parent);
     }
 
