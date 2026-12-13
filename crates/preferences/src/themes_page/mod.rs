@@ -546,7 +546,7 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
             return true;
         }
 
-        let static_keywords = "theme themes boxxy dark light official legacy adwaita system follow gtk color scheme accent custom community toml cotton candy bauhaus";
+        let static_keywords = "theme themes boxxy dark light official legacy adwaita system follow gtk color scheme accent custom community toml";
         let community_match = last_community_list.borrow().as_ref().is_some_and(|list| {
             list.iter().any(|t| {
                 t.name.to_lowercase().contains(query)

@@ -167,7 +167,7 @@ To maintain full compatibility with both **Boxxy Custom Themes** (`AppThemeMode:
 
 ## 6. Community Theme `.toml` API Specification
 
-Users and community authors can drop `.toml` files into `~/.config/boxxy-terminal/themes/` (or `$BOXXY_CONFIG_DIR/themes/`). On first launch, Boxxy seeds `README.md`, `cotton-candy.toml`, and `bauhaus.toml` into this folder.
+Users and community authors can drop `.toml` files into `~/.config/boxxy-terminal/themes/` (or `$BOXXY_CONFIG_DIR/themes/`), or install curated themes directly from **Boxxy Store**. On first launch, Boxxy seeds `README.md` into this folder.
 
 ### 6.1 File Naming & Discovery
 - **Location:** `boxxy_sys_utils::get_config_dir().join("themes")`

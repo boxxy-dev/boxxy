@@ -317,15 +317,26 @@ highlight = "#fcbf49"
             provider.load_from_path(css_path);
         }
 
-        // Also validate generated Layer 3 token blocks for built-in and seeded themes
+        // Also validate generated Layer 3 token blocks for built-in and a synthetic community theme
         let mut all_themes = builtin_app_themes();
         all_themes.push(
-            parse_community_theme_toml("cotton-candy", community::SEEDED_COTTON_CANDY)
-                .expect("seeded cotton-candy.toml must be valid"),
-        );
-        all_themes.push(
-            parse_community_theme_toml("bauhaus", community::SEEDED_BAUHAUS)
-                .expect("seeded bauhaus.toml must be valid"),
+            parse_community_theme_toml(
+                "synthetic-light",
+                r##"
+[meta]
+name = "Synthetic Light"
+author = "tester"
+mode = "light"
+
+[colors]
+window_bg = "#fafafa"
+window_fg = "#1e1e1e"
+accent = "#e63946"
+secondary = "#1d4ed8"
+highlight = "#f4b400"
+"##,
+            )
+            .expect("synthetic community theme must be valid"),
         );
 
         for theme in all_themes {

@@ -82,62 +82,6 @@ shadow       = "#1e1b24"
 ```
 "##;
 
-pub(crate) const SEEDED_COTTON_CANDY: &str = r##"[meta]
-name = "Cotton Candy"
-author = "nukeop"
-description = "Soft pastels in baby pink, sky blue, and lemon candy"
-mode = "light"
-tags = ["pastel", "pink", "cute"]
-
-[colors]
-window_bg = "#fff5f8"
-window_fg = "#1e1b24"
-sidebar_bg = "#fce8ef"
-sidebar_fg = "#1e1b24"
-card_bg = "#ffffff"
-card_fg = "#1e1b24"
-headerbar_bg = "#fce8ef"
-headerbar_fg = "#1e1b24"
-popover_bg = "#fce8ef"
-popover_fg = "#1e1b24"
-accent = "#ff7eb6"
-accent_fg = "#1e1b24"
-secondary = "#7cc6fe"
-secondary_fg = "#1e1b24"
-highlight = "#ffe066"
-highlight_fg = "#1e1b24"
-ink_border = "#1e1b24"
-shadow = "#1e1b24"
-"##;
-
-pub(crate) const SEEDED_BAUHAUS: &str = r##"[meta]
-name = "Bauhaus"
-author = "nukeop"
-description = "Hard corners, saturated primary triad, bold poster contrast."
-mode = "light"
-tags = ["bauhaus", "geometric", "poster", "primary-colors"]
-
-[colors]
-window_bg = "#f7f3e8"
-window_fg = "#141413"
-sidebar_bg = "#ede6d3"
-sidebar_fg = "#141413"
-card_bg = "#fffdf7"
-card_fg = "#141413"
-headerbar_bg = "#ede6d3"
-headerbar_fg = "#141413"
-popover_bg = "#ede6d3"
-popover_fg = "#141413"
-accent = "#e63946"
-accent_fg = "#ffffff"
-secondary = "#1d4ed8"
-secondary_fg = "#ffffff"
-highlight = "#f4b400"
-highlight_fg = "#141413"
-ink_border = "#141413"
-shadow = "#141413"
-"##;
-
 static README_SYNCED_DIR: std::sync::LazyLock<parking_lot::Mutex<Option<PathBuf>>> =
     std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
 
@@ -147,9 +91,8 @@ pub fn get_app_themes_dir() -> PathBuf {
     boxxy_sys_utils::get_config_dir().join("themes")
 }
 
-/// Ensures `<config_dir>/themes` exists, refreshes `README.md` once per config dir so
-/// existing users always have up-to-date documentation, and seeds starter community
-/// themes (`cotton-candy.toml`, `bauhaus.toml`) when the directory is newly created.
+/// Ensures `<config_dir>/themes` exists and refreshes `README.md` once per config dir so
+/// existing users always have up-to-date documentation.
 pub fn ensure_app_themes_dir() -> PathBuf {
     let dir = get_app_themes_dir();
     let is_new = !dir.exists();
@@ -157,8 +100,6 @@ pub fn ensure_app_themes_dir() -> PathBuf {
 
     if is_new {
         let _ = fs::write(dir.join("README.md"), SEEDED_README);
-        let _ = fs::write(dir.join("cotton-candy.toml"), SEEDED_COTTON_CANDY);
-        let _ = fs::write(dir.join("bauhaus.toml"), SEEDED_BAUHAUS);
         *README_SYNCED_DIR.lock() = Some(dir.clone());
     } else {
         let needs_readme_sync = {
