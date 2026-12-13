@@ -35,7 +35,6 @@ gstreamer.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 uuid.workspace = true
-getrandom.workspace = true
 
 [lints]
 workspace = true

@@ -245,9 +245,10 @@ pub fn is_session_expired(err: &ServiceError) -> bool {
 
 /// Formats a [`ServiceError`] from an active MCP session.
 ///
-/// Leverages `rmcp 3.12`'s `ServiceError::auth_challenge()` / `is_authorization_required()`,
-/// `ListPaginationExceeded` cursor-loop guards, and `SessionExpired` detection, while enriching
-/// transport errors with HTTP 429/5xx `Retry-After` or response-limit metadata.
+/// Leverages `rmcp 3.13`'s `ServiceError::auth_challenge()` / `is_authorization_required()`,
+/// `ListPaginationExceeded` cursor-loop guards, `ResponseTooLarge` Stdio line-cap correlation,
+/// and `SessionExpired` detection, while enriching transport errors with HTTP 429/5xx
+/// `Retry-After` or response-limit metadata.
 #[must_use]
 pub fn format_service_error(err: &ServiceError) -> String {
     if let Some(auth_detail) = find_auth_error_detail(Some(err)) {
@@ -262,6 +263,11 @@ pub fn format_service_error(err: &ServiceError) -> String {
     if let ServiceError::ListPaginationExceeded { max_pages } = err {
         return format!(
             "MCP list pagination exceeded safety cap ({max_pages} pages); server may have an infinite nextCursor loop"
+        );
+    }
+    if let ServiceError::ResponseTooLarge { max_line_length } = err {
+        return format!(
+            "MCP Stdio response exceeded maximum line size ({max_line_length} bytes)"
         );
     }
     if is_session_expired(err) {
@@ -373,6 +379,20 @@ mod tests {
         assert_eq!(
             format_service_error(&svc_err),
             "MCP HTTP response body exceeded maximum size (16777216 bytes)"
+        );
+
+        let stdio_oversize = ServiceError::ResponseTooLarge {
+            max_line_length: 32 * 1024 * 1024,
+        };
+        assert!(!is_session_expired(&stdio_oversize));
+        assert!(!is_permanent_failure(&anyhow::Error::new(
+            ServiceError::ResponseTooLarge {
+                max_line_length: 32 * 1024 * 1024,
+            }
+        )));
+        assert_eq!(
+            format_service_error(&stdio_oversize),
+            "MCP Stdio response exceeded maximum line size (33554432 bytes)"
         );
     }
 

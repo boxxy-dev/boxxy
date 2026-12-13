@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use walkdir::WalkDir;
+use walkdir::cursor::Cursor;
 
 const DEFAULT_DEBOUNCE_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -184,22 +184,58 @@ fn handle_watcher_error(err: &notify::Error) -> BatchAction {
 fn get_dir_snapshot(dir: &Path) -> DirSnapshot {
     let mut snapshot = BTreeMap::new();
     // Follow symlinks to match `notify::Config::default()` (`follow_symlinks: true`) and
-    // `character_loader`'s symlinked character package support; `WalkDir` detects cycles safely.
-    let walker = WalkDir::new(dir)
+    // `character_loader`'s symlinked character package support. `walkdir::cursor::Cursor`
+    // reuses a single path buffer across entries, detects symlink cycles safely, and resolves
+    // file metadata via parent-FD-relative `fstatat`/`statx` (`openat`) so concurrent atomic
+    // directory swaps (`renameat2` `RENAME_EXCHANGE`) cannot trigger TOCTOU path races.
+    let mut cursor = Cursor::builder()
+        .min_depth(1)
         .follow_links(true)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_hidden_or_temp_name(e.file_name()));
+        .max_open(32)
+        .build(dir);
 
-    for entry in walker.filter_map(Result::ok) {
-        let path = entry.path();
-        if let Some(ext) = path.extension().and_then(OsStr::to_str)
-            && is_watched_character_extension(ext)
-            && let Ok(metadata) = entry.metadata()
-            && metadata.is_file()
-        {
-            let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    while let Some(result) = cursor.next() {
+        let Ok(entry) = result else {
+            continue;
+        };
+        let dir_entry = entry.dir_entry();
+        if is_hidden_or_temp_name(dir_entry.file_name()) {
+            if dir_entry.file_type().is_dir() {
+                cursor.skip_current_dir();
+            }
+            continue;
+        }
+
+        if !dir_entry.file_type().is_file() {
+            continue;
+        }
+
+        let path = dir_entry.path();
+        let Some(ext) = path.extension().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if !is_watched_character_extension(ext) {
+            continue;
+        }
+
+        let size_and_mtime = entry.parent().map_or_else(
+            || {
+                std::fs::metadata(path)
+                    .ok()
+                    .filter(std::fs::Metadata::is_file)
+                    .map(|m| (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+            },
+            |parent| {
+                parent
+                    .metadata(dir_entry.file_name())
+                    .ok()
+                    .filter(walkdir::Metadata::is_file)
+                    .map(|m| (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+            },
+        );
+        if let Some(meta) = size_and_mtime {
             let rel = path.strip_prefix(dir).unwrap_or(path).to_path_buf();
-            snapshot.insert(rel, (metadata.len(), mtime));
+            snapshot.insert(rel, meta);
         }
     }
     snapshot
@@ -594,7 +630,7 @@ mod tests {
         .expect("write CHARACTER.toml");
 
         // Symlink inside `characters/alpha/` pointing to an ancestor ABOVE `characters/`
-        // (regression guard for `walkdir 2.5.1` #220 with `follow_links(true)`).
+        // (regression guard for ancestor symlink cycles with `follow_links(true)`).
         std::os::unix::fs::symlink(&ancestor, pack_dir.join("loop_above_root"))
             .expect("create ancestor symlink");
 

@@ -320,10 +320,33 @@ fn collect_live_exprs_in_block(
                 }
                 mark_expr_tree(*value, arena, live);
             }
-            naga::Statement::Call { arguments, .. } => {
+            naga::Statement::Call { arguments, .. }
+            | naga::Statement::DebugPrintf { arguments, .. } => {
                 for arg in arguments {
                     mark_expr_tree(*arg, arena, live);
                 }
+            }
+            naga::Statement::Atomic {
+                pointer,
+                fun,
+                value,
+                ..
+            } => {
+                mark_expr_tree(*pointer, arena, live);
+                mark_expr_tree(*value, arena, live);
+                if let naga::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
+                    mark_expr_tree(cmp, arena, live);
+                }
+            }
+            naga::Statement::SubgroupBallot {
+                predicate: Some(pred),
+                ..
+            } => {
+                mark_expr_tree(*pred, arena, live);
+            }
+            naga::Statement::SubgroupCollectiveOperation { argument, .. }
+            | naga::Statement::SubgroupBallotFindBit { argument, .. } => {
+                mark_expr_tree(*argument, arena, live);
             }
             _ => {}
         }
@@ -356,6 +379,10 @@ fn mark_expr_tree(
         | E::Load { pointer: base }
         | E::Unary { expr: base, .. }
         | E::As { expr: base, .. }
+        | E::Bitcast { expr: base, .. }
+        | E::HitObjectQuery {
+            hit_object: base, ..
+        }
         | E::Derivative { expr: base, .. }
         | E::Relational { argument: base, .. }
         | E::ArrayLength(base) => {
@@ -508,5 +535,28 @@ fn record_boxxy_member(name: &str, caps: &mut ShaderCapabilities) {
             caps.uses_boxxy_theme = true;
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::compiler::compile_shader_source;
+
+    #[test]
+    fn bitcast_intrinsics_preserve_live_uniform_tracking() {
+        let src = r"
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    uint bits = floatBitsToUint(iTime);
+    float restored = uintBitsToFloat(bits ^ 0x55aa55aau);
+    fragColor = vec4(vec3(fract(restored)), 1.0);
+}
+";
+        let compiled =
+            compile_shader_source("test_bitcast", src, false).expect("shader compiles via naga 31");
+        assert!(!compiled.desktop_330.used_driver_fallback);
+        assert!(
+            compiled.capabilities.uses_continuous_time,
+            "Expression::Bitcast must keep operand uniform loads live"
+        );
     }
 }

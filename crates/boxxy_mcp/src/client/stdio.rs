@@ -22,6 +22,11 @@ use crate::config::MIN_TIMEOUT_MS;
 /// without unbounded memory growth.
 const MAX_STDERR_DIAGNOSTIC_BYTES: usize = 2_048;
 
+/// Maximum bytes permitted on a single JSON-RPC stdout line from a Stdio MCP server (32 MiB).
+/// Gives high-resolution multimodal tools (e.g. 4K base64 PNG desktop/browser screenshots)
+/// headroom above `rmcp`'s 16 MiB default while strictly bounding memory against runaway output.
+const MAX_STDIO_LINE_BYTES: usize = 32 * 1024 * 1024;
+
 struct StderrStartupCapture {
     capturing: AtomicBool,
     tail: Mutex<Vec<u8>>,
@@ -117,6 +122,7 @@ pub async fn build_stdio_client<S: BuildHasher + Sync>(
 
     let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
         .stderr(Stdio::piped())
+        .max_line_length(MAX_STDIO_LINE_BYTES)
         .spawn()
         .context("Failed to initialize Stdio MCP transport")?;
 

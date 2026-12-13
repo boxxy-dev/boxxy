@@ -329,13 +329,14 @@ mod tests {
         );
 
         // Multi-byte UTF-8 crossing byte index 7 ("éééé..." has 2-byte chars crossing index 7)
-        // must never panic, and control characters must return `PermanentConfigError`.
-        let multibyte = "éééé-token";
-        assert_eq!(
-            parse_authorization_header(multibyte).unwrap(),
-            AuthorizationDisposition::BearerToken(multibyte.to_string())
-        );
-        assert!(parse_authorization_header("Bearer bad\ntoken").is_err());
+        // must never panic on byte-slice boundaries, and non-ASCII / control characters must
+        // be rejected up-front with `PermanentConfigError` (matching `http 1.6` RFC 9110 rules).
+        for invalid in ["éééé-token", "Bearer éééé-token", "Épée secret", "Bearer bad\ntoken"] {
+            assert!(
+                parse_authorization_header(invalid).is_err(),
+                "Expected PermanentConfigError for invalid HTTP header value '{invalid}'"
+            );
+        }
     }
 
     #[test]

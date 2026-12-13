@@ -678,6 +678,17 @@ impl Updater {
         Ok(())
     }
 
+    const fn is_retryable_download_error(err: &self_update::Error) -> bool {
+        !matches!(
+            err,
+            self_update::Error::RateLimited { .. }
+                | self_update::Error::NotFound { .. }
+                | self_update::Error::Unauthorized { .. }
+                | self_update::Error::DownloadTooLarge { .. }
+                | self_update::Error::InvalidProxy { .. }
+        )
+    }
+
     async fn download_archive_with_retry(url: &str, tmp_tarball: &Path) -> Result<()> {
         const MAX_ATTEMPTS: u32 = 3;
         let mut last_err = None;
@@ -704,12 +715,7 @@ impl Updater {
             match download.download_to_async(&mut dest).await {
                 Ok(()) => return Ok(()),
                 Err(err) => {
-                    let retryable = !matches!(
-                        err,
-                        self_update::Error::RateLimited { .. }
-                            | self_update::Error::NotFound { .. }
-                            | self_update::Error::Unauthorized { .. }
-                    );
+                    let retryable = Self::is_retryable_download_error(&err);
                     if attempt < MAX_ATTEMPTS && retryable {
                         let delay = Duration::from_secs(u64::from(attempt));
                         log::warn!(
@@ -751,10 +757,14 @@ impl Updater {
             match download.download_to_async(&mut buf).await {
                 Ok(()) => return Ok(String::from_utf8(buf)?),
                 Err(err) => {
-                    if attempt < MAX_ATTEMPTS {
+                    let retryable = Self::is_retryable_download_error(&err);
+                    if attempt < MAX_ATTEMPTS && retryable {
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                     last_err = Some(err);
+                    if !retryable {
+                        break;
+                    }
                 }
             }
         }
@@ -1014,5 +1024,51 @@ mod tests {
         server.join().unwrap();
 
         assert_eq!(fs::read(&dest_path).unwrap(), b"synthetic-tarball-bytes");
+    }
+
+    #[tokio::test]
+    async fn oversized_checksum_download_aborts_without_retrying() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/update.tar.gz.sha256", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_srv = requests.clone();
+
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                requests_srv.fetch_add(1, Ordering::Relaxed);
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf);
+                let resp = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 131072\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp);
+                let _ = stream.flush();
+            }
+        });
+
+        let err = Updater::fetch_checksum_text(&url)
+            .await
+            .expect_err("oversized sums asset must fail");
+        server.join().unwrap();
+
+        assert_eq!(
+            requests.load(Ordering::Relaxed),
+            1,
+            "Error::DownloadTooLarge must not trigger redundant retry attempts"
+        );
+        let su_err = err
+            .downcast_ref::<self_update::Error>()
+            .expect("self_update::Error");
+        assert!(matches!(
+            su_err,
+            self_update::Error::DownloadTooLarge {
+                max_bytes: 65536,
+                content_length: Some(131072),
+                ..
+            }
+        ));
     }
 }

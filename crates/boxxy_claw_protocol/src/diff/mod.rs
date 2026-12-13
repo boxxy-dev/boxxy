@@ -358,6 +358,19 @@ mod tests {
     }
 
     #[test]
+    fn indent_heuristic_aligns_inserted_functions_at_attribute_boundaries() {
+        let old = "#[test]\nfn first() {}\n\n#[test]\nfn third() {}\n";
+        let new = "#[test]\nfn first() {}\n\n#[test]\nfn second() {}\n\n#[test]\nfn third() {}\n";
+
+        let diff = FileDiff::compute("src/tests.rs", Some(old), new);
+        let patch = diff.to_unified_patch();
+        assert!(
+            patch.contains("+#[test]\n+fn second() {}\n+\n"),
+            "Expected git-style indent heuristic alignment, got:\n{patch}"
+        );
+    }
+
+    #[test]
     fn large_diffs_cap_rows_line_lengths_and_emit_consistent_hunk_headers() {
         let mut old_text = String::new();
         let mut new_text = String::new();

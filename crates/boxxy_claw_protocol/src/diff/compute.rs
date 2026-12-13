@@ -154,6 +154,7 @@ fn compute_modified(
 ) -> FileDiff {
     let diff = TextDiff::configure()
         .algorithm(Algorithm::Histogram)
+        .indent_heuristic(true)
         .timeout(Duration::from_millis(250))
         .diff_lines(old_text, new_text);
 
