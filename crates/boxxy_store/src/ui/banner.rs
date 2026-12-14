@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 const MIN_BANNER_HEIGHT: i32 = 135;
-const MAX_BANNER_HEIGHT: i32 = 228;
+// Native Characters v2 portrait height (768x432, exact 16:9) so faces are never cropped.
+const MAX_BANNER_HEIGHT: i32 = 432;
 
 mod imp {
     #[allow(clippy::wildcard_imports)]
@@ -51,12 +52,14 @@ mod imp {
             match orientation {
                 gtk::Orientation::Horizontal => (240, 360, -1, -1),
                 gtk::Orientation::Vertical => {
-                    let h = if for_size > 0 {
-                        ((for_size * 9) / 16).clamp(MIN_BANNER_HEIGHT, MAX_BANNER_HEIGHT)
+                    if for_size > 0 {
+                        let h = ((for_size * 9) / 16).clamp(MIN_BANNER_HEIGHT, MAX_BANNER_HEIGHT);
+                        // Pin min == nat for the known width so GtkViewport (GTK_SCROLL_MINIMUM)
+                        // does not squash the 16:9 banner when the detail card scrolls.
+                        (h, h, -1, -1)
                     } else {
-                        196
-                    };
-                    (MIN_BANNER_HEIGHT, h, -1, -1)
+                        (MIN_BANNER_HEIGHT, 240, -1, -1)
+                    }
                 }
                 _ => (240, 240, -1, -1),
             }

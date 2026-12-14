@@ -93,12 +93,6 @@ dialog-host > dialog sheet {
     padding: 8px 11px;
 }
 
-.store-theme-preview-frame {
-    background-color: @window_bg_color;
-    border: var(--boxxy-border-width) solid @boxxy_ink;
-    border-radius: var(--boxxy-radius-lg);
-}
-
 dialog button.store-swatch-chip,
 button.store-swatch-chip {
     min-height: 22px;

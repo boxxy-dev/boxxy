@@ -160,12 +160,12 @@ mod imp {
             match orientation {
                 gtk::Orientation::Horizontal => (260, 420, -1, -1),
                 gtk::Orientation::Vertical => {
-                    let h = if for_size > 0 {
-                        ((for_size * 7) / 18).clamp(MIN_PREVIEW_HEIGHT, MAX_PREVIEW_HEIGHT)
+                    if for_size > 0 {
+                        let h = ((for_size * 7) / 18).clamp(MIN_PREVIEW_HEIGHT, MAX_PREVIEW_HEIGHT);
+                        (h, h, -1, -1)
                     } else {
-                        172
-                    };
-                    (MIN_PREVIEW_HEIGHT, h, -1, -1)
+                        (MIN_PREVIEW_HEIGHT, 172, -1, -1)
+                    }
                 }
                 _ => (260, 172, -1, -1),
             }
@@ -181,13 +181,12 @@ mod imp {
 
             let c = self.palette.get();
 
-            // Inset miniature window inside the preview frame so its hard offset shadow breathes cleanly.
-            let pad_x = 12.0_f32;
-            let pad_y = 10.0_f32;
-            let win_x = pad_x;
-            let win_y = pad_y;
-            let win_w = (full_w - pad_x * 2.0 - 4.0).max(40.0);
-            let win_h = (full_h - pad_y * 2.0 - 5.0).max(40.0);
+            // Draw flush to the left/top edges (matching the character banner alignment) while
+            // reserving 4px/5px on the right/bottom for the miniature window's hard offset shadow.
+            let win_x = 0.0_f32;
+            let win_y = 0.0_f32;
+            let win_w = (full_w - 4.0).max(40.0);
+            let win_h = (full_h - 5.0).max(40.0);
             let win_r = 10.0_f32;
 
             // Outer drop shadow for the miniature window
@@ -359,7 +358,7 @@ mod imp {
             // 5. Main Content Area: card + 3-color identity triad + floating popover sample
             let content_x = win_x + sidebar_w + 12.0;
             let content_w = (win_x + win_w - content_x - 12.0).max(60.0);
-            let card_h = (body_h - 22.0).clamp(58.0, 94.0);
+            let card_h = (body_h - 22.0).clamp(58.0, 118.0);
             let card_y = body_y + 10.0;
 
             // Main elevated content card (`card_bg`)
@@ -538,7 +537,6 @@ impl ThemeMiniPreview {
     #[must_use]
     pub fn new() -> Self {
         let obj: Self = glib::Object::new();
-        obj.add_css_class("store-theme-preview-frame");
         obj.set_hexpand(true);
         obj
     }
