@@ -433,6 +433,91 @@ pub fn reset_to_defaults_in(base_dir: &Path) -> Result<()> {
     extract_bundled_defaults(base_dir)
 }
 
+/// Removes a character directory (or symlink) from `<config_dir>/boxxyclaw/characters/`
+/// and prunes its slug from `characters.json` if present.
+///
+/// Refuses to remove the last remaining valid character so `load_characters()` does not
+/// unexpectedly re-extract all bundled defaults.
+///
+/// # Errors
+/// Returns an error if `slug` is unsafe, removing the entry fails, or it is the last valid character.
+pub fn remove_character(slug: &str) -> Result<()> {
+    let base_dir = get_characters_dir()?;
+    remove_character_in(&base_dir, slug)
+}
+
+/// Directory-parameterized variant of [`remove_character`].
+///
+/// Unlinks symlinks directly (`fs::remove_file`) rather than calling `fs::remove_dir_all`
+/// so symlinked character folders neither fail with `ENOTDIR` nor delete external targets.
+///
+/// # Errors
+/// Returns an error if `slug` is unsafe, removing the entry fails, or it is the last valid character.
+pub fn remove_character_in(base_dir: &Path, slug: &str) -> Result<()> {
+    let trimmed = slug.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        anyhow::bail!("Invalid character directory name '{trimmed}'");
+    }
+
+    let target = base_dir.join(trimmed);
+    let target_meta = match fs::symlink_metadata(&target) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(e).with_context(|| format!("Failed to inspect {}", target.display()));
+        }
+    };
+
+    if !target_meta.file_type().is_symlink() && !target_meta.file_type().is_dir() {
+        anyhow::bail!("{} is not a character directory", target.display());
+    }
+
+    let has_other_valid = fs::read_dir(base_dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            if entry.file_name().to_str() == Some(trimmed) {
+                return false;
+            }
+            matches!(classify_character_entry(&entry), CandidateEntry::ValidDir(path)
+                if fs::read_to_string(path.join("CHARACTER.toml"))
+                    .ok()
+                    .and_then(|s| toml::from_str::<CharacterToml>(&s).ok())
+                    .is_some())
+        })
+    });
+    if !has_other_valid {
+        anyhow::bail!("At least one character must remain");
+    }
+
+    if target_meta.file_type().is_symlink() {
+        fs::remove_file(&target)
+            .with_context(|| format!("Failed to remove symlink {}", target.display()))?;
+    } else {
+        fs::remove_dir_all(&target)
+            .with_context(|| format!("Failed to remove {}", target.display()))?;
+    }
+
+    let order_path = base_dir.join("characters.json");
+    if let Ok(raw) = fs::read_to_string(&order_path)
+        && let Ok(mut order) = serde_json::from_str::<Vec<String>>(&raw)
+    {
+        let before = order.len();
+        order.retain(|s| s != trimmed);
+        if order.len() != before {
+            let _ = save_character_order_in(base_dir, &order);
+        }
+    }
+
+    if let Ok(dir) = fs::File::open(base_dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
 enum CandidateEntry {
     ValidDir(PathBuf),
     ReservedIncognito(String),
@@ -1162,6 +1247,71 @@ greetings = ["Ready to inspect the trace."]
             assert!(!base_dir.join("linked-char").exists());
             let defaults = load_characters_in(&base_dir).unwrap();
             assert_eq!(defaults.len(), 3);
+        }
+    }
+
+    #[test]
+    fn remove_character_validates_slug_prunes_order_preserves_last_and_unlinks_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base_dir = tmp.path().join("chars");
+        fs::create_dir_all(&base_dir).unwrap();
+
+        for (slug, name) in [("alpha-agent", "Alpha"), ("beta-agent", "Beta")] {
+            let dir = base_dir.join(slug);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("CHARACTER.toml"),
+                format!(
+                    "id = \"id-{slug}\"\ndisplay_name = \"{name}\"\ncolor = \"#112233\"\nduties = \"Helper\"\npersonality = \"Calm\"\n"
+                ),
+            )
+            .unwrap();
+        }
+        save_character_order_in(
+            &base_dir,
+            &["alpha-agent".to_string(), "beta-agent".to_string()],
+        )
+        .unwrap();
+
+        // Reject unsafe slugs
+        assert!(remove_character_in(&base_dir, "").is_err());
+        assert!(remove_character_in(&base_dir, ".hidden").is_err());
+        assert!(remove_character_in(&base_dir, "../escape").is_err());
+        assert!(remove_character_in(&base_dir, "a/b").is_err());
+
+        // Missing slug is a no-op
+        remove_character_in(&base_dir, "does-not-exist").unwrap();
+
+        // Removing one of two characters succeeds and prunes characters.json
+        remove_character_in(&base_dir, "alpha-agent").unwrap();
+        assert!(!base_dir.join("alpha-agent").exists());
+        let remaining = load_characters_in(&base_dir).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].config.name, "beta-agent");
+        let order_json: Vec<String> =
+            serde_json::from_str(&fs::read_to_string(base_dir.join("characters.json")).unwrap())
+                .unwrap();
+        assert_eq!(order_json, vec!["beta-agent"]);
+
+        // Refuses to remove the last remaining valid character
+        assert!(remove_character_in(&base_dir, "beta-agent").is_err());
+        assert!(base_dir.join("beta-agent").is_dir());
+
+        // Unlinks symlinked character without deleting external target
+        #[cfg(unix)]
+        {
+            let external_dir = tmp.path().join("external-agent");
+            fs::create_dir_all(&external_dir).unwrap();
+            fs::write(
+                external_dir.join("CHARACTER.toml"),
+                "id = \"id-ext\"\ndisplay_name = \"Ext\"\ncolor = \"#445566\"\nduties = \"Helper\"\npersonality = \"Calm\"\n",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&external_dir, base_dir.join("linked-agent")).unwrap();
+
+            remove_character_in(&base_dir, "linked-agent").unwrap();
+            assert!(!base_dir.join("linked-agent").exists());
+            assert!(external_dir.join("CHARACTER.toml").is_file());
         }
     }
 }

@@ -11,9 +11,11 @@ use gtk4::glib;
 use libadwaita as adw;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
+
+type RefreshHook = Rc<RefCell<Option<Weak<dyn Fn()>>>>;
 
 struct RowData {
     char_id: String,
@@ -362,6 +364,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
     let initial_catalog = boxxy_claw_protocol::characters::CHARACTER_CACHE.load_full();
     let rows: Rc<RefCell<Vec<RowData>>> = Rc::new(RefCell::new(Vec::new()));
     let empty_placeholder: Rc<RefCell<Option<adw::ActionRow>>> = Rc::new(RefCell::new(None));
+    let refresh_hook: RefreshHook = Rc::new(RefCell::new(None));
 
     // === Characters list group ===
     let chars_group = adw::PreferencesGroup::new();
@@ -380,6 +383,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         &rows,
         &empty_placeholder,
         chars_dir.as_ref(),
+        &refresh_hook,
     );
 
     // Refresh active claim badges & catalog changes strictly while the Characters page is mapped
@@ -389,6 +393,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         let rows_poll = rows.clone();
         let empty_poll = empty_placeholder;
         let chars_dir_poll = chars_dir.clone();
+        let refresh_poll = refresh_hook.clone();
 
         Rc::new(move || {
             let claims = boxxy_claw_protocol::characters::CLAIMS_CACHE.load();
@@ -409,6 +414,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
                         &rows_poll,
                         &empty_poll,
                         chars_dir_poll.as_ref(),
+                        &refresh_poll,
                     );
                 }
             }
@@ -430,6 +436,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
             }
         })
     };
+    *refresh_hook.borrow_mut() = Some(Rc::downgrade(&sync_claims_and_catalog));
     sync_claims_and_catalog();
     {
         let on_map = sync_claims_and_catalog.clone();
@@ -575,6 +582,7 @@ fn render_characters(
     rows: &Rc<RefCell<Vec<RowData>>>,
     empty_placeholder: &Rc<RefCell<Option<adw::ActionRow>>>,
     chars_root: Option<&PathBuf>,
+    refresh_hook: &RefreshHook,
 ) {
     for row_data in rows.borrow_mut().drain(..) {
         chars_group.remove(&row_data.row);
@@ -766,10 +774,40 @@ fn render_characters(
             });
         }
 
+        let can_remove = characters.len() > 1;
+        let remove_btn = gtk::Button::builder()
+            .icon_name("boxxy-user-trash-symbolic")
+            .valign(gtk::Align::Center)
+            .tooltip_text(if can_remove {
+                format!("Remove {formatted_name}")
+            } else {
+                "At least one character must remain".to_string()
+            })
+            .css_classes(["flat", "destructive-action"])
+            .focus_on_click(false)
+            .sensitive(can_remove)
+            .build();
+        {
+            let char_id_remove = character.config.id.clone();
+            let char_slug_remove = character.config.name.clone();
+            let char_name_remove = formatted_name.clone();
+            let refresh_remove = refresh_hook.clone();
+            remove_btn.connect_clicked(move |btn| {
+                show_remove_character_confirmation(
+                    btn,
+                    &char_id_remove,
+                    &char_slug_remove,
+                    &char_name_remove,
+                    &refresh_remove,
+                );
+            });
+        }
+
         let suffix_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         suffix_box.set_valign(gtk::Align::Center);
         suffix_box.append(&reset_color_btn);
         suffix_box.append(&swatch);
+        suffix_box.append(&remove_btn);
         row.add_suffix(&suffix_box);
 
         // Drag indicator
@@ -795,6 +833,7 @@ fn render_characters(
         let empty_dnd = empty_placeholder.clone();
         let chars_group_dnd = chars_group.clone();
         let chars_dir_dnd = chars_root.cloned();
+        let refresh_dnd = refresh_hook.clone();
         drop_target.connect_drop(move |_, value, _, _| {
             if let Ok(source_id_str) = value.get::<String>() {
                 if source_id_str != target_id {
@@ -818,6 +857,7 @@ fn render_characters(
                             &rows_dnd,
                             &empty_dnd,
                             chars_dir_dnd.as_ref(),
+                            &refresh_dnd,
                         );
                     }
                 }
@@ -849,6 +889,108 @@ fn render_characters(
     }
 
     *rows.borrow_mut() = new_rows;
+}
+
+fn show_remove_character_confirmation(
+    parent: &gtk::Button,
+    char_id: &str,
+    char_slug: &str,
+    display_name: &str,
+    refresh_hook: &RefreshHook,
+) {
+    let is_claimed = boxxy_claw_protocol::characters::CLAIMS_CACHE
+        .load()
+        .iter()
+        .any(|c| c.character_id == char_id);
+
+    let body = if is_claimed {
+        format!(
+            "{display_name} is currently active in an open session. Removing this character will \
+             delete the package from your characters folder and reassign active or past sessions \
+             to another available character."
+        )
+    } else {
+        format!(
+            "Remove {display_name} from your local characters folder? Any past conversations with \
+             this character will be reassigned to your first available character."
+        )
+    };
+
+    let dialog = adw::AlertDialog::new(Some(&format!("Remove {display_name}?")), Some(&body));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("remove", "Remove");
+    dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let parent_weak = parent.downgrade();
+    let char_id_owned = char_id.to_string();
+    let char_slug_owned = char_slug.to_string();
+    let name_owned = display_name.to_string();
+    let refresh_clone = refresh_hook.clone();
+
+    dialog.connect_response(None, move |_, response| {
+        if response != "remove" {
+            return;
+        }
+        if let Some(btn) = parent_weak.upgrade() {
+            btn.set_sensitive(false);
+        }
+
+        let parent_weak = parent_weak.clone();
+        let char_id_done = char_id_owned.clone();
+        let slug_for_io = char_slug_owned.clone();
+        let slug_for_notify = char_slug_owned.clone();
+        let name_for_toast = name_owned.clone();
+        let refresh_done = refresh_clone.clone();
+
+        glib::spawn_future_local(async move {
+            let res = boxxy_sys_utils::runtime()
+                .spawn_blocking(move || {
+                    boxxy_claw_protocol::character_loader::remove_character(&slug_for_io)
+                        .map_err(|e| e.to_string())?;
+                    boxxy_claw_protocol::character_loader::load_characters()
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+
+            match res {
+                Ok(Ok(chars)) => {
+                    boxxy_claw_protocol::characters::update_catalog_preserving_claims(chars);
+                    Settings::update(|s| {
+                        s.character_models.remove(&char_id_done);
+                    });
+                    if let Some(svc) = boxxy_asset_updater::AssetUpdateService::try_global() {
+                        svc.notify_asset_mutated(&boxxy_asset_updater::AssetKey::new(
+                            "store.characters",
+                            &slug_for_notify,
+                        ));
+                    }
+                    if let Some(btn) = parent_weak.upgrade() {
+                        show_toast(&btn, &format!("Removed {name_for_toast}"));
+                    }
+                    if let Some(refresh) = refresh_done.borrow().as_ref().and_then(Weak::upgrade) {
+                        refresh();
+                    }
+                }
+                Ok(Err(e)) => {
+                    log::error!("Failed to remove character '{slug_for_notify}': {e}");
+                    if let Some(btn) = parent_weak.upgrade() {
+                        btn.set_sensitive(true);
+                        show_toast(&btn, &format!("Failed to remove {name_for_toast}: {e}"));
+                    }
+                }
+                Err(e) => {
+                    log::error!("Remove character task panicked: {e}");
+                    if let Some(btn) = parent_weak.upgrade() {
+                        btn.set_sensitive(true);
+                    }
+                }
+            }
+        });
+    });
+
+    dialog.present(Some(parent));
 }
 
 fn show_reset_confirmation(parent: &gtk::Button) {
