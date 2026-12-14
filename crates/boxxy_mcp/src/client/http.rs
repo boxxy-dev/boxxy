@@ -8,7 +8,8 @@ use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rmcp::RoleClient;
 use rmcp::model::ProtocolVersion;
 use rmcp::service::{
-    ClientCacheConfig, ClientLifecycleMode, RunningService, serve_client_with_lifecycle,
+    ClientCacheConfig, ClientInitializeError, ClientLifecycleMode, RunningService,
+    serve_client_with_lifecycle,
 };
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
@@ -162,6 +163,87 @@ fn parse_authorization_header(
     Ok(AuthorizationDisposition::BearerToken(trimmed.to_string()))
 }
 
+/// Returns `true` when `server/discover` returned `NoCompatibleProtocolVersion`
+/// while advertising at least one known `initialize`-era protocol version
+/// (e.g. `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`).
+///
+/// Transitional servers may implement `server/discover` yet only advertise
+/// `initialize`-era versions in `supportedVersions` and still require a stateful
+/// `initialize` + `Mcp-Session-Id` handshake. `rmcp`'s `ClientLifecycleMode::Auto`
+/// does not fall back on `NoCompatibleProtocolVersion`, so we retry once with
+/// `ClientLifecycleMode::Initialize`.
+fn should_fallback_to_initialize(err: &ClientInitializeError) -> bool {
+    match err {
+        ClientInitializeError::NoCompatibleProtocolVersion {
+            server_supported, ..
+        } => server_supported
+            .iter()
+            .any(|v| v.has_initialize() && ProtocolVersion::KNOWN_VERSIONS.contains(v)),
+        _ => false,
+    }
+}
+
+async fn serve_http_with_legacy_fallback(
+    handler: BoxxyClientHandler,
+    http_client: reqwest::Client,
+    config: StreamableHttpClientTransportConfig,
+    trimmed_url: &str,
+    request_timeout: Duration,
+) -> Result<RunningService<RoleClient, BoxxyClientHandler>> {
+    let deadline = tokio::time::Instant::now() + request_timeout;
+    let transport = StreamableHttpClientTransport::with_client(http_client.clone(), config.clone());
+    // Probe MCP 2026-07-28 `server/discover` first and transparently fall back to
+    // the legacy `initialize` handshake (`2025-11-25`) when talking to older servers.
+    let lifecycle = ClientLifecycleMode::Auto {
+        preferred_versions: vec![ProtocolVersion::LATEST],
+        legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
+    };
+
+    let timeout_msg = || {
+        format!(
+            "Timed out after {}ms connecting to HTTP MCP server at '{trimmed_url}'",
+            request_timeout.as_millis()
+        )
+    };
+    let map_init_err = |e: ClientInitializeError| {
+        let detail = format_client_init_error(&e);
+        anyhow::Error::new(e).context(format!(
+            "Failed to initialize Streamable HTTP client: {detail}"
+        ))
+    };
+
+    let first_attempt = tokio::time::timeout_at(
+        deadline,
+        serve_client_with_lifecycle(handler.clone(), transport, lifecycle),
+    )
+    .await
+    .with_context(timeout_msg)?;
+
+    match first_attempt {
+        Ok(client) => Ok(client),
+        Err(ref init_err) if should_fallback_to_initialize(init_err) => {
+            log::info!(
+                "MCP HTTP server at '{trimmed_url}' responded to server/discover with only \
+                 initialize-era protocol versions; falling back to legacy initialize handshake"
+            );
+            let fallback_transport =
+                StreamableHttpClientTransport::with_client(http_client, config);
+            tokio::time::timeout_at(
+                deadline,
+                serve_client_with_lifecycle(
+                    handler,
+                    fallback_transport,
+                    ClientLifecycleMode::Initialize,
+                ),
+            )
+            .await
+            .with_context(timeout_msg)?
+            .map_err(map_init_err)
+        }
+        Err(e) => Err(map_init_err(e)),
+    }
+}
+
 /// Connects to a Streamable HTTP MCP server, probing MCP `2026-07-28` (`server/discover`)
 /// first and automatically falling back to `2025-11-25` (`initialize`).
 ///
@@ -260,32 +342,14 @@ pub async fn build_streamable_http_client<S: BuildHasher + Sync>(
         .build()
         .context("Failed to build reqwest client for MCP HTTP transport")?;
 
-    let transport = StreamableHttpClientTransport::with_client(http_client, config);
-
-    // Probe MCP 2026-07-28 `server/discover` first and transparently fall back to
-    // the legacy `initialize` handshake (`2025-11-25`) when talking to older servers.
-    let lifecycle = ClientLifecycleMode::Auto {
-        preferred_versions: vec![ProtocolVersion::LATEST],
-        legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
-    };
-
-    let client = tokio::time::timeout(
+    let client = serve_http_with_legacy_fallback(
+        handler,
+        http_client,
+        config,
+        trimmed_url,
         request_timeout,
-        serve_client_with_lifecycle(handler, transport, lifecycle),
     )
-    .await
-    .with_context(|| {
-        format!(
-            "Timed out after {}ms connecting to HTTP MCP server at '{trimmed_url}'",
-            request_timeout.as_millis()
-        )
-    })?
-    .map_err(|e| {
-        let detail = format_client_init_error(&e);
-        anyhow::Error::new(e).context(format!(
-            "Failed to initialize Streamable HTTP client: {detail}"
-        ))
-    })?;
+    .await?;
 
     client
         .peer()
@@ -348,5 +412,171 @@ mod tests {
         assert!(!is_loopback_http_url("https://notlocalhost.com/mcp"));
         assert!(!is_loopback_http_url("https://example.com/mcp"));
         assert!(!is_loopback_http_url("not-a-url"));
+    }
+
+    #[test]
+    fn should_fallback_to_initialize_matches_only_known_legacy_versions() {
+        let legacy_discover_err = ClientInitializeError::NoCompatibleProtocolVersion {
+            client_supported: vec![ProtocolVersion::V_2026_07_28],
+            server_supported: vec![ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2025_06_18],
+        };
+        assert!(should_fallback_to_initialize(&legacy_discover_err));
+
+        let older_legacy_err = ClientInitializeError::NoCompatibleProtocolVersion {
+            client_supported: vec![ProtocolVersion::V_2026_07_28],
+            server_supported: vec![ProtocolVersion::V_2024_11_05],
+        };
+        assert!(should_fallback_to_initialize(&older_legacy_err));
+
+        let future_only_err = ClientInitializeError::NoCompatibleProtocolVersion {
+            client_supported: vec![ProtocolVersion::V_2026_07_28],
+            server_supported: vec![
+                serde_json::from_value::<ProtocolVersion>(serde_json::json!("2099-01-01")).unwrap(),
+            ],
+        };
+        assert!(!should_fallback_to_initialize(&future_only_err));
+
+        let empty_err = ClientInitializeError::NoCompatibleProtocolVersion {
+            client_supported: vec![ProtocolVersion::V_2026_07_28],
+            server_supported: vec![],
+        };
+        assert!(!should_fallback_to_initialize(&empty_err));
+
+        assert!(!should_fallback_to_initialize(
+            &ClientInitializeError::Cancelled
+        ));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn discover_with_only_legacy_supported_versions_falls_back_to_initialize() {
+        use std::sync::Weak;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req_text = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req_text.lines().next().unwrap_or("");
+                    if first_line.starts_with("GET ") {
+                        let resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    if first_line.starts_with("DELETE ") {
+                        let resp =
+                            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    let Some((_, body)) = req_text.split_once("\r\n\r\n") else {
+                        return;
+                    };
+                    let Ok(json_req) = serde_json::from_str::<serde_json::Value>(body) else {
+                        return;
+                    };
+                    let method = json_req["method"].as_str().unwrap_or("");
+                    let id = json_req.get("id").cloned();
+
+                    let (status, extra_headers, resp_body) = match method {
+                        "server/discover" => (
+                            "200 OK",
+                            "",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "resultType": "complete",
+                                    "supportedVersions": ["2025-11-25", "2025-06-18"],
+                                    "capabilities": { "tools": {} },
+                                    "ttlMs": 60000,
+                                    "cacheScope": "public"
+                                }
+                            })
+                            .to_string(),
+                        ),
+                        "initialize" => (
+                            "200 OK",
+                            "Mcp-Session-Id: test-session-1\r\n",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": "2025-11-25",
+                                    "capabilities": { "tools": {} },
+                                    "serverInfo": { "name": "transitional-server", "version": "1.0" }
+                                }
+                            })
+                            .to_string(),
+                        ),
+                        "notifications/initialized" => ("202 Accepted", "", String::new()),
+                        "tools/list" => (
+                            "200 OK",
+                            "",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "tools": [
+                                        {
+                                            "name": "ping_tool",
+                                            "description": "Synthetic ping tool",
+                                            "inputSchema": { "type": "object", "properties": {} }
+                                        }
+                                    ]
+                                }
+                            })
+                            .to_string(),
+                        ),
+                        _ => (
+                            "400 Bad Request",
+                            "",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32601, "message": "Method not found" }
+                            })
+                            .to_string(),
+                        ),
+                    };
+
+                    let content_type = if resp_body.is_empty() {
+                        ""
+                    } else {
+                        "Content-Type: application/json\r\n"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\n{content_type}{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let url = format!("http://{addr}/mcp");
+        let handler = BoxxyClientHandler::new("transitional", Weak::new());
+        let client = build_streamable_http_client(handler, &url, &HashMap::new(), 5_000)
+            .await
+            .expect("should fall back from server/discover to legacy initialize");
+
+        let tools = client.peer().list_all_tools().await.unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "ping_tool");
+
+        let _ = client.cancel().await;
+        server_task.abort();
     }
 }
