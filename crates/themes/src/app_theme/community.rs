@@ -515,3 +515,139 @@ pub fn resolve_app_theme(theme_id: &str) -> AppThemeDefinition {
         .next()
         .expect("builtin_app_themes is non-empty")
 }
+
+/// Removes a community theme (Themes v2 package directory or legacy v1 `.toml` file) from
+/// `<config_dir>/themes/` and invalidates the in-memory community theme cache.
+///
+/// # Errors
+/// Returns an error if `slug` is reserved, unsafe, or removing the entry fails.
+pub fn remove_community_theme(slug: &str) -> Result<(), String> {
+    let themes_dir = get_app_themes_dir();
+    remove_community_theme_in(&themes_dir, slug)
+}
+
+/// Directory-parameterized variant of [`remove_community_theme`].
+///
+/// Unlinks symlinks directly (`fs::remove_file`) rather than calling `fs::remove_dir_all`
+/// so symlinked theme folders neither fail with `ENOTDIR` nor delete external targets.
+///
+/// # Errors
+/// Returns an error if `slug` is reserved, unsafe, or removing the entry fails.
+pub fn remove_community_theme_in(themes_dir: &Path, slug: &str) -> Result<(), String> {
+    let trimmed = slug.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(format!("Invalid theme slug '{trimmed}'"));
+    }
+    let normalized = trimmed.to_lowercase().replace(' ', "-");
+    if is_reserved_theme_slug(&normalized) {
+        return Err(format!("Built-in theme '{normalized}' cannot be removed"));
+    }
+
+    let entries = match fs::read_dir(themes_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_community_theme_cache();
+            return Ok(());
+        }
+        Err(e) => return Err(format!("Failed to read themes directory: {e}")),
+    };
+
+    for entry in entries.filter_map(Result::ok) {
+        let name_os = entry.file_name();
+        let Some(name_str) = name_os.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+
+        let dir_match = (sym_meta.file_type().is_dir() || sym_meta.file_type().is_symlink())
+            && name_str.trim().to_lowercase().replace(' ', "-") == normalized;
+        let toml_match = (sym_meta.file_type().is_file() || sym_meta.file_type().is_symlink())
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|stem| stem.trim().to_lowercase().replace(' ', "-") == normalized);
+
+        if dir_match {
+            if sym_meta.file_type().is_symlink() {
+                fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to remove symlink {}: {e}", path.display()))?;
+            } else {
+                fs::remove_dir_all(&path)
+                    .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+            }
+        } else if toml_match {
+            fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+        }
+    }
+
+    if let Ok(dir) = fs::File::open(themes_dir) {
+        let _ = dir.sync_all();
+    }
+    invalidate_community_theme_cache();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_community_theme_handles_v2_dirs_legacy_toml_reserved_and_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let themes_dir = tmp.path().join("themes");
+        fs::create_dir_all(&themes_dir).unwrap();
+
+        // Reject unsafe and reserved slugs
+        assert!(remove_community_theme_in(&themes_dir, "").is_err());
+        assert!(remove_community_theme_in(&themes_dir, ".hidden").is_err());
+        assert!(remove_community_theme_in(&themes_dir, "../escape").is_err());
+        assert!(remove_community_theme_in(&themes_dir, "boxxy-dark").is_err());
+        assert!(remove_community_theme_in(&themes_dir, "boxxy-light").is_err());
+
+        // Missing slug is a no-op
+        remove_community_theme_in(&themes_dir, "nonexistent-theme").unwrap();
+
+        // V2 theme directory
+        let v2_dir = themes_dir.join("synth-dusk");
+        fs::create_dir_all(&v2_dir).unwrap();
+        fs::write(v2_dir.join("THEME.toml"), "[colors]\n").unwrap();
+        remove_community_theme_in(&themes_dir, "synth-dusk").unwrap();
+        assert!(!v2_dir.exists());
+
+        // Legacy v1 flat .toml file
+        let v1_file = themes_dir.join("pastel-mint.toml");
+        fs::write(&v1_file, "[colors]\n").unwrap();
+        remove_community_theme_in(&themes_dir, "pastel-mint").unwrap();
+        assert!(!v1_file.exists());
+
+        // Symlinked theme directory is unlinked without deleting target contents
+        #[cfg(unix)]
+        {
+            let external_dir = tmp.path().join("external-theme");
+            fs::create_dir_all(&external_dir).unwrap();
+            fs::write(external_dir.join("THEME.toml"), "[colors]\n").unwrap();
+            let linked = themes_dir.join("linked-theme");
+            std::os::unix::fs::symlink(&external_dir, &linked).unwrap();
+
+            remove_community_theme_in(&themes_dir, "linked-theme").unwrap();
+            assert!(!linked.exists());
+            assert!(external_dir.join("THEME.toml").is_file());
+        }
+    }
+}

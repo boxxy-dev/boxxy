@@ -1,6 +1,7 @@
 use crate::config::{AppThemeMode, ColorScheme, Settings};
 use crate::ui_utils::{
     PageHooks, VoidCallbackSlot, bind_mapped_poller, make_editable_color_dot, open_directory,
+    show_toast,
 };
 use adw::prelude::*;
 use boxxy_themes::ColorDot;
@@ -8,14 +9,16 @@ use boxxy_themes::app_theme::{
     ACCENT_PRESETS, ADWAITA_DARK_HIGHLIGHT, ADWAITA_DARK_SECONDARY, ADWAITA_DARK_WINDOW_BG,
     ADWAITA_LIGHT_HIGHLIGHT, ADWAITA_LIGHT_SECONDARY, ADWAITA_LIGHT_WINDOW_BG, AppThemeDefinition,
     adwaita_extra_colors, builtin_app_themes, discover_community_themes, ensure_app_themes_dir,
-    resolve_app_theme,
+    remove_community_theme, resolve_app_theme,
 };
 use gtk4 as gtk;
 use gtk4::glib;
 use libadwaita as adw;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
+
+type CommunityScanHook = Rc<RefCell<Option<Weak<dyn Fn(bool)>>>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ThemeRowAction {
@@ -429,12 +432,14 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
 
     // Asynchronously scan community themes off the GTK main thread
     let scan_in_flight = Rc::new(Cell::new(false));
+    let scan_hook: CommunityScanHook = Rc::new(RefCell::new(None));
     let trigger_community_scan: Rc<dyn Fn(bool)> = {
         let community_group = community_group.clone();
         let open_folder_row = open_folder_row;
         let community_rows = community_rows;
         let last_community_list = last_community_list.clone();
         let update_ui = update_selection_states;
+        let scan_hook = scan_hook.clone();
 
         Rc::new(move |force: bool| {
             if scan_in_flight.get() {
@@ -448,6 +453,7 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
             let last_community_list = last_community_list.clone();
             let update_ui = update_ui.clone();
             let scan_in_flight = scan_in_flight.clone();
+            let scan_hook = scan_hook.clone();
 
             glib::spawn_future_local(async move {
                 let discovered = boxxy_sys_utils::runtime()
@@ -506,6 +512,30 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
                         },
                     );
 
+                    let remove_btn = gtk::Button::builder()
+                        .icon_name("boxxy-user-trash-symbolic")
+                        .valign(gtk::Align::Center)
+                        .tooltip_text(format!("Remove {}", theme.name))
+                        .css_classes(["flat", "destructive-action"])
+                        .focus_on_click(false)
+                        .build();
+                    {
+                        let slug_remove = theme.id.clone();
+                        let name_remove = theme.name.clone();
+                        let was_dark = theme.is_dark;
+                        let scan_hook_remove = scan_hook.clone();
+                        remove_btn.connect_clicked(move |btn| {
+                            show_remove_theme_confirmation(
+                                btn,
+                                &slug_remove,
+                                &name_remove,
+                                was_dark,
+                                &scan_hook_remove,
+                            );
+                        });
+                    }
+                    row.add_suffix(&remove_btn);
+
                     community_group.add(&row);
                     community_rows
                         .borrow_mut()
@@ -525,6 +555,7 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
             });
         })
     };
+    *scan_hook.borrow_mut() = Some(Rc::downgrade(&trigger_community_scan));
 
     // Kick off initial non-blocking discovery and single-instance 500ms poll while mapped
     trigger_community_scan(true);
@@ -571,4 +602,112 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     });
 
     (sync, filter)
+}
+
+fn show_remove_theme_confirmation(
+    parent: &gtk::Button,
+    theme_slug: &str,
+    display_name: &str,
+    was_dark: bool,
+    scan_hook: &CommunityScanHook,
+) {
+    let current = Settings::load();
+    let is_active = current.app_theme_mode == AppThemeMode::Boxxy
+        && current.app_theme_id.eq_ignore_ascii_case(theme_slug);
+    let fallback_id = if was_dark {
+        "boxxy-dark"
+    } else {
+        "boxxy-light"
+    };
+    let fallback_name = if was_dark {
+        "Boxxy Dark"
+    } else {
+        "Boxxy Light"
+    };
+
+    let body = if is_active {
+        format!(
+            "{display_name} is currently your active Boxxy theme. Removing it will delete \
+             the theme package from your themes folder and switch back to {fallback_name}."
+        )
+    } else {
+        format!("Remove {display_name} from your local themes folder?")
+    };
+
+    let dialog = adw::AlertDialog::new(Some(&format!("Remove {display_name}?")), Some(&body));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("remove", "Remove");
+    dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let parent_weak = parent.downgrade();
+    let slug_owned = theme_slug.to_string();
+    let name_owned = display_name.to_string();
+    let scan_hook_clone = scan_hook.clone();
+
+    dialog.connect_response(None, move |_, response| {
+        if response != "remove" {
+            return;
+        }
+        if let Some(btn) = parent_weak.upgrade() {
+            btn.set_sensitive(false);
+        }
+
+        let parent_weak = parent_weak.clone();
+        let slug_for_io = slug_owned.clone();
+        let slug_for_check = slug_owned.clone();
+        let slug_for_notify = slug_owned.clone();
+        let name_for_toast = name_owned.clone();
+        let scan_hook_done = scan_hook_clone.clone();
+
+        glib::spawn_future_local(async move {
+            let res = boxxy_sys_utils::runtime()
+                .spawn_blocking(move || remove_community_theme(&slug_for_io))
+                .await;
+
+            match res {
+                Ok(Ok(())) => {
+                    let still_active = {
+                        let cur = Settings::load();
+                        cur.app_theme_mode == AppThemeMode::Boxxy
+                            && cur.app_theme_id.eq_ignore_ascii_case(&slug_for_check)
+                    };
+                    if still_active {
+                        Settings::update(|s| {
+                            s.app_theme_id = fallback_id.to_string();
+                            s.app_theme_mode = AppThemeMode::Boxxy;
+                        });
+                    }
+                    if let Some(svc) = boxxy_asset_updater::AssetUpdateService::try_global() {
+                        svc.notify_asset_mutated(&boxxy_asset_updater::AssetKey::new(
+                            "store.themes",
+                            &slug_for_notify,
+                        ));
+                    }
+                    if let Some(btn) = parent_weak.upgrade() {
+                        show_toast(&btn, &format!("Removed {name_for_toast}"));
+                    }
+                    if let Some(scan) = scan_hook_done.borrow().as_ref().and_then(Weak::upgrade) {
+                        scan(true);
+                    }
+                }
+                Ok(Err(e)) => {
+                    log::error!("Failed to remove theme '{slug_for_notify}': {e}");
+                    if let Some(btn) = parent_weak.upgrade() {
+                        btn.set_sensitive(true);
+                        show_toast(&btn, &format!("Failed to remove {name_for_toast}: {e}"));
+                    }
+                }
+                Err(e) => {
+                    log::error!("Remove theme task panicked: {e}");
+                    if let Some(btn) = parent_weak.upgrade() {
+                        btn.set_sensitive(true);
+                    }
+                }
+            }
+        });
+    });
+
+    dialog.present(Some(parent));
 }

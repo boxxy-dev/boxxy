@@ -18,7 +18,8 @@ pub use colors::{
 pub use community::{
     diagnose_themes_dir, discover_community_themes, discover_community_themes_in,
     ensure_app_themes_dir, get_app_themes_dir, invalidate_community_theme_cache,
-    parse_community_theme_toml, resolve_app_theme,
+    parse_community_theme_toml, remove_community_theme, remove_community_theme_in,
+    resolve_app_theme,
 };
 pub use manifest::{
     CUSTOM_THEME_OVERRIDES_FILE, RESERVED_THEME_SLUGS, RawThemeColorsToml,
