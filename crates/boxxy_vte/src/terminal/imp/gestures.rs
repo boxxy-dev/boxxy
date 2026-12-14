@@ -388,8 +388,9 @@ impl super::TerminalWidget {
         let state = backend.render_state.load();
         if let Some(text) = state.selection_text() {
             let widget = self.obj();
-            widget.display().primary_clipboard().set_text(&text);
-            widget.clipboard().set_text(&text);
+            self.osc52_clipboard_fallback.replace(None);
+            super::clipboard::set_clipboard_text_utf8(&widget.display().primary_clipboard(), &text);
+            super::clipboard::set_clipboard_text_utf8(&widget.clipboard(), &text);
         } else if state.selection_range.is_some() {
             backend.copy_selection(crate::engine::term::ClipboardType::Selection);
             backend.copy_selection(crate::engine::term::ClipboardType::Clipboard);

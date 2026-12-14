@@ -67,6 +67,7 @@ impl boxxy_keybindings::WindowShortcutHost for AppWindowShortcutHost {
         };
         match id {
             boxxy_keybindings::ShortcutId::Copy => tab.controller.active_pane_has_selection(),
+            boxxy_keybindings::ShortcutId::Paste => tab.controller.active_pane_has_clipboard_text(),
             boxxy_keybindings::ShortcutId::ClosePane
             | boxxy_keybindings::ShortcutId::ToggleMaximizePane
             | boxxy_keybindings::ShortcutId::EqualizeSplits => tab.controller.pane_count() > 1,

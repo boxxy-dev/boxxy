@@ -6,6 +6,7 @@ use gtk4::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+pub(crate) mod clipboard;
 mod dnd;
 mod gestures;
 pub(crate) mod kitty;
@@ -71,6 +72,8 @@ pub struct TerminalWidget {
     pub tui_drag_start: Cell<Option<(usize, usize)>>,
     pub tui_drag_end: Cell<Option<(usize, usize)>>,
     pub last_osc52_text: RefCell<Option<String>>,
+    pub osc52_clipboard_fallback: RefCell<Option<String>>,
+    pub clipboard_changed_handler: RefCell<Option<(gtk4::gdk::Clipboard, glib::SignalHandlerId)>>,
     pub fg_color: RefCell<Option<gtk4::gdk::RGBA>>,
     pub bg_color: RefCell<Option<gtk4::gdk::RGBA>>,
     pub palette: RefCell<Vec<gtk4::gdk::RGBA>>,
@@ -179,6 +182,8 @@ impl Default for TerminalWidget {
             tui_drag_start: Cell::new(None),
             tui_drag_end: Cell::new(None),
             last_osc52_text: RefCell::new(None),
+            osc52_clipboard_fallback: RefCell::new(None),
+            clipboard_changed_handler: RefCell::new(None),
             fg_color: RefCell::new(None),
             bg_color: RefCell::new(None),
             palette: RefCell::new(Vec::new()),
@@ -650,27 +655,22 @@ impl TerminalWidget {
                             }
                         }
                         Event::ClipboardStore(ty, text) => {
-                            if text.is_empty() {
-                                widget.imp().last_osc52_text.replace(None);
-                            } else {
-                                widget.imp().last_osc52_text.replace(Some(text.clone()));
-                            }
-                            let cb = if ty == crate::engine::term::ClipboardType::Selection {
-                                widget.display().primary_clipboard()
-                            } else {
-                                widget.clipboard()
-                            };
-                            cb.set_text(&text);
+                            widget.imp().handle_clipboard_store(&widget, ty, text);
                         }
                         Event::ClipboardLoad(ty, formatter) => {
-                            let cb = if ty == crate::engine::term::ClipboardType::Selection {
-                                widget.display().primary_clipboard()
-                            } else {
-                                widget.clipboard()
-                            };
+                            let (cb, fallback) =
+                                if ty == crate::engine::term::ClipboardType::Selection {
+                                    (widget.display().primary_clipboard(), None)
+                                } else {
+                                    (
+                                        widget.clipboard(),
+                                        widget.imp().osc52_clipboard_fallback.borrow().clone(),
+                                    )
+                                };
                             let widget_weak = widget.downgrade();
                             glib::spawn_future_local(async move {
-                                if let Ok(Some(text)) = cb.read_text_future().await
+                                if let Some(text) =
+                                    clipboard::read_clipboard_text_resilient(&cb, fallback).await
                                     && let Some(widget) = widget_weak.upgrade()
                                 {
                                     let response = formatter(&text);
@@ -824,8 +824,9 @@ impl TerminalWidget {
 
     pub(crate) fn copy_clipboard(&self) {
         if let Some(text) = self.selected_text() {
-            self.obj().display().primary_clipboard().set_text(&text);
-            self.obj().clipboard().set_text(&text);
+            self.osc52_clipboard_fallback.replace(None);
+            clipboard::set_clipboard_text_utf8(&self.obj().display().primary_clipboard(), &text);
+            clipboard::set_clipboard_text_utf8(&self.obj().clipboard(), &text);
             return;
         }
         if let Some(backend) = self.backend.borrow().as_ref() {
@@ -866,11 +867,26 @@ impl TerminalWidget {
         }
     }
 
+    pub(crate) fn has_clipboard_text(&self) -> bool {
+        let cb = self.obj().clipboard();
+        if clipboard::clipboard_has_text_format(&cb) {
+            return true;
+        }
+        !cb.is_local()
+            && !clipboard::clipboard_formats_non_empty(&cb.formats())
+            && self
+                .osc52_clipboard_fallback
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| !s.is_empty())
+    }
+
     pub(crate) fn paste_clipboard(&self) {
         let cb = self.obj().clipboard();
+        let fallback = self.osc52_clipboard_fallback.borrow().clone();
         let ow = self.obj().downgrade();
         glib::spawn_future_local(async move {
-            if let Ok(Some(text)) = cb.read_text_future().await
+            if let Some(text) = clipboard::read_clipboard_text_resilient(&cb, fallback).await
                 && !text.is_empty()
                 && let Some(w) = ow.upgrade()
             {
@@ -930,6 +946,7 @@ impl WidgetImpl for TerminalWidget {
 
     fn realize(&self) {
         self.parent_realize();
+        self.bind_clipboard_observer(&self.obj());
         if let Some(surface) = self.obj().native().and_then(|n| n.surface()) {
             let obj_weak = self.obj().downgrade();
             let id = surface.connect_notify_local(Some("scale"), move |_, _| {
@@ -961,6 +978,7 @@ impl WidgetImpl for TerminalWidget {
     }
 
     fn unrealize(&self) {
+        self.unbind_clipboard_observer();
         self.stop_autoscroll();
         self.obj().stop_cursor_blink();
         if let Some((surface, id)) = self.surface_scale_handler.borrow_mut().take() {

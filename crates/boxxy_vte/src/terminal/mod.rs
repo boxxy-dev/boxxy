@@ -148,6 +148,10 @@ impl TerminalWidget {
         self.imp().paste_clipboard();
     }
 
+    pub fn has_clipboard_text(&self) -> bool {
+        self.imp().has_clipboard_text()
+    }
+
     pub fn paste_text(&self, text: &str) {
         self.imp().paste_text(text);
     }
@@ -171,6 +175,7 @@ impl TerminalWidget {
         self.exit_vi_mode();
         let imp = self.imp();
         imp.last_osc52_text.replace(None);
+        imp.osc52_clipboard_fallback.replace(None);
         imp.tui_drag_start.set(None);
         imp.tui_drag_end.set(None);
         if let Some(backend) = imp.backend.borrow().as_ref() {
@@ -960,17 +965,21 @@ impl TerminalWidget {
     pub fn paste_primary(&self) {
         let primary = self.display().primary_clipboard();
         let fallback_cb = self.clipboard();
+        let osc52_fallback = self.imp().osc52_clipboard_fallback.borrow().clone();
         let obj_weak = self.downgrade();
         glib::spawn_future_local(async move {
-            let text_opt = match primary.read_text_future().await {
-                Ok(Some(text)) if !text.is_empty() => Some(text),
-                _ => match fallback_cb.read_text_future().await {
-                    Ok(Some(text)) if !text.is_empty() => Some(text),
-                    _ => None,
-                },
+            let text_opt = match imp::clipboard::read_clipboard_text_resilient(&primary, None).await
+            {
+                Some(text) if !text.is_empty() => Some(text),
+                _ => imp::clipboard::read_clipboard_text_resilient(&fallback_cb, osc52_fallback)
+                    .await
+                    .filter(|t| !t.is_empty()),
             };
             if let Some(text) = text_opt {
-                log::info!("Terminal: Pasting text from PRIMARY/fallback, len={}", text.len());
+                log::info!(
+                    "Terminal: Pasting text from PRIMARY/fallback, len={}",
+                    text.len()
+                );
                 if let Some(widget) = obj_weak.upgrade() {
                     widget.imp().paste_text(text.as_str());
                 }

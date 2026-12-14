@@ -497,23 +497,52 @@ impl TerminalBackend {
             .load()
             .mode
             .contains(crate::engine::term::TermMode::BRACKETED_PASTE);
-        let bytes = if bracketed {
-            let mut buf = Vec::with_capacity(text.len() + 12);
-            buf.extend_from_slice(b"\x1b[200~");
-            for &b in text.as_bytes() {
-                // Strip raw ESC bytes so pasted/dropped text cannot prematurely
-                // close `\x1b[201~` and escape bracketed-paste mode.
-                if b != 0x1b {
-                    buf.push(b);
-                }
-            }
-            buf.extend_from_slice(b"\x1b[201~");
-            buf
-        } else {
-            text.into_bytes()
-        };
-        self.write_to_pty(bytes);
+        self.write_to_pty(encode_paste_bytes(&text, bracketed));
     }
+}
+
+const XTERM_PASTE_STRIP_BYTES: &[u8] = &[
+    0x00, // NUL
+    0x08, // BS
+    0x05, // ENQ
+    0x04, // EOT
+    0x1B, // ESC
+    0x7F, // DEL
+    0x03, // VINTR (Ctrl+C)
+    0x1C, // VQUIT (Ctrl+\)
+    0x15, // VKILL (Ctrl+U)
+    0x1A, // VSUSP (Ctrl+Z)
+    0x11, // VSTART (Ctrl+Q)
+    0x13, // VSTOP (Ctrl+S)
+    0x17, // VWERASE (Ctrl+W)
+    0x16, // VLNEXT (Ctrl+V)
+    0x12, // VREPRINT (Ctrl+R)
+    0x0F, // VDISCARD (Ctrl+O)
+];
+
+/// Encodes `text` for terminal PTY paste using xterm/Ghostty sanitization rules:
+/// replaces dangerous C0 control bytes (ESC, NUL, EOT, VINTR, VSUSP, etc.) with
+/// spaces so pasted text can never close `\x1b[201~` or inject signals, wraps in
+/// `\x1b[200~...\x1b[201~` when `bracketed` is active, and translates `\n` to `\r`
+/// in unbracketed mode.
+pub(crate) fn encode_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(text.len() + if bracketed { 12 } else { 0 });
+    if bracketed {
+        buf.extend_from_slice(b"\x1b[200~");
+    }
+    for &b in text.as_bytes() {
+        if XTERM_PASTE_STRIP_BYTES.contains(&b) {
+            buf.push(b' ');
+        } else if !bracketed && b == b'\n' {
+            buf.push(b'\r');
+        } else {
+            buf.push(b);
+        }
+    }
+    if bracketed {
+        buf.extend_from_slice(b"\x1b[201~");
+    }
+    buf
 }
 
 impl Drop for TerminalBackend {
@@ -900,6 +929,18 @@ mod tests {
         assert_eq!(
             backend.render_state.load().selection_text().as_deref(),
             Some("needle-history")
+        );
+    }
+
+    #[test]
+    fn encode_paste_bytes_sanitizes_control_bytes_and_handles_bracketed_vs_plain_newlines() {
+        assert_eq!(
+            encode_paste_bytes("line1\nline2\x1b[201~\x03", true),
+            b"\x1b[200~line1\nline2 [201~ \x1b[201~"
+        );
+        assert_eq!(
+            encode_paste_bytes("line1\nline2\x00\x04", false),
+            b"line1\rline2  "
         );
     }
 }

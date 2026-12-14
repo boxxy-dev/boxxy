@@ -244,7 +244,11 @@ impl ShortcutId {
     pub const fn supports_performable(self) -> bool {
         matches!(
             self,
-            Self::Copy | Self::ClosePane | Self::ToggleMaximizePane | Self::EqualizeSplits
+            Self::Copy
+                | Self::Paste
+                | Self::ClosePane
+                | Self::ToggleMaximizePane
+                | Self::EqualizeSplits
         )
     }
 }

@@ -964,6 +964,10 @@ impl TerminalPaneComponent {
         self.inner.borrow().terminal.has_selection()
     }
 
+    pub fn has_clipboard_text(&self) -> bool {
+        self.inner.borrow().terminal.has_clipboard_text()
+    }
+
     pub fn show_claw_popover(&self, title: &str, message: &str, proposal: crate::TerminalProposal) {
         let (popover, _) = self.ensure_claw_ui_mounted();
         self.claw_indicator.hide();

@@ -246,6 +246,14 @@ impl TerminalComponent {
             .is_some_and(|p| p.controller.has_selection())
     }
 
+    pub fn active_pane_has_clipboard_text(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner
+            .panes
+            .get(&inner.active_pane_id)
+            .is_some_and(|p| p.controller.has_clipboard_text())
+    }
+
     pub fn show_bookmark_proposal(
         &self,
         name: &str,
