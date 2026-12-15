@@ -2,8 +2,9 @@ use crate::state::{AppInput, AppWindowInner};
 use crate::update::asset_updates::{
     ensure_asset_updater_initialized, teardown_active_toast_programmatically,
 };
+use boxxy_claw_protocol::skill_loader::is_skill_disabled;
 use boxxy_preferences::{AppThemeMode, Settings};
-use boxxy_store::StoreThemeHost;
+use boxxy_store::{StoreSkillHost, StoreThemeHost};
 use std::rc::Rc;
 
 fn build_store_theme_host() -> StoreThemeHost {
@@ -51,6 +52,49 @@ fn build_store_theme_host() -> StoreThemeHost {
     }
 }
 
+fn build_store_skill_host() -> StoreSkillHost {
+    StoreSkillHost {
+        query_enabled: Some(Rc::new(|slug, display_name| {
+            let s = Settings::load();
+            !is_skill_disabled(&s.disabled_skills, slug, display_name)
+        })),
+        set_enabled: Some(Rc::new(|slug, display_name, enabled| {
+            let slug_owned = slug.trim().to_string();
+            let name_owned = display_name.trim().to_string();
+            Settings::update(move |s| {
+                if enabled {
+                    s.disabled_skills.retain(|d| {
+                        let dt = d.trim();
+                        dt != slug_owned && dt != name_owned
+                    });
+                } else if !is_skill_disabled(&s.disabled_skills, &slug_owned, &name_owned) {
+                    s.disabled_skills.push(slug_owned.clone());
+                }
+            });
+        })),
+        on_skills_changed: Some(Rc::new(|removed| {
+            if let Some((removed_slug, removed_name)) = removed {
+                let slug_owned = removed_slug.trim().to_string();
+                let name_owned = removed_name.trim().to_string();
+                let was_disabled = {
+                    let s = Settings::load();
+                    is_skill_disabled(&s.disabled_skills, &slug_owned, &name_owned)
+                };
+                if was_disabled {
+                    Settings::update(move |s| {
+                        s.disabled_skills.retain(|d| {
+                            let dt = d.trim();
+                            dt != slug_owned && dt != name_owned
+                        });
+                    });
+                    return;
+                }
+            }
+            Settings::notify_changed();
+        })),
+    }
+}
+
 fn route_store_target(
     dialog: &boxxy_store::BoxxyStoreDialog,
     initial_tab: Option<&str>,
@@ -69,6 +113,14 @@ fn route_store_target(
         }
         return;
     }
+    if initial_tab == Some("skills") {
+        if let Some(slug) = focus_slug {
+            dialog.focus_skill(slug);
+        } else {
+            dialog.set_visible_tab("skills");
+        }
+        return;
+    }
     if let Some(tab) = initial_tab {
         dialog.set_visible_tab(tab);
     }
@@ -77,7 +129,7 @@ fn route_store_target(
     }
 }
 
-/// Opens the in-app **Boxxy Store** dialog (`Characters`, `Themes`, and `Asset Updates`),
+/// Opens the in-app **Boxxy Store** dialog (`Characters`, `Themes`, `Skills`, and `Asset Updates`),
 /// reusing any already-open instance on this window instead of stacking duplicate modal sheets.
 pub fn open_store_dialog(
     inner: &mut AppWindowInner,
@@ -102,6 +154,7 @@ pub fn open_store_dialog(
 
     let dialog = boxxy_store::BoxxyStoreDialog::new();
     dialog.set_theme_host(build_store_theme_host());
+    dialog.set_skill_host(build_store_skill_host());
 
     {
         let tx_prefs = inner.tx.clone();

@@ -1,9 +1,10 @@
 //! Local state scanner, `SemVer` compatibility guard, hardened `.tar.gz` extractor,
 //! atomic `RENAME_EXCHANGE` directory installer, and safe package uninstaller across
-//! Boxxy Store Characters and Themes.
+//! Boxxy Store Characters, Themes, and Skills.
 
 pub(crate) mod archive;
 pub mod characters;
+pub mod skills;
 pub mod themes;
 
 #[cfg(test)]
@@ -16,6 +17,12 @@ pub use characters::{
     has_any_non_reserved_installed_character_in, install_character_tarball,
     install_character_tarball_in, is_reserved_character_id, is_reserved_character_slug,
     remove_installed_character, remove_installed_character_in, validate_store_slug,
+};
+pub use skills::{
+    RESERVED_SKILL_SLUGS, classify_skill_catalog_items, classify_skill_catalog_items_in,
+    has_any_non_reserved_installed_skill, has_any_non_reserved_installed_skill_in,
+    install_skill_tarball, install_skill_tarball_in, remove_installed_skill,
+    remove_installed_skill_in, validate_skill_store_slug,
 };
 pub use themes::{
     RESERVED_THEME_SLUGS, classify_theme_catalog_items, classify_theme_catalog_items_in,

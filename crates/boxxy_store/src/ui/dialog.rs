@@ -5,16 +5,19 @@ use crate::installer::{
     InstallKind, classify_catalog_items, install_character_tarball, remove_installed_character,
 };
 use crate::schema::{
-    CANONICAL_CHARACTERS_WEB_URL, CANONICAL_STORE_WEB_URL, CANONICAL_THEMES_WEB_URL,
-    CharacterCatalogItem, CharactersCatalog, LocalInstallState,
+    CANONICAL_CHARACTERS_WEB_URL, CANONICAL_SKILLS_WEB_URL, CANONICAL_STORE_WEB_URL,
+    CANONICAL_THEMES_WEB_URL, CharacterCatalogItem, CharactersCatalog, LocalInstallState,
 };
 use crate::ui::banner::StoreTextureCache;
 use crate::ui::common::{
-    StatusFilter, StoreThemeHost, apply_row_badge, launch_directory, launch_uri, show_store_toast,
+    StatusFilter, StoreSkillHost, StoreThemeHost, apply_row_badge, launch_directory, launch_uri,
+    show_store_toast,
 };
 use crate::ui::detail::DetailView;
+use crate::ui::skills::SkillsTabController;
 use crate::ui::themes::ThemesTabController;
 use crate::ui::updates::UpdatesTabController;
+use boxxy_claw_protocol::skill_loader::get_skills_dir;
 use boxxy_themes::app_theme::ensure_app_themes_dir;
 use gtk4 as gtk;
 use gtk4::glib;
@@ -73,17 +76,20 @@ struct StoreDialogState {
     is_syncing_universe: Cell<bool>,
     theme_auto_updatable_count: Cell<u32>,
     theme_total_updates_count: Cell<u32>,
+    skill_auto_updatable_count: Cell<u32>,
+    skill_total_updates_count: Cell<u32>,
     on_catalog_mutated: VoidCallbackSlot,
     fallback_updates_badge: BadgeCallbackSlot,
 }
 
-/// Native GTK4 / Libadwaita Boxxy Store browser dialog (`Characters`, `Themes`, and `Asset Updates`).
+/// Native GTK4 / Libadwaita Boxxy Store browser dialog (`Characters`, `Themes`, `Skills`, and `Asset Updates`).
 #[derive(Clone)]
 pub struct BoxxyStoreDialog {
     dialog: adw::Dialog,
     main_stack: adw::ViewStack,
     state: Rc<StoreDialogState>,
     themes: Rc<ThemesTabController>,
+    skills: Rc<SkillsTabController>,
     updates: Rc<UpdatesTabController>,
 }
 
@@ -176,11 +182,20 @@ impl BoxxyStoreDialog {
             is_syncing_universe: Cell::new(false),
             theme_auto_updatable_count: Cell::new(0),
             theme_total_updates_count: Cell::new(0),
+            skill_auto_updatable_count: Cell::new(0),
+            skill_total_updates_count: Cell::new(0),
             on_catalog_mutated: Rc::new(RefCell::new(None)),
             fallback_updates_badge: RefCell::new(None),
         });
 
         let themes = ThemesTabController::from_builder(
+            &builder,
+            client.clone(),
+            &main_stack,
+            &toast_overlay,
+            &refresh_btn,
+        );
+        let skills = SkillsTabController::from_builder(
             &builder,
             client,
             &main_stack,
@@ -209,6 +224,27 @@ impl BoxxyStoreDialog {
                 }
             });
         }
+        {
+            let st_weak = Rc::downgrade(&state);
+            let skills_weak = Rc::downgrade(&skills);
+            skills.set_counters_changed_callback(move || {
+                if let (Some(st), Some(sk)) = (st_weak.upgrade(), skills_weak.upgrade()) {
+                    st.skill_auto_updatable_count.set(sk.auto_updatable_count());
+                    st.skill_total_updates_count.set(sk.total_updates_count());
+                    Self::sync_badges_and_counters(&st);
+                }
+            });
+        }
+        {
+            let st_weak = Rc::downgrade(&state);
+            skills.set_catalog_mutated_callback(move || {
+                if let Some(st) = st_weak.upgrade()
+                    && let Some(cb) = st.on_catalog_mutated.borrow().clone()
+                {
+                    cb();
+                }
+            });
+        }
 
         let updates = {
             let st_weak = Rc::downgrade(&state);
@@ -221,6 +257,12 @@ impl BoxxyStoreDialog {
             let on_focus_theme: Rc<dyn Fn(&str)> = Rc::new(move |slug| {
                 if let Some(th) = themes_weak.upgrade() {
                     th.focus_theme(slug);
+                }
+            });
+            let skills_weak = Rc::downgrade(&skills);
+            let on_focus_skill: Rc<dyn Fn(&str)> = Rc::new(move |slug| {
+                if let Some(sk) = skills_weak.upgrade() {
+                    sk.focus_skill(slug);
                 }
             });
             let stack_weak = main_stack.downgrade();
@@ -238,6 +280,7 @@ impl BoxxyStoreDialog {
                 &done_btn,
                 on_focus_character,
                 on_focus_theme,
+                on_focus_skill,
                 on_switch_tab,
             )
         };
@@ -255,6 +298,7 @@ impl BoxxyStoreDialog {
             &dialog,
             &state,
             &themes,
+            &skills,
             &updates,
             &banner_retry_btn,
             &error_retry_btn,
@@ -273,6 +317,7 @@ impl BoxxyStoreDialog {
             let refresh_weak = refresh_btn.downgrade();
             let st_weak = Rc::downgrade(&state);
             let themes_weak = Rc::downgrade(&themes);
+            let skills_weak = Rc::downgrade(&skills);
             let updates_weak = Rc::downgrade(&updates);
             main_stack.connect_visible_child_name_notify(move |stack| {
                 let visible = stack.visible_child_name();
@@ -281,6 +326,11 @@ impl BoxxyStoreDialog {
                     && let Some(th) = themes_weak.upgrade()
                 {
                     th.ensure_loaded();
+                }
+                if tab == Some("skills")
+                    && let Some(sk) = skills_weak.upgrade()
+                {
+                    sk.ensure_loaded();
                 }
                 if let Some(btn) = refresh_weak.upgrade() {
                     match tab {
@@ -294,6 +344,12 @@ impl BoxxyStoreDialog {
                             btn.set_visible(true);
                             btn.set_tooltip_text(Some("Refresh themes catalog from Boxxy Store"));
                             let busy = themes_weak.upgrade().is_some_and(|t| t.is_fetching());
+                            btn.set_sensitive(!busy);
+                        }
+                        Some("skills") => {
+                            btn.set_visible(true);
+                            btn.set_tooltip_text(Some("Refresh skills catalog from Boxxy Store"));
+                            let busy = skills_weak.upgrade().is_some_and(|sk| sk.is_fetching());
                             btn.set_sensitive(!busy);
                         }
                         Some("updates") => {
@@ -326,11 +382,12 @@ impl BoxxyStoreDialog {
             main_stack,
             state,
             themes,
+            skills,
             updates,
         }
     }
 
-    /// Selects the visible tab (`"characters"`, `"themes"`, or `"updates"`).
+    /// Selects the visible tab (`"characters"`, `"themes"`, `"skills"`, or `"updates"`).
     pub fn set_visible_tab(&self, tab_name: &str) {
         self.main_stack.set_visible_child_name(tab_name);
     }
@@ -360,16 +417,28 @@ impl BoxxyStoreDialog {
         self.themes.focus_theme(slug);
     }
 
+    /// Deep-links into the Skills catalog and focuses `slug` (triggering the initial catalog
+    /// fetch if needed).
+    pub fn focus_skill(&self, slug: &str) {
+        self.skills.focus_skill(slug);
+    }
+
     /// Wires decoupled host callbacks for inspecting and applying active Boxxy app themes
     /// and terminal ANSI palettes.
     pub fn set_theme_host(&self, host: StoreThemeHost) {
         self.themes.set_theme_host(host);
     }
 
-    /// Refreshes active-theme and active-palette badges when preferences change externally
-    /// while the Store dialog is open.
+    /// Wires decoupled host callbacks for inspecting and toggling `Settings.disabled_skills`.
+    pub fn set_skill_host(&self, host: StoreSkillHost) {
+        self.skills.set_skill_host(host);
+    }
+
+    /// Refreshes active-theme, active-palette, and enabled-skill badges when preferences change
+    /// externally while the Store dialog is open.
     pub fn notify_external_settings_changed(&self) {
         self.themes.refresh_active_theme_ui();
+        self.skills.refresh_skill_enabled_ui();
     }
 
     fn sync_footer_links_for_tab(state: &StoreDialogState, tab: Option<&str>) {
@@ -384,6 +453,18 @@ impl BoxxyStoreDialog {
                     .set_label("Open Themes Folder");
                 state.open_folder_link_lbl.set_tooltip_text(Some(
                     "Open your local themes directory in your file manager",
+                ));
+            }
+            Some("skills") => {
+                state.store_footer_links_box.set_visible(true);
+                state
+                    .browse_web_link_lbl
+                    .set_label("Browse boxxy.dev/store/skills ↗");
+                state
+                    .open_folder_link_lbl
+                    .set_label("Open Skills Folder");
+                state.open_folder_link_lbl.set_tooltip_text(Some(
+                    "Open your local skills directory in your file manager",
                 ));
             }
             Some("updates") => {
@@ -479,6 +560,7 @@ impl BoxxyStoreDialog {
         dialog: &adw::Dialog,
         state: &Rc<StoreDialogState>,
         themes: &Rc<ThemesTabController>,
+        skills: &Rc<SkillsTabController>,
         updates: &Rc<UpdatesTabController>,
         banner_retry_btn: &gtk::Button,
         error_retry_btn: &gtk::Button,
@@ -500,6 +582,7 @@ impl BoxxyStoreDialog {
         {
             let st_weak = Rc::downgrade(state);
             let themes_weak = Rc::downgrade(themes);
+            let skills_weak = Rc::downgrade(skills);
             let updates_weak = Rc::downgrade(updates);
             refresh_btn.connect_clicked(move |_| {
                 let active_tab = st_weak
@@ -514,6 +597,11 @@ impl BoxxyStoreDialog {
                     Some("themes") => {
                         if let Some(th) = themes_weak.upgrade() {
                             th.trigger_fetch(true);
+                        }
+                    }
+                    Some("skills") => {
+                        if let Some(sk) = skills_weak.upgrade() {
+                            sk.trigger_fetch(true);
                         }
                     }
                     Some("characters") => {
@@ -656,19 +744,29 @@ impl BoxxyStoreDialog {
             });
         }
 
-        // Tab-aware Batch Update All button (Characters vs Themes)
+        // Tab-aware Batch Update All button (Characters vs Themes vs Skills)
         {
             let st_weak = Rc::downgrade(state);
             let themes_weak = Rc::downgrade(themes);
+            let skills_weak = Rc::downgrade(skills);
             update_all_btn.connect_clicked(move |_| {
                 let Some(st) = st_weak.upgrade() else {
                     return;
                 };
-                if st.main_stack.visible_child_name().as_deref() == Some("themes") {
-                    if let Some(th) = themes_weak.upgrade() {
-                        th.run_update_all();
+                match st.main_stack.visible_child_name().as_deref() {
+                    Some("themes") => {
+                        if let Some(th) = themes_weak.upgrade() {
+                            th.run_update_all();
+                        }
+                        return;
                     }
-                    return;
+                    Some("skills") => {
+                        if let Some(sk) = skills_weak.upgrade() {
+                            sk.run_update_all();
+                        }
+                        return;
+                    }
+                    _ => {}
                 }
                 let candidates: Vec<CharacterCatalogItem> = {
                     let rows = st.rows.borrow();
@@ -705,6 +803,7 @@ impl BoxxyStoreDialog {
                     .and_then(|st| st.main_stack.visible_child_name());
                 let target_url = match tab.as_deref() {
                     Some("themes") => CANONICAL_THEMES_WEB_URL,
+                    Some("skills") => CANONICAL_SKILLS_WEB_URL,
                     Some("characters") => CANONICAL_CHARACTERS_WEB_URL,
                     _ => CANONICAL_STORE_WEB_URL,
                 };
@@ -720,31 +819,44 @@ impl BoxxyStoreDialog {
                 let Some(st) = st_weak.upgrade() else {
                     return;
                 };
-                let on_themes = st.main_stack.visible_child_name().as_deref() == Some("themes");
-                if on_themes {
-                    let lbl_weak = lbl_for_dir.downgrade();
-                    let st_inner = Rc::downgrade(&st);
-                    glib::spawn_future_local(async move {
-                        let dir = boxxy_sys_utils::runtime()
-                            .spawn_blocking(ensure_app_themes_dir)
-                            .await
-                            .unwrap_or_else(|_| boxxy_sys_utils::get_config_dir().join("themes"));
-                        if let Some(lbl) = lbl_weak.upgrade() {
-                            launch_directory(&lbl, dir, move |msg| {
+                let visible_tab = st.main_stack.visible_child_name();
+                match visible_tab.as_deref() {
+                    Some("themes") => {
+                        let lbl_weak = lbl_for_dir.downgrade();
+                        let st_inner = Rc::downgrade(&st);
+                        glib::spawn_future_local(async move {
+                            let dir = boxxy_sys_utils::runtime()
+                                .spawn_blocking(ensure_app_themes_dir)
+                                .await
+                                .unwrap_or_else(|_| boxxy_sys_utils::get_config_dir().join("themes"));
+                            if let Some(lbl) = lbl_weak.upgrade() {
+                                launch_directory(&lbl, dir, move |msg| {
+                                    if let Some(s) = st_inner.upgrade() {
+                                        show_store_toast(&s.toast_overlay, msg);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    Some("skills") => {
+                        let st_inner = Rc::downgrade(&st);
+                        launch_directory(&lbl_for_dir, get_skills_dir(), move |msg| {
+                            if let Some(s) = st_inner.upgrade() {
+                                show_store_toast(&s.toast_overlay, msg);
+                            }
+                        });
+                    }
+                    _ => {
+                        if let Ok(dir) = boxxy_claw_protocol::character_loader::get_characters_dir()
+                        {
+                            let st_inner = Rc::downgrade(&st);
+                            launch_directory(&lbl_for_dir, dir, move |msg| {
                                 if let Some(s) = st_inner.upgrade() {
                                     show_store_toast(&s.toast_overlay, msg);
                                 }
                             });
                         }
-                    });
-                } else if let Ok(dir) = boxxy_claw_protocol::character_loader::get_characters_dir()
-                {
-                    let st_inner = Rc::downgrade(&st);
-                    launch_directory(&lbl_for_dir, dir, move |msg| {
-                        if let Some(s) = st_inner.upgrade() {
-                            show_store_toast(&s.toast_overlay, msg);
-                        }
-                    });
+                    }
                 }
             });
             open_chars_folder_link_lbl.add_controller(click);
@@ -1023,13 +1135,16 @@ impl BoxxyStoreDialog {
         }
 
         if let Some(cb) = state.fallback_updates_badge.borrow().clone() {
-            cb(updates_count.saturating_add(state.theme_total_updates_count.get()));
+            cb(updates_count
+                .saturating_add(state.theme_total_updates_count.get())
+                .saturating_add(state.skill_total_updates_count.get()));
         }
 
         let visible_tab = state.main_stack.visible_child_name();
         let tab_auto_updatable = match visible_tab.as_deref() {
             Some("characters") => auto_updatable_count,
             Some("themes") => state.theme_auto_updatable_count.get(),
+            Some("skills") => state.skill_auto_updatable_count.get(),
             _ => 0,
         };
         if tab_auto_updatable >= 2 {
@@ -1458,6 +1573,16 @@ mod tests {
         assert!(builder.object::<gtk::Button>("theme_install_only_btn").is_some());
         assert!(builder.object::<gtk::Box>("theme_pairing_box").is_some());
         assert!(builder.object::<adw::WrapBox>("theme_swatches_wrap").is_some());
+        assert!(builder.object::<adw::ViewStackPage>("skills_stack_page").is_some());
+        assert!(builder.object::<gtk::Stack>("skills_body_stack").is_some());
+        assert!(builder.object::<gtk::ListBox>("skills_list").is_some());
+        assert!(builder.object::<gtk::DropDown>("skills_category_dropdown").is_some());
+        assert!(builder.object::<gtk::Button>("skill_primary_action_btn").is_some());
+        assert!(builder.object::<gtk::Button>("skill_toggle_enable_btn").is_some());
+        assert!(builder.object::<gtk::Button>("skill_remove_btn").is_some());
+        assert!(builder.object::<gtk::Button>("skill_open_folder_btn").is_some());
+        assert!(builder.object::<adw::WrapBox>("skill_triggers_wrap").is_some());
+        assert!(builder.object::<gtk::Label>("skill_instructions_lbl").is_some());
         assert!(builder.object::<adw::ViewStackPage>("updates_stack_page").is_some());
         assert!(builder.object::<gtk::Stack>("updates_state_stack").is_some());
         assert!(builder.object::<gtk::Box>("updates_groups_container").is_some());

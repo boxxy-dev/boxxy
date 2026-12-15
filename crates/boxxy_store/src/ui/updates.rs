@@ -3,7 +3,8 @@
 //! Displays and applies updates across all registered [`boxxy_asset_updater::AssetUpdateProvider`]s
 //! (Boxxy Store packages, Desktop Integrations, and future add-ons) directly inside `BoxxyStoreDialog`.
 
-use crate::schema::ThemeCatalogItem;
+use crate::schema::{SkillCatalogItem, ThemeCatalogItem};
+use crate::ui::common::skill_category_icon_name;
 use boxxy_asset_updater::{
     AssetCategory, AssetIcon, AssetKey, AssetUpdateEvent, AssetUpdateService, AvailableAssetUpdate,
     CheckTrigger, ManualManageTarget, PostUpdateAction,
@@ -65,6 +66,7 @@ pub(super) struct UpdatesTabController {
 
     on_focus_character: Rc<dyn Fn(&str)>,
     on_focus_theme: Rc<dyn Fn(&str)>,
+    on_focus_skill: Rc<dyn Fn(&str)>,
     on_switch_tab: Rc<dyn Fn(&str)>,
     on_open_preferences_page: StringCallbackSlot,
     on_tab_visited: VoidCallbackSlot,
@@ -81,6 +83,7 @@ impl UpdatesTabController {
         done_btn: &gtk::Button,
         on_focus_character: Rc<dyn Fn(&str)>,
         on_focus_theme: Rc<dyn Fn(&str)>,
+        on_focus_skill: Rc<dyn Fn(&str)>,
         on_switch_tab: Rc<dyn Fn(&str)>,
     ) -> Rc<Self> {
         let updates_stack_page: adw::ViewStackPage = builder.object("updates_stack_page").unwrap();
@@ -115,6 +118,7 @@ impl UpdatesTabController {
             visited: Cell::new(false),
             on_focus_character,
             on_focus_theme,
+            on_focus_skill,
             on_switch_tab,
             on_open_preferences_page: Rc::new(RefCell::new(None)),
             on_tab_visited: Rc::new(RefCell::new(None)),
@@ -463,6 +467,14 @@ impl UpdatesTabController {
             grid.attach(&ColorDot::new(dots[2], 13), 0, 1, 1, 1);
             grid.attach(&ColorDot::new(dots[3], 13), 1, 1, 1, 1);
             row.add_prefix(&grid);
+        } else if item.category == AssetCategory::StoreSkills
+            && let Ok(skill_item) =
+                serde_json::from_value::<SkillCatalogItem>(item.provider_payload.clone())
+        {
+            let img = gtk::Image::from_icon_name(skill_category_icon_name(&skill_item.category));
+            img.set_pixel_size(24);
+            img.set_valign(gtk::Align::Center);
+            row.add_prefix(&img);
         } else if let AssetIcon::Symbolic(icon_name) = item.icon {
             let img = gtk::Image::from_icon_name(icon_name);
             img.set_pixel_size(24);
@@ -473,12 +485,15 @@ impl UpdatesTabController {
         row.add_prefix(&checkbox);
 
         if item.has_local_modifications {
+            let mod_tooltip = if item.category == AssetCategory::StoreSkills {
+                "Local skill files were edited. Updating replaces SKILL.md and manifest.toml with the new Store version."
+            } else {
+                "Local package files were edited. Updating replaces package files while preserving custom color and custom avatar overrides."
+            };
             let mod_badge = gtk::Label::builder()
                 .label("Locally modified")
                 .valign(gtk::Align::Center)
-                .tooltip_text(
-                    "Local package files were edited. Updating replaces package files while preserving custom color and custom avatar overrides.",
-                )
+                .tooltip_text(mod_tooltip)
                 .css_classes(["model-badge-broken"])
                 .build();
             row.add_suffix(&mod_badge);
@@ -666,14 +681,17 @@ impl UpdatesTabController {
         ctrl: &Rc<Self>,
         row_rc: &Rc<UpdateRowWidgets>,
     ) {
+        let body = if row_rc.update.category == AssetCategory::StoreSkills {
+            "Local skill files were modified. Updating will replace SKILL.md and manifest.toml with the new Store version."
+        } else {
+            "Local package files were modified. Updating will replace package files with the new version while preserving custom color and custom avatar overrides."
+        };
         let alert = adw::AlertDialog::new(
             Some(&format!(
                 "Overwrite Local Edits to {}?",
                 row_rc.update.display_name
             )),
-            Some(
-                "Local package files were modified. Updating will replace package files with the new version while preserving custom color and custom avatar overrides.",
-            ),
+            Some(body),
         );
         alert.add_response("cancel", "Cancel");
         alert.add_response("update", "Update Anyway");
@@ -755,6 +773,9 @@ impl UpdatesTabController {
             }
             ManualManageTarget::BoxxyStoreThemes { slug } => {
                 (self.on_focus_theme)(slug);
+            }
+            ManualManageTarget::BoxxyStoreSkills { slug } => {
+                (self.on_focus_skill)(slug);
             }
             ManualManageTarget::PreferencesPage { page_id } => {
                 self.open_preferences_page(page_id);

@@ -1,6 +1,6 @@
 //! Cache & asset hygiene for `+doctor`: finds files Boxxy wrote that nothing references
-//! anymore (generated images, Store artwork, interrupted Store installs across characters &
-//! themes, and terminal backgrounds) and, with `+doctor --clean`, deletes them permanently.
+//! anymore (generated images, Store artwork, interrupted Store installs across characters,
+//! themes & skills, and terminal backgrounds) and, with `+doctor --clean`, deletes them permanently.
 //!
 //! Safety rule: when in doubt, keep. A category whose reference source cannot be read
 //! (database, Store catalog JSONs, `settings.json`) is skipped entirely, recently modified
@@ -53,6 +53,10 @@ impl AssetCategory {
                     .join("characters")
                     .join(".store-staging"),
                 config_dir.join("themes").join(".store-staging"),
+                config_dir
+                    .join("boxxyclaw")
+                    .join("skills")
+                    .join(".store-staging"),
             ],
             Self::Backgrounds => vec![config_dir.join("backgrounds")],
         }
@@ -635,15 +639,17 @@ mod tests {
     }
 
     #[test]
-    fn store_staging_flags_and_cleans_old_install_directories_across_characters_and_themes() {
+    fn store_staging_flags_and_cleans_old_install_directories_across_characters_themes_and_skills() {
         let dir = tempfile::tempdir().unwrap();
         let staging_dirs = AssetCategory::StoreStaging.dirs(dir.path());
         let chars_staging = &staging_dirs[0];
         let themes_staging = &staging_dirs[1];
+        let skills_staging = &staging_dirs[2];
 
         write(&chars_staging.join("op-1").join("nested").join("AVATAR.png"), 30);
         write(&chars_staging.join("op-1").join("CHARACTER.toml"), 12);
         write(&themes_staging.join("op-2").join("yaru-dark").join("THEME.toml"), 18);
+        write(&skills_staging.join("op-3").join("git-coach").join("SKILL.md"), 24);
 
         let scan = scan_assets(dir.path(), later(), no_generated, Ok(None));
         let staged: Vec<_> = scan
@@ -651,22 +657,23 @@ mod tests {
             .iter()
             .filter(|(c, _)| *c == AssetCategory::StoreStaging)
             .collect();
-        assert_eq!(staged.len(), 2);
+        assert_eq!(staged.len(), 3);
         assert!(staged.iter().all(|(_, e)| e.is_dir));
         let total_bytes: u64 = staged.iter().map(|(_, e)| e.bytes).sum();
-        assert_eq!(total_bytes, 60);
+        assert_eq!(total_bytes, 84);
 
         // An install that is still in progress (fresh) is kept.
         let fresh_scan = scan_assets(dir.path(), SystemTime::now(), no_generated, Ok(None));
         assert!(orphan_names(&fresh_scan, AssetCategory::StoreStaging).is_empty());
 
-        // Cleaning removes both staging trees safely.
+        // Cleaning removes all three staging trees safely.
         let report = clean_assets(dir.path(), &scan);
-        assert_eq!(report.removed, 2);
-        assert_eq!(report.freed, 60);
+        assert_eq!(report.removed, 3);
+        assert_eq!(report.freed, 84);
         assert!(report.failures.is_empty());
         assert!(!chars_staging.join("op-1").exists());
         assert!(!themes_staging.join("op-2").exists());
+        assert!(!skills_staging.join("op-3").exists());
     }
 
     #[test]

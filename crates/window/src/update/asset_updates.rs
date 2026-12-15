@@ -44,19 +44,21 @@ pub fn ensure_asset_updater_initialized() -> &'static Arc<AssetUpdateService> {
     let registry = AssetUpdateRegistry::builder()
         .register(boxxy_store::StoreCharactersProvider::new())
         .register(boxxy_store::StoreThemesProvider::new())
+        .register(boxxy_store::StoreSkillsProvider::new())
         .register(boxxy_preferences::GnomeMcpProvider::new())
         .register(boxxy_preferences::GnomeCompanionProvider::new())
         .build();
     let svc = AssetUpdateService::init_global(registry);
 
-    // Whenever a Boxxy Store theme update completes (background or Asset Updates tab),
-    // broadcast `Settings::notify_changed()` once so open windows re-apply updated tokens live.
+    // Whenever a Boxxy Store theme or skill update completes (background or Asset Updates tab),
+    // broadcast `Settings::notify_changed()` once so open windows & Preferences refresh live.
     let mut rx = svc.subscribe();
     boxxy_sys_utils::runtime().spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(boxxy_asset_updater::AssetUpdateEvent::AssetApplied { key, .. })
-                    if key.provider_id == boxxy_store::STORE_THEMES_PROVIDER_ID =>
+                    if key.provider_id == boxxy_store::STORE_THEMES_PROVIDER_ID
+                        || key.provider_id == boxxy_store::STORE_SKILLS_PROVIDER_ID =>
                 {
                     boxxy_preferences::Settings::notify_changed();
                 }

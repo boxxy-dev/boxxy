@@ -1,5 +1,5 @@
 //! Shared UI filter enums, badge styling, portal-safe URI/folder launchers, and
-//! decoupled [`StoreThemeHost`] integration callbacks for `BoxxyStoreDialog`.
+//! decoupled [`StoreThemeHost`] / [`StoreSkillHost`] integration callbacks for `BoxxyStoreDialog`.
 
 use crate::schema::LocalInstallState;
 use gtk4 as gtk;
@@ -67,6 +67,92 @@ impl StoreThemeHost {
             let (_, _, active_pal) = q();
             active_pal.trim().eq_ignore_ascii_case(palette_name.trim())
         })
+    }
+}
+
+/// Query callback returning `true` when the installed skill (`slug`, `display_name`) is enabled
+/// (i.e. NOT listed in `Settings.disabled_skills`).
+pub type QuerySkillEnabledFn = Rc<dyn Fn(&str, &str) -> bool>;
+/// Callback toggling whether an installed skill (`slug`, `display_name`) is enabled.
+pub type SetSkillEnabledFn = Rc<dyn Fn(&str, &str, bool)>;
+/// Callback notifying the host after a skill package is installed/updated (`None`) or
+/// removed (`Some((slug, display_name))`) so `disabled_skills` can be pruned and changes broadcast.
+pub type SkillsChangedFn = Rc<dyn Fn(Option<(&str, &str)>)>;
+
+/// Decoupled host integration callbacks allowing `BoxxyStoreDialog` to inspect and toggle
+/// `Settings.disabled_skills` without `boxxy-store` depending on `boxxy-preferences`.
+#[derive(Clone, Default)]
+pub struct StoreSkillHost {
+    /// Returns `true` if the skill (`local_slug`, `display_name`) is currently enabled.
+    pub query_enabled: Option<QuerySkillEnabledFn>,
+    /// Enables or disables the skill (`local_slug`, `display_name`, `enabled`).
+    pub set_enabled: Option<SetSkillEnabledFn>,
+    /// Invoked after a skill package is installed/updated (`None`) or removed (`Some((slug, display_name))`).
+    pub on_skills_changed: Option<SkillsChangedFn>,
+}
+
+impl StoreSkillHost {
+    #[must_use]
+    pub fn is_skill_enabled(&self, slug: &str, display_name: &str) -> bool {
+        self.query_enabled
+            .as_ref()
+            .is_none_or(|q| q(slug, display_name))
+    }
+}
+
+pub(super) fn skill_category_icon_name(category_slug: &str) -> &'static str {
+    match category_slug.trim() {
+        "development" => "boxxy-git-branch-symbolic",
+        "devops" => "boxxy-build-circle-symbolic",
+        "linux" => "boxxy-tui-symbolic",
+        "workflow" => "boxxy-running-symbolic",
+        "productivity" => "boxxy-user-bookmarks-symbolic",
+        "security" => "boxxy-lock-symbolic",
+        "creative" => "boxxy-appearance-symbolic",
+        _ => "boxxy-brain-symbolic",
+    }
+}
+
+pub(super) fn apply_skill_row_badge(
+    badge: &gtk::Label,
+    state: &LocalInstallState,
+    is_busy: bool,
+    is_enabled: bool,
+    has_enable_host: bool,
+) {
+    badge.remove_css_class("model-badge-default");
+    badge.remove_css_class("model-badge-custom");
+    badge.remove_css_class("boxxy-badge-highlight");
+
+    if is_busy {
+        badge.set_label("…");
+        badge.add_css_class("model-badge-custom");
+        badge.set_visible(true);
+        return;
+    }
+
+    match state {
+        LocalInstallState::NotInstalled | LocalInstallState::Incompatible { .. } => {
+            badge.set_visible(false);
+        }
+        LocalInstallState::Installed { .. } => {
+            if !has_enable_host {
+                badge.set_label("Installed");
+                badge.add_css_class("model-badge-default");
+            } else if is_enabled {
+                badge.set_label("Enabled");
+                badge.add_css_class("model-badge-custom");
+            } else {
+                badge.set_label("Disabled");
+                badge.add_css_class("model-badge-default");
+            }
+            badge.set_visible(true);
+        }
+        LocalInstallState::UpdateAvailable { .. } => {
+            badge.set_label("Update");
+            badge.add_css_class("boxxy-badge-highlight");
+            badge.set_visible(true);
+        }
     }
 }
 

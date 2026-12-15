@@ -18,7 +18,7 @@
             <property name="orientation">vertical</property>
             <property name="spacing">0</property>
 
-            <!-- HeaderBar with Centered ViewSwitcher (Characters | Themes | Asset Updates) -->
+            <!-- HeaderBar with Centered ViewSwitcher (Characters | Themes | Skills | Asset Updates) -->
             <child>
               <object class="AdwHeaderBar">
                 <style>
@@ -1111,7 +1111,590 @@
                   </object>
                 </child>
 
-                <!-- Page 3: Unified Asset Updates (Store Packages and Desktop Integrations) -->
+                <!-- Page 3: Skills Store -->
+                <child>
+                  <object class="AdwViewStackPage" id="skills_stack_page">
+                    <property name="name">skills</property>
+                    <property name="title">Skills</property>
+                    <property name="icon-name">boxxy-brain-symbolic</property>
+                    <property name="child">
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">10</property>
+                        <property name="margin-start">18</property>
+                        <property name="margin-end">18</property>
+                        <property name="margin-top">4</property>
+                        <property name="margin-bottom">6</property>
+                        <property name="vexpand">true</property>
+
+                        <!-- Offline / Notice Banner -->
+                        <child>
+                          <object class="GtkBox" id="skills_status_banner">
+                            <style>
+                              <class name="model-broken-banner"/>
+                            </style>
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">8</property>
+                            <property name="visible">false</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon-name">boxxy-dialog-warning-symbolic</property>
+                                <property name="pixel-size">15</property>
+                                <property name="valign">center</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="skills_status_banner_lbl">
+                                <property name="use-markup">false</property>
+                                <property name="xalign">0</property>
+                                <property name="hexpand">true</property>
+                                <property name="wrap">true</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="skills_banner_retry_btn">
+                                <style>
+                                  <class name="flat"/>
+                                </style>
+                                <property name="label">Retry</property>
+                                <property name="valign">center</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Search and Filter Toolbar -->
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">10</property>
+                            <child>
+                              <object class="AdwToggleGroup" id="skills_status_filter_group">
+                                <property name="homogeneous">false</property>
+                                <property name="valign">center</property>
+                                <property name="halign">start</property>
+                                <property name="active-name">all</property>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">all</property>
+                                    <property name="label">All</property>
+                                    <property name="tooltip">Show all community skills</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">installed</property>
+                                    <property name="label">Installed</property>
+                                    <property name="tooltip">Show installed store skills</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwToggle">
+                                    <property name="name">updates</property>
+                                    <property name="label">Updates</property>
+                                    <property name="tooltip">Show installed skills with updates available</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkSearchEntry" id="skills_search_entry">
+                                <property name="hexpand">true</property>
+                                <property name="valign">center</property>
+                                <property name="placeholder-text">Search skills, triggers, categories, authors, or tags…</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkDropDown" id="skills_category_dropdown">
+                                <property name="valign">center</property>
+                                <property name="halign">end</property>
+                                <property name="hexpand">false</property>
+                                <property name="tooltip-text">Filter by skill category</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Skills Body Stack (loading | error | content) -->
+                        <child>
+                          <object class="GtkStack" id="skills_body_stack">
+                            <property name="vexpand">true</property>
+                            <property name="hexpand">true</property>
+                            <property name="transition-type">crossfade</property>
+                            <property name="transition-duration">140</property>
+
+                            <!-- Loading State -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">loading</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <style>
+                                      <class name="model-override-card"/>
+                                    </style>
+                                    <property name="orientation">vertical</property>
+                                    <property name="spacing">12</property>
+                                    <property name="valign">fill</property>
+                                    <property name="halign">fill</property>
+                                    <property name="vexpand">true</property>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">vertical</property>
+                                        <property name="spacing">10</property>
+                                        <property name="valign">center</property>
+                                        <property name="halign">center</property>
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="GtkSpinner">
+                                            <property name="spinning">true</property>
+                                            <property name="width-request">28</property>
+                                            <property name="height-request">28</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <style>
+                                              <class name="dim-label"/>
+                                            </style>
+                                            <property name="label">Loading Boxxy Store skills…</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+
+                            <!-- Error State -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">error</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <style>
+                                      <class name="model-override-card"/>
+                                    </style>
+                                    <property name="orientation">vertical</property>
+                                    <property name="spacing">12</property>
+                                    <property name="vexpand">true</property>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">vertical</property>
+                                        <property name="spacing">10</property>
+                                        <property name="valign">center</property>
+                                        <property name="halign">center</property>
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="GtkImage">
+                                            <property name="icon-name">boxxy-dialog-warning-symbolic</property>
+                                            <property name="pixel-size">36</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <style>
+                                              <class name="title-3"/>
+                                            </style>
+                                            <property name="label">Could Not Load Boxxy Skills</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel" id="skills_error_detail_lbl">
+                                            <style>
+                                              <class name="dim-label"/>
+                                            </style>
+                                            <property name="use-markup">false</property>
+                                            <property name="wrap">true</property>
+                                            <property name="justify">center</property>
+                                            <property name="max-width-chars">58</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="skills_error_retry_btn">
+                                            <style>
+                                              <class name="suggested-action"/>
+                                              <class name="pill"/>
+                                            </style>
+                                            <property name="label">Try Again</property>
+                                            <property name="halign">center</property>
+                                            <property name="margin-top">4</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+
+                            <!-- Master-Detail Content -->
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">content</property>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <property name="orientation">horizontal</property>
+                                    <property name="spacing">12</property>
+                                    <property name="vexpand">true</property>
+                                    <property name="hexpand">true</property>
+
+                                    <!-- Left Skills List -->
+                                    <child>
+                                      <object class="GtkStack" id="skills_list_stack">
+                                        <style>
+                                          <class name="model-character-list-frame"/>
+                                        </style>
+                                        <property name="width-request">300</property>
+                                        <property name="hexpand">false</property>
+                                        <property name="hhomogeneous">true</property>
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="GtkStackPage">
+                                            <property name="name">list</property>
+                                            <property name="child">
+                                              <object class="GtkScrolledWindow">
+                                                <property name="hscrollbar-policy">external</property>
+                                                <property name="vscrollbar-policy">automatic</property>
+                                                <property name="propagate-natural-width">false</property>
+                                                <property name="min-content-width">300</property>
+                                                <property name="max-content-width">300</property>
+                                                <property name="vexpand">true</property>
+                                                <child>
+                                                  <object class="GtkListBox" id="skills_list">
+                                                    <style>
+                                                      <class name="navigation-sidebar"/>
+                                                      <class name="model-character-list"/>
+                                                    </style>
+                                                    <property name="selection-mode">single</property>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkStackPage">
+                                            <property name="name">empty</property>
+                                            <property name="child">
+                                              <object class="GtkBox">
+                                                <property name="orientation">vertical</property>
+                                                <property name="spacing">8</property>
+                                                <property name="valign">center</property>
+                                                <property name="halign">center</property>
+                                                <property name="margin-start">16</property>
+                                                <property name="margin-end">16</property>
+                                                <child>
+                                                  <object class="GtkLabel" id="skills_empty_list_lbl">
+                                                    <style>
+                                                      <class name="dim-label"/>
+                                                    </style>
+                                                    <property name="label">No skills match your current filter.</property>
+                                                    <property name="wrap">true</property>
+                                                    <property name="max-width-chars">24</property>
+                                                    <property name="justify">center</property>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+
+                                    <!-- Right Skill Detail Card -->
+                                    <child>
+                                      <object class="GtkBox" id="skill_detail_card">
+                                        <style>
+                                          <class name="model-override-card"/>
+                                          <class name="store-detail-card"/>
+                                        </style>
+                                        <property name="orientation">vertical</property>
+                                        <property name="hexpand">true</property>
+                                        <property name="vexpand">true</property>
+                                        <child>
+                                          <object class="GtkScrolledWindow" id="skill_detail_scroll">
+                                            <property name="hscrollbar-policy">never</property>
+                                            <property name="vscrollbar-policy">automatic</property>
+                                            <property name="vexpand">true</property>
+                                            <property name="hexpand">true</property>
+                                            <child>
+                                              <object class="GtkBox">
+                                                <property name="orientation">vertical</property>
+                                                <property name="spacing">12</property>
+                                                <property name="margin-end">4</property>
+
+                                                <!-- Identity Header -->
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <property name="orientation">horizontal</property>
+                                                    <property name="spacing">12</property>
+                                                    <child>
+                                                      <object class="GtkImage" id="skill_detail_icon">
+                                                        <property name="icon-name">boxxy-brain-symbolic</property>
+                                                        <property name="pixel-size">32</property>
+                                                        <property name="valign">center</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkBox">
+                                                        <property name="orientation">vertical</property>
+                                                        <property name="spacing">3</property>
+                                                        <property name="valign">center</property>
+                                                        <property name="hexpand">true</property>
+                                                        <child>
+                                                          <object class="GtkBox">
+                                                            <property name="orientation">horizontal</property>
+                                                            <property name="spacing">8</property>
+                                                            <child>
+                                                              <object class="GtkLabel" id="skill_detail_name_lbl">
+                                                                <style>
+                                                                  <class name="title-3"/>
+                                                                </style>
+                                                                <property name="use-markup">false</property>
+                                                                <property name="xalign">0</property>
+                                                                <property name="ellipsize">end</property>
+                                                              </object>
+                                                            </child>
+                                                            <child>
+                                                              <object class="GtkLabel" id="skill_detail_category_badge">
+                                                                <style>
+                                                                  <class name="boxxy-theme-tag-pill"/>
+                                                                </style>
+                                                                <property name="use-markup">false</property>
+                                                                <property name="valign">center</property>
+                                                              </object>
+                                                            </child>
+                                                            <child>
+                                                              <object class="GtkLabel" id="skill_detail_pinned_badge">
+                                                                <style>
+                                                                  <class name="boxxy-badge-highlight"/>
+                                                                </style>
+                                                                <property name="label">Pinned</property>
+                                                                <property name="tooltip-text">Injects on every agent turn while enabled</property>
+                                                                <property name="use-markup">false</property>
+                                                                <property name="valign">center</property>
+                                                                <property name="visible">false</property>
+                                                              </object>
+                                                            </child>
+                                                          </object>
+                                                        </child>
+                                                        <child>
+                                                          <object class="GtkLabel" id="skill_detail_meta_lbl">
+                                                            <style>
+                                                              <class name="caption"/>
+                                                              <class name="dim-label"/>
+                                                            </style>
+                                                            <property name="use-markup">false</property>
+                                                            <property name="xalign">0</property>
+                                                            <property name="wrap">true</property>
+                                                          </object>
+                                                        </child>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Action Bar -->
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <style>
+                                                      <class name="store-action-bar"/>
+                                                    </style>
+                                                    <property name="orientation">horizontal</property>
+                                                    <property name="spacing">8</property>
+                                                    <child>
+                                                      <object class="GtkButton" id="skill_primary_action_btn">
+                                                        <style>
+                                                          <class name="suggested-action"/>
+                                                          <class name="pill"/>
+                                                        </style>
+                                                        <property name="label">Install</property>
+                                                        <property name="valign">center</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="skill_toggle_enable_btn">
+                                                        <property name="label">Disable</property>
+                                                        <property name="valign">center</property>
+                                                        <property name="visible">false</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="skill_remove_btn">
+                                                        <style>
+                                                          <class name="destructive-action"/>
+                                                        </style>
+                                                        <property name="label">Remove</property>
+                                                        <property name="valign">center</property>
+                                                        <property name="visible">false</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkLabel" id="skill_action_hint_lbl">
+                                                        <style>
+                                                          <class name="caption"/>
+                                                          <class name="dim-label"/>
+                                                        </style>
+                                                        <property name="use-markup">false</property>
+                                                        <property name="xalign">0</property>
+                                                        <property name="hexpand">true</property>
+                                                        <property name="wrap">true</property>
+                                                        <property name="valign">center</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="skill_open_folder_btn">
+                                                        <style>
+                                                          <class name="flat"/>
+                                                        </style>
+                                                        <property name="icon-name">boxxy-folder-open-symbolic</property>
+                                                        <property name="tooltip-text">Open installed skill folder in file manager</property>
+                                                        <property name="valign">center</property>
+                                                        <property name="visible">false</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="skill_web_detail_btn">
+                                                        <style>
+                                                          <class name="flat"/>
+                                                        </style>
+                                                        <property name="icon-name">boxxy-external-link-symbolic</property>
+                                                        <property name="tooltip-text">Open skill page on boxxy.dev/store/skills</property>
+                                                        <property name="valign">center</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Package Summary Description -->
+                                                <child>
+                                                  <object class="GtkLabel" id="skill_detail_desc_lbl">
+                                                    <property name="use-markup">false</property>
+                                                    <property name="xalign">0</property>
+                                                    <property name="wrap">true</property>
+                                                    <property name="selectable">true</property>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Frontmatter Agent Description Callout -->
+                                                <child>
+                                                  <object class="GtkBox" id="skill_agent_desc_box">
+                                                    <style>
+                                                      <class name="store-greeting-quote"/>
+                                                    </style>
+                                                    <property name="orientation">vertical</property>
+                                                    <property name="spacing">2</property>
+                                                    <property name="visible">false</property>
+                                                    <child>
+                                                      <object class="GtkLabel">
+                                                        <style>
+                                                          <class name="caption"/>
+                                                          <class name="dim-label"/>
+                                                        </style>
+                                                        <property name="label">Agent Toolbox Description</property>
+                                                        <property name="xalign">0</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkLabel" id="skill_agent_desc_lbl">
+                                                        <property name="use-markup">false</property>
+                                                        <property name="xalign">0</property>
+                                                        <property name="wrap">true</property>
+                                                        <property name="selectable">true</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Tag Chips -->
+                                                <child>
+                                                  <object class="AdwWrapBox" id="skill_detail_tags_wrap">
+                                                    <property name="child-spacing">6</property>
+                                                    <property name="line-spacing">6</property>
+                                                    <property name="halign">fill</property>
+                                                  </object>
+                                                </child>
+
+                                                <!-- Activation Triggers -->
+                                                <child>
+                                                  <object class="GtkBox" id="skill_triggers_section">
+                                                    <property name="orientation">vertical</property>
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkLabel">
+                                                        <style>
+                                                          <class name="heading"/>
+                                                        </style>
+                                                        <property name="label">Activation Triggers</property>
+                                                        <property name="xalign">0</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="AdwWrapBox" id="skill_triggers_wrap">
+                                                        <property name="child-spacing">6</property>
+                                                        <property name="line-spacing">6</property>
+                                                        <property name="halign">fill</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+
+                                                <!-- SKILL.md Instructions Preview -->
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <property name="orientation">vertical</property>
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkLabel" id="skill_instructions_heading_lbl">
+                                                        <style>
+                                                          <class name="heading"/>
+                                                        </style>
+                                                        <property name="label">SKILL.md Instructions</property>
+                                                        <property name="use-markup">false</property>
+                                                        <property name="xalign">0</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkBox">
+                                                        <style>
+                                                          <class name="store-prompt-frame"/>
+                                                        </style>
+                                                        <property name="orientation">vertical</property>
+                                                        <child>
+                                                          <object class="GtkLabel" id="skill_instructions_lbl">
+                                                            <style>
+                                                              <class name="store-prompt-label"/>
+                                                            </style>
+                                                            <property name="use-markup">false</property>
+                                                            <property name="xalign">0</property>
+                                                            <property name="wrap">true</property>
+                                                            <property name="wrap-mode">word-char</property>
+                                                            <property name="selectable">true</property>
+                                                          </object>
+                                                        </child>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </property>
+                  </object>
+                </child>
+
+                <!-- Page 4: Unified Asset Updates (Store Packages and Desktop Integrations) -->
                 <child>
                   <object class="AdwViewStackPage" id="updates_stack_page">
                     <property name="name">updates</property>

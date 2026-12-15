@@ -6,8 +6,8 @@
 
 use crate::receipt::{atomic_write_bytes, is_valid_sha256_hex, sha256_hex};
 use crate::schema::{
-    CharactersCatalog, StoreIndex, ThemesCatalog, active_store_base_url, append_cache_buster,
-    normalize_store_url_with_base,
+    CharactersCatalog, SkillsCatalog, StoreIndex, ThemesCatalog, active_store_base_url,
+    append_cache_buster, normalize_store_url_with_base,
 };
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
@@ -21,9 +21,11 @@ use tokio::sync::watch;
 const MAX_STORE_INDEX_BYTES: usize = 256 * 1024; // 256 KiB
 const MAX_CHARACTERS_CATALOG_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 const MAX_THEMES_CATALOG_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+const MAX_SKILLS_CATALOG_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 const MAX_PREVIEW_ASSET_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
 pub(crate) const MAX_ARCHIVE_DOWNLOAD_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 pub(crate) const MAX_THEME_ARCHIVE_DOWNLOAD_BYTES: usize = 512 * 1024; // 512 KiB
+pub(crate) const MAX_SKILL_ARCHIVE_DOWNLOAD_BYTES: usize = 256 * 1024; // 256 KiB
 
 const STORE_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
@@ -53,6 +55,8 @@ pub enum StoreError {
     ReservedCharacter(String),
     #[error("Built-in theme '{0}' is reserved and cannot be modified via Boxxy Store")]
     ReservedTheme(String),
+    #[error("Built-in skill '{0}' is reserved and cannot be modified via Boxxy Store")]
+    ReservedSkill(String),
     #[error("Filesystem error: {0}")]
     Io(String),
 }
@@ -99,6 +103,16 @@ impl CategoryCatalogPayload for CharactersCatalog {
 }
 
 impl CategoryCatalogPayload for ThemesCatalog {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    fn catalog_sha256(&self) -> &str {
+        &self.catalog_sha256
+    }
+}
+
+impl CategoryCatalogPayload for SkillsCatalog {
     fn schema_version(&self) -> u32 {
         self.schema_version
     }
@@ -222,6 +236,27 @@ impl StoreClient {
             "themes.json",
             "v1/themes.json",
             MAX_THEMES_CATALOG_BYTES,
+            force_refresh,
+        )
+        .await
+    }
+
+    /// Fetches `v1/store.json` and conditionally downloads `v1/skills.json` when
+    /// `categories.skills.sha256` differs from the cached `catalog_sha256` (or when
+    /// `force_refresh` is `true`). Falls back to the cached catalog when offline.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the remote fetch fails and no valid cached catalog exists,
+    /// or if the remote catalog fails schema or SHA-256 verification.
+    pub async fn fetch_skills_catalog(
+        &self,
+        force_refresh: bool,
+    ) -> Result<FetchedCatalog<SkillsCatalog>, StoreError> {
+        self.fetch_category_catalog::<SkillsCatalog>(
+            "skills",
+            "skills.json",
+            "v1/skills.json",
+            MAX_SKILLS_CATALOG_BYTES,
             force_refresh,
         )
         .await
@@ -478,6 +513,26 @@ impl StoreClient {
             expected_sha256,
             declared_size,
             MAX_THEME_ARCHIVE_DOWNLOAD_BYTES,
+        )
+        .await
+    }
+
+    /// Downloads a `.tar.gz` skill bundle (`<= 256 KiB`) and verifies `expected_sha256`
+    /// before returning the archive bytes.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the download fails, exceeds safety limits, or fails SHA-256 check.
+    pub async fn download_skill_tarball_verified(
+        &self,
+        raw_url: &str,
+        expected_sha256: &str,
+        declared_size: u64,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.download_tarball_verified_with_limit(
+            raw_url,
+            expected_sha256,
+            declared_size,
+            MAX_SKILL_ARCHIVE_DOWNLOAD_BYTES,
         )
         .await
     }
@@ -780,6 +835,46 @@ mod tests {
         )
         .unwrap();
 
+        let skills_json = serde_json::json!({
+            "schema_version": 1,
+            "generated_at": "2026-12-10T00:00:00Z",
+            "catalog_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "categories": [{ "slug": "development", "name": "Development", "count": 1 }],
+            "items": [{
+                "slug": "git-commit-coach",
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "display_name": "Git Commit Coach",
+                "name": "Git Commit Coach",
+                "category": "development",
+                "category_name": "Development",
+                "description": "Synthetic commit coach.",
+                "skill_description": "Guides conventional commits.",
+                "triggers": ["git commit"],
+                "pinned": false,
+                "instructions_preview": "# Git Commit Coach",
+                "instructions_lines": 12,
+                "instructions_bytes": 340,
+                "version": "1.0.0",
+                "package_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                "authors": ["tester"],
+                "license": "MIT",
+                "tags": ["git"],
+                "download": {
+                    "tar_gz_url": "https://boxxy-dev.github.io/boxxy-store/bundles/skills/git-commit-coach-1.0.0.tar.gz",
+                    "tar_gz_sha256": avatar_sha,
+                    "tar_gz_size": 320,
+                    "uncompressed_size": 600,
+                    "files": ["SKILL.md", "manifest.toml"],
+                    "file_sha256": {}
+                }
+            }]
+        });
+        fs::write(
+            server_dir.join("v1/skills.json"),
+            serde_json::to_vec_pretty(&skills_json).unwrap(),
+        )
+        .unwrap();
+
         let store_json = serde_json::json!({
             "schema_version": 1,
             "generated_at": "2026-12-10T00:00:00Z",
@@ -795,6 +890,12 @@ mod tests {
                     "count": 1,
                     "index_url": "https://boxxy-dev.github.io/boxxy-store/v1/themes.json",
                     "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                },
+                "skills": {
+                    "status": "active",
+                    "count": 1,
+                    "index_url": "https://boxxy-dev.github.io/boxxy-store/v1/skills.json",
+                    "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
                 }
             }
         });
@@ -807,7 +908,7 @@ mod tests {
         let base_url = format!("file://{}", server_dir.display());
         let client = StoreClient::with_paths(&base_url, cache_dir);
 
-        // 1. First fetch downloads fresh characters & themes catalogs independently
+        // 1. First fetch downloads fresh characters, themes & skills catalogs independently
         let first = client.fetch_characters_catalog(false).await.unwrap();
         assert_eq!(first.source, CatalogSource::NetworkFresh);
         assert_eq!(first.catalog.items.len(), 1);
@@ -817,13 +918,21 @@ mod tests {
         assert_eq!(first_themes.catalog.items.len(), 1);
         assert_eq!(first_themes.catalog.items[0].slug, "slate-ocean");
 
+        let first_skills = client.fetch_skills_catalog(false).await.unwrap();
+        assert_eq!(first_skills.source, CatalogSource::NetworkFresh);
+        assert_eq!(first_skills.catalog.items.len(), 1);
+        assert_eq!(first_skills.catalog.items[0].slug, "git-commit-coach");
+
         // 2. Removing remote index files proves second fetch short-circuits on matching sha256!
         fs::remove_file(server_dir.join("v1/characters.json")).unwrap();
         fs::remove_file(server_dir.join("v1/themes.json")).unwrap();
+        fs::remove_file(server_dir.join("v1/skills.json")).unwrap();
         let second = client.fetch_characters_catalog(false).await.unwrap();
         assert_eq!(second.source, CatalogSource::CacheNotModified);
         let second_themes = client.fetch_themes_catalog(false).await.unwrap();
         assert_eq!(second_themes.source, CatalogSource::CacheNotModified);
+        let second_skills = client.fetch_skills_catalog(false).await.unwrap();
+        assert_eq!(second_skills.source, CatalogSource::CacheNotModified);
 
         // 3. Asset fetch verifies SHA-256 and caches by content hash
         let cached_asset = client
@@ -845,7 +954,7 @@ mod tests {
             .await;
         assert!(matches!(bad_res, Err(StoreError::ChecksumMismatch { .. })));
 
-        // 4. Removing store.json triggers graceful offline cache fallback for both categories
+        // 4. Removing store.json triggers graceful offline cache fallback for all categories
         fs::remove_file(server_dir.join("v1/store.json")).unwrap();
         let offline = client.fetch_characters_catalog(false).await.unwrap();
         assert!(offline.source.is_offline());
@@ -854,5 +963,9 @@ mod tests {
         let offline_themes = client.fetch_themes_catalog(false).await.unwrap();
         assert!(offline_themes.source.is_offline());
         assert_eq!(offline_themes.catalog.items[0].slug, "slate-ocean");
+
+        let offline_skills = client.fetch_skills_catalog(false).await.unwrap();
+        assert!(offline_skills.source.is_offline());
+        assert_eq!(offline_skills.catalog.items[0].slug, "git-commit-coach");
     }
 }

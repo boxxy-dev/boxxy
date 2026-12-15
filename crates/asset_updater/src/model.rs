@@ -96,6 +96,7 @@ pub enum AssetIcon {
 pub enum ManualManageTarget {
     BoxxyStoreCharacters { slug: String },
     BoxxyStoreThemes { slug: String },
+    BoxxyStoreSkills { slug: String },
     PreferencesPage { page_id: String },
     ExternalUrl { url: String },
 }

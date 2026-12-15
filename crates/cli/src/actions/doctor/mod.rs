@@ -4,6 +4,7 @@ use crate::output::{OutputFormat, print_json};
 use anyhow::Result;
 use boxxy_agent::cli_ops;
 use boxxy_claw_protocol::character_loader::validate_character_package_dir;
+use boxxy_claw_protocol::skill_loader::{SkillSource, diagnose_skills_dir};
 use boxxy_mcp::config::{McpServerConfig, McpTransport};
 use boxxy_preferences::Settings;
 use boxxy_preferences::config::ModelConfigState;
@@ -72,7 +73,7 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
         (Some(slug), false) => format!("dev ({slug})"),
     };
 
-    let mut checks = Vec::with_capacity(9);
+    let mut checks = Vec::with_capacity(11);
 
     // 1. Config directory & SQLite database check
     checks.push(check_paths(&config_dir, &db_path));
@@ -105,12 +106,15 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
     // 4. Community themes (.toml) validation
     checks.push(check_community_themes(&config_dir.join("themes")));
 
-    // 4. Characters catalog (CHARACTER.toml) validation
+    // 5. Characters catalog (CHARACTER.toml) validation
     checks.push(check_characters(
         &config_dir.join("boxxyclaw").join("characters"),
     ));
 
-    // 5. MCP servers configuration & command/URL sanity check
+    // 6. Claw skills (Skills v2 manifest.toml + SKILL.md & local skills) validation
+    checks.push(check_skills(&config_dir.join("boxxyclaw").join("skills")));
+
+    // 7. MCP servers configuration & command/URL sanity check
     checks.push(check_mcp_servers(&settings.mcp_servers));
 
     // 6. AI Models & API Key readiness
@@ -449,6 +453,77 @@ pub(crate) fn check_characters(chars_dir: &Path) -> DiagnosticCheck {
             summary: format!(
                 "{valid_count} valid character(s) ({v2_count} v2, {portrait_count} portrait)"
             ),
+            details: Vec::new(),
+        }
+    }
+}
+
+pub(crate) fn check_skills(skills_dir: &Path) -> DiagnosticCheck {
+    if !skills_dir.is_dir() {
+        return DiagnosticCheck {
+            id: "skills",
+            label: "Claw Skills",
+            level: CheckLevel::Ok,
+            summary: "Bundled skills will be seeded on first launch".to_string(),
+            details: Vec::new(),
+        };
+    }
+
+    let diagnostics = diagnose_skills_dir(skills_dir);
+    let mut v2_count = 0usize;
+    let mut bundled_count = 0usize;
+    let mut local_v1_count = 0usize;
+    let mut warnings = Vec::new();
+    let mut errors = Vec::new();
+
+    for diag in diagnostics {
+        warnings.extend(diag.warnings);
+        if let Some(err) = diag.error {
+            errors.push(err);
+        } else if diag.source == SkillSource::Bundled {
+            bundled_count += 1;
+        } else if diag.schema_version >= 2 {
+            v2_count += 1;
+        } else {
+            local_v1_count += 1;
+        }
+    }
+
+    let valid_count = v2_count + bundled_count + local_v1_count;
+    let breakdown = format!("{v2_count} v2, {bundled_count} bundled, {local_v1_count} local");
+
+    if !errors.is_empty() {
+        let error_count = errors.len();
+        let mut details = errors;
+        details.extend(warnings);
+        DiagnosticCheck {
+            id: "skills",
+            label: "Claw Skills",
+            level: CheckLevel::Fail,
+            summary: format!("{error_count} invalid skill(s), {valid_count} valid ({breakdown})"),
+            details,
+        }
+    } else if !warnings.is_empty() {
+        DiagnosticCheck {
+            id: "skills",
+            label: "Claw Skills",
+            level: CheckLevel::Warn,
+            summary: format!(
+                "{valid_count} valid skill(s) ({breakdown}) with {} warning(s)",
+                warnings.len()
+            ),
+            details: warnings,
+        }
+    } else {
+        DiagnosticCheck {
+            id: "skills",
+            label: "Claw Skills",
+            level: CheckLevel::Ok,
+            summary: if valid_count == 0 {
+                "0 skills installed".to_string()
+            } else {
+                format!("{valid_count} valid skill(s) ({breakdown})")
+            },
             details: Vec::new(),
         }
     }
@@ -924,5 +999,62 @@ mod tests {
         let with_broken = check_community_themes(&themes_dir);
         assert_eq!(with_broken.level, CheckLevel::Fail);
         assert!(with_broken.summary.contains("1 invalid theme(s)"));
+    }
+
+    #[test]
+    fn check_skills_validates_v2_bundled_local_shadowed_and_broken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skills_dir = tmp.path().join("skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+
+        // 1. Empty directory -> Ok
+        let empty = check_skills(&skills_dir);
+        assert_eq!(empty.level, CheckLevel::Ok);
+        assert_eq!(empty.summary, "0 skills installed");
+
+        // 2. Clean Skills v2 package + bundled default skill -> Ok
+        let v2_dir = skills_dir.join("git-commit-coach");
+        fs::create_dir_all(&v2_dir).unwrap();
+        fs::write(
+            v2_dir.join("manifest.toml"),
+            "schema_version = 2\n[package]\nid = \"550e8400-e29b-41d4-a716-446655440000\"\nversion = \"1.0.0\"\nauthors = [\"tester\"]\ndescription = \"Synthetic commit review skill.\"\nlicense = \"MIT\"\ncategory = \"development\"\ntags = [\"git\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            v2_dir.join("SKILL.md"),
+            "---\nname: Git Commit Coach\ndescription: Guides conventional commits.\ntriggers:\n  - git commit\n---\n# Instructions\nInspect staged hunks carefully before proposing a commit title.\n",
+        )
+        .unwrap();
+
+        let bundled_dir = skills_dir.join("boxxy-theme-creator");
+        fs::create_dir_all(&bundled_dir).unwrap();
+        fs::write(
+            bundled_dir.join("SKILL.md"),
+            "---\nname: Boxxy Theme Creator\ndescription: Author Themes v2 packages.\n---\n# Theme Creator\n",
+        )
+        .unwrap();
+
+        let clean = check_skills(&skills_dir);
+        assert_eq!(clean.level, CheckLevel::Ok, "details: {:?}", clean.details);
+        assert_eq!(clean.summary, "2 valid skill(s) (1 v2, 1 bundled, 0 local)");
+
+        // 3. Shadowed flat `<slug>.md` file -> Warn
+        fs::write(
+            skills_dir.join("git-commit-coach.md"),
+            "---\nname: Legacy Coach\ndescription: Old\n---\n# Old\n",
+        )
+        .unwrap();
+        let with_shadowed = check_skills(&skills_dir);
+        assert_eq!(with_shadowed.level, CheckLevel::Warn);
+        assert!(with_shadowed.details[0].contains("shadowed by folder skill"));
+
+        // 4. Broken v2 manifest -> Fail
+        let broken_dir = skills_dir.join("broken-skill");
+        fs::create_dir_all(&broken_dir).unwrap();
+        fs::write(broken_dir.join("manifest.toml"), "schema_version = 2\n").unwrap();
+        fs::write(broken_dir.join("SKILL.md"), "# Missing frontmatter\n").unwrap();
+        let with_broken = check_skills(&skills_dir);
+        assert_eq!(with_broken.level, CheckLevel::Fail);
+        assert!(with_broken.summary.contains("1 invalid skill(s)"));
     }
 }

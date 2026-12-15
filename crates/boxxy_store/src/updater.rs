@@ -1,14 +1,16 @@
-//! [`AssetUpdateProvider`] adapters connecting Boxxy Store community characters and themes
+//! [`AssetUpdateProvider`] adapters connecting Boxxy Store community characters, themes, and skills
 //! to the unified `boxxy-asset-updater` factory.
 
 use crate::client::StoreClient;
 use crate::installer::{
-    classify_catalog_items_in, classify_theme_catalog_items_in,
-    has_any_non_reserved_installed_character_in, has_any_non_reserved_installed_theme_in,
-    install_character_tarball_in, install_theme_tarball_in,
+    classify_catalog_items_in, classify_skill_catalog_items_in, classify_theme_catalog_items_in,
+    has_any_non_reserved_installed_character_in, has_any_non_reserved_installed_skill_in,
+    has_any_non_reserved_installed_theme_in, install_character_tarball_in,
+    install_skill_tarball_in, install_theme_tarball_in,
 };
 use crate::schema::{
-    CharacterCatalogItem, LocalInstallState, ThemeCatalogItem, format_changed_aspects,
+    CharacterCatalogItem, LocalInstallState, SkillCatalogItem, ThemeCatalogItem,
+    format_changed_aspects,
 };
 use async_trait::async_trait;
 use boxxy_asset_updater::{
@@ -19,6 +21,7 @@ use boxxy_claw_protocol::character_loader::{
     get_characters_dir, load_characters, validate_relative_asset_path,
 };
 use boxxy_claw_protocol::characters::{CharacterManifest, update_catalog_preserving_claims};
+use boxxy_claw_protocol::skill_loader::get_skills_dir;
 use boxxy_themes::app_theme::get_app_themes_dir;
 use std::path::PathBuf;
 
@@ -27,6 +30,9 @@ pub const STORE_CHARACTERS_PROVIDER_ID: &str = "store.characters";
 
 /// Canonical provider identifier for Boxxy Store community themes.
 pub const STORE_THEMES_PROVIDER_ID: &str = "store.themes";
+
+/// Canonical provider identifier for Boxxy Store community skills.
+pub const STORE_SKILLS_PROVIDER_ID: &str = "store.skills";
 
 /// Pluggable [`AssetUpdateProvider`] for community characters installed from Boxxy Store.
 pub struct StoreCharactersProvider {
@@ -277,6 +283,120 @@ impl AssetUpdateProvider for StoreThemesProvider {
     }
 }
 
+/// Pluggable [`AssetUpdateProvider`] for community Skills v2 packages installed from Boxxy Store.
+pub struct StoreSkillsProvider {
+    client: StoreClient,
+    override_skills_dir: Option<PathBuf>,
+}
+
+impl Default for StoreSkillsProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StoreSkillsProvider {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            client: StoreClient::new(),
+            override_skills_dir: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn with_client_and_dir(client: StoreClient, skills_dir: PathBuf) -> Self {
+        Self {
+            client,
+            override_skills_dir: Some(skills_dir),
+        }
+    }
+
+    #[must_use]
+    pub fn asset_key(slug: &str) -> AssetKey {
+        AssetKey::new(STORE_SKILLS_PROVIDER_ID, slug)
+    }
+
+    fn resolve_skills_dir(&self) -> PathBuf {
+        self.override_skills_dir
+            .clone()
+            .unwrap_or_else(get_skills_dir)
+    }
+}
+
+#[async_trait]
+impl AssetUpdateProvider for StoreSkillsProvider {
+    fn id(&self) -> &'static str {
+        STORE_SKILLS_PROVIDER_ID
+    }
+
+    fn category(&self) -> AssetCategory {
+        AssetCategory::StoreSkills
+    }
+
+    async fn has_installed_assets(&self) -> bool {
+        let skills_dir = self.resolve_skills_dir();
+        boxxy_sys_utils::runtime()
+            .spawn_blocking(move || has_any_non_reserved_installed_skill_in(&skills_dir))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn check_updates(
+        &self,
+        ctx: &CheckContext,
+    ) -> Result<Vec<AvailableAssetUpdate>, UpdateError> {
+        let skills_dir = self.resolve_skills_dir();
+        let fetched = self
+            .client
+            .fetch_skills_catalog(ctx.force_refresh)
+            .await
+            .map_err(|e| UpdateError::Network(e.to_string()))?;
+
+        let items = fetched.catalog.items;
+        boxxy_sys_utils::runtime()
+            .spawn_blocking(move || build_available_skill_updates(&skills_dir, &items))
+            .await
+            .map_err(|e| UpdateError::Install(format!("Skill scan worker panicked: {e}")))
+    }
+
+    async fn apply_update(
+        &self,
+        update: &AvailableAssetUpdate,
+        progress: ProgressSink,
+    ) -> Result<ApplyOutcome, UpdateError> {
+        let item: SkillCatalogItem = serde_json::from_value(update.provider_payload.clone())
+            .map_err(|e| UpdateError::Verification(format!("Invalid skill update payload: {e}")))?;
+
+        progress.report("Downloading skill package…");
+        let tar_bytes = self
+            .client
+            .download_skill_tarball_verified(
+                &item.download.tar_gz_url,
+                &item.download.tar_gz_sha256,
+                item.download.tar_gz_size,
+            )
+            .await
+            .map_err(|e| UpdateError::Network(e.to_string()))?;
+
+        progress.report("Verifying and installing skill…");
+        let skills_dir = self.resolve_skills_dir();
+
+        let outcome = boxxy_sys_utils::runtime()
+            .spawn_blocking(move || {
+                install_skill_tarball_in(&skills_dir, &item, &tar_bytes, env!("CARGO_PKG_VERSION"))
+            })
+            .await
+            .map_err(|e| UpdateError::Install(format!("Skill install worker panicked: {e}")))?
+            .map_err(|e| UpdateError::Install(e.to_string()))?;
+
+        Ok(ApplyOutcome {
+            installed_version: outcome.version,
+            post_action: PostUpdateAction::None,
+        })
+    }
+}
+
 fn format_target_version_and_summary(
     installed_version: &str,
     new_version: &str,
@@ -409,6 +529,61 @@ fn build_available_theme_updates(
             download_size_bytes,
             has_local_modifications: *modified_locally,
             manage_target: ManualManageTarget::BoxxyStoreThemes {
+                slug: item.slug.clone(),
+            },
+            provider_payload: payload,
+        });
+    }
+
+    updates
+}
+
+fn build_available_skill_updates(
+    skills_dir: &std::path::Path,
+    items: &[SkillCatalogItem],
+) -> Vec<AvailableAssetUpdate> {
+    let states = classify_skill_catalog_items_in(skills_dir, items, env!("CARGO_PKG_VERSION"));
+    let mut updates = Vec::new();
+
+    for item in items {
+        let Some(LocalInstallState::UpdateAvailable {
+            installed_version,
+            new_version,
+            changed_aspects,
+            modified_locally,
+            ..
+        }) = states.get(&item.slug)
+        else {
+            continue;
+        };
+
+        let Ok(payload) = serde_json::to_value(item) else {
+            continue;
+        };
+
+        let (target_version, change_summary) = format_target_version_and_summary(
+            installed_version,
+            new_version,
+            &item.package_sha256,
+            changed_aspects,
+            item.change_summary.as_deref(),
+        );
+        let download_size_bytes =
+            (item.download.tar_gz_size > 0).then_some(item.download.tar_gz_size);
+
+        updates.push(AvailableAssetUpdate {
+            key: StoreSkillsProvider::asset_key(&item.slug),
+            category: AssetCategory::StoreSkills,
+            display_name: item.effective_name().to_string(),
+            icon: AssetIcon::Symbolic("boxxy-brain-symbolic"),
+            current_version: installed_version.clone(),
+            target_version,
+            target_revision_id: item.package_sha256.clone(),
+            change_summary,
+            details_url: Some(item.web_detail_url()),
+            download_size_bytes,
+            has_local_modifications: *modified_locally,
+            manage_target: ManualManageTarget::BoxxyStoreSkills {
                 slug: item.slug.clone(),
             },
             provider_payload: payload,
@@ -835,6 +1010,194 @@ mod tests {
         assert_eq!(
             fs::read_to_string(themes_dir.join(slug).join("custom.toml")).unwrap(),
             "[colors]\nhighlight = \"#ffe066\"\n"
+        );
+        assert!(svc.snapshot().is_empty());
+    }
+
+    fn build_skill_tar_gz(
+        slug: &str,
+        id: &str,
+        version: &str,
+        body: &str,
+    ) -> (Vec<u8>, String, BTreeMap<String, String>) {
+        let skill_md = format!(
+            "---\nname: Git Commit Coach\ndescription: Guides clear conventional commits.\ntriggers:\n  - git commit\n---\n{body}\n"
+        );
+        let manifest_toml = format!(
+            "schema_version = 2\n[package]\nid = \"{id}\"\nversion = \"{version}\"\nauthors = [\"tester\"]\ndescription = \"Synthetic skill.\"\nlicense = \"MIT\"\ncategory = \"development\"\ntags = [\"git\"]\n"
+        );
+
+        let files: [(&str, Vec<u8>); 2] = [
+            ("SKILL.md", skill_md.into_bytes()),
+            ("manifest.toml", manifest_toml.into_bytes()),
+        ];
+
+        let mut file_sha256 = BTreeMap::new();
+        let mut pkg_concat = Vec::new();
+        let enc = GzEncoder::new(Vec::new(), Compression::default());
+        let mut tar_builder = tar::Builder::new(enc);
+
+        for (name, data) in &files {
+            let sha = sha256_hex(data);
+            pkg_concat.extend_from_slice(name.as_bytes());
+            pkg_concat.push(0);
+            pkg_concat.extend_from_slice(sha.as_bytes());
+            pkg_concat.push(b'\n');
+            file_sha256.insert((*name).to_string(), sha);
+
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar_builder
+                .append_data(&mut header, format!("{slug}/{name}"), data.as_slice())
+                .unwrap();
+        }
+
+        let gz = tar_builder.into_inner().unwrap();
+        let tar_bytes = gz.finish().unwrap();
+        let package_sha256 = sha256_hex(&pkg_concat);
+        (tar_bytes, package_sha256, file_sha256)
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn skill_provider_detects_skill_updates_summarizes_changes_and_applies_atomically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mirror_dir = tmp.path().join("mirror");
+        let cache_dir = tmp.path().join("cache");
+        let skills_dir = tmp.path().join("skills");
+        fs::create_dir_all(mirror_dir.join("v1")).unwrap();
+        fs::create_dir_all(mirror_dir.join("bundles/skills")).unwrap();
+        fs::create_dir_all(&skills_dir).unwrap();
+
+        let slug = "git-commit-coach";
+        let skill_id = "550e8400-e29b-41d4-a716-446655440000";
+
+        let client = StoreClient::with_paths(format!("file://{}", mirror_dir.display()), cache_dir);
+        let provider = StoreSkillsProvider::with_client_and_dir(client, skills_dir.clone());
+        assert!(!provider.has_installed_assets().await);
+
+        let (v1_tar, v1_pkg_sha, v1_files) = build_skill_tar_gz(
+            slug,
+            skill_id,
+            "1.0.0",
+            "# Git Commit Coach\nInspect staged hunks before drafting commit titles.",
+        );
+        let (v2_tar, v2_pkg_sha, v2_files) = build_skill_tar_gz(
+            slug,
+            skill_id,
+            "1.1.0",
+            "# Git Commit Coach v1.1\nInspect staged hunks, verify tests, and write conventional titles.",
+        );
+        let v1_tar_sha = sha256_hex(&v1_tar);
+        let v2_tar_sha = sha256_hex(&v2_tar);
+
+        let make_skill_item = |ver: &str,
+                               pkg_sha: &str,
+                               tar_sha: &str,
+                               tar_len: usize,
+                               files_map: &BTreeMap<String, String>| {
+            serde_json::json!({
+                "slug": slug,
+                "id": skill_id,
+                "display_name": "Git Commit Coach",
+                "name": "Git Commit Coach",
+                "category": "development",
+                "category_name": "Development",
+                "description": "Synthetic skill.",
+                "skill_description": "Guides clear conventional commits.",
+                "triggers": ["git commit"],
+                "version": ver,
+                "package_sha256": pkg_sha,
+                "change_summary": "Add pre-commit test guidance",
+                "download": {
+                    "tar_gz_url": format!("bundles/skills/{slug}-{ver}.tar.gz"),
+                    "tar_gz_sha256": tar_sha,
+                    "tar_gz_size": tar_len,
+                    "files": files_map.keys().collect::<Vec<_>>(),
+                    "file_sha256": files_map
+                }
+            })
+        };
+
+        let v1_item: SkillCatalogItem = serde_json::from_value(make_skill_item(
+            "1.0.0",
+            &v1_pkg_sha,
+            &v1_tar_sha,
+            v1_tar.len(),
+            &v1_files,
+        ))
+        .unwrap();
+        install_skill_tarball_in(&skills_dir, &v1_item, &v1_tar, "1.0.0").unwrap();
+        assert!(provider.has_installed_assets().await);
+
+        fs::write(
+            mirror_dir.join(format!("bundles/skills/{slug}-1.1.0.tar.gz")),
+            &v2_tar,
+        )
+        .unwrap();
+        let catalog_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": 1,
+            "catalog_sha256": v2_pkg_sha,
+            "categories": [{ "slug": "development", "name": "Development", "count": 1 }],
+            "items": [make_skill_item("1.1.0", &v2_pkg_sha, &v2_tar_sha, v2_tar.len(), &v2_files)]
+        }))
+        .unwrap();
+        fs::write(mirror_dir.join("v1/skills.json"), &catalog_bytes).unwrap();
+        fs::write(
+            mirror_dir.join("v1/store.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schema_version": 1,
+                "categories": {
+                    "skills": {
+                        "status": "active",
+                        "count": 1,
+                        "index_url": "v1/skills.json",
+                        "sha256": v2_pkg_sha
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let store = AssetUpdateStateStore::with_path(tmp.path().join("state.json"));
+        let gh = GitHubReleaseClient::with_api_base("http://127.0.0.1:9", store.clone());
+        let svc = AssetUpdateService::with_dependencies(
+            AssetUpdateRegistry::builder().register(provider).build(),
+            store,
+            gh,
+        );
+
+        let snap = svc.check_all(CheckTrigger::Background).await;
+        assert_eq!(snap.available.len(), 1);
+        let upd = &snap.available[0];
+        assert_eq!(upd.category, AssetCategory::StoreSkills);
+        assert_eq!(upd.current_version, "1.0.0");
+        assert_eq!(upd.target_version, "1.1.0");
+        assert!(
+            upd.change_summary
+                .as_deref()
+                .unwrap()
+                .contains("Instructions and metadata updated")
+        );
+        assert_eq!(
+            upd.manage_target,
+            ManualManageTarget::BoxxyStoreSkills {
+                slug: slug.to_string()
+            }
+        );
+
+        let outcome = svc
+            .apply_one(&StoreSkillsProvider::asset_key(slug))
+            .await
+            .unwrap();
+        assert_eq!(outcome.installed_version, "1.1.0");
+        assert!(
+            fs::read_to_string(skills_dir.join(slug).join("SKILL.md"))
+                .unwrap()
+                .contains("Git Commit Coach v1.1")
         );
         assert!(svc.snapshot().is_empty());
     }

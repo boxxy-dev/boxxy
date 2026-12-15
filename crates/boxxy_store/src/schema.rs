@@ -1,6 +1,7 @@
-//! Static JSON registry schemas (`v1/store.json`, `v1/characters.json`, `v1/themes.json`),
-//! URL normalizers, and local installation/update classification types.
+//! Static JSON registry schemas (`v1/store.json`, `v1/characters.json`, `v1/themes.json`,
+//! `v1/skills.json`), URL normalizers, and local installation/update classification types.
 
+use boxxy_claw_protocol::skill_loader::skill_category_display_name;
 use boxxy_themes::app_theme::AppThemeColors;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -16,6 +17,9 @@ pub const CANONICAL_CHARACTERS_WEB_URL: &str = "https://boxxy.dev/store/characte
 
 /// Public web themes catalog URL (`boxxy.dev/store/themes/`).
 pub const CANONICAL_THEMES_WEB_URL: &str = "https://boxxy.dev/store/themes/";
+
+/// Public web skills catalog URL (`boxxy.dev/store/skills/`).
+pub const CANONICAL_SKILLS_WEB_URL: &str = "https://boxxy.dev/store/skills/";
 
 /// Resolved 18-token Boxxy App Theme color palette inside `v1/themes.json`.
 pub type ThemeResolvedColors = AppThemeColors;
@@ -369,6 +373,157 @@ impl ThemeCatalogItem {
     }
 }
 
+/// Skills catalog (`v1/skills.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillsCatalog {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub catalog_sha256: String,
+    #[serde(default)]
+    pub categories: Vec<SkillCategoryMeta>,
+    #[serde(default)]
+    pub items: Vec<SkillCatalogItem>,
+}
+
+/// Active skill category metadata in `v1/skills.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillCategoryMeta {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub count: usize,
+}
+
+/// Single Skills v2 package entry in `v1/skills.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillCatalogItem {
+    pub slug: String,
+    pub id: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub category_name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub skill_description: String,
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub instructions_preview: String,
+    #[serde(default)]
+    pub instructions_lines: usize,
+    #[serde(default)]
+    pub instructions_bytes: usize,
+    pub version: String,
+    pub package_sha256: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub download: PackageDownloadSpec,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub min_boxxy_version: Option<String>,
+    #[serde(default)]
+    pub change_summary: Option<String>,
+}
+
+impl SkillCatalogItem {
+    /// Human-readable display title (preferring `display_name`, then `name`, then `slug`).
+    #[must_use]
+    pub fn effective_name(&self) -> &str {
+        let dn = self.display_name.trim();
+        if !dn.is_empty() {
+            return dn;
+        }
+        let n = self.name.trim();
+        if !n.is_empty() {
+            return n;
+        }
+        &self.slug
+    }
+
+    /// Human-readable category badge text (e.g. `"Development"`, `"DevOps"`).
+    #[must_use]
+    pub fn effective_category_name(&self) -> &str {
+        let cn = self.category_name.trim();
+        if !cn.is_empty() {
+            return cn;
+        }
+        if let Some(known) = skill_category_display_name(&self.category) {
+            return known;
+        }
+        let cat = self.category.trim();
+        if !cat.is_empty() {
+            return cat;
+        }
+        "Workflow"
+    }
+
+    /// Primary description text (preferring `description`, falling back to `skill_description`).
+    #[must_use]
+    pub fn effective_description(&self) -> &str {
+        let desc = self.description.trim();
+        if !desc.is_empty() {
+            return desc;
+        }
+        self.skill_description.trim()
+    }
+
+    /// Returns the public web detail deep-link (`https://boxxy.dev/store/skills/#<slug>`).
+    #[must_use]
+    pub fn web_detail_url(&self) -> String {
+        format!("{CANONICAL_SKILLS_WEB_URL}#{}", self.slug)
+    }
+
+    /// Lowercase search haystack covering name, slug, category, descriptions, triggers,
+    /// authors, and tags for 0ms client-side filtering.
+    #[must_use]
+    pub fn build_search_haystack(&self) -> String {
+        let mut out = String::with_capacity(320);
+        out.push_str(self.effective_name());
+        out.push(' ');
+        out.push_str(&self.slug);
+        out.push(' ');
+        out.push_str(&self.category);
+        out.push(' ');
+        out.push_str(self.effective_category_name());
+        out.push(' ');
+        out.push_str(&self.description);
+        out.push(' ');
+        out.push_str(&self.skill_description);
+        for trig in &self.triggers {
+            out.push(' ');
+            out.push_str(trig);
+        }
+        for author in &self.authors {
+            out.push(' ');
+            out.push_str(author);
+        }
+        for tag in &self.tags {
+            out.push(' ');
+            out.push_str(tag);
+        }
+        out.to_lowercase()
+    }
+}
+
 /// High-level package facets that changed between the installed version and upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ChangedAspect {
@@ -376,6 +531,8 @@ pub enum ChangedAspect {
     Persona,
     /// `THEME.toml` changed (color tokens, mode, or display name).
     Colors,
+    /// `SKILL.md` changed (workflow instructions or frontmatter triggers).
+    Instructions,
     /// `manifest.toml` or `LICENSE` changed (tags, description, pairing, attribution).
     Metadata,
     /// Square `avatar` image changed.
@@ -384,10 +541,11 @@ pub enum ChangedAspect {
     Portrait,
 }
 
-/// Formats a human-friendly change summary (e.g. `"Persona and artwork updated"` or `"Colors and metadata updated"`).
+/// Formats a human-friendly change summary (e.g. `"Persona and artwork updated"` or `"Instructions and metadata updated"`).
 #[must_use]
 pub fn format_changed_aspects(aspects: &[ChangedAspect]) -> String {
     let has_colors = aspects.contains(&ChangedAspect::Colors);
+    let has_instructions = aspects.contains(&ChangedAspect::Instructions);
     let has_persona = aspects.contains(&ChangedAspect::Persona);
     let has_artwork =
         aspects.contains(&ChangedAspect::Avatar) || aspects.contains(&ChangedAspect::Portrait);
@@ -398,6 +556,14 @@ pub fn format_changed_aspects(aspects: &[ChangedAspect]) -> String {
             "Colors and metadata updated".to_string()
         } else {
             "Color tokens updated".to_string()
+        };
+    }
+
+    if has_instructions {
+        return if has_meta {
+            "Instructions and metadata updated".to_string()
+        } else {
+            "Instructions updated".to_string()
         };
     }
 
@@ -524,6 +690,14 @@ mod tests {
         assert_eq!(
             format_changed_aspects(&[ChangedAspect::Colors]),
             "Color tokens updated"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Instructions, ChangedAspect::Metadata]),
+            "Instructions and metadata updated"
+        );
+        assert_eq!(
+            format_changed_aspects(&[ChangedAspect::Instructions]),
+            "Instructions updated"
         );
     }
 }

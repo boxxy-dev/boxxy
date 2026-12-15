@@ -4,7 +4,7 @@ use crate::client::StoreError;
 use crate::receipt::sha256_hex;
 use crate::schema::{
     ChangedAspect, CharacterAssetUrls, CharacterCatalogItem, CharacterDownloadSpec,
-    LocalInstallState, PackageDownloadSpec, ThemeCatalogItem,
+    LocalInstallState, PackageDownloadSpec, SkillCatalogItem, ThemeCatalogItem,
 };
 use boxxy_claw_protocol::character_loader::save_character_order_in;
 use boxxy_themes::app_theme::AppThemeColors;
@@ -638,4 +638,259 @@ fn theme_installer_preserves_custom_toml_diffs_colors_and_enforces_strict_allowl
     remove_installed_theme_in(&themes_dir, "slate-ocean").unwrap();
     assert!(!installed_dir.exists());
     assert!(!has_any_non_reserved_installed_theme_in(&themes_dir));
+}
+
+fn build_synthetic_skill_package(
+    slug: &str,
+    id: &str,
+    version: &str,
+    pkg_description: &str,
+    instructions_body: &str,
+) -> (SkillCatalogItem, Vec<u8>) {
+    let manifest_toml = format!(
+        "schema_version = 2\n\n[package]\nid = \"{id}\"\nversion = \"{version}\"\nauthors = [\"tester\"]\ndescription = \"{pkg_description}\"\nlicense = \"MIT\"\ncategory = \"development\"\ntags = [\"git\", \"commits\"]\n"
+    );
+    let skill_md = format!(
+        "---\nname: Git Commit Coach\ndescription: Guides clear conventional commits.\ntriggers:\n  - git commit\n---\n{instructions_body}\n"
+    );
+
+    let mut files_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    files_map.insert("SKILL.md".to_string(), skill_md.into_bytes());
+    files_map.insert("manifest.toml".to_string(), manifest_toml.into_bytes());
+
+    let mut file_sha256 = BTreeMap::new();
+    let mut pkg_hasher = Sha256::new();
+    let mut uncompressed_size = 0u64;
+
+    let mut tar_buf = Vec::new();
+    {
+        let gz = GzEncoder::new(&mut tar_buf, Compression::default());
+        let mut builder = tar::Builder::new(gz);
+        for (name, data) in &files_map {
+            let sha = sha256_hex(data);
+            pkg_hasher.update(format!("{name}\0{sha}\n").as_bytes());
+            file_sha256.insert(name.clone(), sha);
+            uncompressed_size += data.len() as u64;
+
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_mtime(0);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("{slug}/{name}"), data.as_slice())
+                .unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    let pkg_sha = {
+        let d = pkg_hasher.finalize();
+        let mut s = String::with_capacity(64);
+        for b in d {
+            let _ = write!(&mut s, "{b:02x}");
+        }
+        s
+    };
+    let tar_sha = sha256_hex(&tar_buf);
+
+    let item = SkillCatalogItem {
+        slug: slug.to_string(),
+        id: id.to_string(),
+        display_name: "Git Commit Coach".to_string(),
+        name: "Git Commit Coach".to_string(),
+        category: "development".to_string(),
+        category_name: "Development".to_string(),
+        description: pkg_description.to_string(),
+        skill_description: "Guides clear conventional commits.".to_string(),
+        triggers: vec!["git commit".to_string()],
+        pinned: false,
+        instructions_preview: instructions_body.to_string(),
+        instructions_lines: instructions_body.lines().count(),
+        instructions_bytes: instructions_body.len(),
+        version: version.to_string(),
+        package_sha256: pkg_sha,
+        authors: vec!["tester".to_string()],
+        license: "MIT".to_string(),
+        tags: vec!["git".to_string(), "commits".to_string()],
+        download: PackageDownloadSpec {
+            tar_gz_url: "https://example.com/skill.tar.gz".to_string(),
+            tar_gz_sha256: tar_sha,
+            tar_gz_size: tar_buf.len() as u64,
+            zip_url: String::new(),
+            zip_sha256: String::new(),
+            zip_size: 0,
+            uncompressed_size,
+            files: files_map.keys().cloned().collect(),
+            file_sha256,
+        },
+        source_url: "https://example.com/skills/git-commit-coach".to_string(),
+        updated_at: "2026-12-10T00:00:00Z".to_string(),
+        homepage: None,
+        min_boxxy_version: None,
+        change_summary: None,
+    };
+
+    (item, tar_buf)
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn skill_installer_diffs_instructions_vs_metadata_detects_local_edits_and_blocks_reserved_slugs() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skills_dir = tmp.path().join("skills");
+    let skill_uuid = "550e8400-e29b-41d4-a716-446655440000";
+
+    // Bundled default-off skill must NOT count as a non-reserved installed Store skill
+    fs::create_dir_all(skills_dir.join("boxxy-theme-creator")).unwrap();
+    fs::write(
+        skills_dir.join("boxxy-theme-creator/SKILL.md"),
+        "---\nname: Boxxy Theme Creator\ndescription: Bundled.\n---\n# Bundled\n",
+    )
+    .unwrap();
+    assert!(!has_any_non_reserved_installed_skill_in(&skills_dir));
+
+    let (skill_v1, tar_v1) = build_synthetic_skill_package(
+        "git-commit-coach",
+        skill_uuid,
+        "1.0.0",
+        "Initial commit review guidance.",
+        "# Git Commit Coach\nInspect staged diffs before drafting commit titles.",
+    );
+
+    // 1. Fresh install
+    let outcome = install_skill_tarball_in(&skills_dir, &skill_v1, &tar_v1, "1.0.0").unwrap();
+    assert_eq!(outcome.kind, InstallKind::FreshInstall);
+    assert_eq!(outcome.package_id(), skill_uuid);
+    assert!(has_any_non_reserved_installed_skill_in(&skills_dir));
+
+    let states =
+        classify_skill_catalog_items_in(&skills_dir, std::slice::from_ref(&skill_v1), "1.0.0");
+    assert_eq!(
+        states["git-commit-coach"],
+        LocalInstallState::Installed {
+            local_slug: "git-commit-coach".to_string(),
+            version: "1.0.0".to_string(),
+            modified_locally: false,
+        }
+    );
+
+    // 2. Local edit to SKILL.md without upstream change -> Installed { modified_locally: true }
+    let installed_dir = skills_dir.join("git-commit-coach");
+    let edited_md = fs::read_to_string(installed_dir.join("SKILL.md"))
+        .unwrap()
+        .replace("Inspect staged diffs", "Inspect staged diffs and run tests");
+    fs::write(installed_dir.join("SKILL.md"), edited_md).unwrap();
+
+    let states_edited =
+        classify_skill_catalog_items_in(&skills_dir, std::slice::from_ref(&skill_v1), "1.0.0");
+    assert_eq!(
+        states_edited["git-commit-coach"],
+        LocalInstallState::Installed {
+            local_slug: "git-commit-coach".to_string(),
+            version: "1.0.0".to_string(),
+            modified_locally: true,
+        }
+    );
+
+    // 3. Upstream updates only SKILL.md -> ChangedAspect::Instructions (plus modified_locally: true)
+    let (skill_v1_instructions, tar_v1_instructions) = build_synthetic_skill_package(
+        "git-commit-coach",
+        skill_uuid,
+        "1.0.0",
+        "Initial commit review guidance.",
+        "# Git Commit Coach\nInspect staged diffs and group atomic hunks cleanly.",
+    );
+    let states_inst = classify_skill_catalog_items_in(
+        &skills_dir,
+        std::slice::from_ref(&skill_v1_instructions),
+        "1.0.0",
+    );
+    assert_eq!(
+        states_inst["git-commit-coach"],
+        LocalInstallState::UpdateAvailable {
+            local_slug: "git-commit-coach".to_string(),
+            installed_version: "1.0.0".to_string(),
+            new_version: "1.0.0".to_string(),
+            changed_aspects: vec![ChangedAspect::Instructions],
+            modified_locally: true,
+        }
+    );
+
+    // 4. Applying update swaps directory atomically and resets modified_locally to false
+    let upd_outcome = install_skill_tarball_in(
+        &skills_dir,
+        &skill_v1_instructions,
+        &tar_v1_instructions,
+        "1.0.0",
+    )
+    .unwrap();
+    assert_eq!(upd_outcome.kind, InstallKind::Updated);
+
+    // 5. Upstream updates both SKILL.md and manifest.toml -> Instructions + Metadata
+    let (skill_v2, tar_v2) = build_synthetic_skill_package(
+        "git-commit-coach",
+        skill_uuid,
+        "1.1.0",
+        "Expanded commit review guidance.",
+        "# Git Commit Coach v1.1\nInspect staged diffs, run cargo check, and write conventional titles.",
+    );
+    let states_v2 =
+        classify_skill_catalog_items_in(&skills_dir, std::slice::from_ref(&skill_v2), "1.0.0");
+    assert_eq!(
+        states_v2["git-commit-coach"],
+        LocalInstallState::UpdateAvailable {
+            local_slug: "git-commit-coach".to_string(),
+            installed_version: "1.0.0".to_string(),
+            new_version: "1.1.0".to_string(),
+            changed_aspects: vec![ChangedAspect::Instructions, ChangedAspect::Metadata],
+            modified_locally: false,
+        }
+    );
+
+    // 6. Reserved built-in skill slugs are rejected on install & remove
+    for reserved in RESERVED_SKILL_SLUGS {
+        let mut bad = skill_v2.clone();
+        bad.slug = (*reserved).to_string();
+        assert!(matches!(
+            install_skill_tarball_in(&skills_dir, &bad, &tar_v2, "1.0.0"),
+            Err(StoreError::ReservedSkill(_))
+        ));
+        assert!(matches!(
+            remove_installed_skill_in(&skills_dir, reserved),
+            Err(StoreError::ReservedSkill(_))
+        ));
+    }
+
+    // 7. Disallowed executable file inside skill tarball is rejected
+    let mut bad_tar = Vec::new();
+    {
+        let gz = GzEncoder::new(&mut bad_tar, Compression::default());
+        let mut builder = tar::Builder::new(gz);
+        let payload = b"#!/bin/sh\necho nope\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "git-commit-coach/hook.sh", &payload[..])
+            .unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+    let mut bad_file_item = skill_v2;
+    bad_file_item
+        .download
+        .file_sha256
+        .insert("hook.sh".to_string(), sha256_hex(b"#!/bin/sh\necho nope\n"));
+    bad_file_item.download.tar_gz_sha256 = sha256_hex(&bad_tar);
+    assert!(matches!(
+        install_skill_tarball_in(&skills_dir, &bad_file_item, &bad_tar, "1.0.0"),
+        Err(StoreError::InvalidPackage(_))
+    ));
+
+    // 8. Clean removal deletes `<skills_dir>/git-commit-coach/` while leaving bundled skills intact
+    remove_installed_skill_in(&skills_dir, "git-commit-coach").unwrap();
+    assert!(!installed_dir.exists());
+    assert!(skills_dir.join("boxxy-theme-creator/SKILL.md").is_file());
+    assert!(!has_any_non_reserved_installed_skill_in(&skills_dir));
 }

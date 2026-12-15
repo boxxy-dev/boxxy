@@ -55,6 +55,13 @@ pub fn setup_actions(
         }
     );
     add_action!(
+        "boxxy-store-skills",
+        AppInput::OpenStore {
+            initial_tab: Some("skills".to_string()),
+            focus_slug: None,
+        }
+    );
+    add_action!(
         "asset-updates",
         AppInput::OpenAssetUpdates { force_check: true }
     );
