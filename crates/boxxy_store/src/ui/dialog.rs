@@ -265,12 +265,6 @@ impl BoxxyStoreDialog {
                     sk.focus_skill(slug);
                 }
             });
-            let stack_weak = main_stack.downgrade();
-            let on_switch_tab: Rc<dyn Fn(&str)> = Rc::new(move |tab| {
-                if let Some(stack) = stack_weak.upgrade() {
-                    stack.set_visible_child_name(tab);
-                }
-            });
             UpdatesTabController::from_builder(
                 &builder,
                 &dialog,
@@ -281,7 +275,6 @@ impl BoxxyStoreDialog {
                 on_focus_character,
                 on_focus_theme,
                 on_focus_skill,
-                on_switch_tab,
             )
         };
 

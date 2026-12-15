@@ -67,7 +67,6 @@ pub(super) struct UpdatesTabController {
     on_focus_character: Rc<dyn Fn(&str)>,
     on_focus_theme: Rc<dyn Fn(&str)>,
     on_focus_skill: Rc<dyn Fn(&str)>,
-    on_switch_tab: Rc<dyn Fn(&str)>,
     on_open_preferences_page: StringCallbackSlot,
     on_tab_visited: VoidCallbackSlot,
 }
@@ -84,7 +83,6 @@ impl UpdatesTabController {
         on_focus_character: Rc<dyn Fn(&str)>,
         on_focus_theme: Rc<dyn Fn(&str)>,
         on_focus_skill: Rc<dyn Fn(&str)>,
-        on_switch_tab: Rc<dyn Fn(&str)>,
     ) -> Rc<Self> {
         let updates_stack_page: adw::ViewStackPage = builder.object("updates_stack_page").unwrap();
         let status_label: gtk::Label = builder.object("updates_status_label").unwrap();
@@ -94,9 +92,6 @@ impl UpdatesTabController {
         let groups_container: gtk::Box = builder.object("updates_groups_container").unwrap();
         let footer_hint_lbl: gtk::Label = builder.object("updates_footer_hint_lbl").unwrap();
         let apply_btn: gtk::Button = builder.object("updates_apply_btn").unwrap();
-        let empty_browse_btn: gtk::Button = builder.object("updates_empty_browse_btn").unwrap();
-        let empty_integrations_btn: gtk::Button =
-            builder.object("updates_empty_integrations_btn").unwrap();
 
         let ctrl = Rc::new(Self {
             dialog: dialog.clone(),
@@ -119,28 +114,9 @@ impl UpdatesTabController {
             on_focus_character,
             on_focus_theme,
             on_focus_skill,
-            on_switch_tab,
             on_open_preferences_page: Rc::new(RefCell::new(None)),
             on_tab_visited: Rc::new(RefCell::new(None)),
         });
-
-        {
-            let ctrl_weak = Rc::downgrade(&ctrl);
-            empty_browse_btn.connect_clicked(move |_| {
-                if let Some(c) = ctrl_weak.upgrade() {
-                    (c.on_switch_tab)("characters");
-                }
-            });
-        }
-
-        {
-            let ctrl_weak = Rc::downgrade(&ctrl);
-            empty_integrations_btn.connect_clicked(move |_| {
-                if let Some(c) = ctrl_weak.upgrade() {
-                    c.open_preferences_page("integrations");
-                }
-            });
-        }
 
         {
             let ctrl_weak = Rc::downgrade(&ctrl);

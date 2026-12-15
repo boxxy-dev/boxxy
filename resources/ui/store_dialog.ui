@@ -1851,31 +1851,6 @@
                                             <property name="max-width-chars">56</property>
                                           </object>
                                         </child>
-                                        <child>
-                                          <object class="GtkBox">
-                                            <property name="orientation">horizontal</property>
-                                            <property name="spacing">10</property>
-                                            <property name="halign">center</property>
-                                            <property name="margin-top">8</property>
-                                            <child>
-                                              <object class="GtkButton" id="updates_empty_browse_btn">
-                                                <style>
-                                                  <class name="pill"/>
-                                                </style>
-                                                <property name="label">Browse Characters</property>
-                                              </object>
-                                            </child>
-                                            <child>
-                                              <object class="GtkButton" id="updates_empty_integrations_btn">
-                                                <style>
-                                                  <class name="flat"/>
-                                                  <class name="pill"/>
-                                                </style>
-                                                <property name="label">Desktop Integrations</property>
-                                              </object>
-                                            </child>
-                                          </object>
-                                        </child>
                                       </object>
                                     </child>
                                   </object>
