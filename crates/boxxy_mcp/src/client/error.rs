@@ -208,6 +208,22 @@ pub fn format_client_init_error(err: &ClientInitializeError) -> String {
         ClientInitializeError::LegacyFallbackFailed { fallback, .. } => {
             format_client_init_error(fallback)
         }
+        ClientInitializeError::ResponseDecode {
+            method,
+            path,
+            source,
+        } => {
+            if path.is_empty() {
+                format!("MCP server returned malformed {method} response: {source}")
+            } else {
+                format!("MCP server returned malformed {method} response at '{path}': {source}")
+            }
+        }
+        ClientInitializeError::ResponseTooLarge { max_line_length } => {
+            format!(
+                "MCP Stdio startup response exceeded maximum line size ({max_line_length} bytes)"
+            )
+        }
         ClientInitializeError::TransportError { error, context } => {
             if let Some(status_err) = find_http_status_error(Some(error.error.as_ref())) {
                 if let Some(retry_after) = &status_err.retry_after {
@@ -245,10 +261,10 @@ pub fn is_session_expired(err: &ServiceError) -> bool {
 
 /// Formats a [`ServiceError`] from an active MCP session.
 ///
-/// Leverages `rmcp 3.13`'s `ServiceError::auth_challenge()` / `is_authorization_required()`,
-/// `ListPaginationExceeded` cursor-loop guards, `ResponseTooLarge` Stdio line-cap correlation,
-/// and `SessionExpired` detection, while enriching transport errors with HTTP 429/5xx
-/// `Retry-After` or response-limit metadata.
+/// Leverages `rmcp 3.14`'s `ServiceError::auth_challenge()` / `is_authorization_required()`,
+/// typed `ResponseDecode` JSON path diagnostics, `ListPaginationExceeded` cursor-loop guards,
+/// `ResponseTooLarge` Stdio line-cap correlation, and `SessionExpired` detection, while
+/// enriching transport errors with HTTP 429/5xx `Retry-After` or response-limit metadata.
 #[must_use]
 pub fn format_service_error(err: &ServiceError) -> String {
     if let Some(auth_detail) = find_auth_error_detail(Some(err)) {
@@ -259,6 +275,17 @@ pub fn format_service_error(err: &ServiceError) -> String {
     }
     if err.is_authorization_required() {
         return "Authorization required by MCP server (HTTP 401/403)".to_string();
+    }
+    if let ServiceError::ResponseDecode {
+        method,
+        path,
+        source,
+    } = err
+    {
+        if path.is_empty() {
+            return format!("MCP server returned malformed {method} response: {source}");
+        }
+        return format!("MCP server returned malformed {method} response at '{path}': {source}");
     }
     if let ServiceError::ListPaginationExceeded { max_pages } = err {
         return format!(
@@ -417,6 +444,55 @@ mod tests {
         assert!(
             format_service_error(&pagination_err)
                 .contains("exceeded safety cap (64 pages)")
+        );
+    }
+
+    #[test]
+    fn response_decode_and_init_response_too_large_format_cleanly() {
+        let json_err = serde_json::from_str::<serde_json::Value>("{invalid")
+            .expect_err("malformed JSON must produce serde_json::Error");
+
+        let svc_nested = ServiceError::ResponseDecode {
+            method: "tools/list",
+            path: "tools[0].inputSchema".to_string(),
+            source: json_err,
+        };
+        assert!(!is_session_expired(&svc_nested));
+        assert!(
+            format_service_error(&svc_nested)
+                .starts_with("MCP server returned malformed tools/list response at 'tools[0].inputSchema': ")
+        );
+
+        let root_json_err = serde_json::from_str::<serde_json::Value>("{invalid")
+            .expect_err("malformed JSON must produce serde_json::Error");
+        let svc_root = ServiceError::ResponseDecode {
+            method: "tools/call",
+            path: String::new(),
+            source: root_json_err,
+        };
+        assert!(
+            format_service_error(&svc_root)
+                .starts_with("MCP server returned malformed tools/call response: ")
+        );
+
+        let init_json_err = serde_json::from_str::<serde_json::Value>("{invalid")
+            .expect_err("malformed JSON must produce serde_json::Error");
+        let init_decode = ClientInitializeError::ResponseDecode {
+            method: "initialize",
+            path: "capabilities.tools".to_string(),
+            source: init_json_err,
+        };
+        assert!(
+            format_client_init_error(&init_decode)
+                .starts_with("MCP server returned malformed initialize response at 'capabilities.tools': ")
+        );
+
+        let init_oversize = ClientInitializeError::ResponseTooLarge {
+            max_line_length: 32 * 1024 * 1024,
+        };
+        assert_eq!(
+            format_client_init_error(&init_oversize),
+            "MCP Stdio startup response exceeded maximum line size (33554432 bytes)"
         );
     }
 }

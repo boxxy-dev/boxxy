@@ -8,6 +8,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use rmcp::service::{ClientCacheConfig, RunningService};
+#[cfg(unix)]
+use rmcp::transport::child_process::process_wrap::tokio::ProcessGroup;
+use rmcp::transport::child_process::process_wrap::tokio::{CommandWrap, KillOnDrop};
 use rmcp::transport::child_process::TokioChildProcess;
 use rmcp::{RoleClient, serve_client};
 use tokio::io::AsyncReadExt;
@@ -81,6 +84,19 @@ impl StderrStartupCapture {
     }
 }
 
+/// Wraps a Stdio MCP command with `rmcp`'s re-exported `process-wrap` handles so
+/// shutdown (`SIGTERM` -> `SIGKILL`) and drop cleanup terminate the entire child
+/// process group (e.g. `npx`/`uvx`/`sh` wrapper trees) rather than orphaning grandchildren.
+fn wrap_stdio_command(cmd: tokio::process::Command) -> CommandWrap {
+    let mut wrapped = CommandWrap::from(cmd);
+    wrapped.wrap(KillOnDrop);
+    #[cfg(unix)]
+    {
+        wrapped.wrap(ProcessGroup::leader());
+    }
+    wrapped
+}
+
 /// Spawns a child-process MCP server over Stdio and completes the `initialize` handshake.
 ///
 /// # Errors
@@ -107,7 +123,6 @@ pub async fn build_stdio_client<S: BuildHasher + Sync>(
         )))
     })?;
     cmd.args(args);
-    cmd.kill_on_drop(true);
 
     // Scrub Boxxy internal/dev session markers before applying explicit server env overrides.
     for var_name in boxxy_sys_utils::env::scrubbed_pty_var_names() {
@@ -120,7 +135,7 @@ pub async fn build_stdio_client<S: BuildHasher + Sync>(
         }
     }
 
-    let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
+    let (transport, stderr_opt) = TokioChildProcess::builder(wrap_stdio_command(cmd))
         .stderr(Stdio::piped())
         .max_line_length(MAX_STDIO_LINE_BYTES)
         .spawn()
@@ -242,5 +257,39 @@ mod tests {
             formatted.contains("fatal: missing MCP_API_KEY env var"),
             "Expected captured stderr diagnostic in error, got: {formatted}"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stdio_child_process_runs_as_own_process_group_leader() {
+        let mut cmd = rmcp::transport::which_command("sh").expect("sh must be in PATH");
+        cmd.args(["-c", "sleep 30"]);
+
+        let (transport, _stderr) = TokioChildProcess::builder(wrap_stdio_command(cmd))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("wrapped child must spawn");
+
+        let pid = transport.id().expect("running child must have a PID");
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .expect("child /proc/<pid>/stat must be readable");
+        // In `/proc/<pid>/stat`, fields after the closing `)` of comm are:
+        // state(0), ppid(1), pgrp(2), ...
+        let after_comm = stat.rsplit_once(')').expect("valid stat format").1;
+        let pgrp: u32 = after_comm
+            .split_whitespace()
+            .nth(2)
+            .expect("pgrp field")
+            .parse()
+            .expect("numeric pgrp");
+
+        assert_eq!(
+            pgrp, pid,
+            "Stdio MCP child must be leader of its own process group for clean subtree shutdown"
+        );
+
+        if let Some(mut child) = transport.into_inner() {
+            let _ = Box::into_pin(child.kill()).await;
+        }
     }
 }
