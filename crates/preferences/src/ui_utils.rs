@@ -347,3 +347,35 @@ fn rgba_to_hex(rgba: &gdk::RGBA) -> String {
 fn normalize_to_hex(raw: &str) -> String {
     gdk::RGBA::parse(raw).map_or_else(|_| "#808080".to_string(), |rgba| rgba_to_hex(&rgba))
 }
+
+/// Builds a compact group `header_suffix` combining a flat folder icon button and a
+/// lighter neutral `Browse Store…` button so Skills, Themes, and Characters share
+/// one consistent header-action layout outside their boxed lists.
+pub(crate) fn make_store_header_suffix(
+    store_action_name: &str,
+    store_tooltip: &str,
+    folder_tooltip: &str,
+    on_open_folder: impl Fn(&gtk::Button) + 'static,
+) -> gtk::Box {
+    let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    header_box.set_valign(gtk::Align::Center);
+
+    let folder_btn = gtk::Button::builder()
+        .icon_name("boxxy-folder-open-symbolic")
+        .valign(gtk::Align::Center)
+        .tooltip_text(folder_tooltip)
+        .css_classes(["flat"])
+        .build();
+    folder_btn.connect_clicked(on_open_folder);
+
+    let store_btn = gtk::Button::builder()
+        .label("Browse Store…")
+        .action_name(store_action_name)
+        .valign(gtk::Align::Center)
+        .tooltip_text(store_tooltip)
+        .build();
+
+    header_box.append(&folder_btn);
+    header_box.append(&store_btn);
+    header_box
+}

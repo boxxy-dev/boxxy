@@ -1,7 +1,7 @@
 use crate::config::Settings;
 use crate::ui_utils::{
-    Debouncer, PageHooks, SearchRow, bind_mapped_poller, make_editable_color_dot, open_directory,
-    show_toast,
+    Debouncer, PageHooks, SearchRow, bind_mapped_poller, make_editable_color_dot,
+    make_store_header_suffix, open_directory, show_toast,
 };
 use crate::user_profile;
 use adw::prelude::*;
@@ -375,6 +375,24 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         Note: If a character is removed, any of their past sessions \
         will automatically be reassigned to the first available character.",
     ));
+    {
+        let chars_dir_open = chars_dir.clone();
+        let header_actions = make_store_header_suffix(
+            "win.boxxy-store",
+            "Browse and install community characters from Boxxy Store",
+            "Open Characters Folder",
+            move |btn| {
+                if let Some(ref dir) = chars_dir_open {
+                    open_directory(
+                        btn,
+                        dir.clone(),
+                        Some("Changes in the characters folder apply automatically."),
+                    );
+                }
+            },
+        );
+        chars_group.set_header_suffix(Some(&header_actions));
+    }
     page.add(&chars_group);
 
     render_characters(
@@ -392,7 +410,7 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
         let chars_group = chars_group.clone();
         let rows_poll = rows.clone();
         let empty_poll = empty_placeholder;
-        let chars_dir_poll = chars_dir.clone();
+        let chars_dir_poll = chars_dir;
         let refresh_poll = refresh_hook.clone();
 
         Rc::new(move || {
@@ -477,40 +495,6 @@ pub(crate) fn setup_characters_page(builder: &gtk::Builder) -> PageHooks {
     // === Management group ===
     let manage_group = adw::PreferencesGroup::new();
     manage_group.set_title("Manage");
-
-    let store_row = adw::ActionRow::new();
-    store_row.set_title("Boxxy Store");
-    store_row.set_subtitle("Browse and install community characters with 1-click updates");
-    let browse_store_btn = gtk::Button::builder()
-        .label("Browse Store…")
-        .action_name("win.boxxy-store")
-        .valign(gtk::Align::Center)
-        .tooltip_text("Browse and install community characters from Boxxy Store")
-        .css_classes(["suggested-action"])
-        .build();
-    store_row.add_suffix(&browse_store_btn);
-    store_row.set_activatable_widget(Some(&browse_store_btn));
-    manage_group.add(&store_row);
-
-    let open_row = adw::ActionRow::new();
-    open_row.set_title("Open Characters Folder");
-    open_row.set_subtitle("Browse and edit character files in your file manager");
-    open_row.set_activatable(true);
-    let arrow = gtk::Image::from_icon_name("folder-open-symbolic");
-    arrow.set_valign(gtk::Align::Center);
-    open_row.add_suffix(&arrow);
-
-    let chars_dir_open = chars_dir;
-    open_row.connect_activated(move |row| {
-        if let Some(ref dir) = chars_dir_open {
-            open_directory(
-                row,
-                dir.clone(),
-                Some("Changes in the characters folder apply automatically."),
-            );
-        }
-    });
-    manage_group.add(&open_row);
 
     let reset_row = adw::ActionRow::new();
     reset_row.set_title("Reset to Defaults");

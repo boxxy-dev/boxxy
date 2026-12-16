@@ -389,6 +389,81 @@ pub fn discover_skill_summaries_in(skills_dir: &Path) -> Vec<SkillSummary> {
     summaries
 }
 
+/// Removes a non-built-in skill (`<slug>/` package folder or legacy `<slug>.md` file)
+/// from the active config's `skills` directory.
+///
+/// # Errors
+/// Returns an error if `slug` is empty, unsafe, refers to a built-in skill, or removal fails.
+pub fn remove_skill(slug: &str) -> Result<(), String> {
+    remove_skill_in(&get_skills_dir(), slug)
+}
+
+/// Directory-parameterized variant of [`remove_skill`].
+///
+/// Unlinks symlinks directly (`std::fs::remove_file`) rather than calling `remove_dir_all`
+/// so symlinked skill folders neither fail with `ENOTDIR` nor delete external targets.
+///
+/// # Errors
+/// Returns an error if `slug` is empty, unsafe, refers to a built-in skill, or removal fails.
+pub fn remove_skill_in(skills_dir: &Path, slug: &str) -> Result<(), String> {
+    let trimmed = slug.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(format!("Invalid skill slug '{trimmed}'"));
+    }
+    if is_reserved_skill_slug(trimmed) {
+        return Err(format!("Built-in skill '{trimmed}' cannot be removed"));
+    }
+
+    let entries = match std::fs::read_dir(skills_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Failed to read skills directory: {e}")),
+    };
+
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let Some(name_str) = name_os.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(sym_meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+
+        let dir_match = (sym_meta.file_type().is_dir() || sym_meta.file_type().is_symlink())
+            && name_str.trim() == trimmed;
+        let md_match = (sym_meta.file_type().is_file() || sym_meta.file_type().is_symlink())
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|stem| stem.trim() == trimmed);
+
+        if dir_match || md_match {
+            if sym_meta.file_type().is_symlink() || sym_meta.file_type().is_file() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to remove '{}': {e}", path.display()))?;
+            } else {
+                std::fs::remove_dir_all(&path)
+                    .map_err(|e| format!("Failed to remove '{}': {e}", path.display()))?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +704,44 @@ mod tests {
             "  Docker Admin  "
         ));
         assert!(!is_skill_disabled(&disabled, "git-flow", "Git Flow"));
+    }
+
+    #[test]
+    fn remove_skill_in_deletes_folder_and_flat_md_and_guards_reserved_and_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills_dir = dir.path();
+
+        // 1. Folder skill `<slug>/SKILL.md`
+        let folder_skill = skills_dir.join("sample-folder-skill");
+        std::fs::create_dir_all(&folder_skill).unwrap();
+        std::fs::write(folder_skill.join("SKILL.md"), "---\nname: Sample\n---\nBody\n").unwrap();
+        remove_skill_in(skills_dir, "sample-folder-skill").unwrap();
+        assert!(!folder_skill.exists());
+
+        // 2. Flat file skill `<slug>.md`
+        let flat_skill = skills_dir.join("sample-flat-skill.md");
+        std::fs::write(&flat_skill, "---\nname: Flat\n---\nBody\n").unwrap();
+        remove_skill_in(skills_dir, "sample-flat-skill").unwrap();
+        assert!(!flat_skill.exists());
+
+        // 3. Reject reserved built-in skills and unsafe traversal slugs
+        assert!(remove_skill_in(skills_dir, "boxxy-self-dev").is_err());
+        assert!(remove_skill_in(skills_dir, "").is_err());
+        assert!(remove_skill_in(skills_dir, ".hidden").is_err());
+        assert!(remove_skill_in(skills_dir, "../escape").is_err());
+        assert!(remove_skill_in(skills_dir, "a/b").is_err());
+
+        // 4. Symlinked skill folder unlinks symlink without deleting target
+        #[cfg(unix)]
+        {
+            let target_dir = tempfile::tempdir().unwrap();
+            let marker = target_dir.path().join("SKILL.md");
+            std::fs::write(&marker, "---\nname: Linked\n---\nBody\n").unwrap();
+            let link_path = skills_dir.join("linked-skill");
+            std::os::unix::fs::symlink(target_dir.path(), &link_path).unwrap();
+            remove_skill_in(skills_dir, "linked-skill").unwrap();
+            assert!(!link_path.exists());
+            assert!(marker.exists());
+        }
     }
 }

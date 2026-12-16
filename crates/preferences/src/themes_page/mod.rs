@@ -1,7 +1,7 @@
 use crate::config::{AppThemeMode, ColorScheme, Settings};
 use crate::ui_utils::{
-    PageHooks, VoidCallbackSlot, bind_mapped_poller, make_editable_color_dot, open_directory,
-    show_toast,
+    PageHooks, VoidCallbackSlot, bind_mapped_poller, make_editable_color_dot,
+    make_store_header_suffix, open_directory, show_toast,
 };
 use adw::prelude::*;
 use boxxy_themes::ColorDot;
@@ -19,6 +19,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 type CommunityScanHook = Rc<RefCell<Option<Weak<dyn Fn(bool)>>>>;
+type CommunityRowEntry = (String, adw::PreferencesRow, Option<gtk::Image>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ThemeRowAction {
@@ -43,33 +44,68 @@ fn open_themes_folder(widget: &impl IsA<gtk::Widget>) {
     });
 }
 
-/// Builds a standardized `AdwActionRow` with tag pills, 4 color preview dots, and an active checkmark.
-fn build_theme_action_row(
+/// Builds a unified `AdwPreferencesRow` with an optional inline badge next to the title,
+/// full-width wrapped description, 4 color preview dots, and an active checkmark.
+fn build_theme_row(
     title: &str,
     subtitle: &str,
-    tags: &[String],
+    badge: Option<(&str, &str)>,
     dots: &[&str; 4],
     is_selected: bool,
     on_activate: impl Fn() + 'static,
-) -> (adw::ActionRow, gtk::Image, [ColorDot; 4]) {
-    let row = adw::ActionRow::new();
-    row.set_title(&glib::markup_escape_text(title));
-    row.set_subtitle(&glib::markup_escape_text(subtitle));
-    row.set_activatable(true);
+) -> (adw::PreferencesRow, gtk::Box, gtk::Image, [ColorDot; 4]) {
+    let row = adw::PreferencesRow::builder()
+        .use_markup(false)
+        .title(title)
+        .activatable(true)
+        .build();
+
+    let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    title_row.set_valign(gtk::Align::Center);
+
+    let title_label = gtk::Label::builder()
+        .label(title)
+        .use_markup(false)
+        .xalign(0.0)
+        .valign(gtk::Align::Center)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["title"])
+        .build();
+    title_row.append(&title_label);
+
+    if let Some((badge_text, badge_class)) = badge {
+        let badge_lbl = gtk::Label::builder()
+            .label(badge_text)
+            .use_markup(false)
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Start)
+            .css_classes([badge_class])
+            .build();
+        title_row.append(&badge_lbl);
+    }
+
+    let text_col = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    text_col.set_hexpand(true);
+    text_col.set_valign(gtk::Align::Center);
+    text_col.append(&title_row);
+
+    if !subtitle.trim().is_empty() {
+        let subtitle_label = gtk::Label::builder()
+            .label(subtitle)
+            .use_markup(false)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .css_classes(["subtitle"])
+            .build();
+        text_col.append(&subtitle_label);
+    }
 
     let suffix_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     suffix_box.set_valign(gtk::Align::Center);
 
-    for tag in tags.iter().take(3) {
-        let pill = gtk::Label::new(Some(tag));
-        pill.add_css_class("boxxy-theme-tag-pill");
-        pill.set_valign(gtk::Align::Center);
-        suffix_box.append(&pill);
-    }
-
     let dots_box = gtk::Box::new(gtk::Orientation::Horizontal, 3);
     dots_box.set_valign(gtk::Align::Center);
-    dots_box.set_margin_start(4);
     let dot_widgets = std::array::from_fn(|idx| {
         let dot = ColorDot::new(dots[idx], 14);
         dots_box.append(&dot);
@@ -79,16 +115,51 @@ fn build_theme_action_row(
 
     let check_img = gtk::Image::from_icon_name("boxxy-object-select-symbolic");
     check_img.set_valign(gtk::Align::Center);
-    check_img.set_margin_start(6);
+    check_img.set_margin_start(4);
     check_img.set_visible(is_selected);
     suffix_box.append(&check_img);
 
-    row.add_suffix(&suffix_box);
-    row.connect_activated(move |_| {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.set_margin_top(10);
+    content.set_margin_bottom(10);
+    content.append(&text_col);
+    content.append(&suffix_box);
+    row.set_child(Some(&content));
+
+    let on_activate = Rc::new(on_activate);
+    let on_click = on_activate.clone();
+    let click = gtk::GestureClick::new();
+    click.connect_released(move |gesture, _, x, y| {
+        let Some(widget) = gesture.widget() else {
+            return;
+        };
+        // Ignore clicks on interactive child buttons (e.g. the remove trash icon).
+        let on_button = widget.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|picked| {
+            let mut cur = Some(picked);
+            while let Some(w) = cur {
+                if w.is::<gtk::Button>() {
+                    return true;
+                }
+                if w == widget {
+                    break;
+                }
+                cur = w.parent();
+            }
+            false
+        });
+        if !on_button {
+            on_click();
+        }
+    });
+    row.add_controller(click);
+
+    row.connect_activate(move |_| {
         on_activate();
     });
 
-    (row, check_img, dot_widgets)
+    (row, suffix_box, check_img, dot_widgets)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -113,11 +184,12 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
         let dots = theme.colors.preview_dots();
         let theme_id = theme.id.clone();
         let refresh_ui = refresh_selection_ui.clone();
+        let mode_badge = if theme.is_dark { "Dark" } else { "Light" };
 
-        let (row, check_img, _) = build_theme_action_row(
+        let (row, _, check_img, _) = build_theme_row(
             &theme.name,
             &theme.description,
-            &theme.tags,
+            Some((mode_badge, "model-badge-default")),
             &dots,
             is_selected,
             move || {
@@ -222,29 +294,13 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     community_group.set_description(Some(
         "Themes v2 packages installed from Boxxy Store or custom TOML themes in your configuration directory.",
     ));
-
-    let store_themes_row = adw::ActionRow::new();
-    store_themes_row.set_title("Boxxy Store");
-    store_themes_row.set_subtitle("Browse and install community color schemes in Boxxy Store");
-    let browse_themes_store_btn = gtk::Button::builder()
-        .label("Browse Store…")
-        .action_name("win.boxxy-store-themes")
-        .valign(gtk::Align::Center)
-        .tooltip_text("Open Themes in Boxxy Store")
-        .build();
-    store_themes_row.add_suffix(&browse_themes_store_btn);
-    store_themes_row.set_activatable_widget(Some(&browse_themes_store_btn));
-    community_group.add(&store_themes_row);
-
-    let open_folder_row = adw::ActionRow::new();
-    open_folder_row.set_title("Open Themes Folder");
-    open_folder_row.set_subtitle("Add or edit Themes v2 folders and custom.toml overrides in your file manager");
-    open_folder_row.set_activatable(true);
-    let folder_icon = gtk::Image::from_icon_name("boxxy-folder-open-symbolic");
-    folder_icon.set_valign(gtk::Align::Center);
-    open_folder_row.add_suffix(&folder_icon);
-    open_folder_row.connect_activated(open_themes_folder);
-    community_group.add(&open_folder_row);
+    let community_header_actions = make_store_header_suffix(
+        "win.boxxy-store-themes",
+        "Browse and install community themes from Boxxy Store",
+        "Open Themes Folder",
+        open_themes_folder,
+    );
+    community_group.set_header_suffix(Some(&community_header_actions));
     page.add(&community_group);
 
     // ── 4. Legacy Adwaita Themes Group ────────────────────────────────────────
@@ -258,7 +314,6 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
         (
             "System Follow",
             "Follow your operating system's dark or light GTK preference.",
-            vec!["system".to_string(), "adwaita".to_string()],
             [
                 ADWAITA_DARK_WINDOW_BG,
                 "#3584e4",
@@ -270,7 +325,6 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
         (
             "System Dark",
             "Standard Libadwaita dark appearance.",
-            vec!["dark".to_string(), "adwaita".to_string()],
             [
                 ADWAITA_DARK_WINDOW_BG,
                 "#3584e4",
@@ -282,7 +336,6 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
         (
             "System Light",
             "Standard Libadwaita light appearance.",
-            vec!["light".to_string(), "adwaita".to_string()],
             [
                 ADWAITA_LIGHT_WINDOW_BG,
                 "#3584e4",
@@ -294,15 +347,15 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     ];
 
     let mut legacy_dot_sets = Vec::with_capacity(legacy_specs.len());
-    for (title, subtitle, tags, dots, scheme) in legacy_specs {
+    for (title, subtitle, dots, scheme) in legacy_specs {
         let is_selected =
             initial.app_theme_mode == AppThemeMode::DefaultGtk && initial.color_scheme == scheme;
         let refresh_ui = refresh_selection_ui.clone();
 
-        let (row, check_img, dot_widgets) = build_theme_action_row(
+        let (row, _, check_img, dot_widgets) = build_theme_row(
             title,
             subtitle,
-            &tags,
+            None,
             &dots,
             is_selected,
             move || {
@@ -366,8 +419,7 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
         });
     }
 
-    let community_rows: Rc<RefCell<Vec<(String, adw::ActionRow, gtk::Image)>>> =
-        Rc::new(RefCell::new(Vec::new()));
+    let community_rows: Rc<RefCell<Vec<CommunityRowEntry>>> = Rc::new(RefCell::new(Vec::new()));
     let last_community_list: Rc<RefCell<Option<Vec<AppThemeDefinition>>>> =
         Rc::new(RefCell::new(None));
 
@@ -390,8 +442,10 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
             }
 
             for (id, _row, check_img) in community_rows.borrow().iter() {
-                let selected = is_boxxy && id.eq_ignore_ascii_case(&s.app_theme_id);
-                check_img.set_visible(selected);
+                if let Some(check_img) = check_img {
+                    let selected = is_boxxy && id.eq_ignore_ascii_case(&s.app_theme_id);
+                    check_img.set_visible(selected);
+                }
             }
 
             accent_group.set_sensitive(is_boxxy);
@@ -435,7 +489,6 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
     let scan_hook: CommunityScanHook = Rc::new(RefCell::new(None));
     let trigger_community_scan: Rc<dyn Fn(bool)> = {
         let community_group = community_group.clone();
-        let open_folder_row = open_folder_row;
         let community_rows = community_rows;
         let last_community_list = last_community_list.clone();
         let update_ui = update_selection_states;
@@ -448,7 +501,6 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
             scan_in_flight.set(true);
 
             let community_group = community_group.clone();
-            let open_folder_row = open_folder_row.clone();
             let community_rows = community_rows.clone();
             let last_community_list = last_community_list.clone();
             let update_ui = update_ui.clone();
@@ -476,74 +528,92 @@ pub(crate) fn setup_themes_page(builder: &gtk::Builder) -> PageHooks {
                 for (_, old_row, _) in community_rows.borrow_mut().drain(..) {
                     community_group.remove(&old_row);
                 }
-                community_group.remove(&open_folder_row);
 
-                let current = Settings::load();
-                for theme in discovered {
-                    let provenance = match theme.version.as_deref() {
-                        Some(ver) => {
-                            format!("v{} · by {}", ver.trim_start_matches('v'), theme.author)
-                        }
-                        None => format!("by {}", theme.author),
-                    };
-                    let subtitle = if theme.description.is_empty() {
-                        provenance
-                    } else {
-                        format!("{} · {provenance}", theme.description)
-                    };
-                    let is_selected = current.app_theme_mode == AppThemeMode::Boxxy
-                        && current.app_theme_id.eq_ignore_ascii_case(&theme.id);
-                    let dots = theme.colors.preview_dots();
-                    let theme_id = theme.id.clone();
-                    let update_ui = update_ui.clone();
-
-                    let (row, check_img, _) = build_theme_action_row(
-                        &theme.name,
-                        &subtitle,
-                        &theme.tags,
-                        &dots,
-                        is_selected,
-                        move || {
-                            Settings::update(|s| {
-                                s.app_theme_id.clone_from(&theme_id);
-                                s.app_theme_mode = AppThemeMode::Boxxy;
-                            });
-                            update_ui();
-                        },
+                if discovered.is_empty() {
+                    let empty_row = adw::ActionRow::new();
+                    empty_row.set_title("No community themes installed");
+                    empty_row.set_subtitle(
+                        "Install themes from Boxxy Store or drop Themes v2 folders into the themes folder",
                     );
-
-                    let remove_btn = gtk::Button::builder()
-                        .icon_name("boxxy-user-trash-symbolic")
-                        .valign(gtk::Align::Center)
-                        .tooltip_text(format!("Remove {}", theme.name))
-                        .css_classes(["flat", "destructive-action"])
-                        .focus_on_click(false)
-                        .build();
-                    {
-                        let slug_remove = theme.id.clone();
-                        let name_remove = theme.name.clone();
-                        let was_dark = theme.is_dark;
-                        let scan_hook_remove = scan_hook.clone();
-                        remove_btn.connect_clicked(move |btn| {
-                            show_remove_theme_confirmation(
-                                btn,
-                                &slug_remove,
-                                &name_remove,
-                                was_dark,
-                                &scan_hook_remove,
-                            );
-                        });
-                    }
-                    row.add_suffix(&remove_btn);
-
-                    community_group.add(&row);
+                    empty_row.set_activatable(true);
+                    let add_icon = gtk::Image::from_icon_name("list-add-symbolic");
+                    add_icon.set_valign(gtk::Align::Center);
+                    empty_row.add_suffix(&add_icon);
+                    empty_row.connect_activated(open_themes_folder);
+                    community_group.add(&empty_row);
                     community_rows
                         .borrow_mut()
-                        .push((theme.id.clone(), row, check_img));
+                        .push((String::new(), empty_row.upcast(), None));
+                } else {
+                    let current = Settings::load();
+                    for theme in discovered {
+                        let (badge_text, badge_class) = theme.version.as_deref().map_or_else(
+                            || ("Local".to_string(), "model-badge-default"),
+                            |ver| {
+                                (
+                                    format!("v{}", ver.trim_start_matches('v')),
+                                    "boxxy-theme-tag-pill",
+                                )
+                            },
+                        );
+                        let by_author = format!("by {}", theme.author);
+                        let subtitle = if theme.description.is_empty() {
+                            by_author
+                        } else {
+                            format!("{} · {by_author}", theme.description)
+                        };
+                        let is_selected = current.app_theme_mode == AppThemeMode::Boxxy
+                            && current.app_theme_id.eq_ignore_ascii_case(&theme.id);
+                        let dots = theme.colors.preview_dots();
+                        let theme_id = theme.id.clone();
+                        let update_ui = update_ui.clone();
+
+                        let (row, suffix_box, check_img, _) = build_theme_row(
+                            &theme.name,
+                            &subtitle,
+                            Some((&badge_text, badge_class)),
+                            &dots,
+                            is_selected,
+                            move || {
+                                Settings::update(|s| {
+                                    s.app_theme_id.clone_from(&theme_id);
+                                    s.app_theme_mode = AppThemeMode::Boxxy;
+                                });
+                                update_ui();
+                            },
+                        );
+
+                        let remove_btn = gtk::Button::builder()
+                            .icon_name("boxxy-user-trash-symbolic")
+                            .valign(gtk::Align::Center)
+                            .tooltip_text(format!("Remove {}", theme.name))
+                            .css_classes(["flat", "destructive-action"])
+                            .focus_on_click(false)
+                            .build();
+                        {
+                            let slug_remove = theme.id.clone();
+                            let name_remove = theme.name.clone();
+                            let was_dark = theme.is_dark;
+                            let scan_hook_remove = scan_hook.clone();
+                            remove_btn.connect_clicked(move |btn| {
+                                show_remove_theme_confirmation(
+                                    btn,
+                                    &slug_remove,
+                                    &name_remove,
+                                    was_dark,
+                                    &scan_hook_remove,
+                                );
+                            });
+                        }
+                        suffix_box.append(&remove_btn);
+
+                        community_group.add(&row);
+                        community_rows
+                            .borrow_mut()
+                            .push((theme.id.clone(), row, Some(check_img)));
+                    }
                 }
 
-                // Always keep "Open Themes Folder" as the final row in Community Themes
-                community_group.add(&open_folder_row);
                 update_ui();
 
                 // If a community `.toml` changed during live polling while Boxxy theme mode
