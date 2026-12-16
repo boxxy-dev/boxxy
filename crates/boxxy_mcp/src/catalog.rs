@@ -109,6 +109,7 @@ impl ServerCatalogEntry {
 /// Assembled per-turn MCP tool exposure plan and deterministic KV-cache fingerprint.
 pub struct McpCatalogPlan {
     pub inline_tools: Vec<DynamicTool>,
+    pub inline_servers: Vec<(String, usize)>,
     pub discovery_tools: Option<(SearchMcpToolsTool, CallMcpTool)>,
     pub deferred_servers: Vec<(String, usize)>,
     pub preamble_section: String,
@@ -116,6 +117,35 @@ pub struct McpCatalogPlan {
 }
 
 impl McpCatalogPlan {
+    /// Returns a compact, deterministic one-line summary of attached inline and deferred MCP
+    /// servers for `BOXXY_DEBUG_CONTEXT` logs, or `None` when no MCP tools are attached.
+    #[must_use]
+    pub fn debug_summary(&self) -> Option<String> {
+        if self.inline_servers.is_empty() && self.deferred_servers.is_empty() {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(2);
+        if !self.inline_servers.is_empty() {
+            let inline = self
+                .inline_servers
+                .iter()
+                .map(|(name, count)| format!("{name}({count})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.push(format!("inline={inline}"));
+        }
+        if !self.deferred_servers.is_empty() {
+            let deferred = self
+                .deferred_servers
+                .iter()
+                .map(|(name, count)| format!("{name}({count})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.push(format!("deferred={deferred}"));
+        }
+        Some(parts.join(", "))
+    }
+
     /// Attaches inline MCP tools and (when deferred servers exist) `search_mcp_tools` +
     /// `call_mcp_tool` to `tool_server`, returning `(tool_server, preamble_section, fingerprint)`.
     #[must_use]
@@ -219,6 +249,7 @@ pub fn assemble_catalog_plan(
         && total_schema_bytes <= INLINE_MCP_SCHEMA_BYTE_BUDGET;
 
     let mut inline_tools: Vec<DynamicTool> = Vec::new();
+    let mut inline_servers: Vec<(String, usize)> = Vec::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut deferred_servers: Vec<(String, usize)> = Vec::new();
     let mut deferred_with_namespaces: Vec<(String, usize, Vec<String>)> = Vec::new();
@@ -232,6 +263,7 @@ pub fn assemble_catalog_plan(
         }
 
         if all_fit_inline {
+            let before = inline_tools.len();
             for entry in &server.tools {
                 try_push_inline_tool(
                     server,
@@ -243,7 +275,12 @@ pub fn assemble_catalog_plan(
                     &mut hash,
                 );
             }
+            let added = inline_tools.len() - before;
+            if added > 0 {
+                inline_servers.push((server.server_name.clone(), added));
+            }
         } else if server.always_inline {
+            let before = inline_tools.len();
             let mut overflow_tools: Vec<&CatalogToolEntry> = Vec::new();
             for entry in &server.tools {
                 if inline_tools.len() < MAX_PINNED_INLINE_TOOLS {
@@ -259,6 +296,10 @@ pub fn assemble_catalog_plan(
                 } else {
                     overflow_tools.push(entry);
                 }
+            }
+            let added = inline_tools.len() - before;
+            if added > 0 {
+                inline_servers.push((server.server_name.clone(), added));
             }
             if !overflow_tools.is_empty() {
                 let count = overflow_tools.len();
@@ -294,6 +335,7 @@ pub fn assemble_catalog_plan(
 
     McpCatalogPlan {
         inline_tools,
+        inline_servers,
         discovery_tools,
         deferred_servers,
         preamble_section,
@@ -1107,9 +1149,14 @@ mod tests {
         let small_plan =
             assemble_catalog_plan(std::slice::from_ref(&small_srv), manager.clone(), None);
         assert_eq!(small_plan.inline_tools.len(), 2);
+        assert_eq!(small_plan.inline_servers, vec![("docs".to_string(), 2)]);
+        assert_eq!(small_plan.debug_summary().as_deref(), Some("inline=docs(2)"));
         assert!(small_plan.discovery_tools.is_none());
         assert_eq!(small_plan.deferred_servers, [] as [(String, usize); 0]);
         assert_eq!(small_plan.preamble_section, "");
+
+        let empty_plan = assemble_catalog_plan(&[], manager.clone(), None);
+        assert_eq!(empty_plan.debug_summary(), None);
 
         // 2. Bulky setup (2 pinned tools + 10 deferred tools = 12 > 8):
         // pinned server stays inline, bulky server moves to deferred `[MCP SERVERS]`.
@@ -1139,10 +1186,15 @@ mod tests {
             None,
         );
         assert_eq!(adaptive_plan.inline_tools.len(), 2);
+        assert_eq!(adaptive_plan.inline_servers, vec![("docs".to_string(), 2)]);
         assert!(adaptive_plan.discovery_tools.is_some());
         assert_eq!(
             adaptive_plan.deferred_servers,
             vec![("blender".to_string(), 10)]
+        );
+        assert_eq!(
+            adaptive_plan.debug_summary().as_deref(),
+            Some("inline=docs(2), deferred=blender(10)")
         );
         assert!(adaptive_plan.preamble_section.contains("[MCP SERVERS]"));
         assert!(adaptive_plan.preamble_section.contains("- blender (10 tools)"));

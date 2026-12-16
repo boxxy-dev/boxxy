@@ -87,6 +87,7 @@ fn append_redacted_run(out: &mut String, run: &str) {
 #[derive(Debug, Clone)]
 pub struct ModelContextHook {
     pub preamble: String,
+    pub mcp_plan_summary: Option<String>,
 }
 
 impl ModelContextHook {
@@ -94,7 +95,31 @@ impl ModelContextHook {
     pub fn new(preamble: impl Into<String>) -> Self {
         Self {
             preamble: preamble.into(),
+            mcp_plan_summary: None,
         }
+    }
+
+    /// Attaches an optional one-line MCP catalog plan summary (e.g.
+    /// `inline=ServerA(4), deferred=ServerB(97)`) printed in `BOXXY_DEBUG_CONTEXT` logs.
+    #[must_use]
+    pub fn with_mcp_plan_summary(mut self, summary: Option<String>) -> Self {
+        self.mcp_plan_summary = summary.filter(|s| !s.is_empty());
+        self
+    }
+
+    fn format_completion_log(&self, history_dbg: &str, prompt_dbg: &str) -> String {
+        let mut out = String::from("\n=== MODEL CONTEXT SEND ===\n");
+        if let Some(mcp_plan) = &self.mcp_plan_summary {
+            let _ = writeln!(out, "MCP PLAN: {mcp_plan}");
+        }
+        let _ = write!(
+            out,
+            "SYSTEM PROMPT:\n{}\n\nHISTORY:\n{}\n\nUSER PROMPT:\n{}\n==========================\n",
+            self.preamble,
+            redact_debug_blobs(history_dbg),
+            redact_debug_blobs(prompt_dbg),
+        );
+        out
     }
 }
 
@@ -109,12 +134,7 @@ impl AgentHook for ModelContextHook {
         let formatted_log = boxxy_sys_utils::env::debug_context().then(|| {
             let history_dbg = format!("{:#?}", event.history);
             let prompt_dbg = format!("{:#?}", event.prompt);
-            format!(
-                "\n=== MODEL CONTEXT SEND ===\nSYSTEM PROMPT:\n{}\n\nHISTORY:\n{}\n\nUSER PROMPT:\n{}\n==========================\n",
-                self.preamble,
-                redact_debug_blobs(&history_dbg),
-                redact_debug_blobs(&prompt_dbg),
-            )
+            self.format_completion_log(&history_dbg, &prompt_dbg)
         });
 
         async move {
@@ -166,5 +186,20 @@ mod tests {
         assert!(redacted.contains("AbCdEfGh01234567AbCdEfGh01234567...<[368 chars redacted]>"));
         assert!(redacted.contains("\"role\": \"assistant\""));
         assert!(redacted.len() < 140);
+    }
+
+    #[test]
+    fn formats_optional_mcp_plan_line_only_when_present() {
+        let plain = ModelContextHook::new("sys");
+        let plain_log = plain.format_completion_log("[]", "hi");
+        assert!(!plain_log.contains("MCP PLAN:"));
+        assert!(plain_log.contains("=== MODEL CONTEXT SEND ===\nSYSTEM PROMPT:\nsys"));
+
+        let with_mcp = ModelContextHook::new("sys")
+            .with_mcp_plan_summary(Some("inline=docs(2), deferred=desktop(10)".to_string()));
+        let mcp_log = with_mcp.format_completion_log("[]", "hi");
+        assert!(mcp_log.contains(
+            "=== MODEL CONTEXT SEND ===\nMCP PLAN: inline=docs(2), deferred=desktop(10)\nSYSTEM PROMPT:\nsys"
+        ));
     }
 }

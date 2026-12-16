@@ -1002,6 +1002,7 @@ pub async fn create_claw_agent(
         .await;
     let mcp_statuses = mcp_manager.cached_server_statuses().await;
     boxxy_claw_protocol::characters::update_mcp_status_cache(mcp_statuses.clone());
+    let mcp_debug_summary = mcp_plan.debug_summary();
     let (tool_server, mcp_preamble_section, mcp_catalog_fingerprint) =
         mcp_plan.into_parts(tool_server);
 
@@ -1081,7 +1082,7 @@ pub async fn create_claw_agent(
         .into_agent_builder()
         .preamble(&final_preamble)
         .default_max_turns(100)
-        .add_hook(ModelContextHook::new(&final_preamble))
+        .add_hook(ModelContextHook::new(&final_preamble).with_mcp_plan_summary(mcp_debug_summary))
         .tool_server_handle(tool_handle);
 
     builder = configure_agent_builder(
