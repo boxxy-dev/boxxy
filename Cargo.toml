@@ -107,7 +107,7 @@ rustix = "1.1.6"
 signal-hook = "0.4.6"
 self_update = { version = "1.4.0", default-features = false, features = ["archive-tar", "compression-tar-gz", "reqwest", "rustls", "github", "checksums", "async"] }
 tempfile = "3.27.0"
-tar = "0.4.46"
+tar = "0.4.47"
 flate2 = "1.1.11"
 sha2 = "0.11"
 sqlx = { version = "0.9.1", features = ["sqlite", "runtime-tokio", "macros", "chrono"] }
