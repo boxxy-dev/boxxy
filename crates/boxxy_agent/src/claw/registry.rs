@@ -129,6 +129,13 @@ impl CharacterRegistry {
         }
     }
 
+    pub async fn notify_settings_changed(&self) {
+        let mut inner = self.inner.write().await;
+        inner.revision = inner.revision.saturating_add(1);
+        let snapshot = inner.snapshot();
+        let _ = self.on_change.send(snapshot);
+    }
+
     pub async fn snapshot(&self) -> RegistrySnapshot {
         let inner = self.inner.read().await;
         inner.snapshot()
@@ -834,6 +841,12 @@ impl CharacterRegistry {
 impl RegistryInner {
     fn snapshot(&self) -> RegistrySnapshot {
         let mut catalog = self.catalog.clone();
+        let settings = boxxy_preferences::Settings::load();
+        for info in &mut catalog {
+            info.model_label = settings
+                .resolve_character_model(&info.config.id)
+                .map(|m| m.display_model_name());
+        }
         let mut claims = Vec::new();
 
         for (holder_id, owned) in &self.claims {

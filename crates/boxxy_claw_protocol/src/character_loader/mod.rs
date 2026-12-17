@@ -826,6 +826,7 @@ fn load_character_from_dir(dir: &Path) -> Result<CharacterInfo> {
         avatar_rel_path: assets.avatar_rel_path,
         portrait_rel_path: assets.portrait_rel_path,
         manifest,
+        model_label: None,
     })
 }
 

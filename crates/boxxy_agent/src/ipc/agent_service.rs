@@ -183,6 +183,7 @@ impl AgentInterface {
     async fn notify_settings_invalidated(&self, #[zbus(connection)] conn: &zbus::Connection) {
         log::debug!("Settings invalidated signal received from UI. Reloading cache.");
         boxxy_preferences::Settings::reload();
+        self.core.registry.notify_settings_changed().await;
         self.core
             .notifications
             .clear_fault(boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY);
@@ -574,6 +575,27 @@ impl AgentInterface {
             };
 
             if let Some((pane_id, tx)) = pane_info {
+                if let ClawMessage::ClawQuery {
+                    ref query,
+                    from_companion: true,
+                    ..
+                } = message
+                {
+                    let trimmed = query.trim();
+                    if !trimmed.is_empty() {
+                        let store = boxxy_db::store::Store::new(self.core.db.pool());
+                        let is_dup = store
+                            .get_recent_msgbar_history(1)
+                            .await
+                            .ok()
+                            .and_then(|rows| rows.into_iter().last())
+                            .is_some_and(|last| last.text.trim() == trimmed);
+                        if !is_dup && store.insert_msgbar_history(trimmed, "[]").await.is_ok() {
+                            let _ = store.prune_msgbar_history(150, 100).await;
+                        }
+                    }
+                }
+
                 if let ClawMessage::ResumeSession {
                     session_id: ref resume_sid,
                     character_id: ref override_cid,
@@ -777,6 +799,26 @@ impl AgentInterface {
     async fn take_pending_character_spawns(&self) -> Vec<(String, String)> {
         let mut pending = self.core.state.pending_character_spawns.write().await;
         std::mem::take(&mut *pending)
+    }
+
+    async fn get_prompt_history(&self, limit: u32) -> String {
+        let cap = i64::from(limit.clamp(1, 100));
+        let store = boxxy_db::store::Store::new(self.core.db.pool());
+        let Ok(rows) = store.get_recent_msgbar_history(cap).await else {
+            return "[]".to_string();
+        };
+        let mut prompts: Vec<String> = Vec::with_capacity(rows.len());
+        for row in rows {
+            let text = row.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if prompts.last().is_some_and(|prev| prev == text) {
+                continue;
+            }
+            prompts.push(text.to_string());
+        }
+        serde_json::to_string(&prompts).unwrap_or_else(|_| "[]".to_string())
     }
 
     async fn open_companion_session(

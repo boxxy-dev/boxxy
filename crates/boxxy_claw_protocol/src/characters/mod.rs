@@ -412,6 +412,10 @@ pub struct CharacterInfo {
     /// Optional Characters v2 package manifest (`version`, `authors`, `description`, `[assets]`, `[theme]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest: Option<CharacterManifest>,
+    /// Human-readable name of the character's resolved AI model (custom override or global default),
+    /// populated by `boxxy-agent` when building a `RegistrySnapshot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
 }
 
 impl CharacterInfo {
@@ -426,6 +430,7 @@ impl CharacterInfo {
             avatar_rel_path: None,
             portrait_rel_path: None,
             manifest: None,
+            model_label: None,
         }
     }
 

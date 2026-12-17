@@ -61,6 +61,10 @@ pub trait Agent {
     /// no UI window was open.
     async fn take_pending_character_spawns(&self) -> zbus::Result<Vec<(String, String)>>;
 
+    /// Returns a JSON array of recent prompt strings from `msgbar_history` (oldest to newest,
+    /// consecutive duplicates collapsed) for desktop companion Up/Down arrow recall.
+    async fn get_prompt_history(&self, limit: u32) -> zbus::Result<String>;
+
     /// Opens or attaches to the persistent character conversation for an external desktop companion
     /// (`force_new = true` starts a brand-new session while preserving previous history in SQLite).
     async fn open_companion_session(
