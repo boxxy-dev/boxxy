@@ -1,1689 +1,1498 @@
-use boxxy_preferences::Settings;
-use boxxy_themes::Palette;
-use gtk4 as gtk;
-use gtk4::prelude::*;
-use gtk4::{gdk, gio, glib, pango};
+//! Per-pane state, lazy auxiliary UI allocation, OSD state, and PTY/Claw lifecycle.
+
+#![forbid(unsafe_code)]
+
+pub mod claw;
+pub mod clipboard;
+pub mod close;
+mod drag;
+pub mod shaders;
+pub mod spawn;
+pub mod vi;
+pub mod view;
+
+pub use shaders::{PaneShaderState, set_shader_on_battery_cached};
+pub use vi::{PaneViAsyncOp, open_uri_or_path_with_tx};
+
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::search_bar::SearchBarComponent;
-use boxxy_claw_widget::MsgBarComponent;
-use boxxy_vte::terminal::TerminalWidget;
+use arc_swap::ArcSwap;
+use boxxy_claw_protocol::{AgentStatus, ClawMessage};
+use boxxy_settings::{
+    CursorShape as PrefCursorShape, ImagePreviewTrigger, PaneMoveHandleMode, Settings,
+};
+use boxxy_themes::{load_palette, parse_rune_color};
+use boxxy_vte::engine::ansi::CursorShape as VteCursorShape;
+use boxxy_vte::engine::event::{Event as VteEvent, WindowSize};
+use boxxy_vte::engine::event_loop::Msg as VteLoopMsg;
+use boxxy_vte::engine::grid::Scroll as VteScroll;
+use boxxy_vte::engine::term::{ClipboardType, RenderState, TermMode};
+use boxxy_vte::terminal::TerminalBackend;
+use boxxy_vte::view::{
+    AUTOSCROLL_INTERVAL_MS, NoopPointerTarget, PointerDragInput, PointerDragOutcome,
+    TerminalKeyInput, TerminalKeyOutcome, TerminalPalette, TerminalViewState,
+};
+use rune::{Color, Ime, MagnifyEvent, Mods, Phase, Tx, WakeKey, WheelEvent};
 
-use crate::is_flatpak;
-use crate::{PaneInit, PaneOutput};
+/// Duration (`750 ms`) the terminal overlay scrollbar remains revealed after a scroll gesture
+/// returns to `display_offset == 0`, matching Rune `ScrollBarStyle` (`HOLD`) and GTK4 overlay scrolling.
+pub const TERMINAL_SCROLLBAR_HOLD_SECS: f64 = 0.75;
 
-use boxxy_claw_protocol::*;
-use boxxy_claw_widget::ClawIndicator;
-use boxxy_claw_widget::{OverlayMode, TerminalOverlay};
+/// Shared [`WakeKey`] used to expire transient terminal scrollback overlay indicator pulses at 0 Hz rest.
+pub const WAKE_TERMINAL_SCROLLBAR: WakeKey = WakeKey::new(0xB0CC_0601);
 
-pub mod app_menu;
-mod claw;
-mod claw_host;
-mod events;
-pub mod gestures;
-pub(crate) mod preview;
-mod session;
-pub(crate) mod shaders;
-mod spawn;
-mod ui;
+use crate::agent_manager::SubscriptionGuard;
+use crate::app_menu::{AppMenuAction, AppMenuContext, AppMenuState, AppMenuSurface};
+use crate::events::PaneOutput;
+use crate::preview::MediaPreviewState;
+use crate::search_bar::{SearchBarAction, SearchBarKeyEffect, SearchBarState};
+use crate::split_tree::Direction;
+use boxxy_vte::engine::index::Direction as VteDirection;
 
-pub(crate) use claw_host::PaneClawHost;
-
-pub type PendingDiagnosis = Rc<RefCell<Option<(String, crate::TerminalProposal)>>>;
-type PaneCallback = std::sync::Arc<dyn Fn(PaneOutput) + Send + Sync + 'static>;
-
-#[derive(Clone)]
-pub(super) struct MountedClawUi {
-    pub popover: TerminalOverlay,
-    pub msg_bar: Rc<MsgBarComponent>,
+/// Isolated drag payload for split-pane drag-and-drop so external OS file/text drags
+/// never match or flash the split drop-zone overlay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneDragPayload {
+    pub pane_id: String,
+    pub tab_id: String,
 }
 
-const fn is_actionable_claw_msg(msg: &ClawMessage) -> bool {
-    matches!(
-        msg,
-        ClawMessage::ClawQuery { .. }
-            | ClawMessage::UserMessage { .. }
-            | ClawMessage::BtwQuery { .. }
-            | ClawMessage::ResumeSession { .. }
-            | ClawMessage::Initialize
-            | ClawMessage::RequestLazyDiagnosis
-    )
+/// Lightweight passive corner indicator state kept on every pane without
+/// allocating `TerminalOverlay`, `SearchBar`, or `AppMenu`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PassiveClawBadge {
+    pub visible: bool,
+    pub character_name: Option<String>,
+    pub character_hex: Option<String>,
+    pub active_tool: Option<String>,
+    /// A command the user typed has failed. The agent looks at it only when asked.
+    pub lazy_error: bool,
+    pub is_evicted: bool,
 }
 
-#[derive(Clone)]
-pub struct TerminalPaneComponent {
-    widget: gtk::Overlay,
-    pub(super) inner: Rc<RefCell<PaneInner>>,
-    search_bar: Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
-    app_menu: Rc<RefCell<Option<app_menu::AppMenuComponent>>>,
-    pub(super) claw_ui: Rc<RefCell<Option<MountedClawUi>>>,
-    mounted_event_tx: Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>>,
-    pending_character: Rc<RefCell<String>>,
-    pub(super) claw_indicator: ClawIndicator,
-
-    pending_sleep_diagnosis: PendingDiagnosis,
-    pub(super) claw_sender: async_channel::Sender<ClawMessage>,
-
-    pub is_claw_active: Rc<Cell<bool>>,
-    pub session_status: Rc<RefCell<AgentStatus>>,
-    pub is_pinned: Rc<Cell<bool>>,
-    pub(super) is_web_search: Rc<Cell<bool>>,
-    pub(super) is_vibe: Rc<Cell<bool>>,
-    pub(super) agent_name: Rc<RefCell<String>>,
-    pub session_usage: Rc<Cell<SessionUsage>>,
-    pending_tasks: Rc<RefCell<Vec<ScheduledTask>>>,
+/// `OSC 9;4` terminal progress bar state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Osc94Progress {
+    #[default]
+    Hidden,
+    Normal(f32),
+    Error(f32),
+    Indeterminate,
+    Paused(f32),
 }
 
-impl Drop for PaneInner {
-    fn drop(&mut self) {
-        crate::unregister_live_pane(&self.id);
-        // Close per-pane channels immediately so `spawn_dispatch` and the
-        // UI-to-agent forwarder task exit right away.
-        self.claw_event_tx.close();
-        if let Some(ref tx) = *self.mounted_event_tx.borrow() {
-            tx.close();
-        }
-        self.claw_msg_tx.close();
-        self.process_subscriptions.clear();
-        *self.claw_subscription.lock() = None;
-
-        if self.already_handled_close {
-            self.terminal.detach_pty();
-            return;
-        }
-
-        // Read the live setting here rather than snapshotting at spawn time so
-        // toggling persistence in Preferences takes effect on the very next close.
-        let persist = Settings::load().pty_persistence && !self.force_terminate_on_close;
-
-        let session_arc = self.session_id.clone();
-        let pane_id = self.id.clone();
-        glib::spawn_future_local(async move {
-            let sid = session_arc.lock().await.take();
-            let agent = crate::get_agent().await;
-            if sid.is_some() {
-                if persist {
-                    let _ = agent.detach_holder(pane_id).await;
-                } else {
-                    let _ = agent.release_holder(pane_id).await;
-                }
-            } else if !persist {
-                let _ = agent.unregister_workspace_pane(pane_id).await;
-            }
-        });
-
-        let Some(pid) = self.pid else {
-            self.terminal.detach_pty();
-            return;
-        };
-
-        if persist {
-            log::info!(
-                "PaneInner dropping (pid={pid}): pty_persistence on → detaching into daemon"
-            );
-            let snapshot = self.export_snapshot_with_title();
-            self.terminal.detach_pty();
-            glib::spawn_future_local(async move {
-                let agent = crate::get_agent().await;
-                let _ = agent.set_persistence(pid, true).await;
-                match agent.detach_with_snapshot(pid, snapshot).await {
-                    Ok(1) => log::info!("pid={pid} detached into background"),
-                    Ok(0) => log::info!(
-                        "pid={pid} terminated (unexpectedly — persistence may be off on daemon)"
-                    ),
-                    Ok(3) => {
-                        log::warn!("pid={pid} detached without buffer (daemon has no stored FD)")
-                    }
-                    Ok(code) => log::debug!("pid={pid} detach returned code {code}"),
-                    Err(e) => log::warn!("pid={pid} detach failed: {e}"),
-                }
-            });
-        } else {
-            log::info!("PaneInner dropping (pid={pid}): killing process group");
-            self.terminal.detach_pty();
-            glib::spawn_future_local(async move {
-                let agent = crate::get_agent().await;
-                let _ = agent.set_persistence(pid, false).await;
-                let _ = agent.signal_process_group(pid, 15).await;
-            });
-        }
-    }
+/// Pass-through (`hit_test: false`) OSD overlays for a terminal pane.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OsdState {
+    /// Transient `Cols × Rows` resize dimensions pill.
+    pub resize_dims: Option<(usize, usize)>,
+    /// Vi / Copy Mode status badge (e.g. `"VI NORMAL"`, `"VI VISUAL · 3"`, `"VI LINE"`, `"VI BLOCK"`).
+    pub vi_badge: Option<String>,
+    /// Whether the active Vi badge represents a Visual mode (`v`, `V`, `Ctrl+v`) for amber styling.
+    pub vi_is_visual: bool,
+    /// `OSC 9;4` taskbar/pane progress bar.
+    pub progress: Osc94Progress,
 }
 
-pub(crate) struct PaneInner {
-    pub terminal: TerminalWidget,
-    pub(super) scrolled_window: gtk::ScrolledWindow,
-    pub(crate) shader_compositor: boxxy_shaders::gpu::ShaderCompositor,
-    pub(super) shader_agent_name: Rc<RefCell<String>>,
-    pub(super) shader_session_status: Rc<RefCell<AgentStatus>>,
-    pub(super) working_dir: Option<String>,
-    pub(super) last_title: Option<String>,
-    pub(super) foreground_process: Option<String>,
+/// Lazily allocated auxiliary UI state for a pane.
+/// Fresh shell panes hold `aux: None` so they allocate zero SearchBar, AppMenu,
+/// MediaPreview, or Claw drawer state until first activation.
+#[derive(Clone, Debug, Default)]
+pub struct PaneAuxUi {
+    pub search_bar: SearchBarState,
+    pub app_menu: AppMenuState,
+    pub media_preview: MediaPreviewState,
+    pub claw_drawer_open: bool,
+    pub claw_input_focused: bool,
+    pub claw_overlay: boxxy_claw_widget::TerminalOverlayState,
+}
+
+/// UI actions emitted by [`view::terminal_pane_view`] back to the owning tab/window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaneAction {
+    Focus(String),
+    PointerDrag {
+        pane_id: String,
+        input: PointerDragInput,
+    },
+    PointerHover {
+        pane_id: String,
+        x: f32,
+        y: f32,
+        mods: Mods,
+    },
+    PointerLeave(String),
+    SecondaryPress {
+        pane_id: String,
+        x: f32,
+        y: f32,
+        /// The same point in window points, where the menu opens.
+        window: (f32, f32),
+        mods: Mods,
+    },
+    Wheel {
+        pane_id: String,
+        event: WheelEvent,
+    },
+    Magnify {
+        pane_id: String,
+        event: MagnifyEvent,
+    },
+    ScrollbarHover {
+        pane_id: String,
+        hovered: bool,
+    },
+    ScrollbarDrag {
+        pane_id: String,
+        phase: Phase,
+        dy: f32,
+        pane_height: f32,
+        cancelled: bool,
+    },
+    /// A right-click on the Claw drawer, in window points.
+    OpenDrawerMenu {
+        pane_id: String,
+        x: f32,
+        y: f32,
+    },
+    DropFiles {
+        pane_id: String,
+        paths: Vec<PathBuf>,
+    },
+    DropText {
+        pane_id: String,
+        text: String,
+    },
+    Search(String, SearchBarAction),
+    Menu(String, AppMenuAction),
+    ClawOverlay(String, boxxy_claw_widget::OverlayAction),
+    /// Ask the agent about the failed command.
+    ClickLazyError(String),
+    DismissLazyError(String),
+    /// An action from a row of the Claw conversation.
+    ClawTimeline(String, boxxy_claw_ui::TimelineAction),
+    StartPaneDrag(PaneDragPayload),
+    /// The drag ended, with or without a drop.
+    EndPaneDrag,
+    /// The pointer over this pane, in its points, or none after it left.
+    HoverDragLane {
+        pane_id: String,
+        y: Option<f32>,
+        /// Whether a mouse button is down.
+        pressing: bool,
+    },
+    /// The side of this pane that a dragged pane would take, or none after it left.
+    HoverDropZone(String, Option<Direction>),
+    CompleteDrop {
+        source: String,
+        target: String,
+        direction: Direction,
+    },
+}
+
+/// Complete per-pane state wrapping [`TerminalViewState`], optional live [`TerminalBackend`],
+/// passive Claw/OSD indicators, and strictly lazy [`PaneAuxUi`].
+pub struct PaneState {
     pub id: String,
-    pub(super) layout_tag: String,
-    pub(super) current_settings: Option<Settings>,
-    pub(super) hide_scrollbars: bool,
-    pub(super) is_dimmed: bool,
-    pub(super) is_in_split: bool,
-    pub(super) drag_handle_allowed: Rc<Cell<bool>>,
-    pub(super) hide_drag_lane: Option<Box<dyn Fn()>>,
-    pub(super) size_dismiss_source: Option<gtk::glib::SourceId>,
-    pub(super) n_columns: i64,
-    pub(super) n_rows: i64,
-    pub(super) pid: Option<u32>,
-    pub(super) reattach_pid: Option<u32>,
-    pub(super) command_override: Option<Vec<String>>,
-    pub(super) hold_on_exit: bool,
-    pub(super) force_terminate_on_close: bool,
-    pub(super) already_handled_close: bool,
-    pub session_id: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
-    pub(super) claw_event_tx: async_channel::Sender<boxxy_claw_protocol::ClawEngineEvent>,
-    pub(super) mounted_event_tx:
-        Rc<RefCell<Option<async_channel::Sender<boxxy_claw_protocol::ClawEngineEvent>>>>,
-    pub(super) claw_msg_tx: async_channel::Sender<boxxy_claw_protocol::ClawMessage>,
-    pub(super) process_subscriptions: Vec<crate::agent_manager::SubscriptionGuard>,
-    pub(super) claw_subscription:
-        std::sync::Arc<parking_lot::Mutex<Option<crate::agent_manager::SubscriptionGuard>>>,
-    pub(super) claw_indicator: Option<ClawIndicator>,
-    pub(super) claw_popover: Option<TerminalOverlay>,
-    pub(super) msg_bar: Option<Rc<MsgBarComponent>>,
-    pub(super) callback: PaneCallback,
-    pub(super) callback_slot: std::sync::Arc<parking_lot::RwLock<PaneCallback>>,
+    pub layout_tag: String,
+    pub view: TerminalViewState,
+    pub backend: Option<TerminalBackend>,
+    pub pid: Option<u32>,
+    pub working_dir: Option<String>,
+    pub title: Option<String>,
+    pub foreground_process: Option<String>,
+    pub is_alt_screen: bool,
+    pub hold_on_exit: bool,
+    pub force_terminate_on_close: bool,
+    pub is_claw_active: bool,
+    pub is_proactive: bool,
+    pub is_pinned: bool,
+    pub is_web_search: bool,
+    pub is_vibe: bool,
+    pub session_status: AgentStatus,
+    /// Claw conversation, allocated on first use.
+    pub claw: Option<Box<claw::ClawPaneState>>,
+    /// How the user appears in the conversation.
+    claw_user: boxxy_claw_ui::character_style::Speaker,
+    pub passive_badge: PassiveClawBadge,
+    pub osd: OsdState,
+    /// Whether the `OSC 9;4` bar shows.
+    pub show_progress: bool,
+    /// The largest picture a link preview shows, in logical pixels.
+    pub preview_max: (f32, f32),
+    /// Lazily allocated on first `Ctrl+Shift+F`, right-click, OSC 8 preview, or `Ctrl+/`.
+    pub aux: Option<Box<PaneAuxUi>>,
+    pub drag_lane_hovered: bool,
+    pub shader_mark: Option<u32>,
+    pub last_command: Option<String>,
+    /// Whether the overlay vertical scrollbar is hidden (mirrors `Settings::hide_scrollbars`).
+    pub hide_scrollbars: bool,
+    /// Whether the pointer is hovering over the overlay vertical scrollbar track/thumb.
+    pub scrollbar_hovered: bool,
+    /// Whether the user is actively dragging the overlay vertical scrollbar thumb.
+    pub scrollbar_dragging: bool,
+    /// Whether the pointer is inside the right-edge reveal strip (`[width - 22, width]`).
+    pub scrollbar_edge_revealed: bool,
+    /// Rune virtual-clock deadline (`tx.clock() + 0.75`) holding the overlay scrollbar visible after scrolling.
+    pub scrollbar_pulse_until: Option<f64>,
+    /// Saved `display_offset` on scrollbar drag `Phase::Down` for smooth scrubbing & cancel restore.
+    pub scrollbar_drag_start_offset: i32,
+    pub(crate) last_viewport_width: f32,
+    /// Configured OSC 8 media preview trigger (`Click` via `Shift+Click`, `Hover`, or `None`).
+    pub image_preview_trigger: ImagePreviewTrigger,
+    /// Whether the enclosing OS window currently holds focus (Wayland `OSC 52` seat guard).
+    pub window_focused: Rc<Cell<bool>>,
+    /// Whether this pane currently holds effective terminal focus (`pane && tab && window && !overview`).
+    pub effective_pty_focused: bool,
+    /// Live Stage 1/2 `BoxxyShaderCompositor` pass cache & event telemetry.
+    pub shaders: PaneShaderState,
+    /// Most recent text observed on the external clipboard (avoids clobbering identical `wl-copy`).
+    pub last_external_clipboard: Rc<RefCell<Option<String>>>,
+    /// Last resolved dark-vs-light background state for `DECSET 2031` (`COLOR_SCHEME_UPDATES`).
+    pub(crate) last_bg_is_dark: Option<bool>,
+    /// Drawer settings, kept here because the drawer itself is allocated later.
+    pub(crate) overlay_prefs: boxxy_claw_widget::OverlayPrefs,
+    /// Last `(cols, rows, char_width_bits, char_height_bits)` sent to `backend.resize(...)`.
+    pub(crate) last_pty_grid: Option<(usize, usize, u32, u32)>,
+    pub(crate) vi_pending_enter: bool,
+    pub(crate) vi_pending_visual: bool,
+    pub(crate) last_sync_yank_dedup: Option<String>,
+    pub(crate) _subscriptions: Vec<SubscriptionGuard>,
 }
 
-impl PaneInner {
-    fn export_snapshot_with_title(&self) -> Vec<u8> {
-        let mut snap = Vec::new();
-        if let Some(ref title) = self.last_title
-            && !title.is_empty()
-        {
-            snap.extend_from_slice(format!("\x1b]0;{title}\x07").as_bytes());
-        }
-        snap.extend_from_slice(&self.terminal.export_ansi_snapshot());
-        snap
-    }
-
-    pub(super) fn close_event_streams(&self) {
-        self.claw_event_tx.close();
-        if let Some(ref tx) = *self.mounted_event_tx.borrow() {
-            tx.close();
-        }
-        self.claw_msg_tx.close();
-    }
-
-    pub(super) fn mark_pty_exited(
-        &mut self,
-    ) -> Option<std::sync::Arc<tokio::sync::Mutex<Option<String>>>> {
-        if self.already_handled_close {
-            return None;
-        }
-        self.already_handled_close = true;
-        self.pid = None;
-        self.foreground_process = None;
-        self.close_event_streams();
-        self.process_subscriptions.clear();
-        *self.claw_subscription.lock() = None;
-        // When `--hold` is active, let VTE's `EventLoop` finish draining the PTY up to
-        // `EIO` and publish its final `Immediate` render snapshot instead of aborting early.
-        if !self.hold_on_exit {
-            self.terminal.detach_pty();
-        }
-        Some(self.session_id.clone())
-    }
-
-    pub(super) fn sync_drag_handle_allowed(&self) {
-        let mode = self
-            .current_settings
-            .as_ref()
-            .map_or_else(|| Settings::load().pane_move_handle, |s| s.pane_move_handle);
-        let allowed = mode.should_show(self.is_in_split);
-        self.drag_handle_allowed.set(allowed);
-        if !allowed && let Some(ref hide) = self.hide_drag_lane {
-            hide();
-        }
-    }
+/// A pane id unique across tabs, windows and processes: the daemon keys character claims by it.
+#[must_use]
+pub fn new_pane_id() -> String {
+    format!("pane-{}", uuid::Uuid::new_v4().simple())
 }
 
-impl std::fmt::Debug for TerminalPaneComponent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TerminalPaneComponent").finish()
-    }
-}
-
-impl TerminalPaneComponent {
-    pub fn set_force_terminate_on_close(&self, force: bool) {
-        self.inner.borrow_mut().force_terminate_on_close = force;
-    }
-
-    pub fn mark_closed_offline(&self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.already_handled_close = true;
-        inner.close_event_streams();
-        inner.process_subscriptions.clear();
-        *inner.claw_subscription.lock() = None;
-        inner.terminal.detach_pty();
-    }
-
-    pub async fn detach_on_close_sync(&self) {
-        let (pid, snapshot) = {
-            let mut inner = self.inner.borrow_mut();
-            inner.already_handled_close = true;
-            inner.close_event_streams();
-            inner.process_subscriptions.clear();
-            *inner.claw_subscription.lock() = None;
-            let snap = inner.export_snapshot_with_title();
-            inner.terminal.detach_pty();
-            (inner.pid, snap)
-        };
-        self.detach_session_sync().await;
-        if let Some(pid) = pid {
-            let agent = crate::get_agent().await;
-            let _ = agent.set_persistence(pid, true).await;
-            let _ = agent.detach_with_snapshot(pid, snapshot).await;
-        }
-    }
-
-    pub async fn detach_session_sync(&self) {
-        let (session_arc, pane_id) = {
-            let inner = self.inner.borrow();
-            (inner.session_id.clone(), inner.id.clone())
-        };
-        let sid = session_arc.lock().await.take();
-        if sid.is_some() {
-            let agent = crate::get_agent().await;
-            let _ = agent.detach_holder(pane_id).await;
-        }
-    }
-
-    pub async fn terminate_on_close_sync(&self) {
-        let pid = {
-            let mut inner = self.inner.borrow_mut();
-            inner.already_handled_close = true;
-            inner.force_terminate_on_close = true;
-            inner.close_event_streams();
-            inner.process_subscriptions.clear();
-            *inner.claw_subscription.lock() = None;
-            inner.terminal.detach_pty();
-            inner.pid
-        };
-        self.end_session_sync().await;
-        if let Some(pid) = pid {
-            let agent = crate::get_agent().await;
-            let _ = agent.set_persistence(pid, false).await;
-            let _ = agent.signal_process_group(pid, 15).await;
-        }
-    }
-
-    pub fn end_session(&self) {
-        let (session_arc, pane_id) = {
-            let inner = self.inner.borrow();
-            (inner.session_id.clone(), inner.id.clone())
-        };
-        glib::spawn_future_local(async move {
-            let sid = session_arc.lock().await.take();
-            let agent = crate::get_agent().await;
-            if sid.is_some() {
-                let _ = agent.release_holder(pane_id).await;
-            } else {
-                let _ = agent.unregister_workspace_pane(pane_id).await;
-            }
-        });
-    }
-
-    pub async fn end_session_sync(&self) {
-        let (session_arc, pane_id) = {
-            let inner = self.inner.borrow();
-            (inner.session_id.clone(), inner.id.clone())
-        };
-        let sid = session_arc.lock().await.take();
-        let agent = crate::get_agent().await;
-        if sid.is_some() {
-            let _ = agent.release_holder(pane_id).await;
-        } else {
-            let _ = agent.unregister_workspace_pane(pane_id).await;
-        }
-    }
-
-    pub fn new<F: Fn(PaneOutput) + Send + Sync + 'static>(init: PaneInit, callback: F) -> Self {
-        let settings = boxxy_preferences::Settings::load();
-        let initial_cb: PaneCallback = std::sync::Arc::new(callback);
-        let callback_slot = std::sync::Arc::new(parking_lot::RwLock::new(initial_cb));
-        let slot_for_proxy = callback_slot.clone();
-        let callback: PaneCallback = std::sync::Arc::new(move |output: PaneOutput| {
-            let cb = slot_for_proxy.read().clone();
-            cb(output);
-        });
-        let id = init.id;
-
-        let ui::PaneUiWidgets {
-            widget,
-            terminal,
-            scrolled_window,
-            shader_compositor,
-            size_revealer,
-            size_label,
-            vi_mode_revealer,
-            vi_mode_label,
-            progress_bar,
-            drop_overlay,
-            drag_lane,
-            drag_handle,
-        } = ui::build_ui();
-
-        let (claw_event_tx, claw_rx) = async_channel::unbounded();
-        let (claw_sender, rx_from_ui) =
-            async_channel::unbounded::<boxxy_claw_protocol::ClawMessage>();
-        let session_id_arc: std::sync::Arc<tokio::sync::Mutex<Option<String>>> =
-            std::sync::Arc::new(tokio::sync::Mutex::new(None));
-        let session_id_for_init = session_id_arc.clone();
-        let session_id_for_inner = session_id_arc;
-
-        let claw_event_tx_for_inner = claw_event_tx.clone();
-        let pending_character: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
-
-        // Forward messages from the UI to the daemon's Claw session. If an
-        // actionable message arrives while `create_claw_session_with_sender` is
-        // still in flight over D-Bus, wait briefly for `session_id` to populate
-        // instead of dropping the user's request.
-        gtk::glib::spawn_future_local(async move {
-            let agent = crate::get_agent().await;
-            let session_id_ref = session_id_for_init;
-
-            tokio::spawn(async move {
-                while let Ok(msg) = rx_from_ui.recv().await {
-                    let mut sid = session_id_ref.lock().await.clone();
-                    if sid.is_none() && is_actionable_claw_msg(&msg) {
-                        for _ in 0..40 {
-                            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                            sid = session_id_ref.lock().await.clone();
-                            if sid.is_some() {
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(session_id) = sid {
-                        let _ = agent.post_claw_message(session_id, msg).await;
-                    }
-                }
-            });
-        });
-
-        let is_claw_active = Rc::new(Cell::new(false));
-        let session_status = Rc::new(RefCell::new(AgentStatus::Off));
-        let is_pinned = Rc::new(Cell::new(false));
-        let is_web_search = Rc::new(Cell::new(settings.web_search_on_by_default));
-        let is_vibe = Rc::new(Cell::new(false));
-        let agent_name = Rc::new(RefCell::new(String::new()));
-        let claw_indicator = ClawIndicator::new();
-        let session_usage = Rc::new(Cell::new(SessionUsage::default()));
-        let pending_tasks: Rc<RefCell<Vec<ScheduledTask>>> = Rc::new(RefCell::new(Vec::new()));
-
-        let search_bar_slot: Rc<RefCell<Option<Rc<SearchBarComponent>>>> =
-            Rc::new(RefCell::new(None));
-        let app_menu_slot: Rc<RefCell<Option<app_menu::AppMenuComponent>>> =
-            Rc::new(RefCell::new(None));
-        let claw_ui_slot: Rc<RefCell<Option<MountedClawUi>>> = Rc::new(RefCell::new(None));
-        let mounted_event_tx: Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>> =
-            Rc::new(RefCell::new(None));
-        let pending_sleep_diagnosis: PendingDiagnosis = Rc::new(RefCell::new(None));
-
-        let drag_handle_allowed = Rc::new(Cell::new(settings.pane_move_handle.should_show(false)));
-
-        let inner = Rc::new(RefCell::new(PaneInner {
-            terminal: terminal.clone(),
-            scrolled_window,
-            shader_compositor: shader_compositor.clone(),
-            shader_agent_name: agent_name.clone(),
-            shader_session_status: session_status.clone(),
-            working_dir: init.working_dir,
-            last_title: None,
-            foreground_process: None,
-            id: id.clone(),
-            layout_tag: init.layout_tag.unwrap_or_else(|| id.clone()),
-            current_settings: None,
-            hide_scrollbars: false,
-            is_dimmed: false,
-            is_in_split: false,
-            drag_handle_allowed: drag_handle_allowed.clone(),
-            hide_drag_lane: None,
-            size_dismiss_source: None,
-            n_columns: 0,
-            n_rows: 0,
+impl PaneState {
+    /// Creates a new pane backed by a lock-free `ArcSwap<RenderState>` (for headless tests,
+    /// visual scenes, or pre-spawn initial frames). Allocates **zero** auxiliary UI state.
+    #[must_use]
+    pub fn new_with_render_state(
+        id: impl Into<String>,
+        render_state: Arc<ArcSwap<RenderState>>,
+    ) -> Self {
+        let id = id.into();
+        Self {
+            layout_tag: id.clone(),
+            id,
+            view: TerminalViewState::new(render_state),
+            backend: None,
             pid: None,
-            reattach_pid: init.reattach_pid,
-            command_override: init.command,
-            hold_on_exit: init.hold,
+            working_dir: None,
+            title: None,
+            foreground_process: None,
+            is_alt_screen: false,
+            hold_on_exit: false,
             force_terminate_on_close: false,
-            already_handled_close: false,
-            session_id: session_id_for_inner,
-            claw_event_tx: claw_event_tx_for_inner,
-            mounted_event_tx: mounted_event_tx.clone(),
-            claw_msg_tx: claw_sender.clone(),
-            process_subscriptions: Vec::new(),
-            claw_subscription: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            claw_indicator: Some(claw_indicator.clone()),
-            claw_popover: None,
-            msg_bar: None,
-            callback: callback.clone(),
-            callback_slot,
-        }));
+            is_claw_active: false,
+            is_proactive: false,
+            is_pinned: false,
+            is_web_search: false,
+            is_vibe: false,
+            session_status: AgentStatus::Off,
+            claw: None,
+            passive_badge: PassiveClawBadge::default(),
+            osd: OsdState::default(),
+            show_progress: true,
+            preview_max: (320.0, 240.0),
+            aux: None,
+            drag_lane_hovered: false,
+            shader_mark: None,
+            last_command: None,
+            hide_scrollbars: true,
+            scrollbar_hovered: false,
+            scrollbar_dragging: false,
+            scrollbar_edge_revealed: false,
+            scrollbar_pulse_until: None,
+            scrollbar_drag_start_offset: 0,
+            last_viewport_width: 0.0,
+            image_preview_trigger: ImagePreviewTrigger::Click,
+            window_focused: clipboard::new_window_focus_flag(),
+            effective_pty_focused: true,
+            shaders: PaneShaderState::new(),
+            last_external_clipboard: Rc::new(RefCell::new(None)),
+            last_bg_is_dark: None,
+            overlay_prefs: boxxy_claw_widget::OverlayPrefs::default(),
+            claw_user: claw::user_speaker(&boxxy_settings::UserProfile::default()),
+            last_pty_grid: None,
+            vi_pending_enter: false,
+            vi_pending_visual: false,
+            last_sync_yank_dedup: None,
+            _subscriptions: Vec::new(),
+        }
+    }
 
-        crate::register_live_pane(id.clone(), Rc::downgrade(&inner));
+    /// Creates a fresh blank shell pane with an empty `RenderState`.
+    #[must_use]
+    pub fn new_blank(id: impl Into<String>) -> Self {
+        Self::new_with_render_state(id, Arc::new(ArcSwap::from_pointee(RenderState::default())))
+    }
 
-        shaders::wire_pane_shaders(
-            &terminal,
-            &shader_compositor,
-            &inner,
-            &settings,
-            &agent_name,
-            &session_status,
-        );
+    /// Returns `true` if lazy auxiliary UI state (`SearchBar`/`AppMenu`/`MediaPreview`/Claw drawer)
+    /// has been allocated for this pane.
+    #[must_use]
+    pub const fn is_aux_allocated(&self) -> bool {
+        self.aux.is_some()
+    }
 
-        gestures::setup_gestures(
-            &widget,
-            &terminal,
-            &inner,
-            &search_bar_slot,
-            &app_menu_slot,
-            callback.clone(),
-            id.clone(),
-        );
-        preview::setup_preview(&terminal, &inner);
+    /// Lazily initializes and returns mutable access to [`PaneAuxUi`].
+    pub fn aux_mut(&mut self) -> &mut PaneAuxUi {
+        let prefs = self.overlay_prefs;
+        self.aux.get_or_insert_with(|| {
+            let mut aux = Box::<PaneAuxUi>::default();
+            aux.claw_overlay.apply_prefs(prefs);
+            aux
+        })
+    }
 
-        events::wire_terminal_events(
-            &terminal,
-            &inner,
-            &progress_bar,
-            &is_claw_active,
-            &claw_sender,
-            callback.clone(),
-            id.clone(),
-        );
+    /// Opens the standard `Ctrl+Shift+F` search bar (lazily allocating `aux`).
+    pub fn open_search_bar(&mut self) {
+        self.aux_mut().search_bar.open_standard();
+        self.sync_search_query_to_view(false);
+    }
 
-        widget.add_overlay(claw_indicator.badge());
-        claw_indicator.update_settings(settings.hide_character_badge);
+    /// Opens the Vi `/` or `?` search bar (lazily allocating `aux`).
+    pub fn open_vi_search(&mut self, forward: bool) {
+        self.aux_mut().search_bar.open_vi(forward);
+        self.sync_search_query_to_view(false);
+    }
 
-        // Weak-backed lazy mounter shared across indicator callbacks, Vi `a` handoff,
-        // and the pre-mount `claw_rx` event router without retaining `PaneInner`.
-        let lazy_mounter: Rc<dyn Fn() -> Option<MountedClawUi>> = {
-            let widget_weak = widget.downgrade();
-            let inner_weak = Rc::downgrade(&inner);
-            let claw_ui_slot = claw_ui_slot.clone();
-            let mounted_event_tx = mounted_event_tx.clone();
-            let app_menu_slot = app_menu_slot.clone();
-            let pending_character = pending_character.clone();
-            let claw_indicator = claw_indicator.clone();
-            let claw_sender = claw_sender.clone();
-            let is_claw_active = is_claw_active.clone();
-            let session_status = session_status.clone();
-            let is_pinned = is_pinned.clone();
-            let is_web_search = is_web_search.clone();
-            let is_vibe = is_vibe.clone();
-            let agent_name = agent_name.clone();
-            let session_usage = session_usage.clone();
-            let pending_tasks = pending_tasks.clone();
+    /// Applies a [`SearchBarAction`] and synchronizes the viewport search query & scrollback search.
+    pub fn apply_search_action(&mut self, action: SearchBarAction) {
+        let is_alt = self.is_alt_screen;
+        match action {
+            SearchBarAction::FocusInput => {
+                self.aux_mut().search_bar.focused = true;
+            }
+            SearchBarAction::QueryChanged(q) => {
+                self.aux_mut().search_bar.query = q;
+                self.sync_search_query_to_view(false);
+                if !self.view.vi.is_active()
+                    && let Some(ref backend) = self.backend
+                {
+                    backend.clear_selection();
+                }
+            }
+            SearchBarAction::FindPrevious => {
+                self.sync_search_query_to_view(true);
+                self.run_scrollback_search(VteDirection::Left);
+            }
+            SearchBarAction::FindNext => {
+                self.sync_search_query_to_view(true);
+                self.run_scrollback_search(VteDirection::Right);
+            }
+            SearchBarAction::ToggleMatchCase => {
+                let sb = &mut self.aux_mut().search_bar;
+                sb.match_case = !sb.match_case;
+                self.view.search_case_insensitive = !sb.match_case;
+                self.sync_search_query_to_view(is_alt);
+                if !self.view.vi.is_active()
+                    && let Some(ref backend) = self.backend
+                {
+                    backend.clear_selection();
+                }
+            }
+            SearchBarAction::ToggleWholeWords => {
+                let sb = &mut self.aux_mut().search_bar;
+                sb.whole_words = !sb.whole_words;
+                self.sync_search_query_to_view(false);
+                if !self.view.vi.is_active()
+                    && let Some(ref backend) = self.backend
+                {
+                    backend.clear_selection();
+                }
+            }
+            SearchBarAction::ToggleRegex => {
+                let sb = &mut self.aux_mut().search_bar;
+                sb.use_regex = !sb.use_regex;
+                self.sync_search_query_to_view(false);
+                if !self.view.vi.is_active()
+                    && let Some(ref backend) = self.backend
+                {
+                    backend.clear_selection();
+                }
+            }
+            SearchBarAction::ToggleOptionsPopover => {
+                let sb = &mut self.aux_mut().search_bar;
+                sb.options_open = !sb.options_open;
+            }
+            SearchBarAction::Dismiss => {
+                if let Some(ref mut aux) = self.aux {
+                    aux.search_bar.dismiss(true);
+                }
+                self.view.search_query = None;
+                self.view.active_search_regex = None;
+                self.view.search_force_alt_screen = false;
+                self.view.search_cache.clear();
+                if !self.view.vi.is_active()
+                    && let Some(ref backend) = self.backend
+                {
+                    backend.clear_selection();
+                }
+            }
+        }
+    }
 
-            Rc::new(move || {
-                let widget = widget_weak.upgrade()?;
-                let inner_rc = inner_weak.upgrade()?;
-                Some(mount_claw_ui_into_slots(
-                    &widget,
-                    &inner_rc,
-                    &claw_ui_slot,
-                    &mounted_event_tx,
-                    &app_menu_slot,
-                    &pending_character,
-                    &claw_indicator,
-                    &claw_sender,
-                    &is_claw_active,
-                    &session_status,
-                    &is_pinned,
-                    &is_web_search,
-                    &is_vibe,
-                    &agent_name,
-                    &session_usage,
-                    &pending_tasks,
-                ))
-            })
+    /// Applies a [`SearchBarAction`] against an explicit synchronous [`boxxy_vte::view::TerminalPointerTarget`].
+    pub fn apply_search_action_on_target<T: boxxy_vte::view::TerminalPointerTarget>(
+        &mut self,
+        action: SearchBarAction,
+        target: &mut T,
+    ) {
+        let dir_opt = match &action {
+            SearchBarAction::FindPrevious => Some(VteDirection::Left),
+            SearchBarAction::FindNext => Some(VteDirection::Right),
+            _ => None,
         };
+        let clear_sel = matches!(
+            action,
+            SearchBarAction::QueryChanged(_)
+                | SearchBarAction::ToggleMatchCase
+                | SearchBarAction::ToggleWholeWords
+                | SearchBarAction::ToggleRegex
+                | SearchBarAction::Dismiss
+        );
+        self.apply_search_action(action);
+        if clear_sel && !self.view.vi.is_active() {
+            target.set_selection(None);
+        }
+        if let (Some(dir), Some(pattern)) = (dir_opt, self.view.active_search_regex.clone()) {
+            target.search_scrollback(pattern, dir, self.view.search_case_insensitive, true);
+        }
+    }
 
-        // Wire indicator callbacks once; `Diagnose` and `View` lazily mount the drawer on click.
-        {
-            let claw_ui_for_cancel = claw_ui_slot.clone();
-            let tx_cancel = claw_sender.clone();
-            let mounter_lazy = lazy_mounter.clone();
-            let tx_lazy = claw_sender.clone();
-            let mounter_proactive = lazy_mounter.clone();
-            let pending_diag = pending_sleep_diagnosis.clone();
-            claw_indicator.set_callbacks(
-                move || {
-                    if let Some(ref ui) = *claw_ui_for_cancel.borrow() {
-                        ui.popover.set_state(boxxy_claw_widget::OverlayState::Idle);
-                    }
-                    let tx = tx_cancel.clone();
-                    glib::spawn_future_local(async move {
-                        let _ = tx.send(ClawMessage::Abort).await;
-                    });
-                },
-                move || {
-                    let _ = mounter_lazy();
-                    let tx = tx_lazy.clone();
-                    glib::spawn_future_local(async move {
-                        let _ = tx.send(ClawMessage::RequestLazyDiagnosis).await;
-                    });
-                },
-                move || {
-                    if let Some((diag, proposal)) = pending_diag.borrow_mut().take()
-                        && let Some(ui) = mounter_proactive()
-                    {
-                        ui.popover.show(
-                            OverlayMode::Claw,
-                            "Boxxy-Claw",
-                            None,
-                            &diag,
-                            proposal.into(),
-                        );
-                    }
-                },
+    /// Runs a full-scrollback regex search in `direction` when an `active_search_regex` is set.
+    pub fn run_scrollback_search(&self, direction: VteDirection) {
+        if let (Some(backend), Some(pattern)) = (
+            self.backend.as_ref(),
+            self.view.active_search_regex.as_ref(),
+        ) {
+            backend.search(
+                pattern.clone(),
+                direction,
+                self.view.search_case_insensitive,
+                true,
             );
         }
-
-        // Lightweight pre-mount event router: handles passive `LazyErrorIndicator` events on
-        // the corner pill without constructing the Claw drawer, and lazily mounts + forwards
-        // in strict FIFO order the moment any drawer-requiring `ClawEngineEvent` arrives.
-        {
-            let mounted_tx_slot = mounted_event_tx.clone();
-            let mounter_rx = lazy_mounter.clone();
-            let ind_rx = claw_indicator.clone();
-            let inner_rx = Rc::downgrade(&inner);
-            glib::spawn_future_local(async move {
-                while let Ok(event) = claw_rx.recv().await {
-                    let existing_tx = mounted_tx_slot.borrow().clone();
-                    if let Some(tx) = existing_tx {
-                        let _ = tx.send(event).await;
-                        continue;
-                    }
-                    if matches!(event, ClawEngineEvent::LazyErrorIndicator { .. }) {
-                        ind_rx.show_lazy_error();
-                        if let Some(rc) = inner_rx.upgrade() {
-                            let (cb, pid) = {
-                                let b = rc.borrow();
-                                (b.callback.clone(), b.id.clone())
-                            };
-                            cb(PaneOutput::ClawEvent(pid, event));
-                        }
-                        continue;
-                    }
-                    if mounter_rx().is_some() {
-                        let tx_opt = mounted_tx_slot.borrow().clone();
-                        if let Some(tx) = tx_opt {
-                            let _ = tx.send(event).await;
-                        }
-                    }
-                }
-                if let Some(ref tx) = *mounted_tx_slot.borrow() {
-                    tx.close();
-                }
-            });
-        }
-
-        // Wire Vi/Copy Mode OSD pill, `/` & `?` search handoff, and `a` Ask-Claw bridge.
-        {
-            let rev = vi_mode_revealer.downgrade();
-            let lbl = vi_mode_label.downgrade();
-            let sb_for_exit = search_bar_slot.clone();
-            let term_for_exit = terminal.downgrade();
-            terminal.on_vi_mode_changed(move |status| {
-                let (Some(rev), Some(lbl)) = (rev.upgrade(), lbl.upgrade()) else {
-                    return;
-                };
-                if status.active {
-                    lbl.set_label(&status.display_label());
-                    if status.visual.is_some() {
-                        lbl.add_css_class("vi-visual");
-                    } else {
-                        lbl.remove_css_class("vi-visual");
-                    }
-                    rev.set_reveal_child(true);
-                } else {
-                    rev.set_reveal_child(false);
-                    if sb_for_exit.borrow().as_ref().is_none_or(|sb| !sb.is_visible())
-                        && let Some(t) = term_for_exit.upgrade()
-                    {
-                        t.clear_search_highlight();
-                    }
-                }
-            });
-
-            let widget_for_search = widget.downgrade();
-            let term_for_search = terminal.downgrade();
-            let sb_for_search = search_bar_slot.clone();
-            let ind_for_search = claw_indicator.clone();
-            terminal.on_vi_search(move |forward| {
-                if let (Some(w), Some(t)) = (widget_for_search.upgrade(), term_for_search.upgrade())
-                {
-                    let sb = ensure_search_bar_into_slot(&w, &t, &sb_for_search, &ind_for_search);
-                    sb.reveal_for_vi(forward);
-                }
-            });
-
-            let term_weak_claw = terminal.downgrade();
-            let mounter_vi = lazy_mounter;
-            let status_claw = session_status.clone();
-            let pinned_claw = is_pinned.clone();
-            let web_claw = is_web_search.clone();
-            let vibe_claw = is_vibe.clone();
-            let agent_name_claw = agent_name.clone();
-            terminal.on_vi_ask_claw(move |text| {
-                let Some(ui) = mounter_vi() else {
-                    return;
-                };
-                if let Some(t) = term_weak_claw.upgrade() {
-                    t.set_focusable(false);
-                }
-                ui.msg_bar.update_ui(
-                    status_claw.borrow().clone(),
-                    pinned_claw.get(),
-                    web_claw.get(),
-                    vibe_claw.get(),
-                );
-                let aname = agent_name_claw.borrow().clone();
-                ui.popover.show_input_only(&aname);
-                let trimmed = text.trim_end();
-                if !trimmed.is_empty() {
-                    ui.msg_bar.insert_pasted_text(trimmed);
-                }
-            });
-        }
-
-        let hide_drag_lane = gestures::setup_split_drag_and_drop(
-            &widget,
-            &terminal,
-            &drop_overlay,
-            &drag_lane,
-            &drag_handle,
-            &search_bar_slot,
-            &claw_ui_slot,
-            callback.clone(),
-            id.clone(),
-            drag_handle_allowed,
-        );
-        inner.borrow_mut().hide_drag_lane = Some(hide_drag_lane);
-
-        // Single pass-through resize observer driving both the `cols × rows` OSD
-        // and the Claw drawer's live max-height cap.
-        let inner_clone_resize = Rc::downgrade(&inner);
-        let size_revealer_weak = size_revealer.downgrade();
-        let size_label_weak = size_label.downgrade();
-        let terminal_weak = terminal.downgrade();
-        let resize_detector = gtk::DrawingArea::new();
-        resize_detector.set_can_target(false);
-        resize_detector.connect_resize(move |_, _w, h| {
-            let Some(inner_rc) = inner_clone_resize.upgrade() else {
-                return;
-            };
-            let popover_opt = inner_rc.borrow().claw_popover.clone();
-            if let Some(pop) = popover_opt {
-                pop.update_pane_height(h);
-            }
-
-            let Some(term) = terminal_weak.upgrade() else {
-                return;
-            };
-            let cols = term.column_count() as i64;
-            let rows = term.row_count() as i64;
-
-            let mut inner = inner_rc.borrow_mut();
-            if cols != inner.n_columns || rows != inner.n_rows {
-                inner.n_columns = cols;
-                inner.n_rows = rows;
-
-                if cols > 0
-                    && rows > 0
-                    && let (Some(lbl), Some(rev)) =
-                        (size_label_weak.upgrade(), size_revealer_weak.upgrade())
-                {
-                    lbl.set_label(&format!("{cols} × {rows}"));
-                    rev.set_reveal_child(true);
-
-                    if let Some(source) = inner.size_dismiss_source.take() {
-                        source.remove();
-                    }
-
-                    let revealer_weak = rev.downgrade();
-                    let inner_weak = Rc::downgrade(&inner_rc);
-                    let source = glib::timeout_add_local(
-                        std::time::Duration::from_millis(1000),
-                        move || {
-                            if let Some(r) = revealer_weak.upgrade() {
-                                r.set_reveal_child(false);
-                            }
-                            if let Some(i) = inner_weak.upgrade() {
-                                i.borrow_mut().size_dismiss_source = None;
-                            }
-                            glib::ControlFlow::Break
-                        },
-                    );
-
-                    inner.size_dismiss_source = Some(source);
-                }
-            }
-        });
-        widget.add_overlay(&resize_detector);
-
-        let pane_component = Self {
-            widget,
-            inner: inner.clone(),
-            search_bar: search_bar_slot,
-            app_menu: app_menu_slot,
-            claw_ui: claw_ui_slot,
-            mounted_event_tx,
-            pending_character,
-            claw_indicator: claw_indicator.clone(),
-            pending_sleep_diagnosis,
-            claw_sender: claw_sender.clone(),
-            is_claw_active: is_claw_active.clone(),
-            session_status: session_status.clone(),
-            is_pinned: is_pinned.clone(),
-            is_web_search: is_web_search.clone(),
-            is_vibe: is_vibe.clone(),
-            agent_name,
-            session_usage,
-            pending_tasks,
-        };
-
-        // If spawned with an initial peer agent intent, mount the Claw drawer immediately
-        // and kick off character claiming once the PTY PID arrives.
-        if let Some(intent) = init.spawn_intent.filter(|s| !s.trim().is_empty()) {
-            let (_, msg_bar) = pane_component.ensure_claw_ui_mounted();
-            claw::spawn_intent_bootstrap(
-                &inner,
-                id,
-                claw_sender,
-                claw_event_tx,
-                msg_bar,
-                callback,
-                intent,
-                is_claw_active,
-                is_pinned,
-                is_web_search,
-                is_vibe,
-                session_status,
-                claw_indicator,
-            );
-        }
-
-        pane_component
     }
 
-    pub(super) fn ensure_claw_ui_mounted(&self) -> (TerminalOverlay, Rc<MsgBarComponent>) {
-        let mounted = mount_claw_ui_into_slots(
-            &self.widget,
-            &self.inner,
-            &self.claw_ui,
-            &self.mounted_event_tx,
-            &self.app_menu,
-            &self.pending_character,
-            &self.claw_indicator,
-            &self.claw_sender,
-            &self.is_claw_active,
-            &self.session_status,
-            &self.is_pinned,
-            &self.is_web_search,
-            &self.is_vibe,
-            &self.agent_name,
-            &self.session_usage,
-            &self.pending_tasks,
-        );
-        (mounted.popover, mounted.msg_bar)
-    }
-
-    fn ensure_search_bar(&self) -> Rc<SearchBarComponent> {
-        let term = self.inner.borrow().terminal.clone();
-        ensure_search_bar_into_slot(&self.widget, &term, &self.search_bar, &self.claw_indicator)
-    }
-
+    /// Returns `true` when this pane's floating Search Bar is open and owns keyboard input focus.
     #[must_use]
-    pub fn is_claw_ui_mounted(&self) -> bool {
-        self.claw_ui.borrow().is_some()
-    }
-
-    #[must_use]
-    pub fn is_search_bar_mounted(&self) -> bool {
-        self.search_bar.borrow().is_some()
-    }
-
-    #[must_use]
-    pub fn is_app_menu_mounted(&self) -> bool {
-        self.app_menu.borrow().is_some()
-    }
-
-    pub fn widget(&self) -> &gtk::Overlay {
-        &self.widget
-    }
-
-    pub fn set_callback<F: Fn(PaneOutput) + Send + Sync + 'static>(&self, callback: F) {
-        let slot = self.inner.borrow().callback_slot.clone();
-        *slot.write() = std::sync::Arc::new(callback);
-    }
-
-    pub fn set_layout_tag(&self, layout_tag: String) {
-        let pid = {
-            let mut inner = self.inner.borrow_mut();
-            inner.layout_tag = layout_tag.clone();
-            inner.pid
-        };
-        if let Some(pid) = pid {
-            glib::spawn_future_local(async move {
-                let agent = crate::get_agent().await;
-                let _ = agent.set_pane_id(pid, layout_tag).await;
-            });
-        }
-    }
-
-    pub fn last_title(&self) -> Option<String> {
-        self.inner.borrow().last_title.clone()
-    }
-
-    pub fn foreground_process(&self) -> Option<String> {
-        self.inner.borrow().foreground_process.clone()
-    }
-
-    pub fn is_alt_screen(&self) -> bool {
-        self.inner.borrow().terminal.is_alt_screen()
-    }
-
-    pub fn get_session_usage(&self) -> SessionUsage {
-        self.session_usage.get()
-    }
-
-    pub fn get_pending_tasks(&self) -> Vec<ScheduledTask> {
-        self.pending_tasks.borrow().clone()
-    }
-
-    pub fn has_pending_tasks(&self) -> bool {
-        self.pending_tasks
-            .borrow()
-            .iter()
-            .any(|t| t.status == TaskStatus::Pending)
-    }
-
-    pub fn reveal_claw_chat(&self) {
-        let aname = self.agent_name.borrow().clone();
-        if !aname.is_empty() {
-            let (popover, _) = self.ensure_claw_ui_mounted();
-            if !popover.is_visible() {
-                popover.show_chat_only(&aname);
-            }
-        }
-    }
-
-    pub fn is_claw_drawer_visible(&self) -> bool {
-        self.claw_ui
-            .borrow()
+    pub fn is_search_input_focused(&self) -> bool {
+        self.aux
             .as_ref()
-            .is_some_and(|ui| ui.popover.is_visible())
+            .is_some_and(|a| a.search_bar.open && a.search_bar.focused)
     }
 
-    pub fn send_claw_message(&self, msg: ClawMessage) {
-        let tx = self.claw_sender.clone();
-        glib::spawn_future_local(async move {
-            let _ = tx.send(msg).await;
-        });
+    /// Returns `true` when this pane's Claw `TerminalOverlay` composer owns keyboard input focus.
+    #[must_use]
+    pub fn is_claw_input_focused(&self) -> bool {
+        self.aux
+            .as_ref()
+            .is_some_and(|a| a.claw_drawer_open && a.claw_input_focused)
     }
 
-    pub fn get_total_tokens(&self) -> u64 {
-        self.session_usage.get().total_tokens
+    /// Routes a key press into the focused Search Bar. Keys aimed at the Claw composer are consumed
+    /// here without effect: Rune edits that field, and none may reach the PTY.
+    pub fn handle_focused_overlay_key(&mut self, ev: &rune::KeyEvent) -> bool {
+        if self.is_search_input_focused() {
+            let effect = self
+                .aux
+                .as_mut()
+                .and_then(|a| a.search_bar.handle_focused_key(ev));
+            if let Some(eff) = effect {
+                match eff {
+                    SearchBarKeyEffect::QueryUpdated => {
+                        self.sync_search_query_to_view(false);
+                    }
+                    SearchBarKeyEffect::SubmitVi { forward } => {
+                        self.view.vi.set_last_search_forward(forward);
+                        self.sync_search_query_to_view(true);
+                        self.run_scrollback_search(if forward {
+                            VteDirection::Right
+                        } else {
+                            VteDirection::Left
+                        });
+                    }
+                    SearchBarKeyEffect::FindPrevious => {
+                        self.apply_search_action(SearchBarAction::FindPrevious);
+                    }
+                    SearchBarKeyEffect::FindNext => {
+                        self.apply_search_action(SearchBarAction::FindNext);
+                    }
+                    SearchBarKeyEffect::Dismiss => {
+                        self.apply_search_action(SearchBarAction::Dismiss);
+                    }
+                }
+            }
+            return true;
+        }
+        self.is_claw_input_focused()
     }
 
-    pub fn is_pinned(&self) -> bool {
-        self.is_pinned.get()
-    }
-
-    pub fn is_web_search(&self) -> bool {
-        self.is_web_search.get()
-    }
-
-    pub fn is_vibe(&self) -> bool {
-        self.is_vibe.get()
-    }
-
-    pub fn agent_name(&self) -> String {
-        self.agent_name.borrow().clone()
-    }
-
-    pub fn send_text(&self, text: &str) {
-        self.inner
-            .borrow()
-            .terminal
-            .write_all(text.as_bytes().to_vec());
-    }
-
-    pub fn has_selection(&self) -> bool {
-        self.inner.borrow().terminal.has_selection()
-    }
-
-    pub fn has_clipboard_text(&self) -> bool {
-        self.inner.borrow().terminal.has_clipboard_text()
-    }
-
-    pub fn show_claw_popover(&self, title: &str, message: &str, proposal: crate::TerminalProposal) {
-        let (popover, _) = self.ensure_claw_ui_mounted();
-        self.claw_indicator.hide();
-        popover.show(OverlayMode::Claw, title, None, message, proposal.into());
-    }
-
-    pub fn show_bookmark_proposal(
-        &self,
-        title: &str,
-        message: &str,
-        proposal: crate::TerminalProposal,
-    ) {
-        let (popover, _) = self.ensure_claw_ui_mounted();
-        popover.show(OverlayMode::Bookmark, title, None, message, proposal.into());
-    }
-
-    pub fn hide_claw_popover(&self) {
-        let pop_opt = self.claw_ui.borrow().as_ref().map(|ui| ui.popover.clone());
-        if let Some(popover) = pop_opt {
-            popover.hide();
+    fn sync_search_query_to_view(&mut self, force_on_alt_screen: bool) {
+        if let Some(ref aux) = self.aux {
+            let sb = &aux.search_bar;
+            let eff_q = sb.effective_viewport_query(self.is_alt_screen, force_on_alt_screen);
+            let has_eff_q = eff_q.is_some();
+            self.view.search_query = if !sb.use_regex && !sb.whole_words {
+                eff_q
+            } else {
+                None
+            };
+            self.view.active_search_regex = if has_eff_q {
+                sb.compiled_pattern()
+            } else {
+                None
+            };
+            self.view.search_case_insensitive = !sb.match_case;
+            self.view.search_force_alt_screen = force_on_alt_screen;
         }
     }
 
-    pub fn show_lazy_error(&self) {
-        self.claw_indicator.show_lazy_error();
+    /// Opens the right-click context menu at `(x, y)` (lazily allocating `aux`).
+    pub fn open_context_menu(&mut self, x: f32, y: f32, context: AppMenuContext) {
+        self.aux_mut().app_menu.show(x, y, context);
     }
 
-    pub fn show_diagnosis_ready(&self, diagnosis: String, proposal: crate::TerminalProposal) {
-        *self.pending_sleep_diagnosis.borrow_mut() = Some((diagnosis, proposal));
-        self.claw_indicator.show_diagnosis_ready();
+    /// Dismisses any open context menu or unpinned media preview.
+    pub fn dismiss_popovers(&mut self) {
+        if let Some(ref mut aux) = self.aux {
+            aux.app_menu.dismiss();
+            aux.media_preview.hide_if_not_pinned();
+        }
     }
 
-    pub fn terminal(&self) -> TerminalWidget {
-        self.inner.borrow().terminal.clone()
+    /// Processes a pointer press/drag/release gesture on this pane's terminal surface,
+    /// wiring 25 ms `tx.drag_repeat_after` edge autoscroll, `PRIMARY` + clipboard
+    /// auto-publish on selection completion, middle-click `PRIMARY` paste, `OSC 133`
+    /// prompt click-to-move-cursor, Vi `GotoPoint`, and 3-button `MOUSE_MODE` reporting.
+    pub fn apply_pointer_drag<S: 'static>(
+        &mut self,
+        input: PointerDragInput,
+        tx: &mut Tx,
+    ) -> PointerDragOutcome {
+        if input.phase == rune::Phase::Down {
+            self.dismiss_popovers();
+            if let Some(ref mut aux) = self.aux {
+                aux.search_bar.focused = false;
+                aux.claw_input_focused = false;
+                if !input.press_mods.shift {
+                    aux.media_preview.clear();
+                }
+            }
+        }
+
+        let outcome = if let Some(ref mut backend) = self.backend {
+            self.view.handle_pointer_drag(input, backend)
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            self.view.handle_pointer_drag(input, &mut noop)
+        };
+
+        match outcome {
+            PointerDragOutcome::ArmAutoscroll => {
+                tx.drag_repeat_after(std::time::Duration::from_millis(AUTOSCROLL_INTERVAL_MS));
+            }
+            PointerDragOutcome::PublishSelection => {
+                self.view.pointer.osc52_clipboard_fallback = None;
+                let rs = self.view.render_state.clone();
+                tx.offer_primary_selection(move |_: &S| {
+                    rs.load().selection_text().unwrap_or_default()
+                });
+                if let Some(text) = self.view.render_state.load().selection_text()
+                    && !text.is_empty()
+                {
+                    tx.copy(text);
+                } else if let Some(ref backend) = self.backend {
+                    backend.copy_selection(ClipboardType::Selection);
+                    backend.copy_selection(ClipboardType::Clipboard);
+                }
+            }
+            PointerDragOutcome::MiddleClickPaste => {
+                self.paste_primary_with_tx(tx);
+            }
+            PointerDragOutcome::CtrlClick { col, row } => {
+                let _ = self.handle_ctrl_click_at_cell(col, row, tx);
+            }
+            PointerDragOutcome::ShiftClick { col, row } => {
+                let _ = self.handle_shift_click_preview(col, row, input.x, input.y);
+            }
+            PointerDragOutcome::ViMoved => {
+                self.sync_vi_osd();
+            }
+            PointerDragOutcome::None | PointerDragOutcome::Osc133Moved => {}
+        }
+
+        outcome
     }
 
-    pub fn working_dir(&self) -> Option<String> {
-        self.inner.borrow().working_dir.clone()
+    /// Processes a terminal-focused key-down/repeat event on this pane, returning `(handled, async_vi_op)`.
+    pub fn apply_key_down_with_vi<S: 'static>(
+        &mut self,
+        input: &TerminalKeyInput,
+        tx: &mut Tx,
+    ) -> (bool, Option<PaneViAsyncOp>) {
+        if self.handle_focused_overlay_key(&input.event) {
+            return (true, None);
+        }
+
+        self.shaders.last_keystroke_secs = Some(self.shaders.elapsed_secs());
+        let outcome = if let Some(ref mut backend) = self.backend {
+            self.view.handle_terminal_key_down(input, backend)
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            self.view.handle_terminal_key_down(input, &mut noop)
+        };
+
+        self.finish_key_down_outcome::<S>(outcome, tx)
     }
 
-    pub fn id(&self) -> String {
-        self.inner.borrow().id.clone()
+    /// Processes a terminal-focused key-down/repeat event against an explicit synchronous
+    /// [`boxxy_vte::view::TerminalPointerTarget`] (e.g. `HeadlessPointerTarget` in unit tests).
+    pub fn apply_key_down_on_target<S: 'static, T: boxxy_vte::view::TerminalPointerTarget>(
+        &mut self,
+        input: &TerminalKeyInput,
+        target: &mut T,
+        tx: &mut Tx,
+    ) -> bool {
+        if self.handle_focused_overlay_key(&input.event) {
+            return true;
+        }
+        let outcome = self.view.handle_terminal_key_down(input, target);
+        self.finish_key_down_outcome::<S>(outcome, tx).0
     }
 
-    pub fn get_pid(&self) -> Option<u32> {
-        self.inner.borrow().pid
+    /// Processes a terminal-focused key-down/repeat event on this pane.
+    pub fn apply_key_down<S: 'static>(&mut self, input: &TerminalKeyInput, tx: &mut Tx) -> bool {
+        self.apply_key_down_with_vi::<S>(input, tx).0
     }
 
-    pub async fn get_text_snapshot(&self, max_lines: usize, offset_lines: usize) -> Option<String> {
-        let terminal = self.terminal();
-        terminal.get_text_snapshot(max_lines, offset_lines).await
+    fn finish_key_down_outcome<S: 'static>(
+        &mut self,
+        outcome: TerminalKeyOutcome,
+        tx: &mut Tx,
+    ) -> (bool, Option<PaneViAsyncOp>) {
+        match outcome {
+            TerminalKeyOutcome::NotHandled => (false, None),
+            TerminalKeyOutcome::Consumed => (true, None),
+            TerminalKeyOutcome::SelectionAdjusted => {
+                let rs = self.view.render_state.clone();
+                tx.offer_primary_selection(move |_: &S| {
+                    rs.load().selection_text().unwrap_or_default()
+                });
+                (true, None)
+            }
+            TerminalKeyOutcome::CopyClipboard => {
+                let _ = self.copy_selection_with_tx::<S>(tx);
+                (true, None)
+            }
+            TerminalKeyOutcome::PastePrimary => {
+                self.paste_primary_with_tx(tx);
+                (true, None)
+            }
+            TerminalKeyOutcome::ViUpdated => {
+                if self.view.vi.is_active() {
+                    self.vi_pending_visual = self.view.vi.is_visual();
+                    self.sync_vi_osd();
+                } else {
+                    self.on_vi_mode_exited();
+                }
+                (true, None)
+            }
+            TerminalKeyOutcome::ViYank(opt_text) => {
+                if self.view.vi.is_active() {
+                    self.sync_vi_osd();
+                } else {
+                    self.on_vi_mode_exited();
+                }
+                if let Some(text) = opt_text.filter(|s| !s.is_empty()) {
+                    self.view.pointer.osc52_clipboard_fallback = None;
+                    self.last_sync_yank_dedup = Some(text.clone());
+                    let text_primary = text.clone();
+                    tx.offer_primary_selection(move |_: &S| text_primary.clone());
+                    tx.copy(text);
+                }
+                (true, None)
+            }
+            TerminalKeyOutcome::ViStartSearch { forward } => {
+                self.open_vi_search(forward);
+                self.sync_vi_osd();
+                (true, None)
+            }
+            TerminalKeyOutcome::ViSearchNext { .. } => {
+                self.sync_vi_osd();
+                (true, None)
+            }
+            TerminalKeyOutcome::ViSearchWord { forward, sync_word } => {
+                self.sync_vi_osd();
+                if let Some(word) = sync_word {
+                    self.apply_vi_word_search_highlight(&word);
+                    (true, None)
+                } else {
+                    (true, self.enqueue_vi_search_word(forward))
+                }
+            }
+            TerminalKeyOutcome::ViOpenLink { sync_uri } => {
+                self.sync_vi_osd();
+                if let Some(uri) = sync_uri {
+                    let _ = open_uri_or_path_with_tx(&uri, self.working_dir.as_deref(), tx);
+                    (true, None)
+                } else {
+                    (true, self.enqueue_vi_open_link())
+                }
+            }
+            TerminalKeyOutcome::ViAskClaw { sync_text } => {
+                if !self.view.vi.is_active() {
+                    self.on_vi_mode_exited();
+                    self.open_claw_with_extracted_text(sync_text.as_deref());
+                    (true, None)
+                } else {
+                    (true, self.enqueue_vi_ask_claw_and_exit())
+                }
+            }
+        }
     }
 
-    /// Snapshots this pane's `TerminalWidget` directly into `snapshot` in `tab_root` coordinates.
-    pub fn snapshot_terminal_into(
-        &self,
-        tab_root: &impl gtk::prelude::IsA<gtk::Widget>,
-        snapshot: &gtk::Snapshot,
+    /// Processes a key-release event (`App::on_key_up_capture`) for Kitty `REPORT_EVENT_TYPES`.
+    pub fn apply_key_up(&mut self, input: &TerminalKeyInput, tx: &mut Tx) -> bool {
+        let handled = if let Some(ref mut backend) = self.backend {
+            self.view.handle_terminal_key_up(input, backend)
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            self.view.handle_terminal_key_up(input, &mut noop)
+        };
+        tx.live_only();
+        handled
+    }
+
+    /// Updates `Ctrl+hover` link underlining immediately when modifier keys change.
+    pub fn apply_modifiers_changed(&mut self, mods: Mods, tx: &mut Tx) {
+        if !self.view.handle_modifiers_changed(mods) {
+            tx.live_only();
+        }
+    }
+
+    /// Snapshots up to 10,000 lines of scrollback off the UI thread and opens it in the host editor.
+    pub fn open_scrollback_in_editor(&self) {
+        let Some(ref backend) = self.backend else {
+            return;
+        };
+        let notifier = backend.notifier.0.clone();
+        let pane_id = self.id.clone();
+        boxxy_sys_utils::runtime().spawn(async move {
+            let (stx, srx) = tokio::sync::oneshot::channel();
+            if notifier
+                .send(VteLoopMsg::GetTextSnapshot(10_000, 0, stx))
+                .is_ok()
+                && let Ok(snapshot) = srx.await
+            {
+                let path = std::env::temp_dir().join(format!("boxxy-scrollback-{pane_id}.txt"));
+                if std::fs::write(&path, snapshot).is_ok() {
+                    let _ = rune::open_path(&path);
+                }
+            }
+        });
+    }
+
+    /// Processes a Wayland / desktop [`Ime`] event (`Preedit` inline overlay & `Commit` PTY write).
+    pub fn apply_ime(&mut self, ime: &Ime, tx: &mut Tx) -> bool {
+        if matches!(ime, Ime::Commit(s) if !s.is_empty()) {
+            self.shaders.last_keystroke_secs = Some(self.shaders.elapsed_secs());
+        }
+        let changed = if let Some(ref mut backend) = self.backend {
+            self.view.handle_ime_event(ime, backend)
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            self.view.handle_ime_event(ime, &mut noop)
+        };
+        if !changed {
+            tx.live_only();
+        }
+        matches!(ime, Ime::Preedit(..) | Ime::Commit(..)) || changed
+    }
+
+    /// Updates hover link underline, OSC 8 hover media preview (`ImagePreviewTrigger::Hover`),
+    /// right-edge overlay scrollbar reveal zone, & `1003` any-event mouse motion reporting at `(x, y)`.
+    /// Calls `tx.live_only()` when visible UI state is unchanged (0 Hz idle hover).
+    pub fn apply_pointer_hover(&mut self, x: f32, y: f32, mods: Mods, tx: &mut Tx) {
+        let changed_link = self
+            .view
+            .handle_pointer_hover(x, y, mods, self.backend.as_mut());
+        let changed_preview = self.update_hover_media_preview(x, y);
+        let can_reveal_sb = !self.hide_scrollbars && {
+            let s = self.view.render_state.load();
+            s.total_lines > s.screen_lines && s.screen_lines > 0 && !s.is_alt_screen
+        };
+        let in_reveal_strip = can_reveal_sb
+            && self.last_viewport_width > 40.0
+            && x >= (self.last_viewport_width - 22.0).max(0.0);
+        let changed_sb = if self.scrollbar_edge_revealed != in_reveal_strip {
+            self.scrollbar_edge_revealed = in_reveal_strip;
+            true
+        } else {
+            false
+        };
+        if !changed_link && !changed_preview && !changed_sb {
+            tx.live_only();
+        }
+    }
+
+    /// Arms a `750 ms` overlay scrollbar hold pulse and schedules a one-shot [`WAKE_TERMINAL_SCROLLBAR`]
+    /// deadline so the indicator disappears cleanly back to 0 Hz once idle at `display_offset == 0`.
+    pub fn arm_scrollbar_pulse(&mut self, tx: &mut Tx) {
+        let due = tx.clock() + TERMINAL_SCROLLBAR_HOLD_SECS;
+        self.scrollbar_pulse_until = Some(due);
+        tx.wake_at_key(WAKE_TERMINAL_SCROLLBAR, due);
+    }
+
+    /// Expires `scrollbar_pulse_until` once `now >= due`, returning `true` when the pulse ended.
+    pub fn tick_scrollbar_pulse(&mut self, now: f64) -> bool {
+        if let Some(due) = self.scrollbar_pulse_until
+            && now + 1e-4 >= due
+        {
+            self.scrollbar_pulse_until = None;
+            return true;
+        }
+        false
+    }
+
+    /// Processes a Rune [`WheelEvent`] (`Ctrl+Wheel` zoom, smooth touchpad & discrete wheel
+    /// scrollback, `MOUSE_MODE` `64`/`65`, `ALTERNATE_SCROLL`, `invert_scroll`, and
+    /// scroll-while-dragging selection).
+    pub fn apply_wheel(&mut self, event: &WheelEvent, tx: &mut Tx) {
+        let prev_offset = self.view.render_state.load().display_offset;
+        let changed = if let Some(ref mut backend) = self.backend {
+            self.view.handle_wheel_event(event, backend)
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            self.view.handle_wheel_event(event, &mut noop)
+        };
+        if !self.hide_scrollbars {
+            let snap = self.view.render_state.load();
+            if snap.total_lines > snap.screen_lines
+                && !snap.is_alt_screen
+                && snap.display_offset != prev_offset
+            {
+                self.arm_scrollbar_pulse(tx);
+            }
+        }
+        if !changed {
+            tx.live_only();
+        }
+    }
+
+    /// Processes a Rune [`MagnifyEvent`] (trackpad two-finger pinch or `Ctrl + Wheel` zoom).
+    pub fn apply_magnify(&mut self, event: &MagnifyEvent, tx: &mut Tx) {
+        if !self.view.handle_magnify_event(event) {
+            tx.live_only();
+        }
+    }
+
+    /// Updates hover expansion (`6 pt` -> `12 pt`) on the overlay vertical scrollbar thumb.
+    pub fn apply_scrollbar_hover(&mut self, hovered: bool, tx: &mut Tx) {
+        if self.scrollbar_hovered != hovered {
+            self.scrollbar_hovered = hovered;
+        } else {
+            tx.live_only();
+        }
+    }
+
+    /// Scrubs `display_offset` across `0..=history_size` during an overlay scrollbar thumb drag.
+    pub fn apply_scrollbar_drag(
+        &mut self,
+        phase: Phase,
+        dy: f32,
+        pane_height: f32,
+        cancelled: bool,
     ) {
-        let terminal = self.terminal();
-        if !terminal.is_visible() {
+        if let Some(ref mut backend) = self.backend {
+            Self::scrub_scrollbar_target(
+                &mut self.scrollbar_dragging,
+                &mut self.scrollbar_drag_start_offset,
+                phase,
+                dy,
+                pane_height,
+                cancelled,
+                backend,
+            );
+        } else {
+            let rs = self.view.render_state.clone();
+            let mut noop = NoopPointerTarget(&rs);
+            Self::scrub_scrollbar_target(
+                &mut self.scrollbar_dragging,
+                &mut self.scrollbar_drag_start_offset,
+                phase,
+                dy,
+                pane_height,
+                cancelled,
+                &mut noop,
+            );
+        }
+    }
+
+    /// Generic scrollbar thumb scrubber usable with both live `TerminalBackend` and
+    /// synchronous `HeadlessPointerTarget` in unit tests.
+    pub fn scrub_scrollbar_target<T: boxxy_vte::view::TerminalPointerTarget>(
+        dragging: &mut bool,
+        start_offset: &mut i32,
+        phase: Phase,
+        dy: f32,
+        pane_height: f32,
+        cancelled: bool,
+        target: &mut T,
+    ) {
+        let state = target.render_state();
+        let history_size = state.total_lines.saturating_sub(state.screen_lines);
+        if history_size == 0 || state.screen_lines == 0 {
+            *dragging = false;
             return;
         }
-        if let Some(bounds) = terminal.compute_bounds(tab_root)
-            && bounds.width() > 1.0
-            && bounds.height() > 1.0
-        {
-            snapshot.save();
-            snapshot.push_clip(&bounds);
-            snapshot.translate(&bounds.top_left());
-            terminal.snapshot_terminal_content(snapshot);
-            snapshot.pop();
-            snapshot.restore();
-        }
-    }
+        let track_h = (pane_height - 6.0).max(24.0);
+        let thumb_h =
+            ((state.screen_lines as f32 / state.total_lines as f32) * track_h).clamp(24.0, track_h);
+        let usable_travel = (track_h - thumb_h).max(1.0);
 
-    pub fn inject_text(&self, text: &str) {
-        self.inner
-            .borrow()
-            .terminal
-            .write_all(text.as_bytes().to_vec());
-    }
-
-    pub fn cancel_task(&self, task_id: uuid::Uuid) {
-        self.pending_tasks.borrow_mut().retain(|t| t.id != task_id);
-        let has_remaining = self.has_pending_tasks();
-        if let Some(ind) = &self.inner.borrow().claw_indicator {
-            ind.set_has_tasks(has_remaining);
-        }
-        let _ = self
-            .claw_sender
-            .send_blocking(ClawMessage::CancelTask { task_id });
-    }
-
-    pub fn toggle_pause_task(&self, task_id: uuid::Uuid) {
-        if let Some(task) = self
-            .pending_tasks
-            .borrow_mut()
-            .iter_mut()
-            .find(|t| t.id == task_id)
-        {
-            task.toggle_pause_now();
-        }
-        let _ = self
-            .claw_sender
-            .send_blocking(ClawMessage::TogglePauseTask { task_id });
-    }
-
-    pub fn cancel_all_tasks(&self) {
-        self.pending_tasks.borrow_mut().clear();
-        if let Some(ind) = &self.inner.borrow().claw_indicator {
-            ind.set_has_tasks(false);
-        }
-        let _ = self.claw_sender.send_blocking(ClawMessage::CancelAllTasks);
-    }
-
-    pub fn write_all(&self, data: Vec<u8>) {
-        self.inner.borrow().terminal.write_all(data);
-    }
-
-    pub fn copy(&self) {
-        self.inner.borrow().terminal.copy_clipboard();
-    }
-
-    pub fn select_all(&self) {
-        self.inner.borrow().terminal.select_all();
-    }
-
-    pub fn toggle_search(&self) {
-        let sb = self.ensure_search_bar();
-        if !sb.is_visible() {
-            sb.reveal();
-        } else {
-            sb.hide();
-        }
-    }
-
-    pub fn copy_last_command_output(&self) {
-        self.inner.borrow().terminal.copy_last_command_output();
-    }
-
-    pub fn open_scrollback_in_editor(&self) {
-        let term = self.inner.borrow().terminal.clone();
-        gestures::export_and_open_scrollback(&term);
-    }
-
-    pub fn clear_scrollback(&self) {
-        self.inner.borrow().terminal.clear_scrollback();
-    }
-
-    pub fn reset_terminal(&self) {
-        self.inner.borrow().terminal.reset_terminal();
-    }
-
-    pub fn scroll_to_prev_prompt(&self) {
-        self.inner.borrow().terminal.scroll_to_prev_prompt();
-    }
-
-    pub fn scroll_to_next_prompt(&self) {
-        self.inner.borrow().terminal.scroll_to_next_prompt();
-    }
-
-    pub fn toggle_vi_mode(&self) {
-        self.inner.borrow().terminal.toggle_vi_mode();
-    }
-
-    pub fn is_vi_mode(&self) -> bool {
-        self.inner.borrow().terminal.is_vi_mode()
-    }
-
-    pub fn is_vi_visual(&self) -> bool {
-        self.inner.borrow().terminal.is_vi_visual()
-    }
-
-    /// Reveals the Claw drawer (never hides it) and focuses the merged message input bar.
-    pub fn open_claw_msgbar(&self) {
-        let (popover, msg_bar) = self.ensure_claw_ui_mounted();
-        let term = self.inner.borrow().terminal.clone();
-        term.set_focusable(false);
-        msg_bar.update_ui(
-            self.session_status.borrow().clone(),
-            self.is_pinned.get(),
-            self.is_web_search.get(),
-            self.is_vibe.get(),
-        );
-        let aname = self.agent_name.borrow().clone();
-        popover.show_input_only(&aname);
-    }
-
-    /// Opens the ephemeral `/btw` side-question dialog for this pane.
-    pub fn open_claw_btw(&self) {
-        let (popover, msg_bar) = self.ensure_claw_ui_mounted();
-        let term = self.inner.borrow().terminal.clone();
-        term.set_focusable(false);
-        msg_bar.update_ui(
-            self.session_status.borrow().clone(),
-            self.is_pinned.get(),
-            self.is_web_search.get(),
-            self.is_vibe.get(),
-        );
-        popover.open_btw_dialog();
-    }
-
-    pub fn inject_keystrokes(&self, keys: &str) {
-        log::debug!(
-            "Injecting keystrokes into pane {}: {:?}",
-            self.inner.borrow().id,
-            keys
-        );
-        let unescaped = keys
-            .replace("\\u001b", "\x1b")
-            .replace("\\e", "\x1b")
-            .replace("\\r", "\r")
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-            .replace("\\x03", "\x03")
-            .replace("\\x04", "\x04");
-
-        self.inner
-            .borrow()
-            .terminal
-            .write_all(unescaped.into_bytes());
-    }
-
-    pub fn paste(&self) {
-        self.inner.borrow().terminal.paste_clipboard();
-    }
-
-    pub fn grab_focus(&self) {
-        let pop_opt = self
-            .claw_ui
-            .borrow()
-            .as_ref()
-            .filter(|ui| ui.popover.is_visible())
-            .map(|ui| ui.popover.clone());
-        if let Some(pop) = pop_opt {
-            pop.grab_input_focus();
-        } else {
-            self.inner.borrow().terminal.grab_focus();
-        }
-    }
-
-    pub fn is_claw_active(&self) -> bool {
-        self.is_claw_active.get()
-    }
-
-    pub fn is_sleep(&self) -> bool {
-        matches!(*self.session_status.borrow(), AgentStatus::Sleep)
-    }
-
-    pub fn set_session_status(&self, status: AgentStatus) {
-        *self.session_status.borrow_mut() = status.clone();
-        if let Some(ui) = self.claw_ui.borrow().as_ref() {
-            ui.msg_bar.set_status(status.clone());
-        }
-        self.claw_indicator.set_mode(status.clone());
-        let (comp, settings_opt) = {
-            let inner = self.inner.borrow();
-            (
-                inner.shader_compositor.clone(),
-                inner.current_settings.clone(),
-            )
-        };
-        if let Some(ref s) = settings_opt {
-            shaders::apply_settings_to_pane_shaders(&comp, s, &self.agent_name.borrow(), &status);
-        }
-    }
-
-    pub fn reload_claw(&self) {
-        let tx = self.claw_sender.clone();
-        glib::spawn_future_local(async move {
-            let _ = tx.send(ClawMessage::Reload).await;
-        });
-    }
-
-    pub fn soft_clear_claw_history(&self) {
-        if let Some(ui) = self.claw_ui.borrow().as_ref() {
-            ui.popover.clear_visible_history();
-        }
-    }
-
-    pub fn notify_settings_invalidated(&self) {
-        let _ = self.claw_sender.try_send(ClawMessage::SettingsInvalidated);
-    }
-
-    pub fn clear_claw_history(&self) {
-        // Handled strictly in the sidebar UI to preserve persisted database history.
-    }
-
-    pub fn open_in_files(&self) {
-        let wd = self
-            .working_dir()
-            .unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
-        let uri = if wd.starts_with("file://") {
-            wd.clone()
-        } else {
-            format!("file://{wd}")
-        };
-        let path = wd.strip_prefix("file://").unwrap_or(&wd).to_string();
-
-        gtk4::glib::spawn_future_local(async move {
-            if is_flatpak() {
-                let open_res = boxxy_sys_utils::runtime()
-                    .spawn_blocking({
-                        let p = path.clone();
-                        move || std::fs::File::open(p)
-                    })
-                    .await;
-                match open_res {
-                    Ok(Ok(dir)) => {
-                        use std::os::fd::AsFd;
-                        if let Err(e) = ashpd::desktop::open_uri::OpenDirectoryRequest::default()
-                            .send(&dir.as_fd())
-                            .await
-                        {
-                            log::warn!("Failed to open directory via ashpd: {e}");
-                        }
-                    }
-                    _ => log::warn!("Failed to open directory for ashpd: {path}"),
-                }
-            } else {
-                let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
+        match phase {
+            Phase::Down => {
+                *dragging = true;
+                *start_offset = state.display_offset;
             }
-        });
-    }
-
-    pub fn update_settings(&self, settings: Settings, palette_opt: Option<Palette>) {
-        let mut inner = self.inner.borrow_mut();
-
-        let mut needs_font = true;
-        let mut needs_padding = true;
-        let mut needs_cell = true;
-        let mut needs_cursor_shape = true;
-        let mut needs_palette = true;
-        let mut needs_cursor_color = true;
-        let mut needs_show_grid = true;
-        let mut needs_invert_scroll = true;
-        let mut needs_frosted_glass = true;
-        let mut needs_cursor_blink = true;
-        let mut needs_mouse_autohide = true;
-        let mounted_claw_ui = self.claw_ui.borrow().clone();
-        if let Some(ref p) = inner.current_settings {
-            if p.enable_web_search != settings.enable_web_search {
-                if let Some(ref ui) = mounted_claw_ui {
-                    ui.msg_bar
-                        .set_web_search_visible(settings.enable_web_search);
+            Phase::Move => {
+                if !*dragging {
+                    return;
                 }
-
-                if !settings.enable_web_search {
-                    self.is_web_search.set(false);
-                    if self.is_claw_active.get() {
-                        let _ = self
-                            .claw_sender
-                            .try_send(ClawMessage::ToggleWebSearch(false));
-                    }
-                    if let Some(ref ui) = mounted_claw_ui {
-                        ui.msg_bar.update_ui(
-                            self.session_status.borrow().clone(),
-                            self.is_pinned.get(),
-                            false,
-                            self.is_vibe.get(),
-                        );
-                    }
-                } else if self.is_claw_active.get() {
-                    let _ = self
-                        .claw_sender
-                        .try_send(ClawMessage::ToggleWebSearch(self.is_web_search.get()));
+                let delta_offset = -((dy / usable_travel) * (history_size as f32)).round() as i32;
+                let desired = (*start_offset + delta_offset).clamp(0, history_size as i32);
+                let steps = desired - state.display_offset;
+                if steps != 0 {
+                    target.scroll_display(VteScroll::Delta(steps));
                 }
             }
-
-            needs_font = p.font_name != settings.font_name || p.font_size != settings.font_size;
-            needs_padding = p.padding != settings.padding;
-            needs_cell = (p.cell_height_scale - settings.cell_height_scale).abs() > 1e-6
-                || (p.cell_width_scale - settings.cell_width_scale).abs() > 1e-6;
-            needs_cursor_shape = p.cursor_shape != settings.cursor_shape;
-            needs_cursor_blink = p.cursor_blinking != settings.cursor_blinking;
-            needs_mouse_autohide = p.mouse_autohide != settings.mouse_autohide;
-            needs_palette =
-                p.theme != settings.theme || (p.opacity - settings.opacity).abs() > 1e-4;
-            needs_cursor_color = p.cursor_color_override != settings.cursor_color_override
-                || p.cursor_color != settings.cursor_color;
-            needs_show_grid = p.show_vte_grid != settings.show_vte_grid;
-            needs_invert_scroll = p.invert_scroll != settings.invert_scroll;
-            let prev_effective_frosted = p.frosted_glass && p.opacity < 1.0;
-            let next_effective_frosted = settings.frosted_glass && settings.opacity < 1.0;
-            needs_frosted_glass = prev_effective_frosted != next_effective_frosted;
+            Phase::Up => {
+                *dragging = false;
+                if cancelled {
+                    let restore = *start_offset - state.display_offset;
+                    if restore != 0 {
+                        target.scroll_display(VteScroll::Delta(restore));
+                    }
+                }
+            }
         }
+    }
 
-        if let Some(ref ui) = mounted_claw_ui {
-            ui.popover.set_bottom_gap(settings.overlay_bottom_gap);
+    /// Clears hover state on pointer leave, skipping view rebuilds when nothing was hovered.
+    pub fn apply_pointer_leave(&mut self, tx: &mut Tx) {
+        let mut changed = self.view.handle_pointer_leave();
+        if self.scrollbar_edge_revealed {
+            self.scrollbar_edge_revealed = false;
+            changed = true;
         }
+        if let Some(ref mut aux) = self.aux
+            && aux.media_preview.active_uri.is_some()
+            && !aux.media_preview.is_pinned
+        {
+            aux.media_preview.hide_if_not_pinned();
+            changed = true;
+        }
+        if !changed {
+            tx.live_only();
+        }
+    }
 
-        inner.hide_scrollbars = settings.hide_scrollbars;
-        inner
-            .scrolled_window
-            .set_vscrollbar_policy(if settings.hide_scrollbars {
-                gtk::PolicyType::Never
-            } else {
-                gtk::PolicyType::Always
+    /// Handles right-click release at `(x, y)`: yields cleanly to TUI apps when `MOUSE_MODE`
+    /// is active without `Shift`, and opens Boxxy's context menu otherwise (including on
+    /// `Shift + Right-Click` inside TUIs).
+    pub fn apply_secondary_press(
+        &mut self,
+        x: f32,
+        y: f32,
+        window: (f32, f32),
+        mods: Mods,
+        has_splits: bool,
+        is_maximized: bool,
+        chromeless: bool,
+        tx: Option<&mut Tx>,
+    ) {
+        if self.view.app_owns_mouse(mods.shift) {
+            if let Some(t) = tx {
+                t.live_only();
+            }
+            return;
+        }
+        let ctx = self.build_context_menu_info(x, y, has_splits, is_maximized, chromeless);
+        self.open_context_menu(window.0, window.1, ctx);
+    }
+
+    /// Resolves `AppMenuContext` (`has_selection`, `path_to_copy`, split/chromeless flags)
+    /// at pane-local coordinates `(x, y)`.
+    #[must_use]
+    pub fn build_context_menu_info(
+        &self,
+        x: f32,
+        y: f32,
+        has_splits: bool,
+        is_maximized: bool,
+        chromeless: bool,
+    ) -> AppMenuContext {
+        let state = self.view.render_state.load();
+        let (col, row) = self.view.metrics.pixel_to_cell(
+            x,
+            y,
+            self.view.config.padding,
+            state.columns,
+            state.screen_lines,
+        );
+        let has_selection = state.selection_range.is_some()
+            || self.view.pointer.tui_drag_span().is_some()
+            || self.view.pointer.last_osc52_text.is_some();
+        drop(state);
+        let path_to_copy = self.resolve_context_menu_target_at(row, col);
+
+        AppMenuContext {
+            surface: AppMenuSurface::Terminal,
+            has_splits,
+            is_maximized,
+            path_to_copy,
+            has_selection,
+            chromeless,
+        }
+    }
+
+    /// Shows the transient `Cols × Rows` resize OSD pill.
+    pub fn set_resize_osd(&mut self, cols: usize, rows: usize) {
+        self.osd.resize_dims = Some((cols, rows));
+    }
+
+    pub fn clear_resize_osd(&mut self) {
+        self.osd.resize_dims = None;
+    }
+
+    /// Updates the `OSC 9;4` progress bar state.
+    pub fn set_progress(&mut self, progress: Osc94Progress) {
+        self.osd.progress = progress;
+    }
+
+    /// Whether the Ghostty-style top drag handle should be enabled for this pane
+    /// given `PaneMoveHandleMode` and whether the tab currently has multiple splits.
+    #[must_use]
+    pub const fn drag_handle_enabled(&self, mode: PaneMoveHandleMode, has_splits: bool) -> bool {
+        match mode {
+            PaneMoveHandleMode::Always => true,
+            PaneMoveHandleMode::SplitPanesOnly => has_splits,
+            PaneMoveHandleMode::Never => false,
+        }
+    }
+
+    /// Shows the move handle while the pointer is near the top edge. The first points stay free
+    /// for the divider above, and the zone is larger once the handle shows so it does not flicker.
+    /// Returns whether that changed anything.
+    pub fn hover_drag_lane(&mut self, y: Option<f32>, pressed: bool) -> bool {
+        let shown = self.drag_lane_hovered;
+        let covered = self.is_claw_drawer_visible()
+            || self.aux.as_ref().is_some_and(|aux| aux.search_bar.open);
+        self.drag_lane_hovered = !covered
+            && y.is_some_and(|y| {
+                if shown {
+                    (0.0..=22.0).contains(&y)
+                } else {
+                    !pressed && (3.0..=18.0).contains(&y)
+                }
             });
+        self.drag_lane_hovered != shown
+    }
 
-        if needs_show_grid {
-            inner.terminal.set_show_grid(settings.show_vte_grid);
+    /// Updates effective terminal focus (`DECSET 1004` `FOCUS_IN_OUT` `\x1b[I` / `\x1b[O`,
+    /// cursor blink reset, hollow-vs-solid block cursor, and `iTimeFocus` shader telemetry).
+    pub fn set_effective_focus(&mut self, focused: bool) {
+        if self.effective_pty_focused == focused {
+            return;
         }
-
-        if needs_invert_scroll {
-            inner.terminal.set_invert_scroll(settings.invert_scroll);
+        self.effective_pty_focused = focused;
+        self.view.focused = focused;
+        self.view.cursor_blink_visible = true;
+        self.shaders.last_focus_change_secs = Some(self.shaders.elapsed_secs());
+        if let Some(ref backend) = self.backend
+            && self
+                .view
+                .render_state
+                .load()
+                .mode
+                .contains(TermMode::FOCUS_IN_OUT)
+        {
+            let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+            backend.write_to_pty(report.to_vec());
         }
+    }
 
-        if needs_frosted_glass {
-            inner
-                .terminal
-                .set_frosted_glass(settings.frosted_glass && settings.opacity < 1.0);
+    /// Updates effective terminal focus against an explicit [`boxxy_vte::view::TerminalPointerTarget`].
+    pub fn set_effective_focus_on_target<T: boxxy_vte::view::TerminalPointerTarget>(
+        &mut self,
+        focused: bool,
+        target: &mut T,
+    ) {
+        if self.effective_pty_focused == focused {
+            return;
         }
-
-        if needs_font {
-            let font_desc = pango::FontDescription::from_string(&format!(
-                "{} {}",
-                settings.font_name, settings.font_size
-            ));
-            inner.terminal.set_font(Some(&font_desc));
-            if let Some(ref ui) = mounted_claw_ui {
-                ui.msg_bar.apply_font(&font_desc);
-            }
+        self.effective_pty_focused = focused;
+        self.view.focused = focused;
+        self.view.cursor_blink_visible = true;
+        self.shaders.last_focus_change_secs = Some(self.shaders.elapsed_secs());
+        if target.render_state().mode.contains(TermMode::FOCUS_IN_OUT) {
+            let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+            target.write_pty(report.to_vec());
         }
+    }
 
-        if needs_padding {
-            inner.terminal.set_padding(settings.padding as f32);
+    /// Updates pane visibility (`DECSET 2033` `VISIBILITY_REPORTS` `\x1b[?999;1n` / `\x1b[?999;2n`),
+    /// immediately releasing `RowPaintCache`, `KittyTextureCache`, and `SearchViewportCache`
+    /// when hidden (`!visible`).
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.view.visible == visible {
+            return;
         }
-
-        if needs_cell {
-            inner
-                .terminal
-                .set_cell_height_scale(settings.cell_height_scale);
-            inner
-                .terminal
-                .set_cell_width_scale(settings.cell_width_scale);
+        self.view.set_visible(visible);
+        if visible {
+            self.view.cursor_blink_visible = true;
         }
-
-        if needs_cursor_shape {
-            inner
-                .terminal
-                .set_cursor_shape(match settings.cursor_shape {
-                    boxxy_preferences::CursorShape::Block => {
-                        boxxy_vte::terminal::CursorShape::Block
-                    }
-                    boxxy_preferences::CursorShape::IBeam => boxxy_vte::terminal::CursorShape::Beam,
-                    boxxy_preferences::CursorShape::Underline => {
-                        boxxy_vte::terminal::CursorShape::Underline
-                    }
-                });
+        if let Some(ref backend) = self.backend {
+            backend.set_visible(visible);
         }
+    }
 
-        if needs_cursor_blink {
-            inner
-                .terminal
-                .set_cursor_blink_mode(settings.cursor_blinking);
-        }
+    /// Applies live Boxxy [`Settings`] (font, size, cell scales, padding, ANSI palette,
+    /// opacity, cursor shape/color/blinking, `show_vte_grid`, `DECSET 2031` color-scheme
+    /// notifications, and Stage 1/2 shader configuration) onto this pane.
+    /// Pure in-memory update (zero disk I/O); bumps `view.palette.revision` only when changed.
+    pub fn apply_settings(&mut self, settings: &Settings, is_dark: bool) {
+        self.view.config.font.family = settings.font_name.clone();
+        self.view.config.font.size_pt = f32::from(settings.font_size.clamp(6, 72));
+        self.view.config.font.cell_width_scale = settings.cell_width_scale as f32;
+        self.view.config.font.cell_height_scale = settings.cell_height_scale as f32;
+        self.view.config.padding = settings.padding.clamp(0, 64) as f32;
+        self.view.config.default_cursor_shape = match settings.cursor_shape {
+            PrefCursorShape::Block => VteCursorShape::Block,
+            PrefCursorShape::IBeam => VteCursorShape::Beam,
+            PrefCursorShape::Underline => VteCursorShape::Underline,
+        };
+        self.view.config.cursor_blinking = settings.cursor_blinking;
+        self.view.config.show_vte_grid = settings.show_vte_grid;
+        self.view.config.draw_background = !(settings.frosted_glass && settings.opacity < 1.0);
+        self.view.config.invert_scroll = settings.invert_scroll;
+        self.view.pointer.mouse_autohide = settings.mouse_autohide;
+        self.view.pointer.set_path_regex(settings.own_path_regex());
+        self.hide_scrollbars = settings.hide_scrollbars;
+        self.image_preview_trigger = settings.image_preview_trigger;
+        self.show_progress = settings.enable_progress_bar;
+        self.preview_max = (
+            settings.preview_max_width as f32,
+            settings.preview_max_height as f32,
+        );
 
-        if needs_mouse_autohide {
-            inner.terminal.set_mouse_autohide(settings.mouse_autohide);
-        }
-
-        if needs_palette && let Some(palette) = palette_opt {
-            let (fg, mut bg, colors) = palette.to_vte_colors();
-            bg.set_alpha(settings.opacity as f32);
-            let palette_refs: Vec<&gtk::gdk::RGBA> = colors.iter().collect();
-            inner
-                .terminal
-                .set_colors(Some(&fg), Some(&bg), &palette_refs);
-            needs_cursor_color = true;
-        }
-
-        if needs_cursor_color {
-            if settings.cursor_color_override {
-                if let Ok(rgba) = gdk::RGBA::parse(&settings.cursor_color) {
-                    inner.terminal.set_color_cursor(Some(&rgba));
-                }
+        let opacity = (settings.opacity as f32).clamp(0.0, 1.0);
+        let mut next_palette = if let Some(parsed) = load_palette(&settings.theme) {
+            let variant = if is_dark { parsed.dark } else { parsed.light };
+            let fallback = if is_dark {
+                TerminalPalette::boxxy_dark()
             } else {
-                let theme_cursor = palette_opt.and_then(|p| gdk::RGBA::parse(p.cursor).ok());
-                inner.terminal.set_color_cursor(theme_cursor.as_ref());
+                TerminalPalette::boxxy_light()
+            };
+            let mut ansi = fallback.ansi;
+            for (dst, hex) in ansi.iter_mut().zip(variant.colors.iter()) {
+                *dst = parse_rune_color(hex, *dst);
+            }
+            let fg = parse_rune_color(variant.foreground, fallback.foreground);
+            let bg = parse_rune_color(variant.background, fallback.background).alpha(opacity);
+            let cursor = parse_rune_color(variant.cursor, fg);
+            TerminalPalette {
+                ansi,
+                foreground: fg,
+                background: bg,
+                cursor,
+                selection_bg: fallback.selection_bg,
+                search_match_bg: fallback.search_match_bg,
+                search_active_bg: fallback.search_active_bg,
+                revision: self.view.palette.revision,
+            }
+        } else {
+            let mut pal = if is_dark {
+                TerminalPalette::boxxy_dark()
+            } else {
+                TerminalPalette::boxxy_light()
+            };
+            pal.background = pal.background.alpha(opacity);
+            pal.revision = self.view.palette.revision;
+            pal
+        };
+
+        if settings.cursor_color_override
+            && let Some(override_col) = parse_css_or_hex_color(&settings.cursor_color)
+        {
+            next_palette.cursor = override_col;
+        }
+
+        // `DECSET 2031` (`COLOR_SCHEME_UPDATES`): notify subscribed apps live when background
+        // luminance crosses between dark (`?997;1n`) and light (`?997;2n`).
+        let bg_rgb = boxxy_vte::view::color_to_srgb_u8(next_palette.background);
+        let new_bg_dark = boxxy_vte::engine::term::is_dark_rgb(bg_rgb);
+        let crossed_scheme = self
+            .last_bg_is_dark
+            .is_some_and(|prev_dark| prev_dark != new_bg_dark);
+        self.last_bg_is_dark = Some(new_bg_dark);
+
+        if next_palette != self.view.palette {
+            next_palette.revision = self.view.palette.revision.wrapping_add(1);
+            self.view.palette = next_palette;
+        }
+
+        if crossed_scheme
+            && let Some(ref backend) = self.backend
+            && self
+                .view
+                .render_state
+                .load()
+                .mode
+                .contains(TermMode::COLOR_SCHEME_UPDATES)
+        {
+            let report = boxxy_vte::engine::term::color_scheme_report(bg_rgb);
+            backend.write_to_pty(report.as_bytes().to_vec());
+        }
+
+        self.overlay_prefs = boxxy_claw_widget::OverlayPrefs {
+            bottom_gap: settings.overlay_bottom_gap,
+            enable_tips: settings.enable_tips,
+            font_scale: settings.overlay_font_scale as f32 / 100.0,
+            web_search_available: settings.enable_web_search,
+        };
+        if let Some(ref mut aux) = self.aux {
+            aux.claw_overlay.apply_prefs(self.overlay_prefs);
+        }
+
+        let user = claw::user_speaker(&settings.user_profile);
+        if user.name != self.claw_user.name || user.color_hex != self.claw_user.color_hex {
+            self.claw_user = user.clone();
+            if let Some(ref mut claw) = self.claw {
+                std::rc::Rc::make_mut(&mut claw.timeline).set_user(user);
             }
         }
 
-        let hide_badge = settings.hide_character_badge;
-        let shader_comp = inner.shader_compositor.clone();
-        let aname = self.agent_name.borrow().clone();
-        let cur_status = self.session_status.borrow().clone();
-        inner.current_settings = Some(settings.clone());
-        inner.sync_drag_handle_allowed();
-        if let Some(ind) = &inner.claw_indicator {
-            ind.update_settings(hide_badge);
+        self.shaders.system_dark = is_dark;
+        self.apply_shader_settings(settings);
+    }
+
+    /// Attaches a newly spawned or reattached [`TerminalBackend`], resetting the cached
+    /// PTY grid size so the next viewport sync immediately sends `TIOCSWINSZ`.
+    pub fn attach_backend(&mut self, pid: u32, backend: TerminalBackend) {
+        self.view.render_state = backend.render_state.clone();
+        self.backend = Some(backend);
+        self.pid = Some(pid);
+        self.last_pty_grid = None;
+    }
+
+    /// Synchronizes the PTY and VTE grid dimensions with the pane's current logical viewport
+    /// `(width, height)` and display `scale`. No-ops at rest when dimensions are unchanged.
+    pub fn sync_viewport_size(&mut self, width: f32, height: f32, scale: f32) {
+        self.last_viewport_width = width;
+        self.view
+            .metrics
+            .ensure_updated(&self.view.config.font, scale);
+        let Some(ref backend) = self.backend else {
+            return;
+        };
+        if width <= 1.0 || height <= 1.0 {
+            return;
         }
-        drop(inner);
-        shaders::apply_settings_to_pane_shaders(&shader_comp, &settings, &aname, &cur_status);
-    }
-
-    pub fn set_dimmed(&self, dimmed: bool) {
-        let mut inner = self.inner.borrow_mut();
-        inner.is_dimmed = dimmed;
-        inner.terminal.set_dimmed(dimmed);
-    }
-
-    pub fn set_in_split(&self, in_split: bool) {
-        let mut inner = self.inner.borrow_mut();
-        if inner.is_in_split != in_split {
-            inner.is_in_split = in_split;
-            inner.sync_drag_handle_allowed();
+        let pad = self.view.config.padding;
+        let (cols, rows) = self.view.metrics.grid_dimensions(width, height, pad);
+        let cw = self.view.metrics.char_width;
+        let ch = self.view.metrics.char_height;
+        let key = (cols, rows, cw.to_bits(), ch.to_bits());
+        if self.last_pty_grid == Some(key) {
+            return;
         }
-    }
-}
-
-fn ensure_search_bar_into_slot(
-    widget: &gtk::Overlay,
-    terminal: &TerminalWidget,
-    slot: &Rc<RefCell<Option<Rc<SearchBarComponent>>>>,
-    claw_indicator: &ClawIndicator,
-) -> Rc<SearchBarComponent> {
-    if let Some(existing) = slot.borrow().clone() {
-        return existing;
-    }
-
-    let search_bar = Rc::new(SearchBarComponent::new());
-    search_bar.set_terminal(terminal);
-
-    // Keep the top-right Claw badge stacked above the search bar overlay.
-    let badge = claw_indicator.badge();
-    if gtk::prelude::WidgetExt::parent(badge).is_some() {
-        widget.remove_overlay(badge);
-    }
-    widget.add_overlay(search_bar.widget());
-    widget.add_overlay(badge);
-
-    *slot.borrow_mut() = Some(search_bar.clone());
-    search_bar
-}
-
-#[allow(clippy::too_many_arguments)]
-fn mount_claw_ui_into_slots(
-    widget: &gtk::Overlay,
-    inner_rc: &Rc<RefCell<PaneInner>>,
-    claw_ui_slot: &Rc<RefCell<Option<MountedClawUi>>>,
-    mounted_event_tx_slot: &Rc<RefCell<Option<async_channel::Sender<ClawEngineEvent>>>>,
-    app_menu_slot: &Rc<RefCell<Option<app_menu::AppMenuComponent>>>,
-    pending_character: &Rc<RefCell<String>>,
-    claw_indicator: &ClawIndicator,
-    claw_sender: &async_channel::Sender<ClawMessage>,
-    is_claw_active: &Rc<Cell<bool>>,
-    session_status: &Rc<RefCell<AgentStatus>>,
-    is_pinned: &Rc<Cell<bool>>,
-    is_web_search: &Rc<Cell<bool>>,
-    is_vibe: &Rc<Cell<bool>>,
-    agent_name: &Rc<RefCell<String>>,
-    session_usage: &Rc<Cell<SessionUsage>>,
-    pending_tasks: &Rc<RefCell<Vec<ScheduledTask>>>,
-) -> MountedClawUi {
-    if let Some(existing) = claw_ui_slot.borrow().clone() {
-        return existing;
+        self.last_pty_grid = Some(key);
+        let grid_px_w = (cols as f32 * cw).round().max(1.0) as i32;
+        let grid_px_h = (rows as f32 * ch).round().max(1.0) as i32;
+        backend.resize(
+            cols,
+            rows,
+            f64::from(cw),
+            f64::from(ch),
+            grid_px_w,
+            grid_px_h,
+        );
     }
 
-    let (id, event_tx, cb, working_dir, settings_opt, terminal) = {
-        let b = inner_rc.borrow();
-        (
-            b.id.clone(),
-            b.claw_event_tx.clone(),
-            b.callback.clone(),
-            b.working_dir.clone(),
-            b.current_settings.clone(),
-            b.terminal.clone(),
-        )
-    };
-
-    let eff_settings = settings_opt.unwrap_or_else(|| (*Settings::load()).clone());
-    let inner_weak_ref: session::DeferredInnerWeak =
-        Rc::new(RefCell::new(Some(Rc::downgrade(inner_rc))));
-
-    let msg_bar = session::build_msg_bar(
-        &id,
-        claw_sender,
-        event_tx.clone(),
-        &cb,
-        &inner_weak_ref,
-        pending_character.clone(),
-        is_claw_active,
-        session_status,
-        is_pinned,
-        is_web_search,
-        is_vibe,
-        agent_name,
-        session_usage,
-        pending_tasks,
-    );
-
-    msg_bar.set_web_search_visible(eff_settings.enable_web_search);
-    msg_bar.set_working_dir(working_dir);
-    let font_desc = pango::FontDescription::from_string(&format!(
-        "{} {}",
-        eff_settings.font_name, eff_settings.font_size
-    ));
-    msg_bar.apply_font(&font_desc);
-    msg_bar.update_ui(
-        session_status.borrow().clone(),
-        is_pinned.get(),
-        is_web_search.get(),
-        is_vibe.get(),
-    );
-
-    let (mounted_tx, mounted_rx) = async_channel::unbounded();
-    let host: Rc<dyn crate::ClawHost> = Rc::new(PaneClawHost {
-        id: id.clone(),
-        inner_weak: Rc::downgrade(inner_rc),
-        claw_sender: claw_sender.clone(),
-        event_sender: event_tx,
-        callback: cb,
-    });
-
-    let popover = claw::mount_claw_drawer(
-        widget,
-        host,
-        id,
-        mounted_rx,
-        msg_bar.clone(),
-        session_usage.clone(),
-        is_pinned.clone(),
-        is_web_search.clone(),
-        is_vibe.clone(),
-        session_status.clone(),
-        agent_name.clone(),
-        claw_indicator,
-        pending_character.clone(),
-        pending_tasks.clone(),
-    );
-    popover.set_bottom_gap(eff_settings.overlay_bottom_gap);
-    if widget.height() > 0 {
-        popover.update_pane_height(widget.height());
+    /// Handles a VTE engine event, returning optional upstream [`PaneOutput`] and
+    /// optionally forwarding `OSC 133;D` command-completion telemetry to Claw.
+    pub fn handle_vte_event(
+        &mut self,
+        event: VteEvent,
+        claw_tx: Option<&async_channel::Sender<ClawMessage>>,
+    ) -> Option<PaneOutput> {
+        self.handle_vte_event_with_tx::<()>(event, claw_tx, None)
     }
 
-    let term_for_menu = terminal.downgrade();
-    let menu_slot = app_menu_slot.clone();
-    let inner_for_focus = Rc::downgrade(inner_rc);
-    app_menu::AppMenuComponent::bind_lazy_app_only_surface(
-        popover.widget(),
-        true,
-        move || {
-            let term = term_for_menu.upgrade()?;
-            Some(gestures::ensure_pane_app_menu(&term, &menu_slot))
-        },
-        move || {
-            if let Some(rc) = inner_for_focus.upgrade() {
-                let (cb_now, pid) = {
-                    let b = rc.borrow();
-                    (b.callback.clone(), b.id.clone())
+    /// Handles a VTE engine event with optional Rune [`Tx`] access for clipboard/PRIMARY
+    /// publishing (`ViAction::Yank`, `CopySelection`, `CopyLastCommandOutput`, `OSC 52`).
+    pub fn handle_vte_event_with_tx<S: 'static>(
+        &mut self,
+        event: VteEvent,
+        claw_tx: Option<&async_channel::Sender<ClawMessage>>,
+        tx: Option<&mut Tx>,
+    ) -> Option<PaneOutput> {
+        match event {
+            VteEvent::Wakeup => {
+                if let Some(ref backend) = self.backend {
+                    backend.clear_pending_wakeups();
+                }
+                let state = self.view.render_state.load();
+                self.is_alt_screen = state.mode.contains(TermMode::ALT_SCREEN);
+                self.reconcile_vi_on_wakeup(state.mode, state.selection_range.is_some());
+                None
+            }
+            VteEvent::ClipboardStore(clipboard_type, text) => {
+                self.handle_vte_clipboard_store::<S>(clipboard_type, text, tx);
+                None
+            }
+            VteEvent::ClipboardLoad(clipboard_type, formatter) => {
+                self.handle_vte_clipboard_load(clipboard_type, formatter, tx);
+                None
+            }
+            VteEvent::PtyWrite(text) => {
+                if let Some(ref backend) = self.backend {
+                    backend.write_to_pty(text.into_bytes());
+                }
+                None
+            }
+            VteEvent::ColorRequest(index, formatter) => {
+                if let Some(ref backend) = self.backend {
+                    let state = self.view.render_state.load();
+                    let osc_colors = state.custom_colors.as_deref();
+                    let rgb = self.view.palette.rgb_for_color_request(index, osc_colors);
+                    let resp = formatter(rgb);
+                    backend.write_to_pty(resp.into_bytes());
+                }
+                None
+            }
+            VteEvent::TextAreaSizeRequest(formatter) => {
+                if let Some(ref backend) = self.backend {
+                    let state = self.view.render_state.load();
+                    let cols = state.columns.max(1) as u16;
+                    let lines = state.screen_lines.max(1) as u16;
+                    let cw = self.view.metrics.char_width.max(1.0);
+                    let ch = self.view.metrics.char_height.max(1.0);
+                    let resp = formatter(WindowSize {
+                        num_cols: cols,
+                        num_lines: lines,
+                        cell_width: cw.round().max(1.0) as u16,
+                        cell_height: ch.round().max(1.0) as u16,
+                        pixel_width: (f32::from(cols) * cw).round().max(1.0) as u16,
+                        pixel_height: (f32::from(lines) * ch).round().max(1.0) as u16,
+                    });
+                    backend.write_to_pty(resp.into_bytes());
+                }
+                None
+            }
+            VteEvent::Title(title) => {
+                self.title = Some(title.clone());
+                Some(PaneOutput::TitleChanged(self.id.clone(), title))
+            }
+            VteEvent::ResetTitle => {
+                self.title = None;
+                Some(PaneOutput::TitleChanged(self.id.clone(), String::new()))
+            }
+            VteEvent::CwdChanged(dir) => {
+                self.working_dir = Some(dir.clone());
+                Some(PaneOutput::DirectoryChanged(self.id.clone(), dir))
+            }
+            VteEvent::Bell => Some(PaneOutput::BellRung(self.id.clone())),
+            VteEvent::ProgressChanged { state, progress } => {
+                let frac = (f32::from(progress) / 100.0).clamp(0.0, 1.0);
+                self.shaders.osc9_progress = (state, frac);
+                self.osd.progress = match state {
+                    0 => Osc94Progress::Hidden,
+                    1 => Osc94Progress::Normal(frac),
+                    2 => Osc94Progress::Error(frac),
+                    3 => Osc94Progress::Indeterminate,
+                    4 => Osc94Progress::Paused(frac),
+                    _ => Osc94Progress::Hidden,
                 };
-                cb_now(PaneOutput::Focused(pid));
+                None
             }
-        },
-    );
-
-    {
-        let mut b = inner_rc.borrow_mut();
-        b.claw_popover = Some(popover.clone());
-        b.msg_bar = Some(msg_bar.clone());
+            VteEvent::Osc133A => {
+                // The prompt comes right after a finished command, whose result shaders still show.
+                if self.shaders.osc133_command.0 == 1 {
+                    self.shaders.osc133_command = (0, 0, self.shaders.elapsed_secs());
+                }
+                Some(PaneOutput::Osc133A(self.id.clone()))
+            }
+            VteEvent::Osc133B => Some(PaneOutput::Osc133B(self.id.clone())),
+            VteEvent::Osc133C => {
+                self.shaders.osc133_command = (1, 0, self.shaders.elapsed_secs());
+                Some(PaneOutput::Osc133C(self.id.clone()))
+            }
+            VteEvent::Osc133D(exit_code) => {
+                let code_val = exit_code.unwrap_or(0);
+                let cmd_state = if code_val == 0 { 2 } else { 3 };
+                // Enter at an empty prompt reports the last command again.
+                if self.shaders.osc133_command.0 < 2 {
+                    self.shaders.osc133_command =
+                        (cmd_state, code_val, self.shaders.elapsed_secs());
+                }
+                if let Some(code) = exit_code {
+                    if code == 0 {
+                        self.passive_badge.lazy_error = false;
+                    }
+                    if let Some(tx) = claw_tx {
+                        let cwd = self.working_dir.clone().unwrap_or_default();
+                        let _ = tx.try_send(ClawMessage::CommandFinished {
+                            exit_code: code,
+                            snapshot: String::new(),
+                            cwd,
+                        });
+                    }
+                }
+                Some(PaneOutput::Osc133D(self.id.clone(), exit_code))
+            }
+            VteEvent::ChildExit(status) => Some(PaneOutput::Exited(
+                self.id.clone(),
+                status.code().unwrap_or(0),
+            )),
+            VteEvent::Exit => Some(PaneOutput::Exited(self.id.clone(), 0)),
+            _ => None,
+        }
     }
-    *mounted_event_tx_slot.borrow_mut() = Some(mounted_tx);
-
-    let mounted = MountedClawUi { popover, msg_bar };
-    *claw_ui_slot.borrow_mut() = Some(mounted.clone());
-    mounted
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gtk4::test]
-    fn empty_pane_defers_claw_drawer_search_bar_and_context_menu_until_needed() {
-        let pane = TerminalPaneComponent::new(
-            PaneInit {
-                id: "synthetic-pane-1".to_string(),
-                working_dir: None,
-                spawn_intent: None,
-                reattach_pid: None,
-                layout_tag: None,
-                command: None,
-                hold: false,
-            },
-            |_| {},
-        );
-
-        assert!(
-            !pane.is_claw_ui_mounted(),
-            "empty shell pane must not mount TerminalOverlay or MsgBarComponent"
-        );
-        assert!(
-            !pane.claw_indicator.is_drawer_pill_mounted(),
-            "empty shell pane must not parse boxxy-spinner.gpa"
-        );
-        assert!(
-            !pane.is_search_bar_mounted(),
-            "empty shell pane must not mount SearchBarComponent"
-        );
-        assert!(
-            !pane.is_app_menu_mounted(),
-            "empty shell pane must not mount AppMenuComponent"
-        );
-
-        // Showing the passive user-command lazy-error pill must NOT mount the Claw drawer.
-        pane.show_lazy_error();
-        assert!(!pane.is_claw_ui_mounted());
-        assert!(!pane.claw_indicator.is_drawer_pill_mounted());
-
-        // Toggling search mounts SearchBarComponent while keeping Claw UI unmounted.
-        pane.toggle_search();
-        assert!(pane.is_search_bar_mounted());
-        assert!(!pane.is_claw_ui_mounted());
-
-        pane.mark_closed_offline();
+/// Parses either `#rrggbb` hex or `rgb(r, g, b)` / `rgba(r, g, b, a)` CSS strings.
+fn parse_css_or_hex_color(raw: &str) -> Option<Color> {
+    let s = raw.trim();
+    if s.starts_with('#') {
+        let parsed = parse_rune_color(s, Color::TRANSPARENT);
+        return (parsed.a > 0.0).then_some(parsed);
     }
+    let inner = s
+        .strip_prefix("rgb(")
+        .or_else(|| s.strip_prefix("rgba("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let r: u8 = parts[0].parse().ok()?;
+    let g: u8 = parts[1].parse().ok()?;
+    let b: u8 = parts[2].parse().ok()?;
+    Some(Color::srgb_u8(r, g, b))
 }

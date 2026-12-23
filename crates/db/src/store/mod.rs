@@ -76,11 +76,7 @@ pub(crate) fn push_scope_filter(
 
 /// Appends an `ORDER BY` expression ranking exact `project_path` matches (`0`) ahead of
 /// same-repository ancestor/child directory matches (`1`) and global entries (`2`).
-pub(crate) fn push_scope_rank(
-    builder: &mut QueryBuilder<Sqlite>,
-    col: &str,
-    scope: Option<&str>,
-) {
+pub(crate) fn push_scope_rank(builder: &mut QueryBuilder<Sqlite>, col: &str, scope: Option<&str>) {
     match scope {
         None => {
             builder.push("NULL");

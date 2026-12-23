@@ -8,14 +8,10 @@
 //!   Ghostty-style live pane drag-and-drop rebinding (`ClawMessage::RebindPane`).
 
 use boxxy_agent::pty::registry::DetachOutcome;
-use boxxy_claw_protocol::{
-    AgentStatus, ClawEngineEvent, ClawMessage, DiffKind, PersistentClawRow,
-};
+use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent, ClawMessage, DiffKind, PersistentClawRow};
 use boxxy_db::store::Store;
-use boxxy_model_selection::{
-    CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint,
-};
-use boxxy_preferences::Settings;
+use boxxy_models::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use image::{GenericImageView as _, ImageFormat, Rgb, RgbImage};
 use scenario_runner::{MockLlmServer, MockStep, TestWorkspace};
 use serde_json::{Value, json};
@@ -97,14 +93,18 @@ async fn collaborative_handoff_character_creator_assets_and_followup_alternation
                 "avatar_zoom": 1.4
             }),
         ),
-        MockStep::text("Prepared `768x432` `portrait.webp` and `256x256` `AVATAR.png` for `sora-dev`."),
+        MockStep::text(
+            "Prepared `768x432` `portrait.webp` and `256x256` `AVATAR.png` for `sora-dev`.",
+        ),
         // Turn 2 — Host (`Niko Una`) handles user follow-up on the post-handoff transcript:
         MockStep::text("Ready to write `manifest.toml` and `CHARACTER.toml` for `sora-dev`."),
     ]);
 
-    host.send_query("Ask Levi to crop `art/concept_banner.png` into a new `sora-dev` character package.")
-        .await
-        .expect("send turn 1");
+    host.send_query(
+        "Ask Levi to crop `art/concept_banner.png` into a new `sora-dev` character package.",
+    )
+    .await
+    .expect("send turn 1");
 
     let (host_intro, _) = host
         .wait_for_diagnosis(TIMEOUT)
@@ -148,7 +148,8 @@ async fn collaborative_handoff_character_creator_assets_and_followup_alternation
         .join("boxxyclaw")
         .join("characters")
         .join("sora-dev");
-    let portrait_img = image::open(char_pkg_dir.join("portrait.webp")).expect("decode portrait.webp");
+    let portrait_img =
+        image::open(char_pkg_dir.join("portrait.webp")).expect("decode portrait.webp");
     assert_eq!(portrait_img.dimensions(), (768, 432));
     let avatar_img = image::open(char_pkg_dir.join("AVATAR.png")).expect("decode AVATAR.png");
     assert_eq!(avatar_img.dimensions(), (256, 256));
@@ -364,9 +365,7 @@ async fn phantom_swarm_headless_worker_and_live_pane_rebind_with_detached_radar_
         .await
         .expect("query recent sessions");
     assert!(
-        recent_sessions
-            .iter()
-            .all(|s| !s.name.contains("(Worker ")),
+        recent_sessions.iter().all(|s| !s.name.contains("(Worker ")),
         "transient headless workers must never pollute SQLite `sessions` table: {recent_sessions:?}"
     );
 
@@ -508,8 +507,9 @@ async fn phantom_swarm_headless_worker_and_live_pane_rebind_with_detached_radar_
         });
         if has_rebound_file_read {
             assert!(
-                raw_events.iter().all(|raw| !raw.contains("\"file_read\"")
-                    || raw.contains("\"pane-rebind-new\"")),
+                raw_events.iter().all(
+                    |raw| !raw.contains("\"file_read\"") || raw.contains("\"pane-rebind-new\"")
+                ),
                 "post-rebind tool events must persist under `pane-rebind-new`, never `pane-rebind-old`"
             );
             break;
@@ -544,7 +544,10 @@ async fn e2e_companion_quick_chat_records_session_and_promotes_on_handoff() {
         .spawn_companion_session("companion:quick-1", 2)
         .await
         .expect("spawn companion session");
-    companion.wait_ready(TIMEOUT).await.expect("companion ready");
+    companion
+        .wait_ready(TIMEOUT)
+        .await
+        .expect("companion ready");
 
     // Turn 1 in GNOME Shell Quick Chat: uses `file_read` (allowed read-only tool) and replies with a
     // ```bash snippet that MUST stay inside `DiagnosisComplete` (not `InjectCommand`)!

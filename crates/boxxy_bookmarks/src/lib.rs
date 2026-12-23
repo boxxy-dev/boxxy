@@ -1,8 +1,31 @@
+//! Native Rune Script Bookmarks crate: `{{{var}}}` template parser, `BookmarksManager`,
+//! `BookmarksSidebar`, `BookmarkEditor`,
+//! and runtime `BookmarkPromptForm`.
+
+#![forbid(unsafe_code)]
+
 pub mod editor;
 pub mod manager;
 pub mod parser;
+pub mod prompt_form;
 pub mod sidebar;
-pub mod tab;
+
+#[cfg(test)]
+mod tests;
+
+pub use editor::{
+    BookmarkDraft, BookmarkEditorAction, BookmarkEditorRequest, BookmarkEditorState,
+    bookmark_editor_view,
+};
+pub use manager::{BOOKMARKS_EVENT_BUS, BookmarkEvent, BookmarksManager, BroadcastRecvError};
+pub use parser::BookmarkTemplate;
+pub use prompt_form::{
+    BookmarkPromptAction, BookmarkPromptState, RenderedBookmarkScript, bookmark_prompt_view,
+};
+pub use sidebar::{
+    BookmarkEntry, BookmarksSidebarAction, BookmarksSidebarState, bookmark_delete_view,
+    bookmark_menu_view, bookmarks_sidebar_view,
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -44,10 +67,10 @@ impl ScriptLanguage {
     }
 
     #[must_use]
-    pub const fn sourceview_lang_id(self) -> &'static str {
+    pub fn highlight_lang(self) -> rune_highlights::Lang {
         match self {
-            Self::Bash => "sh",
-            Self::Python => "python",
+            Self::Bash => rune_highlights::Lang::from_name_or_auto("bash"),
+            Self::Python => rune_highlights::Lang::from_name_or_auto("python"),
         }
     }
 
@@ -103,55 +126,5 @@ impl Bookmark {
         } else {
             ScriptLanguage::detect(&self.name, script)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_python_by_extension_or_shebang() {
-        assert_eq!(
-            ScriptLanguage::detect("deploy.py", "print('hi')"),
-            ScriptLanguage::Python
-        );
-        assert_eq!(
-            ScriptLanguage::detect("test,py", "print('hi')"),
-            ScriptLanguage::Python
-        );
-        assert_eq!(
-            ScriptLanguage::detect("runner", "#!/usr/bin/env python3\nimport sys"),
-            ScriptLanguage::Python
-        );
-        assert_eq!(
-            ScriptLanguage::detect("backup.sh", "#!/bin/bash\necho ok"),
-            ScriptLanguage::Bash
-        );
-    }
-
-    #[gtk4::test]
-    fn bookmarks_ui_files_parse_with_sidebar_buttons_and_tab_close_controls() {
-        let _ = libadwaita::init();
-
-        let sidebar_ui = include_str!("../../../resources/ui/bookmarks_sidebar.ui");
-        let sidebar_builder = gtk4::Builder::from_string(sidebar_ui);
-        assert!(sidebar_builder.object::<gtk4::Button>("empty_open_tab_btn").is_some());
-        assert!(sidebar_builder.object::<gtk4::Button>("empty_new_btn").is_some());
-        assert!(sidebar_builder.object::<gtk4::Button>("footer_open_tab_btn").is_some());
-        assert!(sidebar_builder.object::<gtk4::Button>("footer_new_btn").is_some());
-
-        let tab_ui = include_str!("../../../resources/ui/bookmarks_tab.ui");
-        let tab_builder = gtk4::Builder::from_string(tab_ui);
-        assert!(tab_builder.object::<gtk4::Button>("header_new_btn").is_some());
-        assert!(tab_builder.object::<gtk4::Button>("header_close_btn").is_some());
-        assert!(tab_builder.object::<gtk4::Button>("empty_close_btn").is_some());
-
-        let editor_ui = include_str!("../../../resources/ui/bookmark_editor.ui");
-        let editor_builder = gtk4::Builder::from_string(editor_ui);
-        let dialog = editor_builder
-            .object::<libadwaita::Dialog>("editor_dialog")
-            .expect("editor_dialog parses");
-        assert!(gtk4::prelude::WidgetExt::has_css_class(&dialog, "bookmark-editor-dialog"));
     }
 }

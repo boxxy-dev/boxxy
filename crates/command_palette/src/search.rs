@@ -1,23 +1,25 @@
+//! Tiered lexical + `frizbee` SIMD fuzzy scoring engine for Command Palette entries.
+
 use crate::catalog::CommandItem;
 use frizbee::{Config as FrizbeeConfig, Matcher};
 
 /// Pre-normalized search fields for a single [`CommandItem`], computed once at registration time
 /// so keystroke filtering and sorting never re-normalize static strings.
 #[derive(Clone, Debug)]
-pub(super) struct IndexedEntry {
-    pub(super) item: CommandItem,
-    pub(super) title_norm: String,
-    pub(super) title_words: Vec<String>,
-    pub(super) subtitle_lower: String,
-    pub(super) subtitle_words: Vec<String>,
-    pub(super) keyword_words: Vec<String>,
-    pub(super) action_norm: String,
-    pub(super) action_words: Vec<String>,
+pub struct IndexedEntry {
+    pub item: CommandItem,
+    pub(crate) title_norm: String,
+    pub(crate) title_words: Vec<String>,
+    pub(crate) subtitle_lower: String,
+    pub(crate) subtitle_words: Vec<String>,
+    pub(crate) keyword_words: Vec<String>,
+    pub(crate) action_norm: String,
+    pub(crate) action_words: Vec<String>,
 }
 
 impl IndexedEntry {
     #[must_use]
-    pub(super) fn new(item: CommandItem) -> Self {
+    pub fn new(item: CommandItem) -> Self {
         let title_norm = normalize_for_search(&item.title);
         let title_words = split_words(&title_norm);
 
@@ -73,7 +75,7 @@ fn split_words(normalized: &str) -> Vec<String> {
 /// - Expands `&` into `" and "` so both `"claw ui sounds"` and `"claw ui and sounds"` match.
 /// - Treats `-`, `_`, `.`, `/`, `:`, and `+` as word separators and collapses whitespace.
 #[must_use]
-pub(super) fn normalize_for_search(input: &str) -> String {
+pub fn normalize_for_search(input: &str) -> String {
     let mut raw = String::with_capacity(input.len() + 4);
     for ch in input.chars() {
         match ch {
@@ -100,11 +102,7 @@ pub(super) fn normalize_for_search(input: &str) -> String {
 
 /// Scores every entry in `entries` against `raw_query` in a single batch pass and writes
 /// `Some(score)` for matching items (higher is more relevant) or `None` for filtered-out items.
-pub(super) fn score_entries(
-    entries: &[IndexedEntry],
-    raw_query: &str,
-    out_scores: &mut Vec<Option<u32>>,
-) {
+pub fn score_entries(entries: &[IndexedEntry], raw_query: &str, out_scores: &mut Vec<Option<u32>>) {
     out_scores.clear();
     if entries.is_empty() {
         return;
@@ -150,6 +148,24 @@ pub(super) fn score_entries(
             }
         }
     }
+}
+
+/// Computes the sorted list of visible entry indices for `raw_query` (highest score first,
+/// preserving registration order on ties).
+#[must_use]
+pub fn ranked_visible_indices(
+    entries: &[IndexedEntry],
+    raw_query: &str,
+    scores_buf: &mut Vec<Option<u32>>,
+) -> Vec<usize> {
+    score_entries(entries, raw_query, scores_buf);
+    let mut matched: Vec<(usize, u32)> = scores_buf
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, sc)| sc.map(|s| (idx, s)))
+        .collect();
+    matched.sort_by(|(idx_a, sc_a), (idx_b, sc_b)| sc_b.cmp(sc_a).then_with(|| idx_a.cmp(idx_b)));
+    matched.into_iter().map(|(idx, _)| idx).collect()
 }
 
 fn lexical_score(
@@ -255,176 +271,4 @@ fn tokens_match_in_order(title_words: &[String], q_tokens: &[&str]) -> bool {
         cursor += rel + 1;
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::catalog::{CommandKind, builtin_commands};
-
-    fn ranked_titles(entries: &[IndexedEntry], query: &str) -> Vec<(String, CommandKind)> {
-        let mut scores = Vec::new();
-        score_entries(entries, query, &mut scores);
-
-        let mut matched: Vec<(usize, u32)> = scores
-            .into_iter()
-            .enumerate()
-            .filter_map(|(idx, sc)| sc.map(|s| (idx, s)))
-            .collect();
-
-        matched
-            .sort_by(|(idx_a, sc_a), (idx_b, sc_b)| sc_b.cmp(sc_a).then_with(|| idx_a.cmp(idx_b)));
-
-        matched
-            .into_iter()
-            .map(|(idx, _)| (entries[idx].item.title.clone(), entries[idx].item.kind))
-            .collect()
-    }
-
-    fn indexed_builtins() -> Vec<IndexedEntry> {
-        builtin_commands()
-            .into_iter()
-            .map(IndexedEntry::new)
-            .collect()
-    }
-
-    #[test]
-    fn normalize_handles_punctuation_ampersands_and_apostrophes() {
-        assert_eq!(normalize_for_search("What's New"), "whats new");
-        assert_eq!(
-            normalize_for_search("Claw UI & Sounds"),
-            "claw ui and sounds"
-        );
-        assert_eq!(
-            normalize_for_search("  win.open-preferences_page  "),
-            "win open preferences page"
-        );
-    }
-
-    #[test]
-    fn query_api_ranks_preferences_apis_category_first_without_noise() {
-        let entries = indexed_builtins();
-        let results = ranked_titles(&entries, "API");
-        assert_eq!(
-            results.first(),
-            Some(&(
-                "APIs & Subscriptions".to_string(),
-                CommandKind::PreferencesCategory
-            ))
-        );
-        assert!(
-            !results.iter().any(|(title, _)| title == "Swap Pane Right"),
-            "subsequence noise should not pollute lexical matches: {results:?}"
-        );
-    }
-
-    #[test]
-    fn query_preferences_lists_main_dialog_then_all_13_categories() {
-        let entries = indexed_builtins();
-        let results = ranked_titles(&entries, "preferences");
-        assert_eq!(results[0], ("Preferences".to_string(), CommandKind::Action));
-
-        let category_hit_count = results
-            .iter()
-            .filter(|(_, kind)| *kind == CommandKind::PreferencesCategory)
-            .count();
-        assert_eq!(category_hit_count, crate::PREFERENCES_CATEGORIES.len());
-    }
-
-    #[test]
-    fn multi_word_and_keyword_queries_find_expected_commands() {
-        let entries = indexed_builtins();
-
-        let pref_api = ranked_titles(&entries, "preferences api");
-        assert_eq!(
-            pref_api.first(),
-            Some(&(
-                "APIs & Subscriptions".to_string(),
-                CommandKind::PreferencesCategory
-            ))
-        );
-
-        for sub_query in ["subscription", "subscriptions", "chatgpt", "codex", "oauth"] {
-            let hits = ranked_titles(&entries, sub_query);
-            assert_eq!(
-                hits.first(),
-                Some(&(
-                    "APIs & Subscriptions".to_string(),
-                    CommandKind::PreferencesCategory
-                )),
-                "expected '{sub_query}' to rank APIs & Subscriptions first, got: {hits:?}"
-            );
-        }
-
-        let copy_out = ranked_titles(&entries, "copy output");
-        assert_eq!(
-            copy_out.first(),
-            Some(&("Copy Last Command Output".to_string(), CommandKind::Action))
-        );
-
-        let claw_sounds = ranked_titles(&entries, "claw ui sounds");
-        assert_eq!(
-            claw_sounds.first(),
-            Some(&(
-                "Claw UI & Sounds".to_string(),
-                CommandKind::PreferencesCategory
-            ))
-        );
-
-        let shortcuts = ranked_titles(&entries, "keyboard shortcuts");
-        assert_eq!(
-            shortcuts.first(),
-            Some(&("Shortcuts".to_string(), CommandKind::PreferencesCategory))
-        );
-
-        let app_themes = ranked_titles(&entries, "app themes");
-        assert_eq!(
-            app_themes.first(),
-            Some(&("Themes".to_string(), CommandKind::PreferencesCategory))
-        );
-
-        let pref_namespace = ranked_titles(&entries, "pref.");
-        assert_eq!(
-            pref_namespace.first(),
-            Some(&("Terminal".to_string(), CommandKind::PreferencesCategory))
-        );
-
-        let pref_apis = ranked_titles(&entries, "pref.apis");
-        assert_eq!(
-            pref_apis.first(),
-            Some(&(
-                "APIs & Subscriptions".to_string(),
-                CommandKind::PreferencesCategory
-            ))
-        );
-
-        for welcome_query in ["welcome", "first run", "first boot"] {
-            let hits = ranked_titles(&entries, welcome_query);
-            assert_eq!(
-                hits.first(),
-                Some(&("Welcome Screen".to_string(), CommandKind::Action)),
-                "expected '{welcome_query}' to rank Welcome Screen first, got: {hits:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn fuzzy_fallback_rescues_typos_and_acronyms() {
-        let entries = indexed_builtins();
-
-        let typo = ranked_titles(&entries, "prefrences");
-        assert!(
-            typo.iter().any(|(title, _)| title == "Preferences"),
-            "expected typo 'prefrences' to match Preferences, got: {typo:?}"
-        );
-
-        let acronym = ranked_titles(&entries, "tccb");
-        assert_eq!(
-            acronym.first(),
-            Some(&(
-                "Toggle Claw Code & Diff Blocks".to_string(),
-                CommandKind::Action
-            ))
-        );
-    }
 }

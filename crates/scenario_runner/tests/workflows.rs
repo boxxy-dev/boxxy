@@ -29,6 +29,10 @@ mod media_payload_recovery;
 mod multithread_salvage_wake_llm_and_ipc_creds;
 #[path = "workflows/osc133_and_workspace_scoping.rs"]
 mod osc133_and_workspace_scoping;
+#[path = "workflows/pane_conversation.rs"]
+mod pane_conversation;
+#[path = "workflows/pane_reducer.rs"]
+mod pane_reducer;
 #[path = "workflows/persistence_and_resume.rs"]
 mod persistence_and_resume;
 #[path = "workflows/pty_and_cli.rs"]

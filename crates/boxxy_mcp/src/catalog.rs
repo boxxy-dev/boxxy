@@ -82,8 +82,8 @@ impl ServerCatalogEntry {
                 .and_then(|a| a.read_only_hint)
                 .unwrap_or(false);
             let translated_schema = translate_schema(mcp_tool.schema_as_json_value());
-            let schema_bytes = serde_json::to_string(&translated_schema)
-                .map_or(2, |serialized| serialized.len());
+            let schema_bytes =
+                serde_json::to_string(&translated_schema).map_or(2, |serialized| serialized.len());
 
             tools.push(CatalogToolEntry {
                 mcp_tool,
@@ -255,7 +255,14 @@ pub fn assemble_catalog_plan(
     let mut deferred_with_namespaces: Vec<(String, usize, Vec<String>)> = Vec::new();
     let mut hash = FNV1A_64_OFFSET;
 
-    hash = fnv1a_64_str(hash, if all_fit_inline { "inline_all" } else { "adaptive" });
+    hash = fnv1a_64_str(
+        hash,
+        if all_fit_inline {
+            "inline_all"
+        } else {
+            "adaptive"
+        },
+    );
 
     for server in snapshot {
         if server.tools.is_empty() {
@@ -390,10 +397,7 @@ fn summarize_tool_namespaces<'a>(tools: impl Iterator<Item = &'a CatalogToolEntr
     let mut set = BTreeSet::new();
     for entry in tools {
         let raw = entry.mcp_tool.name.trim();
-        let Some(first_seg) = raw
-            .split(['_', '-', '.', '/'])
-            .find(|seg| !seg.is_empty())
-        else {
+        let Some(first_seg) = raw.split(['_', '-', '.', '/']).find(|seg| !seg.is_empty()) else {
             continue;
         };
         // Only record a prefix when the tool name actually uses a multi-segment namespace
@@ -717,9 +721,11 @@ fn score_tool_match(
     }
 
     for &raw_tok in tokens {
-        let tok = raw_tok
-            .split_once("__")
-            .map_or(raw_tok, |(_, rest)| if rest.is_empty() { raw_tok } else { rest });
+        let tok =
+            raw_tok.split_once("__").map_or(
+                raw_tok,
+                |(_, rest)| if rest.is_empty() { raw_tok } else { rest },
+            );
         let tok_pts = fields.score_token(tok);
         let mut tok_matched = tok_pts > 0;
         if tok_pts > 0 {
@@ -785,11 +791,17 @@ fn stem_search_token(word: &str) -> String {
         return word.to_string();
     }
 
-    let mut s = if word.len() >= 5 && let Some(prefix) = word.strip_suffix("ies") {
+    let mut s = if word.len() >= 5
+        && let Some(prefix) = word.strip_suffix("ies")
+    {
         format!("{prefix}y")
-    } else if word.len() >= 6 && let Some(prefix) = word.strip_suffix("ing") {
+    } else if word.len() >= 6
+        && let Some(prefix) = word.strip_suffix("ing")
+    {
         collapse_doubled_stop(prefix).to_string()
-    } else if word.len() >= 5 && let Some(prefix) = word.strip_suffix("ed") {
+    } else if word.len() >= 5
+        && let Some(prefix) = word.strip_suffix("ed")
+    {
         collapse_doubled_stop(prefix).to_string()
     } else if word.len() >= 5 && word.ends_with("es") {
         if word.ends_with("ches")
@@ -1113,18 +1125,21 @@ mod tests {
         app_only = app_only.with_meta(meta);
         assert!(!is_model_visible_tool(&app_only));
 
-        let mut both_visible =
-            make_tool("shared_widget", "Model and UI", &json!({ "type": "object" }));
-        let mut meta_both = MetaObject::new();
-        meta_both.insert(
-            "ui".to_string(),
-            json!({ "visibility": ["app", "model"] }),
+        let mut both_visible = make_tool(
+            "shared_widget",
+            "Model and UI",
+            &json!({ "type": "object" }),
         );
+        let mut meta_both = MetaObject::new();
+        meta_both.insert("ui".to_string(), json!({ "visibility": ["app", "model"] }));
         both_visible = both_visible.with_meta(meta_both);
         assert!(is_model_visible_tool(&both_visible));
 
-        let mut top_level_app_only =
-            make_tool("panel_refresh", "Panel refresh", &json!({ "type": "object" }));
+        let mut top_level_app_only = make_tool(
+            "panel_refresh",
+            "Panel refresh",
+            &json!({ "type": "object" }),
+        );
         let mut meta_top = MetaObject::new();
         meta_top.insert("visibility".to_string(), json!(["app"]));
         top_level_app_only = top_level_app_only.with_meta(meta_top);
@@ -1142,7 +1157,11 @@ mod tests {
             false,
             Weak::new(),
             vec![
-                make_tool("resolve_id", "Resolve library", &json!({ "type": "object" })),
+                make_tool(
+                    "resolve_id",
+                    "Resolve library",
+                    &json!({ "type": "object" }),
+                ),
                 make_tool("query_docs", "Query docs", &json!({ "type": "object" })),
             ],
         );
@@ -1150,7 +1169,10 @@ mod tests {
             assemble_catalog_plan(std::slice::from_ref(&small_srv), manager.clone(), None);
         assert_eq!(small_plan.inline_tools.len(), 2);
         assert_eq!(small_plan.inline_servers, vec![("docs".to_string(), 2)]);
-        assert_eq!(small_plan.debug_summary().as_deref(), Some("inline=docs(2)"));
+        assert_eq!(
+            small_plan.debug_summary().as_deref(),
+            Some("inline=docs(2)")
+        );
         assert!(small_plan.discovery_tools.is_none());
         assert_eq!(small_plan.deferred_servers, [] as [(String, usize); 0]);
         assert_eq!(small_plan.preamble_section, "");
@@ -1197,12 +1219,19 @@ mod tests {
             Some("inline=docs(2), deferred=blender(10)")
         );
         assert!(adaptive_plan.preamble_section.contains("[MCP SERVERS]"));
-        assert!(adaptive_plan.preamble_section.contains("- blender (10 tools)"));
+        assert!(
+            adaptive_plan
+                .preamble_section
+                .contains("- blender (10 tools)")
+        );
         assert!(!adaptive_plan.preamble_section.contains("- docs"));
 
         // Fingerprint is deterministic across identical inputs and changes when deferred count changes.
-        let same_plan =
-            assemble_catalog_plan(&[bulky_srv.clone(), pinned_srv.clone()], manager.clone(), None);
+        let same_plan = assemble_catalog_plan(
+            &[bulky_srv.clone(), pinned_srv.clone()],
+            manager.clone(),
+            None,
+        );
         assert_eq!(adaptive_plan.fingerprint, same_plan.fingerprint);
 
         let mut expanded_bulky = bulky_srv;
@@ -1331,8 +1360,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolve_tool_on_server(&entry, "get_scene_info")
-                .map(|t| t.mcp_tool.name.as_ref()),
+            resolve_tool_on_server(&entry, "get_scene_info").map(|t| t.mcp_tool.name.as_ref()),
             Some("get_scene_info")
         );
         assert_eq!(

@@ -80,7 +80,8 @@ impl SessionState {
         if let Some(summary) = self.pending_proposal_summary.take() {
             let (spk_name, spk_cid) = self.effective_speaker();
             let note = format!("[Proposed {summary} — rejected by the user]");
-            let tagged = crate::engine::turn::history::tag_assistant_text(&spk_cid, &spk_name, &note);
+            let tagged =
+                crate::engine::turn::history::tag_assistant_text(&spk_cid, &spk_name, &note);
             self.history.push(rig::message::Message::assistant(tagged));
             cancelled = true;
         }

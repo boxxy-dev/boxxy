@@ -27,8 +27,7 @@ async fn follow_up_queue_concurrent_btw_and_abort_parking_workflow() {
     // live settled mid-turn tool output when `/btw` runs!
     let turn1_gate = TurnGate::new();
     ws.llm.push_steps([
-        MockStep::tool_call("file_read", &json!({ "path": "src/config.rs" }))
-            .with_usage(500, 50),
+        MockStep::tool_call("file_read", &json!({ "path": "src/config.rs" })).with_usage(500, 50),
         MockStep::gated(
             turn1_gate.clone(),
             MockStep::text("Inspected `src/config.rs` — default port is 8080.")
@@ -40,8 +39,7 @@ async fn follow_up_queue_concurrent_btw_and_abort_parking_workflow() {
     // Script `/btw` to attempt a rogue tool call FIRST (`file_delete`) — `ForbidToolsHook` must
     // block execution without deleting the file or emitting `ProposeFileDelete`, then return the prose answer!
     ws.llm.push_btw_step(
-        MockStep::tool_call("file_delete", &json!({ "path": "src/config.rs" }))
-            .with_usage(300, 20),
+        MockStep::tool_call("file_delete", &json!({ "path": "src/config.rs" })).with_usage(300, 20),
     );
     ws.llm.push_btw_step(
         MockStep::text("Side answer: `PORT` is `8080` (`u16`).").with_usage(600, 40),

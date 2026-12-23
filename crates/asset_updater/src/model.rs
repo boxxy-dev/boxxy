@@ -106,7 +106,9 @@ pub enum ManualManageTarget {
 pub enum PostUpdateAction {
     None,
     /// Shown as a calm, deduplicated inline banner when a GNOME Shell extension changed on Wayland.
-    WaylandReloginRecommended { reason: String },
+    WaylandReloginRecommended {
+        reason: String,
+    },
 }
 
 /// Summary returned after applying a single update.

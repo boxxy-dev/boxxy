@@ -1,4 +1,5 @@
 /target
+**/*.rs.bk
 .claude
 .geminiignore
 build-dir
@@ -9,3 +10,10 @@ flatpak/cargo-sources.json
 .env
 .env.*
 supabase/
+result
+result-*
+boxxy.recording
+.DS_Store
+*.swp
+*.swo
+*~

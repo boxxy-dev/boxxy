@@ -67,7 +67,8 @@ pub fn run(ctx: &ActionContext, args: &KeybindsArgs) -> Result<ExitCode> {
                 continue;
             }
             let diag = km.diagnostics_for(id);
-            let shortcuts: Vec<String> = km.chords_for(id).iter().map(ToString::to_string).collect();
+            let shortcuts: Vec<String> =
+                km.chords_for(id).iter().map(ToString::to_string).collect();
             let shadowed: Vec<String> = diag
                 .chord_statuses
                 .iter()

@@ -4,7 +4,7 @@
 
 use boxxy_claw_protocol::{TraceCategory, TurnTraceItem};
 use boxxy_mcp::config::{BackoffConfig, McpServerConfig, McpTransport};
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, TestWorkspace};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -244,7 +244,11 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
     assert!(p1_tools.contains(&"docs_srv__lookup_reference".to_string()));
     assert!(!p1_tools.contains(&"search_mcp_tools".to_string()));
     assert!(!p1_tools.contains(&"call_mcp_tool".to_string()));
-    assert!(!reqs_phase1[0].system_prompt_text().contains("[MCP SERVERS]"));
+    assert!(
+        !reqs_phase1[0]
+            .system_prompt_text()
+            .contains("[MCP SERVERS]")
+    );
 
     // --- Phase 2: Add a bulky 10-tool MCP server (+ 1 UI-only excluded tool) while pinning `docs_srv` ---
     let mut studio_tools: Vec<Value> = (1..=9)
@@ -365,7 +369,11 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
 
     // Step 2 of Turn 2 received the normalized JSON schema from `search_mcp_tools`, and Step 3
     // received the `call_mcp_tool` output from `scene_studio`.
-    assert!(all_reqs[3].conversation_text().contains("render_mesh_preview"));
+    assert!(
+        all_reqs[3]
+            .conversation_text()
+            .contains("render_mesh_preview")
+    );
     assert!(
         all_reqs[4]
             .conversation_text()
@@ -445,8 +453,9 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
         .expect("spawn cold pane");
     cold_pane.wait_ready(TIMEOUT).await.expect("cold ready");
 
-    ws.llm
-        .push_step(MockStep::text("Answered instantly on cold start from SQLite MCP cache."));
+    ws.llm.push_step(MockStep::text(
+        "Answered instantly on cold start from SQLite MCP cache.",
+    ));
     let cold_start = std::time::Instant::now();
     cold_pane
         .send_query("Give a quick greeting without calling external tools.")

@@ -11,14 +11,19 @@ use arc_swap::ArcSwap;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Proxies events from the PTY event loop back to GTK.
+/// Lightweight callback invoked on `Event::Wakeup` (and non-wakeup UI events)
+/// so the background PTY task wakes Rune's `poll` loop without polling at idle.
+pub type RuneWaker = Arc<dyn Fn() + Send + Sync>;
+
+/// Proxies events from the PTY event loop back to the Rune UI thread.
 #[derive(Clone)]
-pub struct GtkEventProxy {
+pub struct RuneEventProxy {
     pub sender: async_channel::Sender<Event>,
     pub pending_wakeups: Arc<AtomicUsize>,
+    pub waker: Option<RuneWaker>,
 }
 
-impl EventListener for GtkEventProxy {
+impl EventListener for RuneEventProxy {
     fn send_event(&self, event: Event) {
         if let Event::Wakeup = event {
             // Drop Wakeup if one is already pending
@@ -27,6 +32,9 @@ impl EventListener for GtkEventProxy {
             }
         }
         let _ = self.sender.try_send(event);
+        if let Some(ref wake) = self.waker {
+            wake();
+        }
     }
 }
 
@@ -166,6 +174,14 @@ fn set_nonblocking(fd: std::os::unix::io::RawFd) {
 
 impl TerminalBackend {
     pub fn new(sender: async_channel::Sender<Event>, pty_options: Options) -> Self {
+        Self::new_with_waker(sender, pty_options, None)
+    }
+
+    pub fn new_with_waker(
+        sender: async_channel::Sender<Event>,
+        pty_options: Options,
+        waker: Option<RuneWaker>,
+    ) -> Self {
         let win_size = WindowSize {
             num_cols: 80,
             num_lines: 24,
@@ -191,9 +207,10 @@ impl TerminalBackend {
         let pending_wakeups = Arc::new(AtomicUsize::new(0));
 
         // Build the terminal state machine.
-        let proxy = GtkEventProxy {
+        let proxy = RuneEventProxy {
             sender,
             pending_wakeups: pending_wakeups.clone(),
+            waker,
         };
         let config = Config::default();
         let term = Term::new(config, &dim_size, proxy.clone());
@@ -215,13 +232,30 @@ impl TerminalBackend {
     }
 
     pub fn from_fd(sender: async_channel::Sender<Event>, master_fd: OwnedFd) -> Self {
-        Self::from_fd_with_replay(sender, master_fd, Vec::new())
+        Self::from_fd_with_replay_and_waker(sender, master_fd, Vec::new(), None)
+    }
+
+    pub fn from_fd_with_waker(
+        sender: async_channel::Sender<Event>,
+        master_fd: OwnedFd,
+        waker: Option<RuneWaker>,
+    ) -> Self {
+        Self::from_fd_with_replay_and_waker(sender, master_fd, Vec::new(), waker)
     }
 
     pub fn from_fd_with_replay(
         sender: async_channel::Sender<Event>,
         master_fd: OwnedFd,
         replay_bytes: Vec<u8>,
+    ) -> Self {
+        Self::from_fd_with_replay_and_waker(sender, master_fd, replay_bytes, None)
+    }
+
+    pub fn from_fd_with_replay_and_waker(
+        sender: async_channel::Sender<Event>,
+        master_fd: OwnedFd,
+        replay_bytes: Vec<u8>,
+        waker: Option<RuneWaker>,
     ) -> Self {
         let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
         let (cols, lines) = unsafe {
@@ -250,9 +284,10 @@ impl TerminalBackend {
             pixel_height: 480,
         };
 
-        let proxy = GtkEventProxy {
+        let proxy = RuneEventProxy {
             sender,
             pending_wakeups: pending_wakeups.clone(),
+            waker,
         };
         let config = Config::default();
         let term = Term::new(config, &dim_size, proxy.clone());
@@ -415,6 +450,10 @@ impl TerminalBackend {
         let _ = self.notifier.0.send(Msg::SetVisible(visible));
     }
 
+    pub fn set_osc52(&self, policy: crate::engine::term::Osc52) {
+        let _ = self.notifier.0.send(Msg::SetOsc52(policy));
+    }
+
     pub fn copy_selection(&self, clipboard_type: crate::engine::term::ClipboardType) {
         let _ = self.notifier.0.send(Msg::CopySelection(clipboard_type));
     }
@@ -426,12 +465,10 @@ impl TerminalBackend {
         case_insensitive: bool,
         wrap_around: bool,
     ) {
-        let _ = self.notifier.0.send(Msg::Search(
-            query,
-            direction,
-            case_insensitive,
-            wrap_around,
-        ));
+        let _ = self
+            .notifier
+            .0
+            .send(Msg::Search(query, direction, case_insensitive, wrap_around));
     }
 
     pub fn vi_action(&self, action: crate::engine::vi_actions::ViAction) {
@@ -454,7 +491,10 @@ impl TerminalBackend {
         rx.await.ok().flatten()
     }
 
-    pub async fn vi_search_word(&self, direction: crate::engine::index::Direction) -> Option<String> {
+    pub async fn vi_search_word(
+        &self,
+        direction: crate::engine::index::Direction,
+    ) -> Option<String> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         if self
             .notifier
@@ -525,7 +565,7 @@ const XTERM_PASTE_STRIP_BYTES: &[u8] = &[
 /// spaces so pasted text can never close `\x1b[201~` or inject signals, wraps in
 /// `\x1b[200~...\x1b[201~` when `bracketed` is active, and translates `\n` to `\r`
 /// in unbracketed mode.
-pub(crate) fn encode_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+pub fn encode_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     let mut buf = Vec::with_capacity(text.len() + if bracketed { 12 } else { 0 });
     if bracketed {
         buf.extend_from_slice(b"\x1b[200~");
@@ -713,12 +753,7 @@ mod tests {
         // Simulate edge auto-scrolling / wheel-scrolling all the way to the top of history
         // while keeping the drag cursor at the top-left of the viewport (row 0, col 0).
         let history_lines = (state.total_lines - state.screen_lines) as i32;
-        backend.scroll_and_update_selection(
-            Scroll::Delta(history_lines),
-            0,
-            Column(0),
-            Side::Left,
-        );
+        backend.scroll_and_update_selection(Scroll::Delta(history_lines), 0, Column(0), Side::Left);
 
         let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -812,7 +847,10 @@ mod tests {
         backend.set_visible(true);
         let remapped_wakeup =
             tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await;
-        assert!(remapped_wakeup.is_ok(), "expected immediate wakeup on remap");
+        assert!(
+            remapped_wakeup.is_ok(),
+            "expected immediate wakeup on remap"
+        );
         backend.clear_pending_wakeups();
 
         let state = backend.render_state.load();
@@ -941,6 +979,48 @@ mod tests {
         assert_eq!(
             encode_paste_bytes("line1\nline2\x00\x04", false),
             b"line1\rline2  "
+        );
+    }
+
+    #[tokio::test]
+    async fn rune_waker_fires_on_visible_wakeup_and_suppresses_when_hidden() {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+
+        let wake_count = Arc::new(AtomicUsize::new(0));
+        let wake_count_cb = wake_count.clone();
+        let waker: RuneWaker = Arc::new(move || {
+            wake_count_cb.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let (tx, rx) = async_channel::unbounded::<Event>();
+        let backend = TerminalBackend::from_fd_with_waker(tx, read_fd, Some(waker));
+
+        unsafe {
+            libc::write(write_fd.as_raw_fd(), b"Hi\r\n".as_ptr() as *const _, 4);
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
+            .await
+            .expect("visible wakeup");
+        backend.clear_pending_wakeups();
+        let after_visible = wake_count.load(Ordering::SeqCst);
+        assert!(
+            after_visible >= 1,
+            "expected RuneWaker to fire on visible PTY output"
+        );
+
+        backend.set_visible(false);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        unsafe {
+            libc::write(write_fd.as_raw_fd(), b"Quiet\r\n".as_ptr() as *const _, 7);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+        assert_eq!(
+            wake_count.load(Ordering::SeqCst),
+            after_visible,
+            "RuneWaker must not fire on ordinary PTY output while pane is hidden"
         );
     }
 }

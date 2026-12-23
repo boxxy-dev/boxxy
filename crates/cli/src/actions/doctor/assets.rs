@@ -573,7 +573,10 @@ mod tests {
 
         let check = check_assets(&scan, None);
         assert_eq!(check.level, CheckLevel::Ok);
-        assert_eq!(check.summary, "No orphaned files found (1 category skipped)");
+        assert_eq!(
+            check.summary,
+            "No orphaned files found (1 category skipped)"
+        );
 
         let clean_report = clean_assets(dir.path(), &scan);
         let clean_check = check_assets(&scan, Some(&clean_report));
@@ -639,17 +642,33 @@ mod tests {
     }
 
     #[test]
-    fn store_staging_flags_and_cleans_old_install_directories_across_characters_themes_and_skills() {
+    fn store_staging_flags_and_cleans_old_install_directories_across_characters_themes_and_skills()
+    {
         let dir = tempfile::tempdir().unwrap();
         let staging_dirs = AssetCategory::StoreStaging.dirs(dir.path());
         let chars_staging = &staging_dirs[0];
         let themes_staging = &staging_dirs[1];
         let skills_staging = &staging_dirs[2];
 
-        write(&chars_staging.join("op-1").join("nested").join("AVATAR.png"), 30);
+        write(
+            &chars_staging.join("op-1").join("nested").join("AVATAR.png"),
+            30,
+        );
         write(&chars_staging.join("op-1").join("CHARACTER.toml"), 12);
-        write(&themes_staging.join("op-2").join("yaru-dark").join("THEME.toml"), 18);
-        write(&skills_staging.join("op-3").join("git-coach").join("SKILL.md"), 24);
+        write(
+            &themes_staging
+                .join("op-2")
+                .join("yaru-dark")
+                .join("THEME.toml"),
+            18,
+        );
+        write(
+            &skills_staging
+                .join("op-3")
+                .join("git-coach")
+                .join("SKILL.md"),
+            24,
+        );
 
         let scan = scan_assets(dir.path(), later(), no_generated, Ok(None));
         let staged: Vec<_> = scan

@@ -197,10 +197,7 @@ impl CharacterRegistry {
                 {
                     new_migrations.insert(
                         old_char.config.id.clone(),
-                        (
-                            target.config.id.clone(),
-                            target.config.display_name.clone(),
-                        ),
+                        (target.config.id.clone(), target.config.display_name.clone()),
                     );
                 }
             }
@@ -224,10 +221,7 @@ impl CharacterRegistry {
                     );
                     new_migrations.insert(
                         claim.character_id.clone(),
-                        (
-                            target.config.id.clone(),
-                            target.config.display_name.clone(),
-                        ),
+                        (target.config.id.clone(), target.config.display_name.clone()),
                     );
                     migrated_holder_ids.push(holder_id.clone());
                 }
@@ -250,10 +244,7 @@ impl CharacterRegistry {
                     {
                         new_migrations.insert(
                             char_id,
-                            (
-                                target.config.id.clone(),
-                                target.config.display_name.clone(),
-                            ),
+                            (target.config.id.clone(), target.config.display_name.clone()),
                         );
                     }
                 }
@@ -311,10 +302,7 @@ impl CharacterRegistry {
             .map(String::as_str)
             .unwrap_or(session_character_id);
 
-        let fallback_names = [
-            session_display_name,
-            session_agent_name.unwrap_or_default(),
-        ];
+        let fallback_names = [session_display_name, session_agent_name.unwrap_or_default()];
         let resolved = boxxy_claw_protocol::characters::resolve_character(
             &inner.catalog,
             effective_id,
@@ -688,9 +676,7 @@ impl CharacterRegistry {
         inner
             .claims
             .iter()
-            .find(|(_, c)| {
-                c.holder_kind == HolderKind::Companion && c.character_id == character_id
-            })
+            .find(|(_, c)| c.holder_kind == HolderKind::Companion && c.character_id == character_id)
             .map(|(id, _)| id.clone())
     }
 
@@ -841,7 +827,7 @@ impl CharacterRegistry {
 impl RegistryInner {
     fn snapshot(&self) -> RegistrySnapshot {
         let mut catalog = self.catalog.clone();
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         for info in &mut catalog {
             info.model_label = settings
                 .resolve_character_model(&info.config.id)
@@ -930,7 +916,12 @@ mod tests {
         let reg = CharacterRegistry::load_or_default(&db).await;
 
         let catalog = reg.snapshot().await.catalog;
-        let char_id = catalog.first().expect("default character").config.id.clone();
+        let char_id = catalog
+            .first()
+            .expect("default character")
+            .config
+            .id
+            .clone();
 
         let claimed = reg
             .try_claim(
@@ -973,7 +964,12 @@ mod tests {
         let reg = CharacterRegistry::load_or_default(&db).await;
 
         let catalog = reg.snapshot().await.catalog;
-        let char_id = catalog.first().expect("default character").config.id.clone();
+        let char_id = catalog
+            .first()
+            .expect("default character")
+            .config
+            .id
+            .clone();
 
         let claimed = reg
             .try_claim(
@@ -1064,7 +1060,12 @@ mod tests {
         let reg = CharacterRegistry::load_or_default(&db).await;
 
         let catalog = reg.snapshot().await.catalog;
-        let char_id = catalog.first().expect("default character").config.id.clone();
+        let char_id = catalog
+            .first()
+            .expect("default character")
+            .config
+            .id
+            .clone();
 
         let first = reg
             .try_claim(
@@ -1146,6 +1147,9 @@ mod tests {
         assert_eq!(by_name.session_id, claimed.session_id);
 
         reg.detach_holder("pane-lookup").await.expect("detach");
-        assert_eq!(reg.unowned_holder_ids().await, vec!["pane-lookup".to_string()]);
+        assert_eq!(
+            reg.unowned_holder_ids().await,
+            vec!["pane-lookup".to_string()]
+        );
     }
 }

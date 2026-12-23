@@ -70,12 +70,7 @@ impl Tool for TerminalCommandTool {
         let (agent_name, character_id, vibe_enabled, home_cwd) = {
             let state = self.state.lock().await;
             let (name, cid) = state.effective_speaker();
-            (
-                name,
-                cid,
-                state.vibe_enabled,
-                state.current_dir.clone(),
-            )
+            (name, cid, state.vibe_enabled, state.current_dir.clone())
         };
 
         let _ = self
@@ -124,7 +119,7 @@ impl Tool for TerminalCommandTool {
         } else {
             home_cwd
         };
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let auto_approve = vibe_enabled
             && crate::engine::vibe_guard::is_safe_vibe_command(
                 &args.command,
@@ -147,8 +142,10 @@ impl Tool for TerminalCommandTool {
             let mut state = self.state.lock().await;
             state.pending_terminal_reply = Some(tx);
             state.terminal_command_accepted = auto_approve;
-            state.pending_proposal_summary =
-                Some(format!("terminal_exec `{}` ({})", args.command, args.explanation));
+            state.pending_proposal_summary = Some(format!(
+                "terminal_exec `{}` ({})",
+                args.command, args.explanation
+            ));
         }
 
         if !auto_approve {

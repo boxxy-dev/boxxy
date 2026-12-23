@@ -140,7 +140,7 @@ fn main() -> Result<()> {
     // Hydrate the settings cache from disk BEFORE starting the runtime —
     // the claw engine reads model selection from `Settings::load()`, which
     // is backed by a process-global cache.
-    boxxy_preferences::Settings::init();
+    boxxy_settings::Settings::init();
 
     // Start the async runtime ONLY in the final daemon process (after any fork).
     boxxy_sys_utils::set_max_runtime_workers(8);
@@ -183,7 +183,10 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(max_workers: usize, f:
         .thread_name("boxxy-agent-worker");
     if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
         let avail = std::thread::available_parallelism().map_or(4, usize::from);
-        builder.worker_threads(boxxy_sys_utils::effective_worker_threads(avail, max_workers));
+        builder.worker_threads(boxxy_sys_utils::effective_worker_threads(
+            avail,
+            max_workers,
+        ));
     }
     let rt = builder.build().context("Failed to build Tokio runtime")?;
     rt.block_on(f)

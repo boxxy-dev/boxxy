@@ -171,8 +171,7 @@ impl HeadlessTerminal {
 mod tests {
     use super::*;
     use crate::engine::index::Point;
-    use crate::terminal::imp::MatchRule;
-    use crate::terminal::match_row_cells;
+    use crate::terminal::matcher::{MatchRule, match_row_cells};
 
     #[test]
     fn decset_2031_color_scheme_updates_does_not_clobber_mouse_mode() {
@@ -1423,7 +1422,7 @@ mod tests {
 
     #[test]
     fn kitty_cell_sliced_placements_coalesce_and_support_partial_modal_deletion() {
-        use super::super::imp::kitty::{KittyLayer, resolve_layer_quads};
+        use crate::terminal::kitty_layout::{KittyLayer, resolve_layer_quads};
         use base64::Engine;
 
         let mut h = HeadlessTerminal::new(40, 10);
@@ -1532,7 +1531,9 @@ mod tests {
         assert_eq!(h.render_state().pointer_shape, None);
 
         // 1. Initial queries on empty stack
-        h.feed(b"\x1b]22;?__current__,__default__,__grabbed__,pointer,ew-resize,no-such-shape\x1b\\");
+        h.feed(
+            b"\x1b]22;?__current__,__default__,__grabbed__,pointer,ew-resize,no-such-shape\x1b\\",
+        );
         assert_eq!(
             h.take_pty_writes(),
             vec!["\x1b]22;0,text,default,1,1,0\x1b\\"]

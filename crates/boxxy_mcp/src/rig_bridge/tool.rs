@@ -21,7 +21,7 @@ const MAX_TOOL_NAME_LEN: usize = 64;
 
 /// Observer trait for surfacing MCP tool calls in Boxxy's UI and telemetry.
 ///
-/// Keeps `boxxy-mcp` decoupled from `boxxy-claw` and `boxxy-preferences`.
+/// Keeps `boxxy-mcp` decoupled from `boxxy-claw` and `boxxy-settings`.
 #[async_trait::async_trait]
 pub trait McpToolObserver: Send + Sync {
     async fn on_tool_started(&self, tool_name: String);

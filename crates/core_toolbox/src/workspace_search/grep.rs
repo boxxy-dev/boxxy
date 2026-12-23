@@ -208,7 +208,8 @@ fn scan_file_for_matches(
         return;
     }
 
-    if file_len > u64::try_from(scratch.len()).unwrap_or(u64::MAX) && f.read_to_end(scratch).is_err()
+    if file_len > u64::try_from(scratch.len()).unwrap_or(u64::MAX)
+        && f.read_to_end(scratch).is_err()
     {
         return;
     }
@@ -269,7 +270,11 @@ fn run_grep_search(
         None => None,
     };
 
-    let root = Path::new(if target_str.is_empty() { "." } else { target_str });
+    let root = Path::new(if target_str.is_empty() {
+        "."
+    } else {
+        target_str
+    });
     let root_is_file = std::fs::metadata(root).is_ok_and(|m| m.is_file());
 
     let mut found_matches = Vec::new();

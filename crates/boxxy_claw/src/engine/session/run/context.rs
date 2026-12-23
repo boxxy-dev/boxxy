@@ -79,7 +79,8 @@ impl RunContext {
     }
 
     pub fn abort_btw_tasks(&mut self, request_id: Option<uuid::Uuid>) {
-        self.active_btw_tasks.retain(|_, handle| !handle.is_finished());
+        self.active_btw_tasks
+            .retain(|_, handle| !handle.is_finished());
         if let Some(id) = request_id {
             if let Some(handle) = self.active_btw_tasks.remove(&id) {
                 handle.abort();

@@ -1,39 +1,35 @@
-# Core Widgets Crate (`boxxy-core-widgets`)
+# boxxy-core-widgets Agents & Architecture
 
-## Responsibility
-Shared, domain-agnostic GTK4/Libadwaita UI primitives and GObject utilities reused across `boxxy-preferences`, `boxxy-claw-widget`, `boxxy-claw-ui`, and `boxxy-bookmarks`. Kept free of D-Bus, database, preferences, and LLM dependencies, depending only on `boxxy-assets`, `boxxy-sys-utils`, `gtk4`, `libadwaita`, `glib`, and `log`.
+## Responsibilities
+Boxxy's foundational neo-brutalist Rune UI widget library built on top of `rune`, `rune-kit` (`BoxxyTokens`), `boxxy-gpa`, and `boxxy-assets`. Enforces the exact Shadow vs. Non-Shadow visual hierarchy and unified HeaderBar / tactile control geometry from `crates/themes/BOXXY_THEME_API.md`.
 
-## Architecture & Modules
+## Module Layout
+- **`src/tactile.rs`**: Tactile vs. flush primitives:
+  - `TactileButton` (`Default`, `Suggested`, `Secondary`, `Highlight`, `Destructive`, `Flat`; roomy `34pt` standard for every text button, `.compact_btn()` only for controls embedded in another frame, `.switcher()` `48pt` icon-over-label mode toggles, `.header_icon()` `40×32pt`, `2pt` `ink_border`, `(2,3)` hard offset shadow, instant hover snap, `(1,1)` active press depression).
+  - `PillCtaButton` (`10pt` radius, `(3,4)` shadow lifting to `(4,5)` on hover).
+  - `LinkedStrip` (outer `.border_layout()` + inner `(radius - border_width)` rounded clip, unified `(2,3)` shadow, `2pt` inner `ink_border` dividers, zero per-segment shadows).
+  - `BoxedList` & `BoxedRow` (`8pt` radius, `2pt` `ink_border` with `.border_layout()`, inner `6pt` rounded clip, `(2,3)` shadow, transparent resting row fills, recessed `1.5pt` row grooves).
+  - `BoxxySwitch` (`46×26pt` neo-brutalist pill toggle track, `2pt` `ink_border` with `.border_layout()`, `18×18pt` circular knob that slides while the track color fades, then rests).
+  - `ColorDot` (GPU-painted circular swatch with `2pt` `ink_border` and active ring).
+- **`src/labeled_row.rs`**: `labeled_row(row_labels(..), control)`, the line behind `BoxedRow` and every Preferences row. Labels wrap, the control keeps its size, and in a narrow window the control moves below the labels. Build every "text + control" list row with it instead of a hand-written `row()`.
+- **`src/dropdown.rs`**: First-party `rune-kit` dropdown wrappers with neo-brutalist triggers (`card_bg` at rest, `accent` when open, `2pt` `ink_border`, `(2,3)` hard shadow, `▾`/`▴` chevron), GTK-parity overlay scrollbars, and root-mounted `Popover` overlay layers (`kit_root`):
+  - `BoxxySelect` (`SelectState`, `SelectOption` — non-searchable modal listbox with `Escape` & click-outside close and closed arrow-key stepping; `flat()` drops the trigger's frame, as `AdwComboRow` does).
+  - `BoxxyFilterDropdown` (`ComboboxState`, `ComboboxOption` — searchable `El::virtual_rows` combobox handling 889+ items at 0 Hz idle).
+- **`src/option_row.rs`**: The option row both dropdowns share (solid accent with `accent_fg` text on the highlight, accent tint and check on the chosen row). A popup has one highlight, moved by whichever of the mouse and the arrow keys was used last; rows never add their own `hover_fill`. Also `option_check`, the `18pt` check mark. Use `option_check` for every checkable popup row instead of a `✓` character or Rune's stock check.
+- **`src/dialog_toast.rs`**: `DialogToast`, a short message at the bottom of a dialog (Store and Preferences). The host calls `tick` and wakes at `due`.
+- **`src/spinner.rs`**: `boxxy_spinner`, the working indicator of the Claw drawer and the bookmark editor.
+- **`src/item_menu.rs`**: The menu behind a sidebar row's `⋮` (`item_menu`, `menu_item`, `rename_item`, `rename_row`) and `EditField`, a text field whose `TextEdit` the app owns.
+- **`src/entry_row.rs`**: Libadwaita `AdwEntryRow` & `AdwPasswordEntryRow` parity rows for `BoxedList`:
+  - `BoxedEntryRow` & `BoxedPasswordRow` (`PasswordFieldState` — single vertically centered `type_scale::BODY` title when empty & unfocused, transitioning cleanly on click/focus/content to `14pt`-aligned stacked `type_scale::SUBTITLE` caption label above a borderless `.plain()` `rune_kit::TextInput`, trailing Edit `✎` focus button, Reveal `👁` toggle, optional destructive Trash `🗑` button, `Enter` commit, and `Escape` blur/cancel).
+- **`src/color_picker.rs`**: `ColorSwatchPicker` & `ColorSwatchPickerState` (`28×28pt` tactile swatch trigger opening an anchored `Popover` wrapping `rune_kit::ColorPicker` + `Hsv` 2D saturation/brightness square, hue slider, `#rrggbb` hex field, and curated preset swatches).
+- **`src/theme_preview.rs`**: Shared zero-image vector `ThemeMiniPreview` (`theme_mini_preview`) rendering miniature Boxxy HeaderBar, Sidebar, 3-color Identity Triad card, and floating bottom-right Popover card (`popover_bg` vs `card_bg`) directly from `AppThemeColors`.
+- **`src/portrait.rs`**: `PortraitBanner` (`256×144` `16:9` character card stage), `SidebarPortraitFrame` (`240×135` `16:9` hero banner), and `PortraitImageCache` (2s stat-TTL off-thread `boxxy-assets` WebP/PNG decoder populating mipmapped `rune::Pixels` via `ImageCache::try_rgba_into`, since raw `Pixels::from_rgba` has no mips and pixelates when drawn small, with zero disk I/O inside `view`).
+- **`src/autocomplete.rs`**: `AutocompletePopover` (`El::anchored_fit` popup, keyboard `Up`/`Down`/`PageUp`/`PageDown`/`Tab`/`Shift+Tab`/`Enter`/`Escape` navigation that skips disabled rows, a list that scrolls beyond 300 px, cursor splicing, luminance-contrasted badges, and optional icons or avatars. The host scrolls the highlighted row into view with `autocomplete_scroll_key` / `autocomplete_row_key`).
+- **`src/avatar.rs`**: `EditableAvatar` (`52pt` circle with protruding pencil-edit & hover `×` remove badges) and `AvatarCropDialog` (`boxxy-assets::AvatarSource` pan/zoom square crop preview via `rune::Pixels` + off-thread save to `<config_dir>/user/AVATAR.png`).
+- **`src/stories.rs`**: Distributed `rune-register` story registry (`CORE_STORIES`, 14 stories) for `--playground` / `--list-stories` plus `widget_gallery_view()` for dark & light `--snap` scenes.
+- **`src/tests.rs`**: Unit and headless Rune `Runtime` interaction tests covering every core widget.
 
-```text
-src/
-├── lib.rs            # Public module declarations & re-exports
-├── texture.rs        # Bounded `decode_texture_from_bytes` / `decode_texture_from_file` (PNG/JPEG + pure-Rust WebP fallback)
-├── utils.rs          # Sound TypeId + ThreadGuard + RefCell `ObjectExtSafe` & cached Quarks
-├── autocomplete/
-│   ├── mod.rs        # `AutocompleteController`, `AutocompleteInput`, lifecycle & key/cursor signals
-│   ├── engine.rs     # Pure headless trigger matching, UTF-8 cursor bounds & completion splicing
-│   └── style.rs      # Deduplicated badge `GtkCssProvider`, color sanitization/contrast & TTL avatar cache
-└── avatar_cropper/
-    ├── mod.rs        # Re-exports + bounded local/portal `gio::File` byte reader
-    ├── editable.rs   # `EditableAvatar` composite widget + single-flight `prompt_and_crop_avatar`
-    ├── geometry.rs   # Pure headless `CropState`, `DragMode`, `Viewport` & `hit_test` math
-    ├── render.rs     # Premultiplied-alpha backdrop & preview samplers + Cairo canvas drawing
-    └── dialog.rs     # `AvatarCropDialog` (`avatar_crop_dialog.ui`), spinner state machine & controllers
-```
-
-### 1. `ObjectExtSafe` (`src/utils.rs`)
-Provides memory-safe, thread-checked typed storage on any `glib::Object` (`set_safe_data`, `get_safe_data -> Option<Ref<'_, T>>`, `steal_safe_data`):
-- **Namespaced & Thread-Cached Quarks:** Prefixes keys with `boxxy-core-widgets::safe-data::` so caller keys (e.g. `"title"`, `"icon"`, `"header"` on `SignalListItemFactory` slots) never collide with GTK/GLib internal C quarks, caching resolved `glib::Quark`s per thread (`<= 512` entries) for zero-allocation virtualized list binds.
-- **Zero-UB Invariants:** Each quark stores a write-once `ThreadGuard<RefCell<Option<Box<dyn Any>>>>` whose outer allocation lives until `GObject` finalization. Type mismatches return `None` via `Any` (leaving stored values untouched on mismatched `steal_safe_data`), active borrows panic deterministically on concurrent same-key mutation instead of causing use-after-free, and off-thread access to `!Send` data panics safely via `ThreadGuard`.
-
-### 2. `autocomplete` (`src/autocomplete/`)
-Reusable popover completion controller (`AutocompleteController`) supporting `gtk::Entry`, `gtk::TextView`, and custom `AutocompleteInput` implementors:
-- **Leak-Free Signal Lifecycle:** All GTK signal handlers (`changed`, `notify::cursor-position`, `row-activated`, `EventControllerKey`) capture `Weak<AutocompleteController>`, and both `Drop` and `widget.connect_destroy` cleanly `unparent()` the custom `GtkPopover`.
-- **Modifier & Cursor Awareness:** `handle_key_pressed_with_state` respects `Shift+Enter` (passes through for multi-line newlines), `Shift+Tab` / `ISO_Left_Tab` (moves selection up), `Page_Up` / `Page_Down`, and ignores `Ctrl`/`Alt`/`Super` chords. Cursor movement re-validates active trigger bounds while open so moving outside a token closes the popup instead of splicing against a stale `start_idx`.
-- **Zero-Cascade Styling & Row Reuse:** Shares a single `GtkSizeGroup` across updates, indexes `last_items` directly instead of mutating `GtkWidget::widget_name` CSS IDs, preserves user arrow-key selection across background cache refreshes of the same query, deduplicates badge colors through a single `GtkCssProvider` (validating `#hex` and `rgb(...)` with WCAG luminance foreground contrast), and caches `gdk::Texture` avatars with a 2 s `stat()` TTL (including negative misses).
-
-### 3. `avatar_cropper` (`src/avatar_cropper/`)
-Interactive square avatar selection and cropping pipeline backed by `resources/ui/widgets/avatar_crop_dialog.ui` and `boxxy_assets::image`:
-- **`EditableAvatar` & Bounded File Loading:** 52 px circular avatar button with protruding edit/remove badges, accessible labels, and an RAII `InFlightGuard` preventing duplicate stacked `GtkFileDialog`s (auto-resetting on apply, error, or cancel). Reads local files (`is_file()` + `Read::take(MAX_INPUT_BYTES + 1)`) and GVFS/portal streams (`64 KiB` bounded chunks) without risking OOM on special or oversized files.
-- **Premultiplied Sampling & 120 Hz Responsiveness:** Both `AvatarCropDialog::present` and `present_from_file` prepare `<= 1024 px` Cairo ARGB32 backdrops off-thread on `boxxy_sys_utils::runtime()` behind a flash-free `180 ms` delay / `250 ms` min-hold spinner state machine, guard `Apply` completion against cancel/close races, sample 4-tap downscales in premultiplied alpha space (`R8g8b8a8Premultiplied`, preventing dark halos on transparent PNG edges), and deduplicate preview texture uploads across sub-pixel drag frames.
+## Mandatory Rune Invariants
+1. **Zero Disk I/O Inside `view` or `poll`:** `PortraitImageCache::get_cached()` reads only in-memory `Pixels`; file stats and `boxxy-assets` decodes run strictly on background worker threads via `boxxy_sys_utils::runtime().spawn_blocking` (never ambient `tokio::task::spawn_blocking`, which panics on the Rune UI thread).
+2. **Flexbox Shrink Discipline:** Every label inside buttons, dropdown triggers, rows, and autocomplete items carries `.shrink()` so long text never overflows neo-brutalist frames.
+3. **Zero-Lag Hover Transitions & 0 Hz Idle:** All tactile controls and dropdowns use instant state snaps (`Anim::INSTANT`) and remain 0 Hz idle at rest.

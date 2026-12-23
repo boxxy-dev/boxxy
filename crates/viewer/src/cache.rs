@@ -1,20 +1,28 @@
-use crate::parser::blocks::ContentBlock;
-use crate::parser::markdown::{normalize_fence_language, parse_markdown, write_escaped_pango};
+//! Collision-safe LRU caches (`AST_CACHE`, `HIGHLIGHT_CACHE`), two-tier thumbnail caching
+//! (Tier-1 memory LRU + Tier-2 `<config_dir>/cache/thumbnails/<sha256>.bxt` disk cache),
+//! in-flight thumbnail deduplication, URL/media safety validation, and bounded `ffmpeg` cover extraction.
+
+use crate::highlight::HighlightedCode;
+use crate::parser::blocks::{ContentBlock, LinkSafetyPolicy};
+use crate::parser::markdown::parse_markdown;
 use boxxy_assets::image::{
     ThumbnailOutput, ThumbnailSpec, decode_rgba_from_png, encode_rgba_to_png,
 };
-use gtk4 as gtk;
 use parking_lot::Mutex;
+use rune::Pixels;
 use sha2::{Digest, Sha256};
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-const THUMB_MEMORY_CACHE_CAPACITY: usize = 96;
+/// Memory for decoded pictures. Pictures used within [`THUMB_KEEP`] may exceed it.
+const THUMB_MEMORY_BUDGET: usize = 64 * 1024 * 1024;
+/// A picture looked up this recently is on screen. Dropping it would load it again at once.
+const THUMB_KEEP: Duration = Duration::from_secs(10);
 const AST_CACHE_CAPACITY: usize = 512;
 const HIGHLIGHT_CACHE_CAPACITY: usize = 512;
 const DISK_CACHE_MAGIC: &[u8; 4] = b"BXT1";
@@ -31,10 +39,6 @@ impl<K: Eq, V: Clone> SimpleLru<K, V> {
             capacity,
             entries: VecDeque::with_capacity(capacity),
         }
-    }
-
-    pub(crate) fn get(&mut self, key: &K) -> Option<V> {
-        self.get_by(|k| k == key)
     }
 
     pub(crate) fn get_by(&mut self, mut pred: impl FnMut(&K) -> bool) -> Option<V> {
@@ -59,7 +63,150 @@ impl<K: Eq, V: Clone> SimpleLru<K, V> {
 }
 
 // ---------------------------------------------------------------------------
-// Tier-1: Main-Thread GTK MemoryTexture LRU Cache
+// Media Kind & Link / Media Safety Policies
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Image,
+    Video,
+    Audio,
+}
+
+#[must_use]
+pub fn clean_local_path(url: &str) -> &str {
+    let trimmed = url.trim();
+    trimmed
+        .strip_prefix("file://")
+        .unwrap_or(trimmed)
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+}
+
+/// The file a local media URL names. `file://` URLs are percent-encoded; plain paths are not.
+#[must_use]
+pub fn local_media_path(url: &str) -> String {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("file://") else {
+        return trimmed.to_string();
+    };
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| rest.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(escaped.unwrap_or(bytes[i]));
+        i += if escaped.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| rest.to_string())
+}
+
+#[must_use]
+pub fn is_remote_url(url: &str) -> bool {
+    let url = url.trim();
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+#[must_use]
+pub fn detect_media_kind(url: &str) -> MediaKind {
+    let lower = clean_local_path(url).to_ascii_lowercase();
+    if lower.ends_with(".mp4")
+        || lower.ends_with(".webm")
+        || lower.ends_with(".mkv")
+        || lower.ends_with(".mov")
+        || lower.ends_with(".avi")
+    {
+        MediaKind::Video
+    } else if lower.ends_with(".mp3")
+        || lower.ends_with(".flac")
+        || lower.ends_with(".wav")
+        || lower.ends_with(".ogg")
+        || lower.ends_with(".m4a")
+        || lower.ends_with(".opus")
+        || lower.ends_with(".aac")
+    {
+        MediaKind::Audio
+    } else {
+        MediaKind::Image
+    }
+}
+
+/// Checks whether a hyperlink URI is permitted under `policy`.
+///
+/// In [`LinkSafetyPolicy::RemoteHttpsOnly`], only `https://` links without control characters
+/// or whitespace are permitted (no `http://`, `file://`, `javascript:`, or local paths).
+#[must_use]
+pub fn is_allowed_link(href: &str, policy: LinkSafetyPolicy) -> bool {
+    let trimmed = href.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    match policy {
+        LinkSafetyPolicy::LocalAndWeb => {
+            trimmed.starts_with("https://")
+                || trimmed.starts_with("http://")
+                || trimmed.starts_with("mailto:")
+                || trimmed.starts_with("file://")
+                || trimmed.starts_with('/')
+        }
+        LinkSafetyPolicy::RemoteHttpsOnly => {
+            if trimmed.chars().any(char::is_whitespace) {
+                return false;
+            }
+            let Some(rest) = trimmed.strip_prefix("https://") else {
+                return false;
+            };
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            !authority.is_empty() && !authority.contains('@')
+        }
+    }
+}
+
+/// Checks whether a Markdown media URL is allowed under `policy`.
+///
+/// In [`LinkSafetyPolicy::RemoteHttpsOnly`], local paths, `file://`, `http://`, audio/video
+/// extensions (never invoking `ffmpeg`), and third-party tracking domains are rejected; only
+/// static `https://` images hosted on `boxxy.dev` (`*.boxxy.dev`) or Boxxy's Supabase storage
+/// (`qfwhesnmixgmczkdnvsu.supabase.co`) are permitted.
+#[must_use]
+pub fn is_allowed_media_url(url: &str, policy: LinkSafetyPolicy) -> bool {
+    match policy {
+        LinkSafetyPolicy::LocalAndWeb => !url.trim().is_empty(),
+        LinkSafetyPolicy::RemoteHttpsOnly => {
+            let trimmed = url.trim();
+            if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return false;
+            }
+            let Some(rest) = trimmed.strip_prefix("https://") else {
+                return false;
+            };
+            if detect_media_kind(trimmed) != MediaKind::Image {
+                return false;
+            }
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if authority.is_empty() || authority.contains('@') {
+                return false;
+            }
+            let host = authority
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            host == "boxxy.dev"
+                || host.ends_with(".boxxy.dev")
+                || host == "qfwhesnmixgmczkdnvsu.supabase.co"
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tier-1: In-Memory RGBA Thumbnail LRU Cache + In-Flight Deduplication
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -68,30 +215,159 @@ pub struct ThumbnailCacheKey {
     pub spec: ThumbnailSpec,
 }
 
-#[derive(Clone)]
+/// A decoded picture. Every element that shows it shares one GPU upload.
+#[derive(Debug, Clone)]
 pub struct CachedThumbnail {
-    pub texture: gtk::gdk::MemoryTexture,
-    pub disp_w: i32,
-    pub disp_h: i32,
+    pub pixels: Pixels,
+    pub width: u32,
+    pub height: u32,
     pub original_width: u32,
     pub original_height: u32,
 }
 
-thread_local! {
-    static TIER1_TEXTURE_CACHE: RefCell<SimpleLru<ThumbnailCacheKey, CachedThumbnail>> =
-        RefCell::new(SimpleLru::new(THUMB_MEMORY_CACHE_CAPACITY));
+impl From<ThumbnailOutput> for CachedThumbnail {
+    fn from(thumb: ThumbnailOutput) -> Self {
+        Self {
+            pixels: Pixels::from_shared(
+                thumb.thumb_width,
+                thumb.thumb_height,
+                thumb.rgba_bytes.into(),
+            ),
+            width: thumb.thumb_width,
+            height: thumb.thumb_height,
+            original_width: thumb.original_width,
+            original_height: thumb.original_height,
+        }
+    }
 }
 
-/// Synchronously queries the Tier-1 in-memory texture cache on the GTK main thread.
-/// Hits in 0 ms during `GtkListView` row recycling (`connect_bind`).
+impl CachedThumbnail {
+    const fn bytes(&self) -> usize {
+        self.width as usize * self.height as usize * 4
+    }
+}
+
+struct ThumbEntry {
+    thumb: CachedThumbnail,
+    used: Instant,
+}
+
+/// Decoded pictures within a byte budget.
+#[derive(Default)]
+struct ThumbCache {
+    entries: HashMap<ThumbnailCacheKey, ThumbEntry>,
+    bytes: usize,
+}
+
+impl ThumbCache {
+    fn get(&mut self, key: &ThumbnailCacheKey, now: Instant) -> Option<CachedThumbnail> {
+        let entry = self.entries.get_mut(key)?;
+        entry.used = now;
+        Some(entry.thumb.clone())
+    }
+
+    fn remove(&mut self, key: &ThumbnailCacheKey) {
+        if let Some(old) = self.entries.remove(key) {
+            self.bytes -= old.thumb.bytes();
+        }
+    }
+
+    fn insert(
+        &mut self,
+        key: ThumbnailCacheKey,
+        thumb: CachedThumbnail,
+        now: Instant,
+        budget: usize,
+    ) {
+        self.remove(&key);
+        self.bytes += thumb.bytes();
+        self.entries.insert(key, ThumbEntry { thumb, used: now });
+        while self.bytes > budget {
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|(_, e)| now.duration_since(e.used) > THUMB_KEEP)
+                .min_by_key(|(_, e)| e.used)
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = oldest else { break };
+            self.remove(&oldest);
+        }
+    }
+}
+
+static TIER1_THUMB_CACHE: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Mutex::default);
+
+type InFlightEntry = tokio::sync::watch::Receiver<Option<Option<CachedThumbnail>>>;
+
+static IN_FLIGHT_THUMBS: LazyLock<Mutex<HashMap<ThumbnailCacheKey, InFlightEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Synchronously queries the Tier-1 in-memory RGBA thumbnail cache.
 #[must_use]
 pub fn get_cached_thumbnail(key: &ThumbnailCacheKey) -> Option<CachedThumbnail> {
-    TIER1_TEXTURE_CACHE.with(|cache| cache.borrow_mut().get(key))
+    TIER1_THUMB_CACHE.lock().get(key, Instant::now())
 }
 
-/// Inserts a ready-to-render `MemoryTexture` into the Tier-1 main-thread LRU cache.
+/// Inserts a ready-to-render RGBA thumbnail into the Tier-1 in-memory LRU cache.
 pub fn insert_cached_thumbnail(key: ThumbnailCacheKey, entry: CachedThumbnail) {
-    TIER1_TEXTURE_CACHE.with(|cache| cache.borrow_mut().insert(key, entry));
+    TIER1_THUMB_CACHE
+        .lock()
+        .insert(key, entry, Instant::now(), THUMB_MEMORY_BUDGET);
+}
+
+/// Drops a picture that is no longer needed, such as a full-size one.
+pub fn remove_cached_thumbnail(key: &ThumbnailCacheKey) {
+    TIER1_THUMB_CACHE.lock().remove(key);
+}
+
+/// Removes an in-flight entry even when its load is cancelled or panics.
+struct InFlightCleanup(ThumbnailCacheKey);
+
+impl Drop for InFlightCleanup {
+    fn drop(&mut self) {
+        IN_FLIGHT_THUMBS.lock().remove(&self.0);
+    }
+}
+
+/// Deduplicates concurrent async thumbnail decodes for the same `(url, spec)` key.
+pub async fn get_or_load_thumbnail_dedup<F, Fut>(
+    key: ThumbnailCacheKey,
+    loader: F,
+) -> Option<CachedThumbnail>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<CachedThumbnail>>,
+{
+    if let Some(hit) = get_cached_thumbnail(&key) {
+        return Some(hit);
+    }
+
+    let started = {
+        let mut map = IN_FLIGHT_THUMBS.lock();
+        match map.get(&key) {
+            Some(rx) => Err(rx.clone()),
+            None => {
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                map.insert(key.clone(), rx);
+                Ok(tx)
+            }
+        }
+    };
+    let tx = match started {
+        Ok(tx) => tx,
+        Err(mut rx) => {
+            let result = rx.wait_for(Option::is_some).await.ok()?;
+            return result.clone().flatten();
+        }
+    };
+
+    let cleanup = InFlightCleanup(key);
+    let result = loader().await;
+    if let Some(ref thumb) = result {
+        insert_cached_thumbnail(cleanup.0.clone(), thumb.clone());
+    }
+    let _ = tx.send(Some(result.clone()));
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -165,7 +441,8 @@ pub async fn save_disk_cached_thumbnail(cache_filename: &str, thumb: &ThumbnailO
     }
 }
 
-fn encode_disk_cache_blob(
+#[must_use]
+pub fn encode_disk_cache_blob(
     rgba: &[u8],
     thumb_w: u32,
     thumb_h: u32,
@@ -181,7 +458,8 @@ fn encode_disk_cache_blob(
     Some(out)
 }
 
-fn decode_disk_cache_blob(blob: &[u8]) -> Option<ThumbnailOutput> {
+#[must_use]
+pub fn decode_disk_cache_blob(blob: &[u8]) -> Option<ThumbnailOutput> {
     if blob.len() <= 12 || &blob[0..4] != DISK_CACHE_MAGIC {
         return None;
     }
@@ -208,212 +486,49 @@ pub fn metadata_signature(meta: &std::fs::Metadata) -> (u64, u64) {
     (mtime, meta.len())
 }
 
-// ---------------------------------------------------------------------------
-// Shared Syntect Syntax & Theme Sets
-// ---------------------------------------------------------------------------
-
-static SYNTAX_SET: LazyLock<syntect::parsing::SyntaxSet> =
-    LazyLock::new(syntect::parsing::SyntaxSet::load_defaults_newlines);
-static THEME_SET: LazyLock<syntect::highlighting::ThemeSet> =
-    LazyLock::new(syntect::highlighting::ThemeSet::load_defaults);
-
-/// Returns a reference to the process-wide default `syntect::parsing::SyntaxSet`.
-#[must_use]
-pub fn syntax_set() -> &'static syntect::parsing::SyntaxSet {
-    &SYNTAX_SET
-}
-
-/// Returns a reference to the process-wide default `syntect::highlighting::ThemeSet`.
-#[must_use]
-pub fn theme_set() -> &'static syntect::highlighting::ThemeSet {
-    &THEME_SET
-}
-
-/// Returns true if `lang` is a shell/terminal snippet language (matching OpenCode's `shellLanguages`).
-#[must_use]
-pub fn is_shell_language(lang: &str) -> bool {
-    let norm = normalize_fence_language(lang);
-    matches!(
-        norm.as_str(),
-        "bash" | "sh" | "shell" | "zsh" | "fish" | "console" | "terminal"
-    )
-}
-
-/// Resolves a syntax definition by fence info-string / language token / extension, with
-/// fallback aliases for modern languages and config formats missing from `syntect`'s default pack.
-#[must_use]
-pub fn resolve_syntax<'a>(
-    ss: &'a syntect::parsing::SyntaxSet,
-    lang: &str,
-    first_line_sample: Option<&str>,
-) -> &'a syntect::parsing::SyntaxReference {
-    let norm = normalize_fence_language(lang);
-    if !norm.is_empty() && norm != "text" && norm != "plain" && norm != "plaintext" {
-        if let Some(syn) = ss
-            .find_syntax_by_token(&norm)
-            .or_else(|| ss.find_syntax_by_extension(&norm))
-        {
-            return syn;
-        }
-
-        let alias_ext = match norm.as_str() {
-            "ts" | "typescript" | "tsx" | "jsx" | "mts" | "cts" | "mjs" | "cjs" => Some("js"),
-            "jsonc" | "jsonl" | "json5" => Some("json"),
-            "toml" | "ini" | "conf" | "cfg" | "env" | "dotenv" | "zsh" | "fish" | "nu"
-            | "nushell" | "just" | "justfile" | "dockerfile" | "containerfile" => Some("sh"),
-            "zig" | "wgsl" | "odin" => Some("rs"),
-            "glsl" | "hlsl" | "proto" | "protobuf" => Some("cpp"),
-            "kt" | "kts" | "kotlin" => Some("java"),
-            "nix" | "hcl" | "tf" | "terraform" | "gleam" => Some("rb"),
-            "svelte" | "vue" | "astro" => Some("html"),
-            "yml" | "gql" | "graphql" => Some("yaml"),
-            _ => None,
-        };
-
-        if let Some(ext) = alias_ext
-            && let Some(syn) = ss
-                .find_syntax_by_extension(ext)
-                .or_else(|| ss.find_syntax_by_token(ext))
-        {
-            return syn;
+/// Extracts one frame of a local video, or the cover of an audio file, with `ffmpeg`. Each run is
+/// limited to 5 seconds. Always returns `None` under `RemoteHttpsOnly`.
+pub async fn extract_ffmpeg_cover(local_path: &str, policy: LinkSafetyPolicy) -> Option<Vec<u8>> {
+    if policy == LinkSafetyPolicy::RemoteHttpsOnly {
+        return None;
+    }
+    if detect_media_kind(local_path) == MediaKind::Audio {
+        return run_ffmpeg_frame(local_path, &["-an"], None).await;
+    }
+    // Clips shorter than a second have no frame there.
+    for seek in ["1", "0"] {
+        if let Some(frame) = run_ffmpeg_frame(local_path, &[], Some(seek)).await {
+            return Some(frame);
         }
     }
-
-    first_line_sample
-        .and_then(|s| ss.find_syntax_by_first_line(s))
-        .unwrap_or_else(|| ss.find_syntax_plain_text())
+    None
 }
 
-/// Returns whether the active theme's `@card_bg_color` surface is dark.
-///
-/// Code blocks (`.claw-drawer frame.view`) and diff cards (`.viewer-diff-card`) render on
-/// `@card_bg_color`, which in hybrid themes (e.g. dark arcade night `window_bg` with bright
-/// brick-gold `card_bg`) may have the opposite luminance of `window_bg` / `StyleManager::is_dark()`.
-#[must_use]
-pub fn is_card_surface_dark() -> bool {
-    if let Some(display) = gtk::gdk::Display::default() {
-        use gtk::glib::prelude::ObjectExt;
-        if let Some(ptr) = unsafe { display.data::<bool>("boxxy-card-is-dark") } {
-            return unsafe { *ptr.as_ref() };
-        }
+async fn run_ffmpeg_frame(path: &str, extra: &[&str], seek: Option<&str>) -> Option<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-v", "error"]);
+    if let Some(seek) = seek {
+        cmd.args(["-ss", seek]);
     }
-    libadwaita::StyleManager::default().is_dark()
-}
-
-/// Resolves the luminance-clamped `(r, g, b)` foreground color for a `syntect` token,
-/// returning `None` when the token matches the theme's default foreground so it inherits `@card_fg_color`.
-#[must_use]
-pub fn resolve_syntect_fg(
-    style: syntect::highlighting::Style,
-    default_fg: Option<syntect::highlighting::Color>,
-    is_dark: bool,
-) -> Option<(u8, u8, u8)> {
-    let c = style.foreground;
-    let is_default_fg = default_fg.is_some_and(|fg| {
-        fg.r.abs_diff(c.r) <= 4 && fg.g.abs_diff(c.g) <= 4 && fg.b.abs_diff(c.b) <= 4
-    });
-    if is_default_fg {
-        None
-    } else {
-        Some(adjust_syntax_fg(c.r, c.g, c.b, is_dark))
-    }
-}
-
-/// Appends a single `syntect` token formatted as Pango markup directly into `out` without
-/// intermediate `String` allocations.
-pub fn write_syntect_span(
-    out: &mut String,
-    style: syntect::highlighting::Style,
-    default_fg: Option<syntect::highlighting::Color>,
-    token: &str,
-    is_dark: bool,
-) {
-    if let Some((r, g, b)) = resolve_syntect_fg(style, default_fg, is_dark) {
-        let _ = write!(out, "<span foreground=\"#{r:02x}{g:02x}{b:02x}\">");
-        write_escaped_pango(out, token);
-        out.push_str("</span>");
-    } else {
-        write_escaped_pango(out, token);
-    }
-}
-
-/// Formats a single `syntect` token into Pango markup.
-#[must_use]
-pub fn format_syntect_span(
-    style: syntect::highlighting::Style,
-    default_fg: Option<syntect::highlighting::Color>,
-    token: &str,
-    is_dark: bool,
-) -> String {
-    let mut out = String::with_capacity(token.len() + 34);
-    write_syntect_span(&mut out, style, default_fg, token, is_dark);
-    out
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn adjust_syntax_fg(r: u8, g: u8, b: u8, is_dark: bool) -> (u8, u8, u8) {
-    let rf = f32::from(r) / 255.0;
-    let gf = f32::from(g) / 255.0;
-    let bf = f32::from(b) / 255.0;
-    let lum = 0.299 * rf + 0.587 * gf + 0.114 * bf;
-
-    if is_dark {
-        let min_lum = 0.72_f32;
-        if lum < min_lum {
-            let t = ((min_lum - lum) / (1.0 - lum).max(0.01)).clamp(0.0, 1.0);
-            let nr = ((rf + (1.0 - rf) * t) * 255.0).round() as u8;
-            let ng = ((gf + (1.0 - gf) * t) * 255.0).round() as u8;
-            let nb = ((bf + (1.0 - bf) * t) * 255.0).round() as u8;
-            return (nr, ng, nb);
-        }
-    } else {
-        let max_lum = 0.28_f32;
-        if lum > max_lum {
-            let target_lum = 0.05_f32;
-            let t = ((lum - max_lum) / (lum - target_lum).max(0.01)).clamp(0.0, 1.0);
-            let nr = ((rf * (1.0 - t) + 0.05 * t) * 255.0).round() as u8;
-            let ng = ((gf * (1.0 - t) + 0.06 * t) * 255.0).round() as u8;
-            let nb = ((bf * (1.0 - t) + 0.08 * t) * 255.0).round() as u8;
-            return (nr, ng, nb);
-        }
-    }
-
-    (r, g, b)
+    // `file:` keeps a path from being read as an option or as another ffmpeg protocol.
+    cmd.arg("-i").arg(format!("file:{path}"));
+    cmd.args(extra)
+        .args(["-frames:v", "1", "-vf", "scale=640:-1"])
+        .args(["-f", "image2pipe", "-vcodec", "png", "pipe:1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(5), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
 }
 
 // ---------------------------------------------------------------------------
 // Collision-Safe Parsed Markdown AST Cache & Syntax Highlight Cache
 // ---------------------------------------------------------------------------
-
-/// Compact byte-range foreground color span for direct `pango::AttrList` construction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SyntaxSpan {
-    pub start_byte: u32,
-    pub end_byte: u32,
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
-
-/// Cached syntax-highlighted metadata for a code block's display text.
-/// Stores coalesced foreground color byte spans (~35x smaller than Pango XML strings)
-/// plus `\n` byte offsets for O(1) 100-line chunk slicing on large files.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HighlightedCode {
-    pub spans: Box<[SyntaxSpan]>,
-    pub newline_offsets: Box<[u32]>,
-}
-
-impl HighlightedCode {
-    #[must_use]
-    pub const fn line_count(&self, is_empty_text: bool) -> usize {
-        if is_empty_text {
-            0
-        } else {
-            self.newline_offsets.len() + 1
-        }
-    }
-}
 
 #[derive(PartialEq, Eq)]
 struct AstCacheKey {
@@ -429,7 +544,7 @@ struct HighlightCacheKey {
     code: Box<str>,
 }
 
-static AST_CACHE: LazyLock<Mutex<SimpleLru<AstCacheKey, Arc<[ContentBlock]>>>> =
+static AST_CACHE: LazyLock<Mutex<SimpleLru<AstCacheKey, Arc<Vec<ContentBlock>>>>> =
     LazyLock::new(|| Mutex::new(SimpleLru::new(AST_CACHE_CAPACITY)));
 
 static HIGHLIGHT_CACHE: LazyLock<Mutex<SimpleLru<HighlightCacheKey, Arc<HighlightedCode>>>> =
@@ -450,17 +565,14 @@ fn hash_highlight(lang: &str, code: &str, is_dark: bool) -> u64 {
 }
 
 /// Returns cached parsed `ContentBlock`s for `input`, or parses and caches them on miss.
-/// Lookup compares the 64-bit hash first and verifies exact `&str` equality on match (0 allocations on hit).
+/// Lookup compares the 64-bit hash first and verifies exact `&str` equality on match.
 #[must_use]
-pub fn get_or_parse_markdown(input: &str) -> Arc<[ContentBlock]> {
+pub fn get_or_parse_markdown(input: &str) -> Arc<Vec<ContentBlock>> {
     let h = hash_str(input);
-    if let Some(cached) = AST_CACHE
-        .lock()
-        .get_by(|k| k.hash == h && &*k.raw == input)
-    {
+    if let Some(cached) = AST_CACHE.lock().get_by(|k| k.hash == h && &*k.raw == input) {
         return cached;
     }
-    let parsed: Arc<[ContentBlock]> = Arc::from(parse_markdown(input));
+    let parsed: Arc<Vec<ContentBlock>> = Arc::new(parse_markdown(input));
     AST_CACHE.lock().insert(
         AstCacheKey {
             hash: h,
@@ -501,81 +613,4 @@ pub fn insert_cached_highlight(
         },
         highlighted,
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_disk_cache_blob_roundtrip() {
-        let rgba = vec![128u8; 8 * 6 * 4];
-        let blob = encode_disk_cache_blob(&rgba, 8, 6, 3840, 2160).unwrap();
-        let decoded = decode_disk_cache_blob(&blob).unwrap();
-        assert_eq!(decoded.thumb_width, 8);
-        assert_eq!(decoded.thumb_height, 6);
-        assert_eq!(decoded.original_width, 3840);
-        assert_eq!(decoded.original_height, 2160);
-        assert_eq!(decoded.rgba_bytes, rgba);
-    }
-
-    #[test]
-    fn test_ast_and_highlight_cache() {
-        let blocks1 = get_or_parse_markdown("# Hello\n\nWorld");
-        let blocks2 = get_or_parse_markdown("# Hello\n\nWorld");
-        assert!(Arc::ptr_eq(&blocks1, &blocks2));
-
-        assert!(get_cached_highlight("rust", "fn main() {}", true).is_none());
-        let sample = Arc::new(HighlightedCode {
-            spans: Box::new([SyntaxSpan {
-                start_byte: 0,
-                end_byte: 2,
-                r: 200,
-                g: 150,
-                b: 255,
-            }]),
-            newline_offsets: Box::new([]),
-        });
-        insert_cached_highlight("rust", "fn main() {}", true, sample.clone());
-        let hit = get_cached_highlight("rust", "fn main() {}", true).expect("cache hit");
-        assert!(Arc::ptr_eq(&sample, &hit));
-        assert_eq!(hit.line_count(false), 1);
-    }
-
-    #[test]
-    fn test_simple_lru_verifies_key_equality_on_hash_collision() {
-        let mut lru: SimpleLru<AstCacheKey, usize> = SimpleLru::new(4);
-        lru.insert(
-            AstCacheKey {
-                hash: 42,
-                raw: "alpha".into(),
-            },
-            1,
-        );
-        lru.insert(
-            AstCacheKey {
-                hash: 42,
-                raw: "bravo".into(),
-            },
-            2,
-        );
-        assert_eq!(lru.get_by(|k| k.hash == 42 && &*k.raw == "alpha"), Some(1));
-        assert_eq!(lru.get_by(|k| k.hash == 42 && &*k.raw == "bravo"), Some(2));
-        assert_eq!(lru.get_by(|k| k.hash == 42 && &*k.raw == "charlie"), None);
-    }
-
-    #[test]
-    fn test_resolve_syntax_handles_info_strings_and_modern_aliases() {
-        let ss = syntax_set();
-        let plain = ss.find_syntax_plain_text().name.as_str();
-
-        assert_ne!(resolve_syntax(ss, "Rust,no_run", None).name, plain);
-        assert_ne!(resolve_syntax(ss, "tsx title=\"App.tsx\"", None).name, plain);
-        assert_ne!(resolve_syntax(ss, "jsonc", None).name, plain);
-        assert_ne!(resolve_syntax(ss, "dockerfile", None).name, plain);
-        assert_ne!(resolve_syntax(ss, "zig", None).name, plain);
-        assert!(is_shell_language("zsh"));
-        assert!(is_shell_language("bash title=\"run.sh\""));
-        assert!(!is_shell_language("rust"));
-    }
 }

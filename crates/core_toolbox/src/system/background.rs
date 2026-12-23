@@ -108,9 +108,7 @@ impl Tool for RunBackgroundCommandTool {
                     success: true,
                     pid: Some(pid),
                     command: args.command,
-                    message: format!(
-                        "Successfully launched process in background with PID: {pid}"
-                    ),
+                    message: format!("Successfully launched process in background with PID: {pid}"),
                     error: None,
                 },
                 Err(e) => {

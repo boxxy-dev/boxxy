@@ -1,6 +1,6 @@
 //! Provider-hosted native web search configuration, URL citation formatting, and search telemetry.
 
-use boxxy_model_selection::ModelProvider;
+use boxxy_models::ModelProvider;
 use rig::completion::ProviderToolDefinition;
 use rig::message::{AssistantContent, Message, SourceLocation};
 use std::borrow::Cow;

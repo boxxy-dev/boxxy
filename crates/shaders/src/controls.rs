@@ -141,7 +141,8 @@ impl ParsedControls {
                     buf[off..off + 4].copy_from_slice(&val.to_ne_bytes());
                 }
                 (ControlKind::Checkbox { default }, ControlGlslType::Bool) => {
-                    let val: i32 = i32::from(ov.and_then(serde_json::Value::as_bool).unwrap_or(*default));
+                    let val: i32 =
+                        i32::from(ov.and_then(serde_json::Value::as_bool).unwrap_or(*default));
                     buf[off..off + 4].copy_from_slice(&val.to_ne_bytes());
                 }
                 (ControlKind::Select { options, default }, ControlGlslType::Int) => {
@@ -153,17 +154,13 @@ impl ParsedControls {
                     buf[off..off + 4].copy_from_slice(&val.to_ne_bytes());
                 }
                 (ControlKind::Color { default, .. }, ControlGlslType::Vec3) => {
-                    let rgba = ov
-                        .and_then(value_to_rgba)
-                        .unwrap_or(*default);
+                    let rgba = ov.and_then(value_to_rgba).unwrap_or(*default);
                     buf[off..off + 4].copy_from_slice(&rgba[0].clamp(0.0, 1.0).to_ne_bytes());
                     buf[off + 4..off + 8].copy_from_slice(&rgba[1].clamp(0.0, 1.0).to_ne_bytes());
                     buf[off + 8..off + 12].copy_from_slice(&rgba[2].clamp(0.0, 1.0).to_ne_bytes());
                 }
                 (ControlKind::Color { default, .. }, ControlGlslType::Vec4) => {
-                    let rgba = ov
-                        .and_then(value_to_rgba)
-                        .unwrap_or(*default);
+                    let rgba = ov.and_then(value_to_rgba).unwrap_or(*default);
                     for (i, c) in rgba.iter().enumerate() {
                         buf[off + i * 4..off + (i + 1) * 4]
                             .copy_from_slice(&c.clamp(0.0, 1.0).to_ne_bytes());
@@ -213,7 +210,12 @@ pub fn parse_hex_rgba(input: &str) -> Option<[f32; 4]> {
 #[must_use]
 pub fn format_hex_rgba(rgba: [f32; 4], include_alpha: bool) -> String {
     let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let (r, g, b, a) = (to_u8(rgba[0]), to_u8(rgba[1]), to_u8(rgba[2]), to_u8(rgba[3]));
+    let (r, g, b, a) = (
+        to_u8(rgba[0]),
+        to_u8(rgba[1]),
+        to_u8(rgba[2]),
+        to_u8(rgba[3]),
+    );
     if include_alpha {
         format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
     } else {
@@ -256,7 +258,11 @@ fn toml_to_rgba(val: &toml::Value) -> Option<[f32; 4]> {
         let red = as_f32(&arr[0])?;
         let green = as_f32(&arr[1])?;
         let blue = as_f32(&arr[2])?;
-        let alpha = if arr.len() == 4 { as_f32(&arr[3])? } else { 1.0 };
+        let alpha = if arr.len() == 4 {
+            as_f32(&arr[3])?
+        } else {
+            1.0
+        };
         return Some([red, green, blue, alpha]);
     }
     None
@@ -280,7 +286,10 @@ fn parse_kv_pairs(rest: &str) -> Result<BTreeMap<String, String>, String> {
         }
         let key = rest[key_start..i].trim();
         if key.is_empty() || i >= bytes.len() || bytes[i] != b'=' {
-            return Err(format!("expected `key=value` near '{}'", &rest[key_start..]));
+            return Err(format!(
+                "expected `key=value` near '{}'",
+                &rest[key_start..]
+            ));
         }
         i += 1; // skip '='
         let val = if i < bytes.len() && bytes[i] == b'"' {
@@ -345,7 +354,10 @@ fn is_valid_glsl_ident(name: &str) -> bool {
     let Some(first) = chars.next() else {
         return false;
     };
-    if !(first.is_ascii_alphabetic() || first == '_') || name.starts_with("gl_") || name.contains("__") {
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || name.starts_with("gl_")
+        || name.contains("__")
+    {
         return false;
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -493,17 +505,14 @@ fn build_control_kind(
             if glsl_type != ControlGlslType::Float {
                 return Err(ShaderError::ControlParse {
                     line,
-                    message: format!("`slider` requires `uniform float`, got `{}`", glsl_type.ubo_member_glsl_type()),
+                    message: format!(
+                        "`slider` requires `uniform float`, got `{}`",
+                        glsl_type.ubo_member_glsl_type()
+                    ),
                 });
             }
-            let min: f32 = kvs
-                .get("min")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0.0);
-            let max: f32 = kvs
-                .get("max")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(1.0);
+            let min: f32 = kvs.get("min").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            let max: f32 = kvs.get("max").and_then(|s| s.parse().ok()).unwrap_or(1.0);
             if !min.is_finite() || !max.is_finite() || max <= min {
                 return Err(ShaderError::ControlParse {
                     line,
@@ -606,15 +615,13 @@ fn build_control_kind(
                     message: "`select` control requires `uniform int`".to_string(),
                 });
             }
-            let options: Vec<String> = kvs
-                .get("options")
-                .map_or_else(Vec::new, |s| {
-                    s.split(',')
-                        .map(str::trim)
-                        .filter(|o| !o.is_empty())
-                        .map(ToString::to_string)
-                        .collect()
-                });
+            let options: Vec<String> = kvs.get("options").map_or_else(Vec::new, |s| {
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|o| !o.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            });
             if options.is_empty() {
                 return Err(ShaderError::ControlParse {
                     line,

@@ -4,13 +4,12 @@ use anyhow::Result;
 
 impl Store<'_> {
     pub async fn insert_msgbar_history(&self, text: &str, attachments_json: &str) -> Result<i64> {
-        let result = sqlx::query(
-            "INSERT INTO msgbar_history (text, attachments_json) VALUES (?, ?)",
-        )
-        .bind(text)
-        .bind(attachments_json)
-        .execute(self.pool)
-        .await?;
+        let result =
+            sqlx::query("INSERT INTO msgbar_history (text, attachments_json) VALUES (?, ?)")
+                .bind(text)
+                .bind(attachments_json)
+                .execute(self.pool)
+                .await?;
 
         Ok(result.last_insert_rowid())
     }

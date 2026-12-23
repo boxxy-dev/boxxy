@@ -1,16 +1,29 @@
-use gtk4 as gtk;
-use gtk4::prelude::*;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+//! OSC 8 hyperlink media preview classification and floating Rune hover card.
 
+#![forbid(unsafe_code)]
+
+use boxxy_assets::image::ThumbnailSpec;
+use boxxy_themes::{boxxy_tokens, type_scale};
+use boxxy_viewer::LinkSafetyPolicy;
+use boxxy_viewer::media::{MediaState, lookup};
+use rune::{El, col, el, row, text};
+use rune_kit::Kit;
+
+/// Sharp at the largest preview size on a 2x screen.
+const PREVIEW_SPEC: ThumbnailSpec = ThumbnailSpec::new(1200, 1200);
+/// Leaves room for the file name under small pictures.
+const MIN_W: f32 = 90.0;
+
+/// Classified media kind for an OSC 8 hyperlink or file path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MediaKind {
+pub enum MediaKind {
     Image,
     Video,
 }
 
 /// Classifies a URI or path by media extension with zero heap allocations.
-pub(crate) fn classify_media_uri(raw: &str) -> Option<MediaKind> {
+#[must_use]
+pub fn classify_media_uri(raw: &str) -> Option<MediaKind> {
     let trimmed = raw.trim().trim_matches(|c| c == '\'' || c == '"');
     let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
     let (_, ext) = without_query.rsplit_once('.')?;
@@ -36,262 +49,282 @@ pub(crate) fn classify_media_uri(raw: &str) -> Option<MediaKind> {
     }
 }
 
-#[derive(Clone)]
-pub struct ImagePreviewPopover {
-    popover: gtk::Popover,
-    picture: gtk::Picture,
-    video_stream: gtk::MediaFile,
-    stack: gtk::Stack,
-    pending_task: Rc<RefCell<Option<gtk::glib::SourceId>>>,
-    hide_task: Rc<RefCell<Option<gtk::glib::SourceId>>>,
-    active_uri: Rc<RefCell<Option<String>>>,
-    is_pinned: Rc<Cell<bool>>,
+/// Lazily allocated OSC 8 media preview state for a pane.
+#[derive(Clone, Debug, Default)]
+pub struct MediaPreviewState {
+    pub active_uri: Option<String>,
+    pub kind: Option<MediaKind>,
+    pub anchor_pos: (f32, f32),
+    pub is_pinned: bool,
 }
 
-impl Default for ImagePreviewPopover {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ImagePreviewPopover {
-    pub fn new() -> Self {
-        let settings = boxxy_preferences::Settings::load();
-
-        let popover = gtk::Popover::builder()
-            .has_arrow(false)
-            .autohide(false) // We control visibility manually based on hover
-            .can_target(true) // Allow popover to receive events to prevent flickering when mouse enters it
-            .build();
-        popover.add_css_class("preview-popover");
-
-        let picture = gtk::Picture::builder()
-            .can_shrink(true)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-
-        let video_stream = gtk::MediaFile::new();
-        video_stream.set_loop(true);
-
-        let video_pic = gtk::Picture::builder()
-            .can_shrink(true)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .paintable(&video_stream)
-            .build();
-
-        // Provide a minimum size so the popover doesn't collapse to 0x0 before the video metadata loads.
-        video_pic.set_size_request(300, 200);
-
-        let controls = gtk::MediaControls::builder()
-            .halign(gtk::Align::Fill)
-            .media_stream(&video_stream)
-            .build();
-
-        let video = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(0)
-            .build();
-        video.append(&video_pic);
-        video.append(&controls);
-
-        let stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::None)
-            .hhomogeneous(false)
-            .vhomogeneous(false)
-            .build();
-        stack.add_named(&picture, Some("image"));
-        stack.add_named(&video, Some("video"));
-
-        // Constrain max size via Clamp so large images don't cover the whole screen
-        let clamp = libadwaita::Clamp::builder()
-            .maximum_size(settings.preview_max_width)
-            .child(&stack)
-            .build();
-
-        popover.set_child(Some(&clamp));
-
-        let is_pinned = Rc::new(Cell::new(false));
-        let is_pinned_clone = is_pinned.clone();
-        let active_uri = Rc::new(RefCell::new(None));
-        let active_uri_clone = active_uri.clone();
-
-        let picture_clone = picture.clone();
-        let video_stream_clone = video_stream.clone();
-
-        popover.connect_closed(move |_| {
-            is_pinned_clone.set(false);
-            *active_uri_clone.borrow_mut() = None;
-            picture_clone.set_file(None::<&gtk::gio::File>);
-            video_stream_clone.set_file(None::<&gtk::gio::File>);
-        });
-
-        let instance = Self {
-            popover,
-            picture,
-            video_stream,
-            stack,
-            pending_task: Rc::new(RefCell::new(None)),
-            hide_task: Rc::new(RefCell::new(None)),
-            active_uri,
-            is_pinned,
-        };
-
-        // Add motion controller to the clamp to keep preview alive while hovering the popover
-        let popover_motion_ctrl = gtk::EventControllerMotion::new();
-        let instance_clone_enter = instance.clone();
-        popover_motion_ctrl.connect_enter(move |_, _, _| {
-            instance_clone_enter.cancel_hide();
-        });
-        let instance_clone_leave = instance.clone();
-        popover_motion_ctrl.connect_leave(move |_| {
-            instance_clone_leave.hide_preview_if_not_pinned();
-        });
-        clamp.add_controller(popover_motion_ctrl);
-
-        instance
-    }
-
-    pub fn popover(&self) -> &gtk::Popover {
-        &self.popover
-    }
-
-    pub fn show_preview(&self, uri: &str, x: f64, y: f64, is_hover: bool) {
-        if is_hover && self.is_pinned.get() {
-            // Do not override a pinned preview with a hover preview
-            return;
+impl MediaPreviewState {
+    /// Requests a media preview for `uri` at `(x, y)`. Returns `true` if the URI is
+    /// a supported media asset and the preview became active.
+    pub fn show(&mut self, uri: &str, x: f32, y: f32, is_hover: bool) -> bool {
+        if is_hover && self.is_pinned {
+            return true;
         }
-
-        self.cancel_hide();
-
-        // If we are already showing or pending this exact URI, don't restart the timer.
-        // This prevents flashing when moving the mouse inside a single link.
-        if let Some(ref current) = *self.active_uri.borrow()
-            && current == uri
-        {
+        let Some(kind) = classify_media_uri(uri) else {
+            return false;
+        };
+        if self.active_uri.as_deref() == Some(uri) {
             if !is_hover {
-                self.is_pinned.set(true);
-                self.popover.set_autohide(true);
+                self.is_pinned = true;
             }
-            return;
+            return true;
         }
+        self.active_uri = Some(uri.to_string());
+        self.kind = Some(kind);
+        self.anchor_pos = (x, y);
+        self.is_pinned = !is_hover;
+        true
+    }
 
-        let Some(media_kind) = classify_media_uri(uri) else {
-            return;
-        };
+    pub fn hide_if_not_pinned(&mut self) {
+        if !self.is_pinned {
+            self.clear();
+        }
+    }
 
-        self.cancel_pending();
-        *self.active_uri.borrow_mut() = Some(uri.to_string());
+    pub fn clear(&mut self) {
+        self.active_uri = None;
+        self.kind = None;
+        self.is_pinned = false;
+    }
+}
 
-        let uri_trimmed = uri.trim_matches(|c| c == '\'' || c == '"');
-        let normalized_uri = crate::pane::preview::normalize_file_uri(uri_trimmed);
-        let file = gtk::gio::File::for_uri(&normalized_uri);
+/// Size at which a `width` by `height` picture fits `max`, never enlarged.
+fn fit_size([width, height]: [u32; 2], max: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = (max.0 / w).min(max.1 / h).min(1.0);
+    ((w * scale).max(1.0), (h * scale).max(1.0))
+}
 
-        let popover_clone = self.popover.clone();
-        let picture_clone = self.picture.clone();
-        let video_stream_clone = self.video_stream.clone();
-        let stack_clone = self.stack.clone();
+/// Renders the floating OSC 8 media preview card when active, inside a pane of size `pane`.
+/// Pictures are no larger than `max`.
+#[must_use]
+pub fn media_preview_card(
+    state: &MediaPreviewState,
+    max: (f32, f32),
+    pane: (f32, f32),
+    key_prefix: &str,
+    kit: &Kit,
+) -> Option<El> {
+    let uri = state.active_uri.as_deref()?;
+    let kind = state.kind?;
+    let tok = boxxy_tokens(kit);
+    let max = (
+        max.0.min(pane.0 - 32.0).max(MIN_W),
+        max.1.min(pane.1 - 64.0).max(40.0),
+    );
+    let picture = match kind {
+        MediaKind::Image => lookup(uri, PREVIEW_SPEC, LinkSafetyPolicy::LocalAndWeb),
+        MediaKind::Video => MediaState::Failed,
+    };
+    let (pic_w, pic_h) = match &picture {
+        MediaState::Ready(image) => fit_size([image.original_width, image.original_height], max),
+        _ => (max.0, max.1.min(120.0)),
+    };
+    let card_w = pic_w.max(MIN_W) + 16.0;
+    let card_h = pic_h + 52.0;
 
-        // Shift pointing rectangle slightly so it doesn't block the mouse
-        let rect = gtk::gdk::Rectangle::new(x as i32, (y - 10.0).max(0.0) as i32, 1, 1);
+    let file_name = uri
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(uri);
 
-        let timeout_ms = if is_hover { 300 } else { 0 };
-        let is_pinned_clone = self.is_pinned.clone();
+    let badge_label = match kind {
+        MediaKind::Image => "IMAGE",
+        MediaKind::Video => "VIDEO",
+    };
 
-        // Debounce: Wait 300ms before showing the preview for hover, 0ms for click
-        let pending_task_clone = self.pending_task.clone();
-        let task_id =
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(timeout_ms), move || {
-                match media_kind {
-                    MediaKind::Image => {
-                        stack_clone.set_visible_child_name("image");
-                        picture_clone.set_file(Some(&file));
-                        video_stream_clone.set_file(None::<&gtk::gio::File>);
-                    }
-                    MediaKind::Video => {
-                        stack_clone.set_visible_child_name("video");
-                        video_stream_clone.set_file(Some(&file));
-                        video_stream_clone.play();
-                        picture_clone.set_file(None::<&gtk::gio::File>);
-                    }
+    let mut content = col()
+        .key(format!("{key_prefix}-card"))
+        .w(card_w)
+        .px(8.0)
+        .py(8.0)
+        .gap(6.0)
+        .radius(10.0)
+        .fill(tok.popover_bg)
+        .border(tok.border_width, tok.ink_border)
+        .box_shadow(tok.shadow_popover)
+        .label("Media Preview");
+
+    if let MediaState::Ready(image) = &picture {
+        content = content.child(
+            row().w_full().justify_center().child(
+                el().key(format!("{key_prefix}-img"))
+                    .size(pic_w, pic_h)
+                    .radius(6.0)
+                    .pixels(&image.pixels),
+            ),
+        );
+    } else {
+        content = content.child(
+            el().key(format!("{key_prefix}-placeholder"))
+                .w_full()
+                .h(pic_h)
+                .radius(6.0)
+                .fill(tok.window_bg)
+                .border(1.5, tok.ink_border)
+                .items_center()
+                .justify_center()
+                .child(
+                    text(match (kind, &picture) {
+                        (MediaKind::Video, _) => "Video Preview",
+                        (_, MediaState::Loading) => "Loading…",
+                        _ => "Cannot show this image",
+                    })
+                    .font(type_scale::CAPTION_HEADING)
+                    .color(tok.card_fg.alpha(0.7)),
+                ),
+        );
+    }
+
+    content = content.child(
+        row()
+            .key(format!("{key_prefix}-meta"))
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(
+                el().px(6.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .fill(tok.secondary_subtle)
+                    .border(1.0, tok.secondary_readable)
+                    .child(
+                        text(badge_label)
+                            .font(type_scale::em(0.72, 700.0))
+                            .color(tok.secondary_readable),
+                    ),
+            )
+            .child(
+                text(file_name)
+                    .shrink()
+                    .truncate()
+                    .font(type_scale::CAPTION)
+                    .color(tok.popover_fg),
+            ),
+    );
+
+    Some(
+        el().key(format!("{key_prefix}-pos"))
+            .absolute(
+                state.anchor_pos.0.min(pane.0 - card_w - 8.0).max(8.0),
+                state.anchor_pos.1.min(pane.1 - card_h - 8.0).max(8.0),
+            )
+            .child(content),
+    )
+}
+
+/// Strips an optional hostname authority from `file://hostname/path` URIs
+/// (as emitted by OSC 8 producers like `ls --hyperlink` or `eza`) so local openers
+/// treat them as local `file:///path` URIs.
+#[must_use]
+pub fn normalize_file_uri(uri: &str) -> String {
+    if let Some(after_scheme) = uri.strip_prefix("file://")
+        && !after_scheme.starts_with('/')
+        && let Some(slash_idx) = after_scheme.find('/')
+    {
+        return format!("file://{}", &after_scheme[slash_idx..]);
+    }
+    uri.to_string()
+}
+
+/// Resolves a matched terminal path (supporting `~`, `~/`, `./`, `../`, `/`, relative
+/// paths, and optional `:line` or `:line:col` suffixes) against `working_dir`
+/// (and its ancestor directories or `$HOME`) if the target exists on disk.
+///
+/// Must **never** be called during `view` or pointer hover motion — strictly on explicit
+/// `Ctrl+Click` or right-click menu construction (0 Hz / zero-I/O hover discipline).
+#[must_use]
+pub fn resolve_local_path(
+    raw_match: &str,
+    working_dir: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+
+    fn strip_line_col(s: &str) -> &str {
+        if let Some((before, last)) = s.rsplit_once(':')
+            && !last.is_empty()
+            && last.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let Some((before2, mid)) = before.rsplit_once(':')
+                && !mid.is_empty()
+                && mid.bytes().all(|b| b.is_ascii_digit())
+            {
+                return before2;
+            }
+            return before;
+        }
+        s
+    }
+
+    let path_str = if Path::new(raw_match).exists() {
+        raw_match
+    } else {
+        strip_line_col(raw_match)
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+
+    let canonicalize_existing = |candidate: PathBuf| -> Option<PathBuf> {
+        candidate
+            .exists()
+            .then(|| candidate.canonicalize().unwrap_or(candidate))
+    };
+
+    if path_str == "~" || path_str == "~/" {
+        let home = std::env::var("HOME").ok()?;
+        return canonicalize_existing(PathBuf::from(home));
+    }
+
+    if let Some(rest) = path_str.strip_prefix("~/") {
+        let home = std::env::var("HOME").ok()?;
+        return canonicalize_existing(PathBuf::from(home).join(rest));
+    }
+
+    if path_str.starts_with('/') {
+        return canonicalize_existing(PathBuf::from(path_str));
+    }
+
+    if let Some(cwd) = working_dir {
+        let normalized_cwd = normalize_file_uri(cwd);
+        let clean_cwd = normalized_cwd
+            .strip_prefix("file://")
+            .unwrap_or(&normalized_cwd);
+        if !clean_cwd.is_empty() {
+            let cwd_path = Path::new(clean_cwd);
+            for ancestor in cwd_path.ancestors() {
+                if let Some(found) = canonicalize_existing(ancestor.join(path_str)) {
+                    return Some(found);
                 }
-
-                popover_clone.set_autohide(!is_hover);
-                if !is_hover {
-                    is_pinned_clone.set(true);
-                }
-
-                popover_clone.set_pointing_to(Some(&rect));
-                popover_clone.popup();
-
-                *pending_task_clone.borrow_mut() = None;
-
-                gtk::glib::ControlFlow::Break
-            });
-
-        *self.pending_task.borrow_mut() = Some(task_id);
-    }
-
-    pub fn hide_preview_if_not_pinned(&self) {
-        if !self.is_pinned.get() {
-            self.cancel_hide();
-
-            let popover_clone = self.popover.clone();
-            let active_uri_clone = self.active_uri.clone();
-            let picture_clone = self.picture.clone();
-            let video_stream_clone = self.video_stream.clone();
-            let hide_task_clone = self.hide_task.clone();
-
-            let task_id =
-                gtk::glib::timeout_add_local(std::time::Duration::from_millis(150), move || {
-                    *active_uri_clone.borrow_mut() = None;
-                    popover_clone.popdown();
-                    picture_clone.set_file(None::<&gtk::gio::File>);
-                    video_stream_clone.set_file(None::<&gtk::gio::File>);
-                    *hide_task_clone.borrow_mut() = None;
-                    gtk::glib::ControlFlow::Break
-                });
-            *self.hide_task.borrow_mut() = Some(task_id);
+            }
         }
     }
 
-    pub fn hide_preview(&self) {
-        self.cancel_pending();
-        self.cancel_hide();
-        *self.active_uri.borrow_mut() = None;
-        self.popover.popdown();
-        self.picture.set_file(None::<&gtk::gio::File>);
-        self.video_stream.set_file(None::<&gtk::gio::File>);
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+        && let Some(found) = canonicalize_existing(PathBuf::from(home).join(path_str))
+    {
+        return Some(found);
     }
 
-    fn cancel_pending(&self) {
-        if let Some(source_id) = self.pending_task.borrow_mut().take() {
-            source_id.remove();
-        }
-    }
-
-    fn cancel_hide(&self) {
-        if let Some(source_id) = self.hide_task.borrow_mut().take() {
-            source_id.remove();
-        }
-    }
+    canonicalize_existing(PathBuf::from(path_str))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MediaKind, classify_media_uri};
+    use super::fit_size;
 
     #[test]
-    fn classify_media_uri_handles_case_quotes_and_queries() {
-        assert_eq!(
-            classify_media_uri("file:///tmp/photo.PNG"),
-            Some(MediaKind::Image)
-        );
-        assert_eq!(
-            classify_media_uri("'https://example.com/clip.webm?token=1#t=2'"),
-            Some(MediaKind::Video)
-        );
-        assert_eq!(classify_media_uri("file:///tmp/archive.tar.gz"), None);
+    fn pictures_shrink_to_the_limits_and_never_grow() {
+        assert_eq!(fit_size([1200, 600], (300.0, 200.0)), (300.0, 150.0));
+        assert_eq!(fit_size([400, 800], (300.0, 200.0)), (100.0, 200.0));
+        assert_eq!(fit_size([64, 32], (300.0, 200.0)), (64.0, 32.0));
     }
 }

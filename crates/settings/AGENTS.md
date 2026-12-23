@@ -1,0 +1,21 @@
+# Settings Crate (`boxxy-settings`)
+
+## Responsibility
+`Settings` (`settings.json`) and `AppState` (`state.json`): loading, migration, caching, saving and change events. Also Vibe Mode folder checks and the files Boxxy writes on startup. It has no UI, because `boxxy-agent` depends on it. The Preferences dialog is in `boxxy-preferences`.
+
+## Module Layout
+All modules are private; import everything as `boxxy_settings::Name`.
+- **`src/types.rs`**: `CursorShape`, `ImagePreviewTrigger`, `PaneMoveHandleMode`, `Currency`, `ColorScheme`, `UserProfile`, `PerShaderConfig`, and `ModelConfigState`.
+- **`src/settings.rs`**: The `Settings` struct, its defaults, `from_json_migrated` (GTK/Adwaita themes, old shader lists), `differs_for_agent`, and `is_dir_vibe_trusted`.
+- **`src/store.rs`**: `SETTINGS_CACHE`, `SETTINGS_EVENT_BUS`, `Settings::{init, load, reload, update, preview, save, notify_changed}`, atomic `.tmp` + `rename` writes, telemetry/broadcast preference sync, and the first-boot marker.
+- **`src/model_state.rs`**: What is in effect: API keys (`ENV_API_KEYS`, environment, OAuth) and models (`resolve_character_model`, `resolve_model_state`, the reasons for broken models).
+- **`src/app_state.rs`**: `AppState` (window size, sidebar, interface font).
+- **`src/vibe.rs`**: `normalize_vibe_dir_path` and `validate_vibe_trusted_dir` (rejecting `/`, system directories, bare `$HOME` and ancestors, sensitive credential directories, and Boxxy's own config directory).
+- **`src/seed.rs`**: Files Boxxy writes on startup and after a reset: `BLACKLIST.md`, the bundled skills and the Nautilus extension (`Settings::ensure_claw_skills`, `ensure_blacklist_file`, `Settings::sync_nautilus_extension`). They block on the disk.
+
+## Key Invariants
+1. **No UI:** Never depend on Rune or a crate with UI, not even behind a Cargo feature. `crates/boxxy_agent/tests/no_ui.rs` checks it. `Settings` stores ids and values; the UI turns them into colours, a `Kit` or a shader.
+2. **Built-in Shaders:** `BUNDLED_SHADER_IDS` repeats the ids of `boxxy-shaders`, which must not be a dependency. A test in `boxxy-preferences` compares the two, so change both together.
+3. **One Cache per Process:** `Settings::load()` reads `ArcSwap<Settings>` without locking. `Settings::update(|s| ...)` skips no-op writes, persists atomically via a PID+generation-stamped `.tmp` + `rename`, syncs the `boxxy-telemetry` and `boxxy-broadcast` opt-in state, and broadcasts once on `SETTINGS_EVENT_BUS`. `Settings::preview` changes memory only.
+4. **Old Files Keep Loading:** Legacy `settings.json` files carrying `"app_theme_mode": "default_gtk"` or `"app_theme_id": "system-*"` migrate on load to `"boxxy-dark"` / `"boxxy-light"` (with `follow_system_scheme: true` for `"system-follow"` or the `Default` color scheme).
+5. **Zero Blocking UI I/O:** Callers never trigger disk reloads inside Rune `view` or `poll`.

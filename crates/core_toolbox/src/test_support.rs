@@ -233,7 +233,9 @@ impl ApprovalHandler for MockApproval {
         previous_content: Option<String>,
         new_content_hash: u64,
     ) {
-        self.read_hashes.lock().insert(path.clone(), new_content_hash);
+        self.read_hashes
+            .lock()
+            .insert(path.clone(), new_content_hash);
         self.snapshots
             .lock()
             .push((path, previous_content, new_content_hash));

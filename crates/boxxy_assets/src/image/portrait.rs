@@ -215,7 +215,13 @@ mod tests {
         assert_eq!(decoded.width, AVATAR_SIZE);
         assert_eq!(decoded.height, AVATAR_SIZE);
         let center_idx = ((AVATAR_SIZE / 2 * AVATAR_SIZE + AVATAR_SIZE / 2) * 4) as usize;
-        assert!(decoded.rgba[center_idx] > 200, "expected red channel dominant");
-        assert!(decoded.rgba[center_idx + 2] < 60, "expected blue channel low");
+        assert!(
+            decoded.rgba[center_idx] > 200,
+            "expected red channel dominant"
+        );
+        assert!(
+            decoded.rgba[center_idx + 2] < 60,
+            "expected blue channel low"
+        );
     }
 }

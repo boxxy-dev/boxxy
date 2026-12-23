@@ -246,20 +246,18 @@ impl ClawSession {
                         .collect();
 
                     if switched_character && !rows.is_empty() {
-                        let old_pretty =
-                            crate::engine::session::roundtable::resolve_host_speaker(
-                                &prev_char_id,
-                                &prev_name,
-                                &registry,
-                            )
-                            .display_name;
-                        let new_pretty =
-                            crate::engine::session::roundtable::resolve_host_speaker(
-                                &self.character_id,
-                                &self.name,
-                                &registry,
-                            )
-                            .display_name;
+                        let old_pretty = crate::engine::session::roundtable::resolve_host_speaker(
+                            &prev_char_id,
+                            &prev_name,
+                            &registry,
+                        )
+                        .display_name;
+                        let new_pretty = crate::engine::session::roundtable::resolve_host_speaker(
+                            &self.character_id,
+                            &self.name,
+                            &registry,
+                        )
+                        .display_name;
                         let switch_text = format!("Character Switch: {old_pretty} → {new_pretty}");
                         let already_appended = matches!(
                             rows.last(),
@@ -283,8 +281,9 @@ impl ClawSession {
                             .iter()
                             .rev()
                             .find_map(|r| {
-                                r.usage()
-                                    .map(boxxy_claw_protocol::UsageWrapper::effective_context_tokens)
+                                r.usage().map(
+                                    boxxy_claw_protocol::UsageWrapper::effective_context_tokens,
+                                )
                             })
                             .filter(|&c| c > 0)
                     {
@@ -325,7 +324,7 @@ impl ClawSession {
                     )
                     .await;
 
-                let settings = boxxy_preferences::Settings::load();
+                let settings = boxxy_settings::Settings::load();
                 let resolved_claw_model = settings.resolve_character_model(&self.character_id);
                 let context_window = boxxy_ai_core::model_context_window_with_endpoints(
                     &resolved_claw_model,
@@ -475,7 +474,7 @@ impl ClawSession {
             .register_pane_tx(new_pane_id.clone(), self.tx_self.clone())
             .await;
 
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let resolved_claw_model = settings.resolve_character_model(&character_id);
         let context_window = boxxy_ai_core::model_context_window_with_endpoints(
             &resolved_claw_model,

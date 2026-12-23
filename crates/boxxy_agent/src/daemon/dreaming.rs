@@ -20,9 +20,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, RwLock, watch};
 
 use boxxy_claw::engine::summarization::{DREAM_CONFIG_FAULT_KEY, classify_dreams_model_error};
-use boxxy_claw_protocol::{
-    DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
-};
+use boxxy_claw_protocol::{DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget};
 use zbus::Connection;
 
 /// One of these snapshots what the daemon is currently doing with its
@@ -200,7 +198,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
             loop {
                 tick.tick().await;
 
-                let settings = boxxy_preferences::Settings::load();
+                let settings = boxxy_settings::Settings::load();
                 if !settings.enable_auto_dreaming {
                     notifications.clear_fault(DREAM_CONFIG_FAULT_KEY);
                     status_task.set(DreamStatus::Disabled).await;
@@ -281,7 +279,7 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
 
 async fn run_one_cycle(
     db: &boxxy_db::Db,
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     ipc_keys: &std::collections::HashMap<String, String>,
     ipc_ollama: &str,
 ) -> anyhow::Result<()> {
@@ -405,7 +403,9 @@ mod tests {
                     }
                 });
 
-                ticking_rx.await.expect("dream thread entered interval loop");
+                ticking_rx
+                    .await
+                    .expect("dream thread entered interval loop");
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 handle.shutdown().await;
             });

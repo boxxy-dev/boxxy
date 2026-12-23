@@ -12,10 +12,8 @@
 
 use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent, ClawMessage};
 use boxxy_db::store::Store;
-use boxxy_model_selection::{
-    CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint,
-};
-use boxxy_preferences::Settings;
+use boxxy_models::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use scenario_runner::{MockLlmServer, MockStep, TestWorkspace, TurnGate};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -231,7 +229,9 @@ async fn mid_turn_tool_salvage_across_rejection_sleep_and_file_delete_undo_workf
         "expected /undo to restore file deleted via file_delete, got: {undo_notice}"
     );
     assert_eq!(
-        ws.read_file("src/obsolete.rs").await.expect("restored file"),
+        ws.read_file("src/obsolete.rs")
+            .await
+            .expect("restored file"),
         obsolete_src
     );
 
@@ -466,9 +466,8 @@ async fn small_context_window_threshold_and_few_turn_high_pressure_compaction_wo
         .await;
 
     for turn_num in 1..=8 {
-        small_llm.push_step(
-            MockStep::text(format!("Light turn {turn_num} ok.")).with_usage(3_900, 100),
-        );
+        small_llm
+            .push_step(MockStep::text(format!("Light turn {turn_num} ok.")).with_usage(3_900, 100));
     }
 
     for turn_num in 1..=8 {
@@ -509,15 +508,11 @@ async fn small_context_window_threshold_and_few_turn_high_pressure_compaction_wo
 
     small_llm.push_steps([
         // Exchange 1 (multi-tool loop reading `src/alpha.rs` and `src/beta.rs`):
-        MockStep::tool_call("file_read", &json!({ "path": "src/alpha.rs" }))
-            .with_usage(4_000, 100),
-        MockStep::tool_call("file_read", &json!({ "path": "src/beta.rs" }))
-            .with_usage(6_500, 100),
-        MockStep::text("Exchange 1 complete: audited alpha.rs and beta.rs.")
-            .with_usage(7_500, 200),
+        MockStep::tool_call("file_read", &json!({ "path": "src/alpha.rs" })).with_usage(4_000, 100),
+        MockStep::tool_call("file_read", &json!({ "path": "src/beta.rs" })).with_usage(6_500, 100),
+        MockStep::text("Exchange 1 complete: audited alpha.rs and beta.rs.").with_usage(7_500, 200),
         // Exchange 2:
-        MockStep::text("Exchange 2 complete: verified module boundaries.")
-            .with_usage(10_000, 200),
+        MockStep::text("Exchange 2 complete: verified module boundaries.").with_usage(10_000, 200),
         // Exchange 3: reaches `14,300 + 200 = 14,500` tokens (`90.6% >= 85%` of `16,000` with only 3 exchanges!):
         MockStep::text("Exchange 3 high pressure triggers fallback safe exchange cut.")
             .with_usage(14_300, 200),

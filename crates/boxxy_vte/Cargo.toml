@@ -2,7 +2,7 @@
 name = "boxxy-vte"
 version.workspace = true
 edition = "2024"
-description = "A pure-Rust, lock-free, async-first ANSI terminal emulator widget for GTK4"
+description = "A pure-Rust, lock-free, async-first ANSI/Kitty terminal emulator engine and Rune GPU surface"
 license = "Apache-2.0"
 
 [features]
@@ -10,14 +10,14 @@ default = ["serde"]
 serde = ["dep:serde", "bitflags/serde"]
 
 [dependencies]
-gtk4 = { workspace = true }
-glib = { workspace = true }
+boxxy-keybindings = { workspace = true }
+rune = { workspace = true }
 log = { workspace = true }
 regex = { workspace = true }
 libc = { workspace = true }
 async-channel = { workspace = true }
 
-# vte dependencies
+# vte engine dependencies
 base64 = { workspace = true }
 bitflags = { workspace = true }
 regex-automata = { workspace = true, features = ["unicode-word-boundary"] }

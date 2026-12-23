@@ -1,54 +1,53 @@
 [package]
+name = "boxxy-window"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 description.workspace = true
 license.workspace = true
-name = "boxxy-window"
 
 [features]
-disable-self-update = ["boxxy-sys-utils/disable-self-update"]
+default = []
+disable-self-update = []
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
-boxxy-terminal = { path = "../terminal" }
-boxxy-sys-utils.workspace = true
-boxxy-preferences = { path = "../preferences" }
-boxxy-keybindings = { path = "../keybindings" }
-boxxy-themes = { path = "../themes" }
-boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
-boxxy-claw-ui = { path = "../boxxy_claw_ui" }
-boxxy-core-widgets.workspace = true
-boxxy-bookmarks = { path = "../boxxy_bookmarks" }
-boxxy-model-selection = { path = "../model_selection" }
-boxxy-command-palette = { path = "../command_palette" }
-boxxy-broadcast.workspace = true
+boxxy-agent = { path = "../boxxy_agent" }
 boxxy-asset-updater.workspace = true
+boxxy-assets.workspace = true
+boxxy-bookmarks.workspace = true
+boxxy-broadcast.workspace = true
+boxxy-claw-protocol.workspace = true
+boxxy-claw-ui.workspace = true
+boxxy-claw-widget.workspace = true
+boxxy-core-widgets.workspace = true
+boxxy-gpa.workspace = true
+boxxy-keybindings.workspace = true
+boxxy-preferences.workspace = true
+boxxy-settings.workspace = true
 boxxy-store.workspace = true
+boxxy-sys-utils.workspace = true
+boxxy-terminal.workspace = true
+boxxy-themes.workspace = true
 boxxy-viewer.workspace = true
-parking_lot.workspace = true
+boxxy-vte.workspace = true
 chrono.workspace = true
-anyhow.workspace = true
-async-channel.workspace = true
-futures-util.workspace = true
-tokio.workspace = true
-uuid.workspace = true
-serde.workspace = true
+flate2.workspace = true
 log.workspace = true
 reqwest.workspace = true
-self_update.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+rune-media-av.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 sha2.workspace = true
-gstreamer.workspace = true
-rand.workspace = true
-zbus = { workspace = true }
-home = { workspace = true }
+tar.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
-tar.workspace = true
-flate2.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

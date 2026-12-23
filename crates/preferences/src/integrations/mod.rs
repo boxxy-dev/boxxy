@@ -1,3 +1,8 @@
+//! One-click GNOME integrations: the GNOME MCP Server and the GNOME Shell Companion.
+//!
+//! [`run`] does the work of one button press on the Tokio runtime. [`IntegrationRow`] is what the
+//! Preferences row shows, and changes only through its methods.
+
 mod github;
 mod gnome_companion;
 mod gnome_mcp;
@@ -5,891 +10,554 @@ mod gnome_mcp;
 pub use gnome_companion::{GNOME_COMPANION_PROVIDER_ID, GnomeCompanionProvider};
 pub use gnome_mcp::{GNOME_MCP_PROVIDER_ID, GnomeMcpProvider};
 
-use crate::config::Settings;
-use crate::ui_utils::{PageHooks, SearchRow, open_uri, show_toast};
-use adw::prelude::*;
-use boxxy_asset_updater::AssetUpdateService;
-use gtk4 as gtk;
-use gtk4::glib;
-use libadwaita as adw;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use boxxy_asset_updater::{AssetKey, AssetUpdateService};
+use boxxy_settings::Settings;
+use gnome_companion::ExtensionState;
+use gnome_mcp::McpRegistrationState;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-const DEFAULT_MCP_SUBTITLE: &str = "Control GNOME windows, workspaces, settings, media, and apps from Claw via MCP and the companion Shell extension.";
-const DEFAULT_COMPANION_SUBTITLE: &str = "Top-bar indicator for boxxy-agent, detached background shells, pending reminders, and AI character shortcuts.";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Integration {
+    GnomeMcp,
+    GnomeCompanion,
+}
 
-enum McpActionMode {
-    Install,
+impl Integration {
+    pub const ALL: [Self; 2] = [Self::GnomeMcp, Self::GnomeCompanion];
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::GnomeMcp => "GNOME MCP Server",
+            Self::GnomeCompanion => "GNOME Shell Companion",
+        }
+    }
+
+    #[must_use]
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::GnomeMcp => {
+                "Control GNOME windows, workspaces, settings, media, and apps from Claw via MCP and the companion Shell extension."
+            }
+            Self::GnomeCompanion => {
+                "Top-bar indicator for boxxy-agent, detached background shells, pending reminders, and AI character shortcuts."
+            }
+        }
+    }
+
+    fn asset_key(self) -> AssetKey {
+        match self {
+            Self::GnomeMcp => GnomeMcpProvider::asset_key(),
+            Self::GnomeCompanion => GnomeCompanionProvider::asset_key(),
+        }
+    }
+}
+
+/// A newer version, with the release it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegrationUpdate {
+    pub commit: String,
+    release: Value,
+}
+
+/// What is on this computer. Reading it never uses the network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IntegrationStatus {
+    pub installed: bool,
+    /// Installed but switched off, so the row offers to enable it.
+    pub can_enable: bool,
+    version: Option<String>,
+    commit: Option<String>,
+    state: &'static str,
+}
+
+impl From<gnome_mcp::LocalGnomeMcpStatus> for IntegrationStatus {
+    fn from(local: gnome_mcp::LocalGnomeMcpStatus) -> Self {
+        Self {
+            installed: local.is_installed(),
+            can_enable: local.is_installed() && local.mcp_state != McpRegistrationState::Enabled,
+            version: local.version_label.map(|v| format!("v{v}")),
+            commit: local.commit,
+            state: match local.mcp_state {
+                McpRegistrationState::Enabled => "MCP server and Shell extension enabled.",
+                McpRegistrationState::Disabled => {
+                    "MCP server is currently disabled in MCP settings."
+                }
+                McpRegistrationState::NotConfigured => "Not yet added to Boxxy MCP settings.",
+            },
+        }
+    }
+}
+
+impl From<gnome_companion::LocalCompanionStatus> for IntegrationStatus {
+    fn from(local: gnome_companion::LocalCompanionStatus) -> Self {
+        Self {
+            installed: local.is_installed(),
+            can_enable: local.can_manual_enable(),
+            version: local.version_label.or_else(|| local.commit.clone()),
+            commit: local.commit,
+            state: match local.state {
+                ExtensionState::Enabled { active: true } => "Extension enabled and active.",
+                ExtensionState::Enabled { active: false } => {
+                    "Extension enabled (log out and back in on Wayland if not yet active)."
+                }
+                ExtensionState::Disabled => "Extension is currently disabled.",
+                ExtensionState::NeedsRelogin => {
+                    "Log out and back in on Wayland so GNOME Shell activates the extension."
+                }
+                ExtensionState::OutOfDate => {
+                    "Incompatible with the running GNOME Shell version (requires GNOME 51+)."
+                }
+                ExtensionState::Error => "Extension reported a load error in GNOME Shell.",
+                ExtensionState::NotInstalled => "",
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IntegrationJob {
+    /// Looks at this computer only.
+    Probe,
     CheckForUpdates,
-    UpdateNow(gnome_mcp::NightlyReleaseAsset),
+    /// Installs the newest version, or this one.
+    Install(Option<IntegrationUpdate>),
+    Enable,
 }
 
-enum McpInstallUiMsg {
-    Progress(gnome_mcp::ProgressStep),
-    Finished {
-        was_update: bool,
-        result: Result<gnome_mcp::InstallOutcome, String>,
-    },
+/// What a job learned about newer versions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Newer {
+    #[default]
+    NotChecked,
+    UpToDate,
+    Found(IntegrationUpdate),
 }
 
-#[derive(Clone)]
-struct GnomeMcpController {
-    group: adw::PreferencesGroup,
-    row: adw::ActionRow,
-    spinner: adw::Spinner,
-    enable_btn: gtk::Button,
-    action_btn: gtk::Button,
-    in_flight: Rc<Cell<bool>>,
-    up_to_date_verified: Rc<Cell<bool>>,
-    local_status: Rc<RefCell<gnome_mcp::LocalGnomeMcpStatus>>,
-    action_mode: Rc<RefCell<McpActionMode>>,
+/// The result of a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IntegrationResult {
+    probe: bool,
+    status: Option<IntegrationStatus>,
+    newer: Newer,
+    /// Tells the user how it went.
+    pub notice: Option<String>,
 }
 
-impl GnomeMcpController {
-    fn setup(builder: &gtk::Builder, group: &adw::PreferencesGroup) -> (Self, SearchRow) {
-        let row: adw::ActionRow = builder.object("gnome_mcp_row").unwrap();
-        let spinner: adw::Spinner = builder.object("gnome_mcp_spinner").unwrap();
-        let enable_btn: gtk::Button = builder.object("gnome_mcp_enable_btn").unwrap();
-        let action_btn: gtk::Button = builder.object("gnome_mcp_action_btn").unwrap();
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Busy {
+    button: &'static str,
+    step: &'static str,
+}
 
-        row.set_use_markup(false);
+/// A row of Preferences → Desktop Integrations.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IntegrationRow {
+    status: IntegrationStatus,
+    update: Option<IntegrationUpdate>,
+    up_to_date: bool,
+    busy: Option<Busy>,
+}
 
-        let search_row = SearchRow::new(
-            &row,
-            "gnome mcp server desktop integration shell extension bridge windows workspaces install update",
-        );
-
-        let initial_status = gnome_mcp::LocalGnomeMcpStatus {
-            binary_path: None,
-            version_label: None,
-            commit: None,
-            published_at: None,
-            mcp_state: gnome_mcp::classify_mcp_registration(&Settings::load().mcp_servers),
-        };
-
-        let ctrl = Self {
-            group: group.clone(),
-            row,
-            spinner,
-            enable_btn,
-            action_btn,
-            in_flight: Rc::new(Cell::new(false)),
-            up_to_date_verified: Rc::new(Cell::new(false)),
-            local_status: Rc::new(RefCell::new(initial_status)),
-            action_mode: Rc::new(RefCell::new(McpActionMode::Install)),
-        };
-
-        ctrl.wire_signals();
-        ctrl.refresh_local_async();
-        (ctrl, search_row)
+impl IntegrationRow {
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        self.busy.is_some()
     }
 
-    fn format_installed_subtitle(
-        status: &gnome_mcp::LocalGnomeMcpStatus,
-        verified_up_to_date: bool,
-    ) -> String {
-        let prefix = if verified_up_to_date {
-            "Up to date"
-        } else {
-            "Installed"
-        };
-        let ver_part = status
-            .version_label
-            .as_deref()
-            .map_or_else(String::new, |v| format!(" (v{v})"));
-
-        let mcp_suffix = match status.mcp_state {
-            gnome_mcp::McpRegistrationState::Enabled => "MCP server and Shell extension enabled.",
-            gnome_mcp::McpRegistrationState::Disabled => {
-                "MCP server is currently disabled in MCP settings."
-            }
-            gnome_mcp::McpRegistrationState::NotConfigured => {
-                "Not yet added to Boxxy MCP settings."
-            }
-        };
-        format!("{prefix}{ver_part} — {mcp_suffix}")
+    /// Whether the main button installs something.
+    #[must_use]
+    pub const fn offers_install(&self) -> bool {
+        !self.status.installed || self.update.is_some()
     }
 
-    fn apply_idle_ui(&self) {
-        self.in_flight.set(false);
-        self.spinner.set_visible(false);
-        self.action_btn.set_visible(true);
-        self.action_btn.set_sensitive(true);
+    #[must_use]
+    pub const fn can_enable(&self) -> bool {
+        self.status.can_enable && !self.is_busy()
+    }
 
-        let status = self.local_status.borrow().clone();
-        if !status.is_installed() {
-            *self.action_mode.borrow_mut() = McpActionMode::Install;
-            self.up_to_date_verified.set(false);
-            self.row.set_subtitle(DEFAULT_MCP_SUBTITLE);
-            self.enable_btn.set_visible(false);
-            self.action_btn.set_label("Install");
-            self.action_btn.add_css_class("suggested-action");
-            return;
+    #[must_use]
+    pub fn button_label(&self) -> &'static str {
+        match &self.busy {
+            Some(busy) => busy.button,
+            None if !self.status.installed => "Install",
+            None if self.update.is_some() => "Update",
+            None => "Check for Updates",
         }
+    }
 
-        let needs_mcp_enable = status.mcp_state != gnome_mcp::McpRegistrationState::Enabled;
-        self.enable_btn.set_visible(needs_mcp_enable);
-        self.enable_btn.set_sensitive(true);
-
-        let pending_update = match &*self.action_mode.borrow() {
-            McpActionMode::UpdateNow(asset) => Some(asset.clone()),
-            McpActionMode::Install | McpActionMode::CheckForUpdates => None,
-        };
-
-        if let Some(asset) = pending_update {
-            self.row.set_subtitle(&format!(
+    #[must_use]
+    pub fn subtitle(&self, integration: Integration) -> String {
+        if let Some(busy) = &self.busy {
+            return busy.step.to_string();
+        }
+        if !self.status.installed {
+            return integration.description().to_string();
+        }
+        if let Some(update) = &self.update {
+            return format!(
                 "Update available (nightly {}) — click Update to install.",
-                asset.commit
-            ));
-            self.action_btn.set_label("Update");
-            self.action_btn.add_css_class("suggested-action");
-        } else {
-            *self.action_mode.borrow_mut() = McpActionMode::CheckForUpdates;
-            self.row.set_subtitle(&Self::format_installed_subtitle(
-                &status,
-                self.up_to_date_verified.get(),
-            ));
-            self.action_btn.set_label("Check for Updates");
-            self.action_btn.remove_css_class("suggested-action");
+                update.commit
+            );
         }
-    }
-
-    fn set_busy_ui(&self, button_label: &str, subtitle: &str) {
-        self.in_flight.set(true);
-        self.spinner.set_visible(true);
-        self.enable_btn.set_visible(false);
-        self.action_btn.set_sensitive(false);
-        self.action_btn.set_label(button_label);
-        self.row.set_subtitle(subtitle);
-    }
-
-    fn refresh_local_async(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let settings = Settings::load();
-            let probed = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_mcp::probe_local_status(&settings).await })
-                .await;
-            if let Ok(status) = probed
-                && !this.in_flight.get()
-            {
-                if !status.is_installed() {
-                    *this.action_mode.borrow_mut() = McpActionMode::Install;
-                } else if let Some(pending) = AssetUpdateService::try_global()
-                    .and_then(|svc| svc.pending_update_for(&GnomeMcpProvider::asset_key()))
-                    && let Ok(asset) = serde_json::from_value::<gnome_mcp::NightlyReleaseAsset>(
-                        pending.provider_payload,
-                    )
-                    && !status
-                        .commit
-                        .as_deref()
-                        .is_some_and(|c| github::commits_match(c, &asset.commit))
-                {
-                    *this.action_mode.borrow_mut() = McpActionMode::UpdateNow(asset);
-                }
-                *this.local_status.borrow_mut() = status;
-                this.apply_idle_ui();
-            }
-        });
-    }
-
-    fn start_install_or_update(
-        &self,
-        known_asset: Option<gnome_mcp::NightlyReleaseAsset>,
-        is_update: bool,
-    ) {
-        if self.in_flight.get() {
-            return;
-        }
-        let busy_label = if is_update {
-            "Updating…"
-        } else {
-            "Installing…"
-        };
-        let initial_sub = if known_asset.is_some() {
-            gnome_mcp::ProgressStep::DownloadingArchive.subtitle()
-        } else {
-            gnome_mcp::ProgressStep::FetchingRelease.subtitle()
-        };
-        self.set_busy_ui(busy_label, initial_sub);
-
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<McpInstallUiMsg>();
-        let tx_progress = tx.clone();
-
-        boxxy_sys_utils::runtime().spawn(async move {
-            let res = gnome_mcp::install_or_update_nightly(known_asset, move |step| {
-                let _ = tx_progress.send(McpInstallUiMsg::Progress(step));
-            })
-            .await;
-            let _ = tx.send(McpInstallUiMsg::Finished {
-                was_update: is_update,
-                result: res,
-            });
-        });
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            while let Some(msg) = rx.recv().await {
-                match msg {
-                    McpInstallUiMsg::Progress(step) => {
-                        this.row.set_subtitle(step.subtitle());
-                    }
-                    McpInstallUiMsg::Finished { was_update, result } => {
-                        match result {
-                            Ok(outcome) => {
-                                *this.action_mode.borrow_mut() = McpActionMode::CheckForUpdates;
-                                this.up_to_date_verified.set(true);
-                                *this.local_status.borrow_mut() = outcome.status;
-                                this.apply_idle_ui();
-                                if let Some(svc) = AssetUpdateService::try_global() {
-                                    svc.notify_asset_mutated(&GnomeMcpProvider::asset_key());
-                                }
-
-                                let action_word = if was_update { "updated" } else { "installed" };
-                                if outcome.bridge_active || (was_update && !outcome.extension_changed) {
-                                    show_toast(
-                                        &this.group,
-                                        &format!("GNOME MCP Server {action_word} and enabled."),
-                                    );
-                                } else {
-                                    show_toast(
-                                        &this.group,
-                                        &format!(
-                                            "GNOME MCP Server {action_word} and enabled. On GNOME Wayland, log out once so GNOME Shell loads the new extension."
-                                        ),
-                                    );
-                                }
-                            }
-                            Err(err) => {
-                                this.apply_idle_ui();
-                                show_toast(
-                                    &this.group,
-                                    &format!("GNOME MCP Server setup failed: {err}"),
-                                );
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-        });
-    }
-
-    fn start_check_for_updates(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        self.set_busy_ui("Checking…", "Checking GitHub for gnome-mcp-server updates…");
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let settings = Settings::load();
-            let res = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_mcp::check_for_updates(&settings).await })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(std::convert::identity);
-
-            match res {
-                Ok(gnome_mcp::UpdateCheckOutcome::NotInstalled) => {
-                    this.local_status.borrow_mut().binary_path = None;
-                    *this.action_mode.borrow_mut() = McpActionMode::Install;
-                    this.apply_idle_ui();
-                    show_toast(&this.group, "GNOME MCP Server is not installed.");
-                }
-                Ok(gnome_mcp::UpdateCheckOutcome::UpToDate(status)) => {
-                    *this.local_status.borrow_mut() = status;
-                    *this.action_mode.borrow_mut() = McpActionMode::CheckForUpdates;
-                    this.up_to_date_verified.set(true);
-                    this.apply_idle_ui();
-                    if let Some(svc) = AssetUpdateService::try_global() {
-                        svc.notify_asset_mutated(&GnomeMcpProvider::asset_key());
-                    }
-                    show_toast(&this.group, "GNOME MCP Server is already up to date.");
-                }
-                Ok(gnome_mcp::UpdateCheckOutcome::UpdateAvailable { local, remote }) => {
-                    let sha = remote.commit.clone();
-                    *this.local_status.borrow_mut() = local;
-                    *this.action_mode.borrow_mut() = McpActionMode::UpdateNow(remote);
-                    this.up_to_date_verified.set(false);
-                    this.apply_idle_ui();
-                    show_toast(
-                        &this.group,
-                        &format!("New GNOME MCP Server nightly available ({sha})."),
-                    );
-                }
-                Err(err) => {
-                    this.apply_idle_ui();
-                    show_toast(&this.group, &format!("Update check failed: {err}"));
-                }
-            }
-        });
-    }
-
-    fn start_enable_existing(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        let Some(bin_path) = self.local_status.borrow().binary_path.clone() else {
-            return;
-        };
-        self.set_busy_ui(
-            "Enabling…",
-            "Enabling GNOME MCP Server and companion Shell extension…",
-        );
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let res = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_mcp::enable_existing_installation(bin_path).await })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(std::convert::identity);
-
-            match res {
-                Ok(outcome) => {
-                    *this.local_status.borrow_mut() = outcome.status;
-                    this.apply_idle_ui();
-                    show_toast(&this.group, "GNOME MCP Server enabled in Boxxy.");
-                }
-                Err(err) => {
-                    this.apply_idle_ui();
-                    show_toast(
-                        &this.group,
-                        &format!("Failed enabling GNOME MCP Server: {err}"),
-                    );
-                }
-            }
-        });
-    }
-
-    fn wire_signals(&self) {
-        {
-            let this = self.clone();
-            self.action_btn.connect_clicked(move |_| {
-                if this.in_flight.get() {
-                    return;
-                }
-                let next_op = match &*this.action_mode.borrow() {
-                    McpActionMode::Install => (true, None, false),
-                    McpActionMode::CheckForUpdates => (false, None, false),
-                    McpActionMode::UpdateNow(asset) => (true, Some(asset.clone()), true),
-                };
-                if next_op.0 {
-                    this.start_install_or_update(next_op.1, next_op.2);
-                } else {
-                    this.start_check_for_updates();
-                }
-            });
-        }
-
-        {
-            let this = self.clone();
-            self.enable_btn.connect_clicked(move |_| {
-                this.start_enable_existing();
-            });
-        }
-
-        // Refresh local disk/settings installation state when the row maps (never performs
-        // automatic network update checks).
-        {
-            let this = self.clone();
-            self.row.connect_map(move |_| {
-                this.refresh_local_async();
-            });
-        }
-    }
-
-    fn sync_settings(&self, settings: &Settings) {
-        if self.in_flight.get() {
-            return;
-        }
-        let next_mcp_state = gnome_mcp::classify_mcp_registration(&settings.mcp_servers);
-        let changed = {
-            let mut st = self.local_status.borrow_mut();
-            if st.mcp_state == next_mcp_state {
-                false
+        let version = self.status.version.as_deref();
+        format!(
+            "{}{} — {}",
+            if self.up_to_date {
+                "Up to date"
             } else {
-                st.mcp_state = next_mcp_state;
-                true
-            }
-        };
-        if changed {
-            self.apply_idle_ui();
-        }
-    }
-}
-
-#[allow(clippy::large_enum_variant)]
-enum CompanionActionMode {
-    Install,
-    CheckForUpdates,
-    UpdateNow(gnome_companion::NightlyReleaseAsset),
-}
-
-enum CompanionInstallUiMsg {
-    Progress(gnome_companion::ProgressStep),
-    Finished {
-        was_update: bool,
-        result: Result<gnome_companion::InstallOutcome, String>,
-    },
-}
-
-#[derive(Clone)]
-struct GnomeCompanionController {
-    group: adw::PreferencesGroup,
-    row: adw::ActionRow,
-    spinner: adw::Spinner,
-    enable_btn: gtk::Button,
-    action_btn: gtk::Button,
-    in_flight: Rc<Cell<bool>>,
-    up_to_date_verified: Rc<Cell<bool>>,
-    local_status: Rc<RefCell<gnome_companion::LocalCompanionStatus>>,
-    action_mode: Rc<RefCell<CompanionActionMode>>,
-}
-
-impl GnomeCompanionController {
-    fn setup(builder: &gtk::Builder, group: &adw::PreferencesGroup) -> (Self, SearchRow) {
-        let row: adw::ActionRow = builder.object("gnome_companion_row").unwrap();
-        let spinner: adw::Spinner = builder.object("gnome_companion_spinner").unwrap();
-        let enable_btn: gtk::Button = builder.object("gnome_companion_enable_btn").unwrap();
-        let action_btn: gtk::Button = builder.object("gnome_companion_action_btn").unwrap();
-
-        row.set_use_markup(false);
-
-        let search_row = SearchRow::new(
-            &row,
-            "gnome shell extension companion top bar indicator background shells reminders shortcuts install update",
-        );
-
-        let initial_status = gnome_companion::LocalCompanionStatus {
-            extension_dir: None,
-            version_label: None,
-            commit: None,
-            published_at: None,
-            state: gnome_companion::ExtensionState::NotInstalled,
-        };
-
-        let ctrl = Self {
-            group: group.clone(),
-            row,
-            spinner,
-            enable_btn,
-            action_btn,
-            in_flight: Rc::new(Cell::new(false)),
-            up_to_date_verified: Rc::new(Cell::new(false)),
-            local_status: Rc::new(RefCell::new(initial_status)),
-            action_mode: Rc::new(RefCell::new(CompanionActionMode::Install)),
-        };
-
-        ctrl.wire_signals();
-        ctrl.refresh_local_async();
-        (ctrl, search_row)
+                "Installed"
+            },
+            version.map_or_else(String::new, |v| format!(" ({v})")),
+            self.status.state
+        )
     }
 
-    fn format_installed_subtitle(
-        status: &gnome_companion::LocalCompanionStatus,
-        verified_up_to_date: bool,
-    ) -> String {
-        let prefix = if verified_up_to_date {
-            "Up to date"
+    /// What the main button does now.
+    #[must_use]
+    pub fn main_job(&self) -> IntegrationJob {
+        if self.offers_install() {
+            IntegrationJob::Install(self.update.clone())
         } else {
-            "Installed"
-        };
-        let ver_part = status
-            .version_label
-            .as_deref()
-            .or(status.commit.as_deref())
-            .map_or_else(String::new, |v| format!(" ({v})"));
-
-        let state_suffix = match status.state {
-            gnome_companion::ExtensionState::Enabled { active: true } => {
-                "Extension enabled and active."
-            }
-            gnome_companion::ExtensionState::Enabled { active: false } => {
-                "Extension enabled (log out and back in on Wayland if not yet active)."
-            }
-            gnome_companion::ExtensionState::Disabled => "Extension is currently disabled.",
-            gnome_companion::ExtensionState::NeedsRelogin => {
-                "Log out and back in on Wayland so GNOME Shell activates the extension."
-            }
-            gnome_companion::ExtensionState::OutOfDate => {
-                "Incompatible with the running GNOME Shell version (requires GNOME 51+)."
-            }
-            gnome_companion::ExtensionState::Error => {
-                "Extension reported a load error in GNOME Shell."
-            }
-            gnome_companion::ExtensionState::NotInstalled => "",
-        };
-        format!("{prefix}{ver_part} — {state_suffix}")
+            IntegrationJob::CheckForUpdates
+        }
     }
 
-    fn apply_idle_ui(&self) {
-        self.in_flight.set(false);
-        self.spinner.set_visible(false);
-        self.action_btn.set_visible(true);
-        self.action_btn.set_sensitive(true);
+    /// Shows that `job` runs. Returns `false` when another one still does.
+    pub fn start(&mut self, integration: Integration, job: &IntegrationJob) -> bool {
+        if self.is_busy() {
+            return false;
+        }
+        let (button, step) = match (job, integration) {
+            (IntegrationJob::Probe, _) => return true,
+            (IntegrationJob::CheckForUpdates, Integration::GnomeMcp) => {
+                ("Checking…", "Checking GitHub for gnome-mcp-server updates…")
+            }
+            (IntegrationJob::CheckForUpdates, Integration::GnomeCompanion) => (
+                "Checking…",
+                "Checking GitHub for GNOME Shell Companion updates…",
+            ),
+            (IntegrationJob::Install(None), _) => {
+                ("Installing…", "Fetching latest nightly release metadata…")
+            }
+            (IntegrationJob::Install(Some(_)), _) => ("Updating…", "Downloading the update…"),
+            (IntegrationJob::Enable, Integration::GnomeMcp) => (
+                "Enabling…",
+                "Enabling GNOME MCP Server and companion Shell extension…",
+            ),
+            (IntegrationJob::Enable, Integration::GnomeCompanion) => {
+                ("Enabling…", "Enabling GNOME Shell Companion extension…")
+            }
+        };
+        self.busy = Some(Busy { button, step });
+        true
+    }
 
-        let status = self.local_status.borrow().clone();
-        if !status.is_installed() {
-            *self.action_mode.borrow_mut() = CompanionActionMode::Install;
-            self.up_to_date_verified.set(false);
-            self.row.set_subtitle(DEFAULT_COMPANION_SUBTITLE);
-            self.enable_btn.set_visible(false);
-            self.action_btn.set_label("Install");
-            self.action_btn.add_css_class("suggested-action");
+    pub const fn progress(&mut self, step: &'static str) {
+        if let Some(busy) = &mut self.busy {
+            busy.step = step;
+        }
+    }
+
+    pub fn finish(&mut self, result: &IntegrationResult) {
+        if result.probe && self.is_busy() {
             return;
         }
-
-        let needs_enable = status.can_manual_enable();
-        self.enable_btn.set_visible(needs_enable);
-        self.enable_btn.set_sensitive(true);
-
-        let pending_update = match &*self.action_mode.borrow() {
-            CompanionActionMode::UpdateNow(asset) => Some(asset.clone()),
-            CompanionActionMode::Install | CompanionActionMode::CheckForUpdates => None,
-        };
-
-        if let Some(asset) = pending_update {
-            self.row.set_subtitle(&format!(
-                "Update available (nightly {}) — click Update to install.",
-                asset.commit
-            ));
-            self.action_btn.set_label("Update");
-            self.action_btn.add_css_class("suggested-action");
-        } else {
-            *self.action_mode.borrow_mut() = CompanionActionMode::CheckForUpdates;
-            self.row.set_subtitle(&Self::format_installed_subtitle(
-                &status,
-                self.up_to_date_verified.get(),
-            ));
-            self.action_btn.set_label("Check for Updates");
-            self.action_btn.remove_css_class("suggested-action");
+        self.busy = None;
+        if let Some(status) = &result.status {
+            self.status = status.clone();
         }
-    }
-
-    fn set_busy_ui(&self, button_label: &str, subtitle: &str) {
-        self.in_flight.set(true);
-        self.spinner.set_visible(true);
-        self.enable_btn.set_visible(false);
-        self.action_btn.set_sensitive(false);
-        self.action_btn.set_label(button_label);
-        self.row.set_subtitle(subtitle);
-    }
-
-    fn refresh_local_async(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let probed = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_companion::probe_local_status().await })
-                .await;
-            if let Ok(status) = probed
-                && !this.in_flight.get()
-            {
-                if !status.is_installed() {
-                    *this.action_mode.borrow_mut() = CompanionActionMode::Install;
-                } else if let Some(pending) = AssetUpdateService::try_global()
-                    .and_then(|svc| svc.pending_update_for(&GnomeCompanionProvider::asset_key()))
-                    && let Ok(asset) =
-                        serde_json::from_value::<gnome_companion::NightlyReleaseAsset>(
-                            pending.provider_payload,
-                        )
-                    && !status
-                        .commit
-                        .as_deref()
-                        .is_some_and(|c| github::commits_match(c, &asset.commit))
-                {
-                    *this.action_mode.borrow_mut() = CompanionActionMode::UpdateNow(asset);
-                }
-                *this.local_status.borrow_mut() = status;
-                this.apply_idle_ui();
+        match &result.newer {
+            Newer::NotChecked => {}
+            Newer::UpToDate => {
+                self.update = None;
+                self.up_to_date = true;
             }
-        });
-    }
-
-    fn start_install_or_update(
-        &self,
-        known_asset: Option<gnome_companion::NightlyReleaseAsset>,
-        is_update: bool,
-    ) {
-        if self.in_flight.get() {
-            return;
-        }
-        let busy_label = if is_update {
-            "Updating…"
-        } else {
-            "Installing…"
-        };
-        let initial_sub = if known_asset.is_some() {
-            gnome_companion::ProgressStep::DownloadingArchive.subtitle()
-        } else {
-            gnome_companion::ProgressStep::FetchingRelease.subtitle()
-        };
-        self.set_busy_ui(busy_label, initial_sub);
-
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CompanionInstallUiMsg>();
-        let tx_progress = tx.clone();
-
-        boxxy_sys_utils::runtime().spawn(async move {
-            let res = gnome_companion::install_or_update_nightly(known_asset, move |step| {
-                let _ = tx_progress.send(CompanionInstallUiMsg::Progress(step));
-            })
-            .await;
-            let _ = tx.send(CompanionInstallUiMsg::Finished {
-                was_update: is_update,
-                result: res,
-            });
-        });
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            while let Some(msg) = rx.recv().await {
-                match msg {
-                    CompanionInstallUiMsg::Progress(step) => {
-                        this.row.set_subtitle(step.subtitle());
-                    }
-                    CompanionInstallUiMsg::Finished { was_update, result } => {
-                        match result {
-                            Ok(outcome) => {
-                                *this.action_mode.borrow_mut() =
-                                    CompanionActionMode::CheckForUpdates;
-                                this.up_to_date_verified.set(true);
-                                *this.local_status.borrow_mut() = outcome.status;
-                                this.apply_idle_ui();
-                                if let Some(svc) = AssetUpdateService::try_global() {
-                                    svc.notify_asset_mutated(&GnomeCompanionProvider::asset_key());
-                                }
-
-                                if was_update {
-                                    show_toast(
-                                        &this.group,
-                                        "GNOME Shell Companion updated. On GNOME Wayland, log out and back in for the new version to take effect.",
-                                    );
-                                } else if outcome.active {
-                                    show_toast(
-                                        &this.group,
-                                        "GNOME Shell Companion installed and enabled.",
-                                    );
-                                } else {
-                                    show_toast(
-                                        &this.group,
-                                        "GNOME Shell Companion installed. On GNOME Wayland, log out once so GNOME Shell loads the new extension.",
-                                    );
-                                }
-                            }
-                            Err(err) => {
-                                this.apply_idle_ui();
-                                show_toast(
-                                    &this.group,
-                                    &format!("GNOME Shell Companion setup failed: {err}"),
-                                );
-                            }
-                        }
-                        break;
-                    }
-                }
+            Newer::Found(update) => {
+                self.update = Some(update.clone());
+                self.up_to_date = false;
             }
+        }
+        let has = self.status.commit.as_deref();
+        self.update.take_if(|update| {
+            has.is_some_and(|commit| github::commits_match(commit, &update.commit))
         });
-    }
-
-    fn start_check_for_updates(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        self.set_busy_ui(
-            "Checking…",
-            "Checking GitHub for GNOME Shell Companion updates…",
-        );
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let res = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_companion::check_for_updates().await })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(std::convert::identity);
-
-            match res {
-                Ok(gnome_companion::UpdateCheckOutcome::NotInstalled) => {
-                    this.local_status.borrow_mut().state =
-                        gnome_companion::ExtensionState::NotInstalled;
-                    *this.action_mode.borrow_mut() = CompanionActionMode::Install;
-                    this.apply_idle_ui();
-                    show_toast(&this.group, "GNOME Shell Companion is not installed.");
-                }
-                Ok(gnome_companion::UpdateCheckOutcome::UpToDate(status)) => {
-                    *this.local_status.borrow_mut() = status;
-                    *this.action_mode.borrow_mut() = CompanionActionMode::CheckForUpdates;
-                    this.up_to_date_verified.set(true);
-                    this.apply_idle_ui();
-                    if let Some(svc) = AssetUpdateService::try_global() {
-                        svc.notify_asset_mutated(&GnomeCompanionProvider::asset_key());
-                    }
-                    show_toast(&this.group, "GNOME Shell Companion is already up to date.");
-                }
-                Ok(gnome_companion::UpdateCheckOutcome::UpdateAvailable { local, remote }) => {
-                    let sha = remote.commit.clone();
-                    *this.local_status.borrow_mut() = local;
-                    *this.action_mode.borrow_mut() = CompanionActionMode::UpdateNow(remote);
-                    this.up_to_date_verified.set(false);
-                    this.apply_idle_ui();
-                    show_toast(
-                        &this.group,
-                        &format!("New GNOME Shell Companion nightly available ({sha})."),
-                    );
-                }
-                Err(err) => {
-                    this.apply_idle_ui();
-                    show_toast(&this.group, &format!("Update check failed: {err}"));
-                }
-            }
-        });
-    }
-
-    fn start_enable_existing(&self) {
-        if self.in_flight.get() {
-            return;
-        }
-        self.set_busy_ui("Enabling…", "Enabling GNOME Shell Companion extension…");
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let res = boxxy_sys_utils::runtime()
-                .spawn(async move { gnome_companion::enable_existing_installation().await })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(std::convert::identity);
-
-            match res {
-                Ok(outcome) => {
-                    *this.local_status.borrow_mut() = outcome.status;
-                    this.apply_idle_ui();
-                    if outcome.active {
-                        show_toast(&this.group, "GNOME Shell Companion enabled.");
-                    } else {
-                        show_toast(
-                            &this.group,
-                            "GNOME Shell Companion enabled. Log out and back in on Wayland if it has not appeared yet.",
-                        );
-                    }
-                }
-                Err(err) => {
-                    this.apply_idle_ui();
-                    show_toast(
-                        &this.group,
-                        &format!("Failed enabling GNOME Shell Companion: {err}"),
-                    );
-                }
-            }
-        });
-    }
-
-    fn wire_signals(&self) {
-        {
-            let this = self.clone();
-            self.action_btn.connect_clicked(move |_| {
-                if this.in_flight.get() {
-                    return;
-                }
-                let next_op = match &*this.action_mode.borrow() {
-                    CompanionActionMode::Install => (true, None, false),
-                    CompanionActionMode::CheckForUpdates => (false, None, false),
-                    CompanionActionMode::UpdateNow(asset) => (true, Some(asset.clone()), true),
-                };
-                if next_op.0 {
-                    this.start_install_or_update(next_op.1, next_op.2);
-                } else {
-                    this.start_check_for_updates();
-                }
-            });
-        }
-
-        {
-            let this = self.clone();
-            self.enable_btn.connect_clicked(move |_| {
-                this.start_enable_existing();
-            });
-        }
-
-        // Refresh local disk/extension installation state when the row maps (never performs
-        // automatic network update checks).
-        {
-            let this = self.clone();
-            self.row.connect_map(move |_| {
-                this.refresh_local_async();
-            });
+        if !self.status.installed {
+            self.update = None;
+            self.up_to_date = false;
         }
     }
 }
 
-pub(crate) fn setup_integrations_page(builder: &gtk::Builder) -> PageHooks {
-    let nautilus_integration_switch: adw::SwitchRow =
-        builder.object("nautilus_integration_switch").unwrap();
-    let cosmic_companion_row: adw::ActionRow = builder.object("cosmic_companion_row").unwrap();
-
-    let group_integrations_gnome: adw::PreferencesGroup =
-        builder.object("group_integrations_gnome").unwrap();
-    let group_integrations_cosmic: adw::PreferencesGroup =
-        builder.object("group_integrations_cosmic").unwrap();
-
-    let (gnome_mcp_ctrl, s_gnome_mcp) =
-        GnomeMcpController::setup(builder, &group_integrations_gnome);
-    let (_gnome_companion_ctrl, s_gnome) =
-        GnomeCompanionController::setup(builder, &group_integrations_gnome);
-
-    let is_syncing = Rc::new(Cell::new(false));
-    nautilus_integration_switch.set_active(Settings::load().nautilus_integration);
-
+/// Runs `job`. `on_step` gets the text for the row while it installs.
+pub async fn run(
+    integration: Integration,
+    job: IntegrationJob,
+    on_step: impl Fn(&'static str) + Send,
+) -> IntegrationResult {
+    let probe = job == IntegrationJob::Probe;
+    let done = match integration {
+        Integration::GnomeMcp => run_mcp(job, on_step).await,
+        Integration::GnomeCompanion => run_companion(job, on_step).await,
+    };
+    let mut result = done.unwrap_or_else(|notice| IntegrationResult {
+        notice: Some(notice),
+        ..Default::default()
+    });
+    result.probe = probe;
+    if result.newer == Newer::UpToDate
+        && let Some(service) = AssetUpdateService::try_global()
     {
-        let is_syncing = is_syncing.clone();
-        nautilus_integration_switch.connect_active_notify(move |row| {
-            if is_syncing.get() {
-                return;
+        service.notify_asset_mutated(&integration.asset_key());
+    }
+    result
+}
+
+/// The update that the background check has found, if any.
+fn pending_update(integration: Integration) -> Newer {
+    AssetUpdateService::try_global()
+        .and_then(|service| service.pending_update_for(&integration.asset_key()))
+        .map_or(Newer::NotChecked, |update| {
+            Newer::Found(IntegrationUpdate {
+                commit: update.target_revision_id,
+                release: update.provider_payload,
+            })
+        })
+}
+
+fn found(commit: &str, release: &impl serde::Serialize) -> Result<Newer, String> {
+    Ok(Newer::Found(IntegrationUpdate {
+        commit: commit.to_string(),
+        release: serde_json::to_value(release).map_err(|e| e.to_string())?,
+    }))
+}
+
+fn release_of<T: DeserializeOwned>(update: Option<IntegrationUpdate>) -> Result<Option<T>, String> {
+    update
+        .map(|u| serde_json::from_value(u.release))
+        .transpose()
+        .map_err(|e| format!("Invalid release: {e}"))
+}
+
+async fn run_mcp(
+    job: IntegrationJob,
+    on_step: impl Fn(&'static str) + Send,
+) -> Result<IntegrationResult, String> {
+    let settings = Settings::load();
+    let (status, newer, notice) = match job {
+        IntegrationJob::Probe => (
+            gnome_mcp::probe_local_status(&settings).await,
+            pending_update(Integration::GnomeMcp),
+            None,
+        ),
+        IntegrationJob::CheckForUpdates => {
+            match gnome_mcp::check_for_updates(&settings)
+                .await
+                .map_err(|e| format!("Update check failed: {e}"))?
+            {
+                gnome_mcp::UpdateCheckOutcome::NotInstalled => (
+                    gnome_mcp::probe_local_status(&settings).await,
+                    Newer::NotChecked,
+                    Some("GNOME MCP Server is not installed.".to_string()),
+                ),
+                gnome_mcp::UpdateCheckOutcome::UpToDate(status) => (
+                    status,
+                    Newer::UpToDate,
+                    Some("GNOME MCP Server is already up to date.".to_string()),
+                ),
+                gnome_mcp::UpdateCheckOutcome::UpdateAvailable { local, remote } => (
+                    local,
+                    found(&remote.commit, &remote)?,
+                    Some(format!(
+                        "New GNOME MCP Server nightly available ({}).",
+                        remote.commit
+                    )),
+                ),
             }
-            let active = row.is_active();
-            Settings::update(|s| {
-                s.nautilus_integration = active;
-            });
-            boxxy_sys_utils::runtime().spawn_blocking(move || {
-                Settings::sync_nautilus_extension(active);
-            });
-        });
+        }
+        IntegrationJob::Install(update) => {
+            let was_update = update.is_some();
+            let done = gnome_mcp::install_or_update_nightly(release_of(update)?, |step| {
+                on_step(step.subtitle());
+            })
+            .await
+            .map_err(|e| format!("GNOME MCP Server setup failed: {e}"))?;
+            let word = if was_update { "updated" } else { "installed" };
+            let relogin = if done.bridge_active || (was_update && !done.extension_changed) {
+                ""
+            } else {
+                " On GNOME Wayland, log out once so GNOME Shell loads the new extension."
+            };
+            (
+                done.status,
+                Newer::UpToDate,
+                Some(format!("GNOME MCP Server {word} and enabled.{relogin}")),
+            )
+        }
+        IntegrationJob::Enable => {
+            let binary = gnome_mcp::probe_local_status(&settings).await.binary_path;
+            let binary = binary.ok_or("GNOME MCP Server is not installed.")?;
+            let done = gnome_mcp::enable_existing_installation(binary)
+                .await
+                .map_err(|e| format!("Failed enabling GNOME MCP Server: {e}"))?;
+            (
+                done.status,
+                Newer::NotChecked,
+                Some("GNOME MCP Server enabled in Boxxy.".to_string()),
+            )
+        }
+    };
+    Ok(IntegrationResult {
+        probe: false,
+        status: Some(status.into()),
+        newer,
+        notice,
+    })
+}
+
+async fn run_companion(
+    job: IntegrationJob,
+    on_step: impl Fn(&'static str) + Send,
+) -> Result<IntegrationResult, String> {
+    let (status, newer, notice) = match job {
+        IntegrationJob::Probe => (
+            gnome_companion::probe_local_status().await,
+            pending_update(Integration::GnomeCompanion),
+            None,
+        ),
+        IntegrationJob::CheckForUpdates => {
+            match gnome_companion::check_for_updates()
+                .await
+                .map_err(|e| format!("Update check failed: {e}"))?
+            {
+                gnome_companion::UpdateCheckOutcome::NotInstalled => (
+                    gnome_companion::probe_local_status().await,
+                    Newer::NotChecked,
+                    Some("GNOME Shell Companion is not installed.".to_string()),
+                ),
+                gnome_companion::UpdateCheckOutcome::UpToDate(status) => (
+                    status,
+                    Newer::UpToDate,
+                    Some("GNOME Shell Companion is already up to date.".to_string()),
+                ),
+                gnome_companion::UpdateCheckOutcome::UpdateAvailable { local, remote } => (
+                    local,
+                    found(&remote.commit, &remote)?,
+                    Some(format!(
+                        "New GNOME Shell Companion nightly available ({}).",
+                        remote.commit
+                    )),
+                ),
+            }
+        }
+        IntegrationJob::Install(update) => {
+            let was_update = update.is_some();
+            let done = gnome_companion::install_or_update_nightly(release_of(update)?, |step| {
+                on_step(step.subtitle());
+            })
+            .await
+            .map_err(|e| format!("GNOME Shell Companion setup failed: {e}"))?;
+            let notice = if was_update {
+                "GNOME Shell Companion updated. On GNOME Wayland, log out and back in for the new version to take effect."
+            } else if done.active {
+                "GNOME Shell Companion installed and enabled."
+            } else {
+                "GNOME Shell Companion installed. On GNOME Wayland, log out once so GNOME Shell loads the new extension."
+            };
+            (done.status, Newer::UpToDate, Some(notice.to_string()))
+        }
+        IntegrationJob::Enable => {
+            let done = gnome_companion::enable_existing_installation()
+                .await
+                .map_err(|e| format!("Failed enabling GNOME Shell Companion: {e}"))?;
+            let notice = if done.active {
+                "GNOME Shell Companion enabled."
+            } else {
+                "GNOME Shell Companion enabled. Log out and back in on Wayland if it has not appeared yet."
+            };
+            (done.status, Newer::NotChecked, Some(notice.to_string()))
+        }
+    };
+    Ok(IntegrationResult {
+        probe: false,
+        status: Some(status.into()),
+        newer,
+        notice,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(commit: &str) -> IntegrationStatus {
+        IntegrationStatus {
+            installed: true,
+            version: Some("nightly".to_string()),
+            commit: Some(commit.to_string()),
+            state: "Extension enabled and active.",
+            ..Default::default()
+        }
     }
 
-    cosmic_companion_row.connect_activated(|row| {
-        if let Some(uri) = row.subtitle() {
-            open_uri(row, uri.as_str());
+    fn update(commit: &str) -> IntegrationUpdate {
+        IntegrationUpdate {
+            commit: commit.to_string(),
+            release: Value::Null,
         }
-    });
+    }
 
-    let s_nautilus = SearchRow::new(
-        &nautilus_integration_switch,
-        "gnome nautilus integration files context menu open with boxxy",
-    );
-    let s_cosmic = SearchRow::new(&cosmic_companion_row, "cosmic boxxy companion applet");
+    #[test]
+    fn the_button_follows_what_is_installed_and_what_is_newer() {
+        let which = Integration::GnomeCompanion;
+        let mut row = IntegrationRow::default();
+        assert_eq!(row.button_label(), "Install");
+        assert_eq!(row.subtitle(which), which.description());
+        let job = row.main_job();
+        assert_eq!(job, IntegrationJob::Install(None));
 
-    let sync = Box::new(move |s: &Settings| {
-        is_syncing.set(true);
-        if nautilus_integration_switch.is_active() != s.nautilus_integration {
-            nautilus_integration_switch.set_active(s.nautilus_integration);
-        }
-        is_syncing.set(false);
-        gnome_mcp_ctrl.sync_settings(s);
-    });
+        assert!(row.start(which, &job));
+        assert!(!row.start(which, &IntegrationJob::Probe));
+        row.progress("Downloading…");
+        assert_eq!(row.subtitle(which), "Downloading…");
+        // A probe that was still running must not end the install.
+        row.finish(&IntegrationResult {
+            probe: true,
+            ..Default::default()
+        });
+        assert!(row.is_busy());
 
-    let filter = Box::new(move |query: &str| {
-        let g = s_nautilus.apply(query) | s_gnome_mcp.apply(query) | s_gnome.apply(query);
-        let c = s_cosmic.apply(query);
-        group_integrations_gnome.set_visible(g);
-        group_integrations_cosmic.set_visible(c);
-        g || c
-    });
+        row.finish(&IntegrationResult {
+            status: Some(installed("a1b2c3d")),
+            newer: Newer::UpToDate,
+            ..Default::default()
+        });
+        assert_eq!(row.button_label(), "Check for Updates");
+        assert_eq!(
+            row.subtitle(which),
+            "Up to date (nightly) — Extension enabled and active."
+        );
 
-    (sync, filter)
+        row.finish(&IntegrationResult {
+            newer: Newer::Found(update("e4f5a6b")),
+            ..Default::default()
+        });
+        assert_eq!(row.button_label(), "Update");
+        assert_eq!(
+            row.main_job(),
+            IntegrationJob::Install(Some(update("e4f5a6b")))
+        );
+
+        // A failed update leaves the offer in place, one done elsewhere takes it away.
+        assert!(row.start(which, &row.clone().main_job()));
+        row.finish(&IntegrationResult::default());
+        assert_eq!(row.button_label(), "Update");
+        row.finish(&IntegrationResult {
+            probe: true,
+            status: Some(installed("e4f5a6b")),
+            ..Default::default()
+        });
+        assert_eq!(row.button_label(), "Check for Updates");
+    }
 }

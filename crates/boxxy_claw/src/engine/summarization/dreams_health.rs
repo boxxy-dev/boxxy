@@ -141,12 +141,16 @@ mod tests {
     #[test]
     fn classifies_permanent_vs_transient_dreams_errors() {
         assert!(classify_dreams_model_error("HTTP 401 Unauthorized: invalid_api_key").is_some());
-        assert!(classify_dreams_model_error("402 Payment Required: insufficient credits").is_some());
+        assert!(
+            classify_dreams_model_error("402 Payment Required: insufficient credits").is_some()
+        );
         assert!(classify_dreams_model_error("403 Forbidden: permission_denied").is_some());
         assert!(classify_dreams_model_error("Error: model_not_found").is_some());
         assert!(
-            classify_dreams_model_error("HTTP 400 Bad Request: vendor/model@bad is not a valid model ID")
-                .is_some()
+            classify_dreams_model_error(
+                "HTTP 400 Bad Request: vendor/model@bad is not a valid model ID"
+            )
+            .is_some()
         );
         assert!(classify_dreams_model_error("HTTP 404 No endpoints found for slug").is_some());
         assert!(classify_dreams_model_error("No AI model selected.").is_some());

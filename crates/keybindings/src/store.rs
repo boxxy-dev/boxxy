@@ -217,7 +217,11 @@ fn parse_binding_entry(
             }
         }
         RawBindingValue::Multiple(list) => {
-            if list.is_empty() || list.iter().all(|s| s.trim().is_empty() || is_unbind_keyword(s)) {
+            if list.is_empty()
+                || list
+                    .iter()
+                    .all(|s| s.trim().is_empty() || is_unbind_keyword(s))
+            {
                 return Some(OverrideValue::Unbound);
             }
             let mut chords = Vec::with_capacity(list.len());
@@ -227,7 +231,10 @@ fn parse_binding_entry(
                 }
                 match Chord::parse(&item) {
                     Ok(c) => {
-                        if !chords.iter().any(|existing: &Chord| existing.signature() == c.signature()) {
+                        if !chords
+                            .iter()
+                            .any(|existing: &Chord| existing.signature() == c.signature())
+                        {
                             chords.push(c);
                         }
                     }

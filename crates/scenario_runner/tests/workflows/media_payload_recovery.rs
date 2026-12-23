@@ -11,7 +11,7 @@
 use base64::Engine as _;
 use boxxy_claw_protocol::{ClawEngineEvent, ImageAttachmentMeta};
 use boxxy_mcp::config::{BackoffConfig, McpServerConfig, McpTransport};
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use image::{ImageFormat, Rgb, RgbImage};
 use scenario_runner::{MockStep, TestWorkspace};
 use serde_json::{Value, json};
@@ -119,7 +119,10 @@ fn build_screenshot_rpc_reply(rpc: &Value, frame_b64: &str) -> String {
     .to_string()
 }
 
-async fn handle_screenshot_mcp_request(mut stream: TcpStream, frame_b64: &str) -> anyhow::Result<()> {
+async fn handle_screenshot_mcp_request(
+    mut stream: TcpStream,
+    frame_b64: &str,
+) -> anyhow::Result<()> {
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0_u8; 4096];
     let header_end;
@@ -176,7 +179,10 @@ async fn handle_screenshot_mcp_request(mut stream: TcpStream, frame_b64: &str) -
 #[serial(boxxy_e2e)]
 async fn preflight_corrupt_image_guard_and_too_many_images_single_retry_with_learned_session_cap() {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    let mut pane = ws.spawn_pane("pane-media-cap", 0).await.expect("spawn pane");
+    let mut pane = ws
+        .spawn_pane("pane-media-cap", 0)
+        .await
+        .expect("spawn pane");
     pane.wait_ready(TIMEOUT).await.expect("ready");
 
     let valid_png = encode_synthetic_image(ImageFormat::Png, 4, 4, [30, 140, 220]);
@@ -342,7 +348,11 @@ async fn mid_turn_mcp_screenshot_loop_recovers_from_http_413_by_stripping_oldest
     assert_eq!(reply, "Viewport comparison complete from latest frame.");
 
     let reqs = ws.llm.main_requests();
-    assert_eq!(reqs.len(), 4, "expected Step 1, Step 2, failed Step 3 (413), and retried Step 3");
+    assert_eq!(
+        reqs.len(),
+        4,
+        "expected Step 1, Step 2, failed Step 3 (413), and retried Step 3"
+    );
     assert_eq!(reqs[1].image_part_count(), 1, "Step 2 has 1 screenshot");
     assert_eq!(
         reqs[2].image_part_count(),

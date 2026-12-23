@@ -233,5 +233,10 @@ async fn test_resilient_peer_name_resolution() {
         Some(pane_id.clone())
     );
     // Channel lookup uses the same resilient resolution
-    assert!(registry.get_pane_tx_by_name("Plentiful Bream").await.is_some());
+    assert!(
+        registry
+            .get_pane_tx_by_name("Plentiful Bream")
+            .await
+            .is_some()
+    );
 }

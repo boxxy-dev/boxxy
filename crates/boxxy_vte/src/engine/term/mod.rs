@@ -273,8 +273,11 @@ pub struct Term<T> {
     /// Cached extracted selection string keyed by `(SelectionRange, epoch)` so 120 Hz
     /// render snapshots do not re-walk 10,000 scrollback lines when the selected content
     /// has not changed.
-    pub(crate) selection_text_cache:
-        Option<(crate::engine::selection::SelectionRange, u64, Option<Arc<str>>)>,
+    pub(crate) selection_text_cache: Option<(
+        crate::engine::selection::SelectionRange,
+        u64,
+        Option<Arc<str>>,
+    )>,
 
     /// Current style of the cursor.
     cursor_style: Option<CursorStyle>,
@@ -315,6 +318,9 @@ pub struct Term<T> {
     config: Config,
 
     pub cl_mode: Option<String>,
+
+    /// Whether the shell is at a prompt that it redraws itself after a resize.
+    pub(super) live_prompt: bool,
 
     /// Whether any cell in the terminal has ever allocated `CellExtra` (`zerowidth`,
     /// `underline_color`, or `hyperlink`) since the last reset. When `false`, bulk ASCII
@@ -383,6 +389,10 @@ impl<T> Term<T> {
         &self.event_proxy
     }
 
+    pub fn set_osc52(&mut self, policy: Osc52) {
+        self.config.osc52 = policy;
+    }
+
     pub fn new<D: Dimensions>(config: Config, dimensions: &D, event_proxy: T) -> Term<T> {
         let num_cols = dimensions.columns();
         let num_lines = dimensions.screen_lines();
@@ -427,6 +437,7 @@ impl<T> Term<T> {
             cell_width: dimensions.cell_width(),
             cell_height: dimensions.cell_height(),
             cl_mode: None,
+            live_prompt: false,
             has_any_extra: false,
         }
     }

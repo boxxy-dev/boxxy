@@ -307,7 +307,10 @@ impl ClawSession {
                         state_lock.active_speaker = None;
                         state_lock.next_roundtable_turn = None;
                         state_lock.roundtable.pause_for_interjection();
-                        if matches!(state_lock.status, crate::engine::AgentStatus::Locking { .. }) {
+                        if matches!(
+                            state_lock.status,
+                            crate::engine::AgentStatus::Locking { .. }
+                        ) {
                             state_lock.status = crate::engine::AgentStatus::Waiting;
                         }
                     }
@@ -409,7 +412,7 @@ impl ClawSession {
                 let total_tokens_for_db = state_lock.total_tokens as i64;
                 let context_tokens_for_db = state_lock.context_tokens as i64;
                 let total_cost_for_db = state_lock.total_cost_usd;
-                let settings = boxxy_preferences::Settings::load();
+                let settings = boxxy_settings::Settings::load();
                 let model_id = settings
                     .resolve_character_model(&self.character_id)
                     .as_ref()
@@ -454,7 +457,7 @@ impl ClawSession {
                 if state_lock.web_search_enabled != enabled {
                     state_lock.web_search_enabled = enabled;
                     state_lock.persistent_agent = None;
-                    let settings = boxxy_preferences::Settings::load();
+                    let settings = boxxy_settings::Settings::load();
                     let resolved_claw = if self.incognito {
                         settings.claw_model.clone()
                     } else {
@@ -476,7 +479,7 @@ impl ClawSession {
             }
             ClawMessage::ToggleVibe(enabled) => {
                 if enabled {
-                    boxxy_preferences::Settings::reload();
+                    boxxy_settings::Settings::reload();
                 }
                 let mut state_lock = self.state.lock().await;
                 if state_lock.vibe_enabled != enabled {
@@ -749,7 +752,7 @@ impl ClawSession {
                     })
                     .await;
 
-                let settings = boxxy_preferences::Settings::load();
+                let settings = boxxy_settings::Settings::load();
                 let p_ctx = crate::engine::turn::persistence::PersistenceContext {
                     session_id: self.session_id.clone(),
                     agent_name: self.name.clone(),
@@ -875,12 +878,16 @@ impl ClawSession {
                 snapshot,
                 cwd,
             } => {
-                if !self.incognito && self.db.lock().await.is_none()
+                if !self.incognito
+                    && self.db.lock().await.is_none()
                     && let Ok(db) = Db::new().await
                 {
                     *self.db.lock().await = Some(db);
                 }
-                if !self.incognito && self.session_context.trim().is_empty() && !self.character_id.is_empty() {
+                if !self.incognito
+                    && self.session_context.trim().is_empty()
+                    && !self.character_id.is_empty()
+                {
                     self.session_context = load_session_context(&self.character_id);
                 }
                 ctx.active_btw_tasks.retain(|_, h| !h.is_finished());

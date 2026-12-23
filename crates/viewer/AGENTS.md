@@ -1,36 +1,30 @@
-# Viewer Crate (`boxxy-viewer`)
+# boxxy-viewer Agents & Architecture
 
-## Responsibility
-Provides a **headless**, unified GTK4 rendering library that transforms raw text (Markdown), JSON, and Custom Proposals into rich, native UI widgets.
+## Responsibilities
+Native Rune structured content rendering library for Boxxy Terminal. Transforms Markdown, fenced code blocks, Mermaid diagrams, GFM tables, structured `file_diff` JSON payloads, and media galleries into GPU-rendered Rune `El` trees with zero GTK/Pango dependencies.
 
-The term **headless** in this context means that the `viewer` crate is completely agnostic to Boxxy-Terminal's specific business logic. It does not know what a "Claw Agent" is, nor does it interact with the PTY or terminal. It is a pure UI library that other Boxxy components (like the sidebar or terminal overlays) use to render structured data efficiently.
+## Module Layout
+- **`src/parser/`**:
+  - `blocks.rs`: `ContentBlock`, `GalleryItem`, `ListItem`, `TableAlignment`, `TableCell`, and `LinkSafetyPolicy`.
+  - `markdown.rs`: Streaming-resilient CommonMark/GFM parser (`pulldown-cmark`) with balanced inline tag stacks across image splits and partial streaming EOF boundaries.
+  - `gallery.rs`: Zero-allocation fast-path gallery coalescing (`may_have_gallery_candidates` + `coalesce_image_galleries`).
+  - `inline.rs`: Single-pass inline markup decoder producing native Rune `(String, Vec<Span>, Vec<Link>)` gated by `LinkSafetyPolicy`.
+- **`src/cache.rs`**: Collision-safe `SimpleLru`, `AST_CACHE` (512), `HIGHLIGHT_CACHE` (512), Tier-1 in-memory RGBA thumbnail LRU (96), Tier-2 persistent `<config_dir>/cache/thumbnails/<sha256>.bxt` disk cache, in-flight deduplication (`IN_FLIGHT_THUMBS`), URL/media safety validators, and 5s-bounded `ffmpeg` cover extraction.
+- **`src/media.rs`**: Pictures for views. `lookup` only reads memory and notes what is missing; a worker loads it, and `set_media_notifier` tells the app to redraw. Until a notifier is set nothing loads, so headless runs stay deterministic. Failures are kept, not retried on every frame. `insert_media` puts in test pictures.
+- **`src/stream.rs`**: Where streamed Markdown can be split, so only the tail is parsed again. Unsafe text (link definitions, HTML, galleries) gets a full parse.
+- **`src/highlight.rs`**: `rune-highlights` (190 languages) syntax highlighter + incremental `StreamCodeLexer`, monochrome shell mode, `AUTO_COLLAPSE_CODE_LINES` (`12`), `VIRTUALIZE_LINE_THRESHOLD` (`200`), and global `always_expand_code_blocks` policy.
+- **`src/diff.rs`**: `DiffPayload` schema, `PreparedDiff`, `DIFF_CACHE` (128), `rune-highlights` per-side token coloring + word-level emphasis spans, and `SPLIT_WIDTH_THRESHOLD` (`460.0 pt`).
+- **`src/view/`**: Rune UI builders.
+  - `mod.rs`: `StructuredViewerState`, `structured_viewer_view` and prose. `block_id.rs`: `BlockId`, the path of a block (`[3, 0, 2]`), which keys what the reader opened.
+  - `actions.rs`: `ViewerAction` (what was pressed) and `ViewerEffect` (what the app must do: copy, open a link, show pictures or their menu). `chrome.rs`: cards and copy buttons with their tick.
+  - `code.rs`, `mermaid.rs`, `table.rs`, `gallery.rs`, `processes.rs` (`list_processes` results), and `diff/` (`header.rs`, `split.rs`, `compact.rs`).
+  - `media_host.rs`: `MediaHost`, the lightbox and the media menu. The app owns one per window and stacks `media_host_view` above everything.
+  - `demo.rs`: Sample content.
+- **`src/tests.rs`**: Unit and headless Rune `Runtime` tests.
 
-## Architecture
-The crate operates as a pipeline: `Raw String Input` -> `Parser` -> `Abstract Syntax Tree (ContentBlock)` -> `BlockRenderer` (`render_with_context` / `update`) -> `gtk::Widget`.
-
-### 1. Abstract Syntax Tree (`ContentBlock`)
-Instead of treating everything as a single string, the viewer splits input into distinct, logical blocks (`Paragraph`, `Heading`, `Blockquote(Vec<ContentBlock>)`, `List { ordered, start, items }`, `Rule`, `Image`, `ImageGallery`, `Table`, `Code`, `Custom`).
-- **Balanced Inline Tag Stack & Streaming Resilience:** Tracks active inline styles (`<b>`, `<i>`, `<s>`, `<a href="...">`) across `Image` paragraph splits and partial streaming EOF boundaries, discarding tag-only wrapper paragraphs so clickable badge images (`[![badge](img.svg)](url)`) and styled inline images always emit valid Pango XML.
-- **Nested Blockquotes & Custom List Starts:** `ContentBlock::Blockquote` holds nested `ContentBlock` children (preserving document order for lists, code blocks, headings, and nested quotes inside `>`), and `ContentBlock::List` preserves CommonMark's `start` index.
-- **Automatic Gallery Coalescing with Zero-Image Fast Path:** Post-processes media lists and consecutive standalone `ContentBlock::Image` entries into `ContentBlock::ImageGallery { items: Vec<GalleryItem> }`, while skipping coalescing completely (`may_have_gallery_candidates`) on non-image turns so AST blocks are never cloned unnecessarily.
-- **GFM Table Parsing:** Full support for GitHub-Flavored Markdown tables (`Tag::Table`, `TableHead`, `TableRow`, `TableCell`), including streaming partial tables, inline `<br>` / `<br/>` line breaks, and images embedded directly inside table cells (`TableCell { markup, images }`).
-- **Clickable Hyperlinks:** Converts Markdown links `[text](url)` into Pango `<a href="...">` tags wired to `gtk::UriLauncher` (for web URLs) and `gtk::FileLauncher` (for local files).
-
-### 2. Extensible Renderers (`BlockRenderer`, `RenderContext` & `ViewerRegistry`)
-The crate uses a plugin architecture with lifecycle-aware `RenderContext` (`generation` + `is_streaming`) and in-place `BlockRenderer::update` support so active streaming blocks and recycled `GtkListView` rows mutate existing GTK widgets in-place instead of destroying and recreating GObjects.
-- `CodeRenderer` & `CodeBlockWidget` (`renderer/code.rs`): OpenCode V2-aligned fenced code block renderer (`.viewer-code-block`):
-  - Renders short snippets (`<= 12` lines) and active streaming snippets at full natural vertical height with horizontal-only scrolling, while settled blocks `> 12` lines (`AUTO_COLLAPSE_CODE_LINES`) auto-collapse into a compact 1-line `.viewer-code-collapsed-bar` (`lang · N lines` + Copy) unless `always_expand_code_blocks()` (`Ctrl+Shift+D` / `/code`) is enabled. Strips the phantom trailing CommonMark `\n` from display while copying exact raw source, overlays a subtle language pill + hover-revealed floating Copy/Collapse buttons in the top-end corner, and styles shell snippets (`bash`, `sh`, `shell`, `zsh`, `fish`, `console`, `terminal`) in clean monochrome (`.viewer-code-shell`).
-  - Uses raw `set_text` + coalesced `pango::AttrList` foreground spans (`HighlightedCode` / `SyntaxSpan`, ~35× smaller than Pango XML markup with zero main-thread XML parsing).
-  - Splits files exceeding `VIRTUALIZE_LINE_THRESHOLD` (`200` lines) into `100`-line `GtkLabel` slices inside the horizontal scroller so GTK4/GSK frustum-culls off-screen slices during fast scrolling, and guards `syntect` against minified lines (`> 2 KiB`) and giant blobs (`> 500 KiB`).
-  - Uses a stateful `stable` + `unstable` line lexer (`StreamCodeLexer`) during 60 Hz streaming so only newly appended lines are lexed per tick (committing to `HIGHLIGHT_CACHE` on stream completion), checks parent `generation` for background cancellation, and tracks `"boxxy-card-is-dark"` in `WidgetImpl::snapshot` for hybrid Boxxy themes.
-- `TableRenderer` (`renderer/table.rs`): Renders GFM tables inside a `.viewer-table-frame` card using a `HeightForWidth` `TableContainer` around `gtk::Grid` (preventing unconstrained 1-character minimum-width height inflation inside horizontal `GtkBox` rows), alternating row shading, smart prose wrapping, embedded `.viewer-image-card` thumbnails inside cells, and lazy on-click Copy TSV formatting via single-pass `strip_pango_markup`.
-- `ImageRenderer` (`renderer/image.rs`): Renders standalone (`<= 320×200`) and table-cell (`<= 200×125`) thumbnails (via `BoundedCard` to prevent `GtkPicture` aspect-ratio height inflation in wide containers) and zero-allocation responsive multi-column `GalleryGrid` media galleries (`.viewer-image-card`, `200..=280 px` wide per card, packing as many columns as fit the pane width with a hover-revealed floating top-right `⋮` options button and full-width unclipped caption strip), with in-flight thumbnail deduplication (`IN_FLIGHT_THUMBS`), weak widget references + generation cancellation on async loads, and 5-second timeout + `kill_on_drop` bounds on `ffmpeg` frame/cover extraction.
-- `DiffRenderer` (`renderer/diff/{mod,layout,canvas,drawer,markup}.rs`): Renders `ContentBlock::Custom { schema: "file_diff" | "file_diff_compact" | "file_diff_collapsed", .. }` into a native `.viewer-diff-card` with header stats/actions, a `HeightForWidth` `ResponsiveDiffContainer` switching between Two-Column Split (`>= 460px`) and Compact + Slide-Over Original Drawer (`< 460px` or user-toggled), and a `DiffHunkCanvas` that caches coalesced contiguous vertical `(DiffRowTone, y, h)` rect runs per `(width, height)` for zero-allocation `snapshot()` painting. Pending approval proposals and inline X-ray mode (`"file_diff"`) start expanded; `"file_diff_collapsed"` (inside turn activity traces) starts collapsed regardless of line count and **defers mounting the diff body widget tree until expanded**.
-
-### 3. The GTK Component (`StructuredViewer` & `LinkSafetyPolicy`)
-The primary entry point is `StructuredViewer`, which wraps a `gtk::Box` paired with a bounded per-viewer `WidgetPool` (`Paragraph`, `Heading`, `Rule`, `CodeBlockWidget`). Consuming components can replace content (`set_content`), render incremental non-caching previews (`set_streaming_content`), stream continuously at 60 Hz (`append_markdown_stream`), or park child widgets into the recycling pool on `GtkListView` unbind (`park_for_recycle`). For untrusted/remote Markdown such as **Boxxy News**, `StructuredViewer::new_remote_safe()` (`LinkSafetyPolicy::RemoteHttpsOnly`) restricts `<a href>` activations strictly to `https://` via `GtkUriLauncher` (never invoking `GtkFileLauncher`), disables `ffmpeg`, and allows embedded images strictly from `boxxy.dev` (`*.boxxy.dev`) and Boxxy's Supabase project (`qfwhesnmixgmczkdnvsu.supabase.co`).
-
-## Key Performance Features
-- **In-Place Diffing & Per-Slot Widget Recycling (`ViewerState`):** Preserves unchanged prefix widgets, mutates compatible blocks in-place via `BlockRenderer::update`, and parks surplus widgets into a per-slot `WidgetPool` so `GtkListView` scrolling rebinds paragraphs, headings, rules, and code blocks with zero GObject allocations.
-- **Two-Tier Thumbnail Cache & In-Flight Deduplication (`cache.rs`, `image.rs`):** Tier-1 main-thread `MemoryTexture` LRU (96 entries, 0 ms synchronous hit on `connect_bind`) + Tier-2 persistent `<config_dir>/cache/thumbnails/<sha256>.bxt` disk cache + `tokio::sync::watch` in-flight deduplication.
-- **Collision-Safe Borrowed-Lookup Caches (`cache.rs`, `diff/markup.rs`):** `SimpleLru::get_by` checks 64-bit hashes first and verifies exact `&str` equality on match (zero allocations on lookup, zero hash-collision risk) across `AST_CACHE` (512 entries), `HIGHLIGHT_CACHE` (512 `Arc<HighlightedCode>` entries), and `DIFF_CACHE` (128 `Arc<PreparedDiff>` entries).
+## Rune Invariants
+- Never perform disk, network, or subprocess I/O inside `view` functions; disk thumbnail reads/writes and `ffmpeg` cover extraction are async helpers outside the render pass.
+- All text labels inside flex rows use `.shrink()` / `.wrap()` explicitly so Rune's default `flex-shrink: 0` never overflows cards.
+- Copy ticks end through `tick` / `next_due`; a viewer at rest asks for no frames.
+- `LinkSafetyPolicy::RemoteHttpsOnly` strictly restricts links to `https://` and images to `boxxy.dev` / `*.boxxy.dev` / `qfwhesnmixgmczkdnvsu.supabase.co`, disabling `ffmpeg` and local file paths.
+- Text uses `boxxy_themes::type_scale` styles matched to the GTK label's CSS class, not hardcoded sizes. Headings multiply the CSS class size by the Pango size, as GTK does, and `diff_em` includes the diff card's own `1.05em`.

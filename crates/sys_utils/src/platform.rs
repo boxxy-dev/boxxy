@@ -197,10 +197,10 @@ pub fn read_process_footprint(pid: u32) -> Option<ProcessFootprint> {
         let rollup_raw = std::fs::read_to_string(proc_root.join("smaps_rollup")).ok()?;
         let (rss_kib, pss_kib, anonymous_kib, private_dirty_kib) =
             parse_smaps_rollup_kib(&rollup_raw)?;
-        let thread_count = std::fs::read_dir(proc_root.join("task"))
-            .map_or(0, std::iter::Iterator::count);
-        let open_fds = std::fs::read_dir(proc_root.join("fd"))
-            .map_or(0, std::iter::Iterator::count);
+        let thread_count =
+            std::fs::read_dir(proc_root.join("task")).map_or(0, std::iter::Iterator::count);
+        let open_fds =
+            std::fs::read_dir(proc_root.join("fd")).map_or(0, std::iter::Iterator::count);
         Some(ProcessFootprint {
             rss_kib,
             pss_kib,
@@ -337,8 +337,12 @@ mod tests {
         assert!(is_user_managed_path(&user_bin));
         assert!(!is_system_managed_path(&user_bin));
 
-        assert!(is_system_managed_path(Path::new("/usr/bin/gnome-mcp-server")));
-        assert!(!is_user_managed_path(Path::new("/usr/bin/gnome-mcp-server")));
+        assert!(is_system_managed_path(Path::new(
+            "/usr/bin/gnome-mcp-server"
+        )));
+        assert!(!is_user_managed_path(Path::new(
+            "/usr/bin/gnome-mcp-server"
+        )));
         assert!(is_system_managed_path(Path::new(
             "/nix/store/00000000000000000000000000000000-ext/share/gnome-shell/extensions/boxxy@boxxy.dev"
         )));

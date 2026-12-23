@@ -1,9 +1,9 @@
 # Boxxy Store Crate (`boxxy-store`)
 
 ## Responsibility
-Provides the static registry client, local package provenance & update detector, SHA-256-verified atomic `.tar.gz` package installer across **Characters v2**, **Themes v2**, and **Skills v2**, `AssetUpdateProvider` adapters (`StoreCharactersProvider`, `StoreThemesProvider`, `StoreSkillsProvider`), and optional GTK4/Libadwaita **Boxxy Store** browser dialog (`BoxxyStoreDialog`, gated behind `default = ["ui"]`).
+Provides the static registry client, local package provenance & update detector, SHA-256-verified atomic `.tar.gz` package installer across **Characters v2**, **Themes v2**, and **Skills v2**, `AssetUpdateProvider` adapters (`StoreCharactersProvider`, `StoreThemesProvider`, `StoreSkillsProvider`), and the native Rune **Boxxy Store** & unified **Asset Updates** browser dialog (`BoxxyStoreDialog`, gated behind `default = ["ui"]`).
 
-Keeping the core (`schema`, `receipt`, `client`, `installer`, `updater`) 100% GTK-free and `boxxy-preferences`-free (depending on `boxxy-themes` with `default-features = false`) allows headless unit testing (`--no-default-features`) and direct reuse by future `boxxy-cli` `+store` actions.
+Keeping the core (`schema`, `receipt`, `client`, `installer`, `updater`) 100% UI-free and `boxxy-preferences`-free allows headless unit testing (`--no-default-features`) and direct reuse by `boxxy-cli` `+store` actions.
 
 ## Module Layout
 
@@ -21,18 +21,24 @@ src/
 │   ├── skills.rs          # Skills v2 LocalInstallState classification, strict allowlist, <= 256 KiB/512 KiB install & safe removal
 │   └── tests.rs           # Synthetic archive, provenance, color/instructions/metadata diff & security rejection unit tests
 ├── updater.rs             # StoreCharactersProvider, StoreThemesProvider & StoreSkillsProvider (boxxy-asset-updater adapters)
-└── ui/                    # #[cfg(feature = "ui")]
-    ├── mod.rs
-    ├── common.rs          # Shared StatusFilter, StoreThemeHost / StoreSkillHost callbacks, row badges & portal-safe launchers
-    ├── banner.rs          # HeightForWidth 16:9 StorePortraitBanner & generation-guarded async GdkTexture cache
-    ├── detail.rs          # Right-hand character detail view, tags, greetings, prompt preview & action controls
-    ├── theme_preview.rs   # Zero-image GSK snapshot() ThemeMiniPreview widget rendering miniature neo-brutalist chrome
-    ├── theme_detail.rs    # Right-hand theme detail view, actions, 1-click palette pairing & 14-token copy-hex swatches
-    ├── themes.rs          # Themes tab controller (catalog fetch, Dark/Light & status filters, Install & Apply, Update All)
-    ├── skill_detail.rs    # Right-hand skill detail view, category/Pinned pills, enable/disable/folder actions, triggers & SKILL.md preview
-    ├── skills.rs          # Skills tab controller (catalog fetch, category & status filters, Install/Update/Enable/Remove, Update All)
-    ├── dialog.rs          # BoxxyStoreDialog controller (Characters, Themes, Skills & Asset Updates in resources/ui/store_dialog.ui)
-    └── updates.rs         # Unified Asset Updates tab controller (Store packages, Desktop Integrations & batch updates)
+└── ui/                    # #[cfg(feature = "ui")] Native Rune Store & Asset Updates UI
+    ├── mod.rs             # StoreTab, StoreOpenRequest, StatusFilter, ThemeModeFilter, StoreThemeHost, StoreSkillHost, StoreAction, StoreDialogState, BoxxyStoreDialog
+    ├── parts.rs           # What Characters and Themes share: cards, loading and error states, notice, filters, search field, row badges, question
+    ├── theme_state.rs     # ThemesState: catalog, filters, selection, running jobs, questions, applying themes and palettes
+    ├── theme_detail.rs    # Selected theme: ThemeMiniPreview, action bar, partner and palette bars, tags, color tokens, questions
+    ├── theme_preview.rs   # Re-exports the shared ThemeMiniPreview & the 14-token click-to-copy swatches
+    ├── character_state.rs # CharactersState (catalog, filters, pictures, busy jobs, questions) and the dialog's toast (`boxxy_core_widgets::DialogToast`)
+    ├── characters.rs      # Characters tab: status/universe filters, search and avatar list
+    ├── character_detail.rs # Selected character (16:9 picture, Install/Update/Remove, greetings, prompt)
+    ├── themes.rs          # Themes tab: filter toolbar with a mode drop-down and the list
+    ├── skill_state.rs     # SkillsState (catalog, filters, busy jobs, questions, which skills are disabled)
+    ├── skills.rs          # Skills tab (status and category filters, search, list)
+    ├── skill_detail.rs    # Selected skill (Install/Update/Enable/Disable/Remove, triggers, SKILL.md as plain text) and its questions
+    ├── update_state.rs    # UpdatesState (one UpdateRow per asset with its UpdateStage, check marks, relogin notice)
+    ├── updates.rs         # Asset Updates tab (groups by AssetCategory, check marks, per-row progress, footer batch button)
+    ├── demo.rs            # demo_store_state for scenes, stories and tests
+    ├── dialog.rs          # Top-level store_dialog_view shell (centered tabs with update badge, refresh, active tab, footer links + Done, toast) and store_question_view (the open question of any tab)
+    └── tests.rs           # Headless Rune Runtime & local file:// synthetic Store mirror E2E tests
 ```
 
 ## Key Invariants & Security
@@ -42,3 +48,9 @@ src/
 - **Receipt-Backed Update Provenance (`.store-receipt.json`):** Installed packages record `installed_version`, `installed_package_sha256`, and `installed_file_sha256` in `<pkg_dir>/<slug>/.store-receipt.json` (dot-prefixed so loaders, watchers, and `package_sha256` ignore it). Local `package_sha256` excludes `custom.toml`, `custom_avatar.*`, `custom_portrait.*`, and dotfiles, distinguishing genuine upstream updates from local user edits to `CHARACTER.toml`, `THEME.toml`, or `SKILL.md`.
 - **Hardened Extraction & Zero-Gap `RENAME_EXCHANGE` Updates:** Character archives (`<= 4 MiB` compressed / `<= 8 MiB` uncompressed), theme archives (`<= 512 KiB` compressed / `<= 1 MiB` uncompressed, restricted to `{"manifest.toml", "THEME.toml", "LICENSE"}`), and skill archives (`<= 256 KiB` compressed / `<= 512 KiB` uncompressed, restricted to `{"manifest.toml", "SKILL.md", "LICENSE"}` and rejecting `RESERVED_SKILL_SLUGS`) are SHA-256-verified before decompression, unpacked into `.store-staging/<uuid>/<slug>/` (rejecting symlinks, non-regular entries, traversal components, and undeclared files, and verifying per-file `file_sha256`, package manifests, UUIDs, 4 KiB skill YAML frontmatter bounds, and character artwork), enriched with preserved `custom.*` user overrides, and swapped into `<target_dir>/<slug>/` via Linux `renameat2(RENAME_EXCHANGE)` (falling back to `.store-backup-*` swap when unsupported). Theme installs/updates/removals immediately call `invalidate_community_theme_cache()`.
 - **Decoupled Host Integration (`StoreThemeHost` & `StoreSkillHost`) & UI Safety:** `BoxxyStoreDialog` inspects and applies active themes, recommended terminal palettes, and `Settings.disabled_skills` state through `StoreThemeHost` and `StoreSkillHost` callbacks wired by `boxxy-window`, keeping `boxxy-store` acyclic and independent of `boxxy-preferences`. Uses `Cell<bool>` re-entrancy guards, generation-stamped `Weak` async callbacks, and `set_use_markup(false)` on all remote strings.
+- **Every Tab Is Host-Driven:** Actions only queue `StoreHostSignal`s. `crates/app/src/live_store*.rs` runs them off the UI thread and reports back through `show_*`, `*_failed`, `set_*_states`, `character_image_loaded` and `BoxxyStoreDialog::character_done` / `theme_done` / `skill_done`. Busy packages survive closing the dialog, so a job never starts twice.
+- **Asset Update Rows Outlive the Snapshot:** `show_updates` merges what the service knows, so check marks, progress and finished rows stay until the next check (`updates_checked`). Packages with local edits start without a check mark and ask before their files are replaced. The service knows which updates are running, so a reopened dialog shows them. `ManageUpdate` with a `PreferencesPage` is handled by the host.
+- **One Search Field:** The host's field edits the search of the tab on show (`StoreDialogState::search_text`).
+- **Theme Pairs:** `partner_theme` links a dark and a light theme. `StoreThemeHost::follow_system` lets both follow the system, and then both count as active.
+- **Escape Order:** While `StoreDialogState::takes_escape` is true, or the search has text, Escape belongs to that menu, question or field and not to the dialog.
+- Text uses `boxxy_themes::type_scale` styles matched to the GTK label's CSS class, not hardcoded sizes. Mini theme previews scale with their box.

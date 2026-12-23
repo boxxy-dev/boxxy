@@ -11,10 +11,8 @@
 use boxxy_claw::memories::dreaming::DreamOrchestrator;
 use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent, ClawMessage};
 use boxxy_db::store::Store;
-use boxxy_model_selection::{
-    CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint,
-};
-use boxxy_preferences::Settings;
+use boxxy_models::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use scenario_runner::{MockLlmServer, MockStep, TestWorkspace};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -91,10 +89,8 @@ async fn live_model_and_character_override_hotswap_and_tui_modality_workflow() {
         .await
         .expect("set foreground vim");
 
-    override_llm.push_step(
-        MockStep::text("Turn 1 via V1 override: vim TUI active.")
-            .with_usage(600, 100),
-    );
+    override_llm
+        .push_step(MockStep::text("Turn 1 via V1 override: vim TUI active.").with_usage(600, 100));
     levi_pane
         .send_query("How should we quit the editor in this pane?")
         .await
@@ -117,9 +113,7 @@ async fn live_model_and_character_override_hotswap_and_tui_modality_workflow() {
         v1_reqs[0]
             .conversation_text()
             .contains("--- TUI WARNING ---")
-            && v1_reqs[0]
-                .conversation_text()
-                .contains("Running: vim"),
+            && v1_reqs[0].conversation_text().contains("Running: vim"),
         "active foreground TUI must inject --- TUI WARNING ---:\n{}",
         v1_reqs[0].conversation_text()
     );
@@ -189,8 +183,7 @@ async fn live_model_and_character_override_hotswap_and_tui_modality_workflow() {
     // 3. Turn 2 runs on the hot-swapped `mock-override-v2` model with `web_search` tool enabled,
     //    retained Turn 1 history, and 0-token silence on `--- TUI WARNING ---`!
     override_llm.push_step(
-        MockStep::text("Turn 2 via hot-swapped V2 model with history intact.")
-            .with_usage(900, 120),
+        MockStep::text("Turn 2 via hot-swapped V2 model with history intact.").with_usage(900, 120),
     );
     levi_pane
         .send_query("Confirm shell returned to normal and summarize our first step.")
@@ -445,9 +438,7 @@ async fn async_map_reduce_tasks_scheduled_timers_and_dream_consolidation_workflo
                 "round_label": "Sprint"
             }),
         ),
-        MockStep::text(
-            "Combined async audit, OCI specialist check, and scheduled 2-sprint timer.",
-        ),
+        MockStep::text("Combined async audit, OCI specialist check, and scheduled 2-sprint timer."),
     ]);
 
     leader
@@ -462,7 +453,10 @@ async fn async_map_reduce_tasks_scheduled_timers_and_dream_consolidation_workflo
     assert!(leader_summary.contains("2-sprint timer"));
 
     let leader_reqs = ws.llm.main_requests();
-    let final_leader_conv = leader_reqs.last().expect("final leader req").conversation_text();
+    let final_leader_conv = leader_reqs
+        .last()
+        .expect("final leader req")
+        .conversation_text();
     assert!(
         final_leader_conv.contains("Async Audit Result: 0 unsafe blocks found."),
         "await_tasks must return async worker result to Leader:\n{final_leader_conv}"
@@ -531,7 +525,12 @@ async fn async_map_reduce_tasks_scheduled_timers_and_dream_consolidation_workflo
     let ws_scope = ws.path().to_string_lossy().into_owned();
     let store = Store::new(ws.db.pool());
     store
-        .ensure_session_exists(leader.session_id(), leader.character_id(), "Niko Una", &ws_scope)
+        .ensure_session_exists(
+            leader.session_id(),
+            leader.character_id(),
+            "Niko Una",
+            &ws_scope,
+        )
         .await
         .expect("ensure session");
     store

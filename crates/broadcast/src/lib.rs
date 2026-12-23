@@ -11,5 +11,6 @@ pub use client::{BroadcastClientError, DEFAULT_BROADCAST_ENDPOINT, ValidatedBroa
 pub use service::{
     BroadcastEvent, SyncTrigger, get_cached_article, get_next_pending_article,
     is_auto_broadcast_enabled, last_sync_succeeded, list_cached_articles, mark_article_dismissed,
-    mark_article_read, start_background_poller, subscribe_events, sync_if_stale, sync_now,
+    mark_article_read, set_auto_broadcast_enabled, start_background_poller, subscribe_events,
+    sync_if_stale, sync_now,
 };

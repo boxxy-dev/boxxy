@@ -89,12 +89,11 @@ impl Tool for GlobSearchTool {
         let root_str = resolve_dir_path(&base_dir, args.path.as_deref());
         let pattern = args.pattern;
 
-        let output = match tokio::task::spawn_blocking(move || run_glob_search(&root_str, &pattern))
-            .await
-        {
-            Ok(out) => out,
-            Err(e) => GlobSearchOutput::err(format!("Glob search task panicked: {e}")),
-        };
+        let output =
+            match tokio::task::spawn_blocking(move || run_glob_search(&root_str, &pattern)).await {
+                Ok(out) => out,
+                Err(e) => GlobSearchOutput::err(format!("Glob search task panicked: {e}")),
+            };
 
         finish_tool(self.approval.as_ref(), Self::NAME, &output).await;
         Ok(output)

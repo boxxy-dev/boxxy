@@ -1,11 +1,11 @@
 //! Shared host command execution, integration stamp persistence, and ETag-cached
 //! GitHub Releases helpers for user-space Desktop Integrations.
 
+use boxxy_asset_updater::AssetUpdateService;
 pub(super) use boxxy_asset_updater::github::{
     GitHubReleaseClient, GithubRelease, ReleaseManifest, commits_match, is_hex_sha,
     resolve_checksum_source, shorten_sha,
 };
-use boxxy_asset_updater::AssetUpdateService;
 use boxxy_sys_utils::is_flatpak;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -59,9 +59,7 @@ pub(super) fn build_host_command(bin: &Path, args: &[&str]) -> Command {
 }
 
 pub(super) fn is_wayland_session() -> bool {
-    if std::env::var("XDG_SESSION_TYPE")
-        .is_ok_and(|v| v.trim().eq_ignore_ascii_case("wayland"))
-    {
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("wayland")) {
         return true;
     }
     std::env::var_os("WAYLAND_DISPLAY").is_some()

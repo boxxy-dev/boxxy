@@ -32,7 +32,8 @@ impl Tool for GetClipboardTool {
     type Output = GetClipboardOutput;
 
     fn description(&self) -> String {
-        "Read the current contents of the system clipboard. This requires explicit user approval.".to_string()
+        "Read the current contents of the system clipboard. This requires explicit user approval."
+            .to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -182,10 +183,7 @@ mod tests {
             approval: approval.clone(),
         };
         let mut ctx = ToolContext::default();
-        let get_out = get_tool
-            .call(&mut ctx, GetClipboardArgs {})
-            .await
-            .unwrap();
+        let get_out = get_tool.call(&mut ctx, GetClipboardArgs {}).await.unwrap();
         assert!(!get_out.success);
         assert_eq!(get_out.error.as_deref(), Some("[USER_EXPLICIT_REJECT]"));
 

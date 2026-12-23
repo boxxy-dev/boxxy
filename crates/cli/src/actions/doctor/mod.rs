@@ -6,8 +6,7 @@ use boxxy_agent::cli_ops;
 use boxxy_claw_protocol::character_loader::validate_character_package_dir;
 use boxxy_claw_protocol::skill_loader::{SkillSource, diagnose_skills_dir};
 use boxxy_mcp::config::{McpServerConfig, McpTransport};
-use boxxy_preferences::Settings;
-use boxxy_preferences::config::ModelConfigState;
+use boxxy_settings::{ModelConfigState, Settings};
 use boxxy_sys_utils::env::PROVIDER_ENV_KEY_MAP;
 use boxxy_themes::app_theme::diagnose_themes_dir;
 use clap::Args;
@@ -51,7 +50,7 @@ pub struct DiagnosticCheck {
 pub struct DoctorReport {
     pub version: &'static str,
     pub instance_mode: String,
-    pub gtk_app_id: &'static str,
+    pub app_id: &'static str,
     pub agent_bus_name: &'static str,
     pub config_dir: PathBuf,
     pub database_path: PathBuf,
@@ -142,16 +141,14 @@ pub fn run(ctx: &ActionContext, args: &DoctorArgs) -> Result<ExitCode> {
         load_generated,
         active_background,
     );
-    let clean_report = args
-        .clean
-        .then(|| assets::clean_assets(&config_dir, &scan));
+    let clean_report = args.clean.then(|| assets::clean_assets(&config_dir, &scan));
     checks.push(assets::check_assets(&scan, clean_report.as_ref()));
 
     let has_failures = checks.iter().any(|c| c.level == CheckLevel::Fail);
     let report = DoctorReport {
         version: full_version_str(),
         instance_mode,
-        gtk_app_id: boxxy_sys_utils::gtk_app_id(),
+        app_id: boxxy_sys_utils::app_id(),
         agent_bus_name: boxxy_sys_utils::agent_bus_name(),
         config_dir,
         database_path: db_path,
@@ -913,7 +910,7 @@ fn render_human_report(ctx: &ActionContext, report: &DoctorReport) {
     println!(
         "  {} {}   {} {}",
         ctx.style.dim("GTK App ID:"),
-        report.gtk_app_id,
+        report.app_id,
         ctx.style.dim("D-Bus:"),
         report.agent_bus_name
     );
@@ -979,7 +976,12 @@ mod tests {
         .unwrap();
 
         let v2_only = check_community_themes(&themes_dir);
-        assert_eq!(v2_only.level, CheckLevel::Ok, "details: {:?}", v2_only.details);
+        assert_eq!(
+            v2_only.level,
+            CheckLevel::Ok,
+            "details: {:?}",
+            v2_only.details
+        );
         assert_eq!(v2_only.summary, "1 valid theme(s) (1 v2)");
 
         // 3. Adding a legacy flat `.toml` theme emits a migration Warn
@@ -991,11 +993,19 @@ mod tests {
 
         let with_legacy = check_community_themes(&themes_dir);
         assert_eq!(with_legacy.level, CheckLevel::Warn);
-        assert!(with_legacy.summary.contains("2 valid theme(s) (1 v2, 1 legacy v1)"));
+        assert!(
+            with_legacy
+                .summary
+                .contains("2 valid theme(s) (1 v2, 1 legacy v1)")
+        );
         assert!(with_legacy.details[0].contains("legacy v1"));
 
         // 4. Adding a malformed theme reports Fail
-        fs::write(themes_dir.join("broken.toml"), "[colors]\nwindow_bg = \"not-hex\"\n").unwrap();
+        fs::write(
+            themes_dir.join("broken.toml"),
+            "[colors]\nwindow_bg = \"not-hex\"\n",
+        )
+        .unwrap();
         let with_broken = check_community_themes(&themes_dir);
         assert_eq!(with_broken.level, CheckLevel::Fail);
         assert!(with_broken.summary.contains("1 invalid theme(s)"));

@@ -1,34 +1,30 @@
 [package]
+name = "boxxy-claw-widget"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 description.workspace = true
 license.workspace = true
-name = "boxxy-claw-widget"
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
-async-channel.workspace = true
-glib.workspace = true
-log.workspace = true
-tokio.workspace = true
-uuid = { workspace = true, features = ["v4"] }
-chrono.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-boxxy-sys-utils = { path = "../sys_utils" }
-boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
-boxxy-claw-ui = { path = "../boxxy_claw_ui" }
+base64.workspace = true
+boxxy-claw-protocol.workspace = true
+boxxy-claw-ui.workspace = true
 boxxy-core-widgets.workspace = true
-boxxy-db = { path = "../db" }
-boxxy-preferences = { path = "../preferences" }
+boxxy-db.workspace = true
+boxxy-gpa.workspace = true
+boxxy-sys-utils.workspace = true
 boxxy-themes.workspace = true
 boxxy-viewer.workspace = true
-parking_lot.workspace = true
 frizbee.workspace = true
 ignore.workspace = true
-home.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

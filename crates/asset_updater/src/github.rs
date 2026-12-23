@@ -181,7 +181,12 @@ impl GitHubReleaseClient {
             self.inner.api_base
         );
         let resp = self
-            .api_get(&url, "application/vnd.github+json", API_TIMEOUT, if_none_match)
+            .api_get(
+                &url,
+                "application/vnd.github+json",
+                API_TIMEOUT,
+                if_none_match,
+            )
             .await?;
 
         if resp.status() == reqwest::StatusCode::NOT_MODIFIED
@@ -225,10 +230,9 @@ impl GitHubReleaseClient {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
 
-        let body_bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| UpdateError::Network(format!("Failed reading GitHub release body: {e}")))?;
+        let body_bytes = resp.bytes().await.map_err(|e| {
+            UpdateError::Network(format!("Failed reading GitHub release body: {e}"))
+        })?;
         let release_json = String::from_utf8(body_bytes.to_vec())
             .map_err(|e| UpdateError::Network(format!("Invalid UTF-8 in GitHub release: {e}")))?;
         let release: GithubRelease = serde_json::from_str(&release_json)
@@ -348,7 +352,12 @@ impl GitHubReleaseClient {
             self.inner.api_base, release.tag_name
         );
         if let Ok(resp) = self
-            .api_get(&url, "application/vnd.github+json", Duration::from_secs(10), None)
+            .api_get(
+                &url,
+                "application/vnd.github+json",
+                Duration::from_secs(10),
+                None,
+            )
             .await
             && resp.status().is_success()
             && let Ok(commit_ref) = resp.json::<GithubCommitRef>().await
@@ -457,8 +466,9 @@ impl GitHubReleaseClient {
         let mut total: u64 = 0;
         let mut stream = resp.bytes_stream();
         while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res
-                .map_err(|e| UpdateError::Network(format!("Stream interrupted during download: {e}")))?;
+            let chunk = chunk_res.map_err(|e| {
+                UpdateError::Network(format!("Stream interrupted during download: {e}"))
+            })?;
             total = total.saturating_add(chunk.len() as u64);
             if total > max_bytes {
                 return Err(UpdateError::Verification(format!(
@@ -486,36 +496,40 @@ impl GitHubReleaseClient {
         asset_name: &str,
         archive_path: &Path,
     ) -> Result<(), UpdateError> {
-        let raw_checksum = if checksum_source.starts_with("http://")
-            || checksum_source.starts_with("https://")
-        {
-            let resp = self
-                .api_get(checksum_source, "application/octet-stream", API_TIMEOUT, None)
-                .await?;
-            if !resp.status().is_success() {
-                return Err(UpdateError::Verification(format!(
-                    "Failed to download SHA256SUMS (HTTP {})",
-                    resp.status()
-                )));
-            }
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| UpdateError::Network(format!("Failed reading SHA256SUMS: {e}")))?;
-            if bytes.len() > MAX_SUMS_BYTES {
-                return Err(UpdateError::Verification(
-                    "Checksum file exceeded 64 KiB limit".to_string(),
-                ));
-            }
-            String::from_utf8(bytes.to_vec()).map_err(|_| {
-                UpdateError::Verification("Checksum file contained invalid UTF-8".to_string())
-            })?
-        } else {
-            checksum_source.to_string()
-        };
+        let raw_checksum =
+            if checksum_source.starts_with("http://") || checksum_source.starts_with("https://") {
+                let resp = self
+                    .api_get(
+                        checksum_source,
+                        "application/octet-stream",
+                        API_TIMEOUT,
+                        None,
+                    )
+                    .await?;
+                if !resp.status().is_success() {
+                    return Err(UpdateError::Verification(format!(
+                        "Failed to download SHA256SUMS (HTTP {})",
+                        resp.status()
+                    )));
+                }
+                let bytes = resp
+                    .bytes()
+                    .await
+                    .map_err(|e| UpdateError::Network(format!("Failed reading SHA256SUMS: {e}")))?;
+                if bytes.len() > MAX_SUMS_BYTES {
+                    return Err(UpdateError::Verification(
+                        "Checksum file exceeded 64 KiB limit".to_string(),
+                    ));
+                }
+                String::from_utf8(bytes.to_vec()).map_err(|_| {
+                    UpdateError::Verification("Checksum file contained invalid UTF-8".to_string())
+                })?
+            } else {
+                checksum_source.to_string()
+            };
 
-        let expected = parse_expected_sha256(&raw_checksum, asset_name)
-            .map_err(UpdateError::Verification)?;
+        let expected =
+            parse_expected_sha256(&raw_checksum, asset_name).map_err(UpdateError::Verification)?;
         let path_owned = archive_path.to_path_buf();
         let actual = tokio::task::spawn_blocking(move || hash_file_sha256(&path_owned))
             .await
@@ -674,7 +688,9 @@ pub fn parse_expected_sha256(raw_source: &str, asset_name: &str) -> Result<Strin
         }
     }
 
-    Err(format!("No matching SHA-256 entry found for '{asset_name}'"))
+    Err(format!(
+        "No matching SHA-256 entry found for '{asset_name}'"
+    ))
 }
 
 fn hash_file_sha256(path: &Path) -> Result<String, String> {
@@ -755,7 +771,8 @@ mod tests {
             extract_commit_from_release_title("Nightly (2026-12-02 - e4f5a6b)").as_deref(),
             Some("e4f5a6b")
         );
-        let body = "Automated nightly build.\n\n- **Commit:** `63ef57b` — feat: add spotlight focus\n";
+        let body =
+            "Automated nightly build.\n\n- **Commit:** `63ef57b` — feat: add spotlight focus\n";
         assert_eq!(
             extract_commit_from_release_body(body).as_deref(),
             Some("63ef57b")

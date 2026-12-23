@@ -11,7 +11,7 @@
 
 use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent, ClawMessage};
 use boxxy_db::store::Store;
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, MockToolCall, TestWorkspace, TurnGate};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -172,12 +172,18 @@ async fn multithreaded_mid_turn_abort_salvage_unpark_and_snapshot_inner_marker_i
 #[serial(boxxy_e2e)]
 async fn ipc_credentials_parallel_reads_dreamer_llm_wake_summary_and_error_parking_workflow() {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    ws.write_file("src/scanner.rs", "pub fn scan_tokens() -> usize {\n    12\n}\n")
-        .await
-        .expect("write scanner.rs");
-    ws.write_file("src/filter.rs", "pub fn filter_noise() -> bool {\n    true\n}\n")
-        .await
-        .expect("write filter.rs");
+    ws.write_file(
+        "src/scanner.rs",
+        "pub fn scan_tokens() -> usize {\n    12\n}\n",
+    )
+    .await
+    .expect("write scanner.rs");
+    ws.write_file(
+        "src/filter.rs",
+        "pub fn filter_noise() -> bool {\n    true\n}\n",
+    )
+    .await
+    .expect("write filter.rs");
 
     // Clear `Settings.api_keys` on disk and push the endpoint's Bearer key EXCLUSIVELY into
     // `ws.agent_state.api_keys` (simulating Flatpak `Agent.update_credentials` over D-Bus).
@@ -190,10 +196,11 @@ async fn ipc_credentials_parallel_reads_dreamer_llm_wake_summary_and_error_parki
     Settings::update(|s| {
         s.api_keys.clear();
     });
-    ws.agent_state.api_keys.write().await.insert(
-        active_ep_name,
-        "SYNTHETIC_IPC_ONLY_BEARER_KEY".to_string(),
-    );
+    ws.agent_state
+        .api_keys
+        .write()
+        .await
+        .insert(active_ep_name, "SYNTHETIC_IPC_ONLY_BEARER_KEY".to_string());
 
     let mut pane = ws
         .spawn_pane("pane-ipc-wake-1", 0)
@@ -211,12 +218,16 @@ async fn ipc_credentials_parallel_reads_dreamer_llm_wake_summary_and_error_parki
             MockToolCall::new("grep_search", &json!({ "pattern": "filter_noise" })),
             MockToolCall::new("glob_search", &json!({ "pattern": "src/*.rs" })),
         ]),
-        MockStep::text("Scanned `src/scanner.rs` (`12`) and matched `filter_noise` in `src/filter.rs`."),
+        MockStep::text(
+            "Scanned `src/scanner.rs` (`12`) and matched `filter_noise` in `src/filter.rs`.",
+        ),
     ]);
 
-    pane.send_query("Inspect `src/scanner.rs`, search for `filter_noise`, and list `src/*.rs` in parallel.")
-        .await
-        .expect("send turn 1");
+    pane.send_query(
+        "Inspect `src/scanner.rs`, search for `filter_noise`, and list `src/*.rs` in parallel.",
+    )
+    .await
+    .expect("send turn 1");
     let (t1_reply, t1_trace) = pane
         .wait_for_diagnosis(TIMEOUT)
         .await
@@ -261,7 +272,10 @@ async fn ipc_credentials_parallel_reads_dreamer_llm_wake_summary_and_error_parki
         .llm
         .aux_requests()
         .into_iter()
-        .find(|r| r.flattened_message_text().contains("conversation title generator"))
+        .find(|r| {
+            r.flattened_message_text()
+                .contains("conversation title generator")
+        })
         .expect("title aux request");
     assert_eq!(
         title_req.authorization.as_deref(),
@@ -421,7 +435,8 @@ async fn ipc_credentials_parallel_reads_dreamer_llm_wake_summary_and_error_parki
     let final_req = all_main_reqs.last().expect("recovery req");
     let final_conv = final_req.conversation_text();
     assert!(
-        final_conv.contains("[WHILE_YOU_SLEPT]\nDREAMER_WAKE_SUMMARY: Executed 5 cargo check steps"),
+        final_conv
+            .contains("[WHILE_YOU_SLEPT]\nDREAMER_WAKE_SUMMARY: Executed 5 cargo check steps"),
         "LLM-summarized [WHILE_YOU_SLEPT] block must appear in post-wake context:\n{final_conv}"
     );
     assert!(

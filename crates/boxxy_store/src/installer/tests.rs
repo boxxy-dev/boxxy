@@ -256,6 +256,7 @@ fn build_synthetic_theme_package(
         homepage: None,
         min_boxxy_version: None,
         recommended_palette: Some("Dracula".to_string()),
+        partner_theme: None,
         change_summary: None,
     };
 

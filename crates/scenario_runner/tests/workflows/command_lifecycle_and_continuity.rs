@@ -12,8 +12,8 @@
 use boxxy_claw_protocol::characters::{CLAIMS_CACHE, update_caches};
 use boxxy_claw_protocol::{ClawEngineEvent, ClawMessage};
 use boxxy_db::store::Store;
-use boxxy_model_selection::{GeminiModel, ModelProvider, ThinkingLevel};
-use boxxy_preferences::Settings;
+use boxxy_models::{GeminiModel, ModelProvider, ThinkingLevel};
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, TestWorkspace, TurnGate};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -115,7 +115,9 @@ async fn inject_command_accept_vs_ghost_dismiss_btw_and_post_undo_reject_resume_
             _ => None,
         })
         .await
-        .expect("ghost-dismissing unaccepted InjectCommand with user typo must emit LazyErrorIndicator");
+        .expect(
+            "ghost-dismissing unaccepted InjectCommand with user typo must emit LazyErrorIndicator",
+        );
     assert_eq!(
         ws.llm.main_requests().len(),
         reqs_before_ghost,
@@ -213,7 +215,9 @@ async fn inject_command_accept_vs_ghost_dismiss_btw_and_post_undo_reject_resume_
                 "new_string": "    64"
             }),
         ),
-        MockStep::text("Post-resume confirmation: `max_batch()` remains `16` after `/undo` and rejection."),
+        MockStep::text(
+            "Post-resume confirmation: `max_batch()` remains `16` after `/undo` and rejection.",
+        ),
     ]);
 
     pane1
@@ -231,15 +235,17 @@ async fn inject_command_accept_vs_ghost_dismiss_btw_and_post_undo_reject_resume_
         })
         .await
         .expect("Turn 4 ProposeFileWrite (32)");
-    pane1
-        .reply_file_write(true)
-        .await
-        .expect("approve 32 edit");
+    pane1.reply_file_write(true).await.expect("approve 32 edit");
     pane1
         .wait_for_diagnosis(TIMEOUT)
         .await
         .expect("turn 4 done");
-    assert!(ws.read_file("src/limits.rs").await.unwrap().contains("    32"));
+    assert!(
+        ws.read_file("src/limits.rs")
+            .await
+            .unwrap()
+            .contains("    32")
+    );
 
     // Revert Turn 4 via `/undo` (0 tokens) — must persist `/undo` exchange into SQLite `history_json`!
     pane1.send_query("/undo").await.expect("send /undo");
@@ -270,10 +276,7 @@ async fn inject_command_accept_vs_ghost_dismiss_btw_and_post_undo_reject_resume_
         })
         .await
         .expect("Turn 5 ProposeFileWrite (64)");
-    pane1
-        .reply_file_write(false)
-        .await
-        .expect("reject 64 edit");
+    pane1.reply_file_write(false).await.expect("reject 64 edit");
     pane1
         .wait_for_next(TIMEOUT, |ev| match ev {
             ClawEngineEvent::ProposalResolved {
@@ -329,13 +332,13 @@ async fn inject_command_accept_vs_ghost_dismiss_btw_and_post_undo_reject_resume_
     let resumed_req = all_reqs.last().expect("post-resume request");
     let resumed_conv = resumed_req.conversation_text();
     assert!(
-        resumed_conv.contains("[System: The user ran /undo to revert file changes from the last turn.]")
+        resumed_conv
+            .contains("[System: The user ran /undo to revert file changes from the last turn.]")
             && resumed_conv.contains("Reverted file changes from the last turn"),
         "post-resume LLM context must retain `/undo` revert exchange from SQLite:\n{resumed_conv}"
     );
     assert!(
-        resumed_conv.contains("replace_in_file")
-            && resumed_conv.contains("rejected by the user"),
+        resumed_conv.contains("replace_in_file") && resumed_conv.contains("rejected by the user"),
         "post-resume LLM context must retain explicit proposal rejection note from SQLite:\n{resumed_conv}"
     );
 
@@ -424,7 +427,9 @@ async fn scheduled_command_firing_global_intent_memory_delete_silent_ack_and_cha
                 "payload": "Run cargo check --workspace"
             }),
         ),
-        MockStep::text("Deleted obsolete memory, set global intent, and scheduled workspace check."),
+        MockStep::text(
+            "Deleted obsolete memory, set global intent, and scheduled workspace check.",
+        ),
         // Consumed automatically when `tick_scheduled_tasks` fires `[SCHEDULED COMMAND TRIGGERED]`:
         MockStep::text("Scheduled check triggered:\n```bash\ncargo check --workspace\n```"),
     ]);
@@ -477,8 +482,9 @@ async fn scheduled_command_firing_global_intent_memory_delete_silent_ack_and_cha
 
     // --- 2. Run a turn on `peer_pane` (`Levi Kujo`): verify `obsolete_flag` was deleted AND
     //        `--- GLOBAL WORKSPACE INTENT ---` appears in `GLOBAL RADAR`! ---
-    ws.llm
-        .push_step(MockStep::text("Peer confirmed v2 release intent and clean memory."));
+    ws.llm.push_step(MockStep::text(
+        "Peer confirmed v2 release intent and clean memory.",
+    ));
     peer_pane
         .send_query("Check current workspace intent and build flags.")
         .await

@@ -19,16 +19,22 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 async fn real_pty_osc133_semantic_snapshot_fence_nesting_grep_filter_and_code_block_preservation_workflow()
  {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    ws.write_file("src/sample.rs", "pub fn present_symbol() -> u32 {\n    7\n}\n")
-        .await
-        .expect("write sample.rs");
+    ws.write_file(
+        "src/sample.rs",
+        "pub fn present_symbol() -> u32 {\n    7\n}\n",
+    )
+    .await
+    .expect("write sample.rs");
 
     let pty = ws
         .spawn_pty_bash("pane-osc133-pty", ":1.osc133")
         .await
         .expect("spawn PTY bash");
 
-    let mut pane = ws.spawn_pane("pane-osc133-claw", 0).await.expect("spawn pane");
+    let mut pane = ws
+        .spawn_pane("pane-osc133-claw", 0)
+        .await
+        .expect("spawn pane");
     pane.wait_ready(TIMEOUT).await.expect("ready");
 
     // Wait for the initial interactive prompt (`OSC 133;A` + `boxxy-e2e$`) before typing Command 1.
@@ -161,8 +167,9 @@ async fn real_pty_osc133_semantic_snapshot_fence_nesting_grep_filter_and_code_bl
         .await
         .expect("awake");
 
-    ws.llm
-        .push_step(MockStep::text("Noted `printf 'SLEPT_STEP_DONE\\n'` while asleep."));
+    ws.llm.push_step(MockStep::text(
+        "Noted `printf 'SLEPT_STEP_DONE\\n'` while asleep.",
+    ));
     pane.send_query("Summarize the command run while asleep and the earlier error.")
         .await
         .expect("send turn 2");

@@ -803,7 +803,11 @@ mod tests {
             "LLAMACPP_API_BASE_URL",
             "http://127.0.0.1:8081/v1".to_string()
         )));
-        assert!(!spawned.iter().any(|(k, _)| *k == "BOXXY_BROADCAST_ENDPOINT"));
+        assert!(
+            !spawned
+                .iter()
+                .any(|(k, _)| *k == "BOXXY_BROADCAST_ENDPOINT")
+        );
         assert!(spawned.contains(&("BOXXY_CONFIG_DIR", cfg.to_string_lossy().into_owned())));
 
         let mut pty_env = vec![

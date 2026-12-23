@@ -5,6 +5,8 @@ Provides the 100% GTK-free **Updating Assets Factory** (`AssetUpdateProvider`, `
 
 Keeping this crate below `boxxy-store` and `boxxy-preferences` guarantees an acyclic workspace dependency graph: adding a new updatable asset category (`StoreThemes`, `StoreSkills`, `StoreShaders`, `CosmicCompanion`, or third-party `Plugins`) requires only implementing `AssetUpdateProvider` and registering it in `AssetUpdateRegistry`.
 
+The providers live in the crates that own the assets: `boxxy-store` for Store packages and `boxxy-preferences` (`src/integrations/`) for the GNOME ones.
+
 ## Module Layout
 - **`src/model.rs`**: Core DTOs (`AssetKey`, `AssetCategory`, `AssetIcon`, `ManualManageTarget`, `PostUpdateAction`, `AvailableAssetUpdate`, `ApplyOutcome`, `UpdateSnapshot`, `UpdateError`) and shared `SemVer` compatibility helpers (`parse_semver_triplet`, `satisfies_min_version`).
 - **`src/provider.rs`**: `#[async_trait] AssetUpdateProvider` trait, `CheckTrigger` (`Background` vs `Manual`), `CheckContext`, and `ProgressSink`.

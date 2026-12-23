@@ -129,7 +129,9 @@ pub fn has_any_non_reserved_installed_character_in(characters_dir: &Path) -> boo
 
 /// Classifies every catalog item against the active `<config_dir>/boxxyclaw/characters/` directory.
 #[must_use]
-pub fn classify_catalog_items(items: &[CharacterCatalogItem]) -> HashMap<String, LocalInstallState> {
+pub fn classify_catalog_items(
+    items: &[CharacterCatalogItem],
+) -> HashMap<String, LocalInstallState> {
     let Ok(chars_dir) = get_characters_dir() else {
         return HashMap::new();
     };
@@ -179,7 +181,10 @@ fn classify_single_installed(
     local: &InstalledCharacterEntry,
 ) -> LocalInstallState {
     let inv = &local.inventory;
-    if inv.package_sha256.eq_ignore_ascii_case(&item.package_sha256) {
+    if inv
+        .package_sha256
+        .eq_ignore_ascii_case(&item.package_sha256)
+    {
         return LocalInstallState::Installed {
             local_slug: local.slug.clone(),
             version: local.version.clone(),
@@ -244,7 +249,10 @@ fn diff_changed_aspects(
     let declared_portrait = local_manifest.and_then(|m| m.assets.portrait.as_deref());
 
     for name in all_names {
-        let same = match (baseline_files.get(name), item.download.file_sha256.get(name)) {
+        let same = match (
+            baseline_files.get(name),
+            item.download.file_sha256.get(name),
+        ) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => false,
         };

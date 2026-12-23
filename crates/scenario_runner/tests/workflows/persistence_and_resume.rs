@@ -103,9 +103,12 @@ async fn session_persistence_title_clear_and_cross_pane_resume_workflow() {
     //    Switch (`Niko Una` -> `Levi Kujo`). Verify Pane 1 is `Evicted`, Pane 2 restores coalesced
     //    history + `Character Switch: Niko Una → Levi Kujo`, resets stale Pane 2 hashes/undo state,
     //    and sends full terminal snapshot + perspective-flipped history on Turn 2!
-    ws.write_file("src/unrelated_old.rs", "pub fn old_val() -> u8 {\n    1\n}\n")
-        .await
-        .expect("write unrelated_old.rs");
+    ws.write_file(
+        "src/unrelated_old.rs",
+        "pub fn old_val() -> u8 {\n    1\n}\n",
+    )
+    .await
+    .expect("write unrelated_old.rs");
 
     let mut pane2 = ws.spawn_pane("pane-persist-2", 1).await.expect("pane 2");
     pane2.wait_ready(TIMEOUT).await.expect("ready 2");
@@ -222,7 +225,10 @@ async fn session_persistence_title_clear_and_cross_pane_resume_workflow() {
         .expect("resume models banner");
 
     // 4. `/undo` after `/resume` must NOT revert edits from Pane 2's pre-resume session!
-    pane2.send_query("/undo").await.expect("send /undo after resume");
+    pane2
+        .send_query("/undo")
+        .await
+        .expect("send /undo after resume");
     let undo_after_resume = pane2
         .wait_for_next(TIMEOUT, |ev| match ev {
             ClawEngineEvent::SystemMessage { text } => Some(text.clone()),

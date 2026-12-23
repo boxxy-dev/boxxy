@@ -6,11 +6,17 @@ pub mod store;
 pub mod trigger;
 
 pub use action::{ActionScope, ShortcutCategory, ShortcutId, TerminalInputMode};
-pub use conflicts::{ActionDiagnostics, ChordStatus, OutgoingOverride};
-pub use controller::{FocusContext, WindowShortcutHost, attach_window_controller};
+pub use conflicts::{
+    ActionDiagnostics, ChordStatus, OutgoingOverride, is_usually_taken_by_desktop, reserved_reason,
+    terminal_builtin_label,
+};
+pub use controller::{FocusContext, ShortcutDispatchHost, is_binding_eligible, resolve_shortcut};
 pub use defaults::{ACTION_SPECS, ActionSpec, spec_for};
 pub use store::{ConfigWarning, OverrideValue, get_keybindings_path};
-pub use trigger::{ACCEL_MOD_MASK, Chord, TriggerParseError, is_standalone_modifier};
+pub use trigger::{
+    ACCEL_MOD_MASK, Chord, KeyCode, Modifiers, StandaloneModifier, TriggerParseError,
+    is_standalone_modifier,
+};
 
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
@@ -31,7 +37,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static KEYBINDINGS: LazyLock<ArcSwap<CompiledKeymap>> =
     LazyLock::new(|| ArcSwap::from_pointee(CompiledKeymap::load_from_disk()));
 
-/// Flattened, priority-ordered entry scanned during `PropagationPhase::Capture` key dispatch.
+/// Flattened, priority-ordered entry scanned during capture key dispatch.
 #[derive(Clone, Copy, Debug)]
 pub struct DispatchEntry {
     pub id: ShortcutId,
@@ -97,11 +103,10 @@ impl CompiledKeymap {
         &self.resolved[id as usize]
     }
 
-    /// Primary GTK accelerator string (e.g. `"<Control><Shift>t"`) for `adw::ShortcutLabel`
-    /// or Command Palette badges, or `None` when unbound.
+    /// Primary human-readable shortcut label (e.g. `"Ctrl+Shift+T"`) for badges, or `None` when unbound.
     #[must_use]
-    pub fn primary_gtk_accel(&self, id: ShortcutId) -> Option<String> {
-        self.chords_for(id).first().map(|c| c.to_gtk_accel())
+    pub fn primary_human_label(&self, id: ShortcutId) -> Option<String> {
+        self.chords_for(id).first().map(|c| c.to_human_string())
     }
 
     /// Returns `true` when `id` has a user override in `keybindings.toml` that differs from default.
@@ -148,28 +153,6 @@ impl CompiledKeymap {
                     .any(|c| c.signature() == chord.signature())
         })
     }
-
-    /// Builds a `|`-separated `GtkShortcutTrigger` string (including implicit aliases like
-    /// `KP_Add`/`equal` when at default) for isolated dialog widgets such as `BookmarkEditor`.
-    #[must_use]
-    pub fn gtk_trigger_string(&self, id: ShortcutId) -> Option<String> {
-        let chords = self.chords_for(id);
-        if chords.is_empty() {
-            return None;
-        }
-        let mut parts: Vec<String> = chords.iter().map(|c| c.to_gtk_accel()).collect();
-        if !self.is_customized(id) {
-            for alias in spec_for(id).implicit_aliases {
-                if let Ok(c) = Chord::parse(alias) {
-                    let accel = c.to_gtk_accel();
-                    if !parts.contains(&accel) {
-                        parts.push(accel);
-                    }
-                }
-            }
-        }
-        Some(parts.join("|"))
-    }
 }
 
 fn build_dispatch_table(
@@ -187,14 +170,18 @@ fn build_dispatch_table(
         }
 
         // Attach implicit numpad/layout aliases (e.g. `Ctrl+=`, `Ctrl+KP_Add`, `Ctrl+Insert`)
-        // while the action has not been customized away from its built-in defaults.
+        // while the action has not been customized away from its built-in defaults. A chord that
+        // some action lists itself always beats an alias, which the user cannot see.
         let customized = overrides
             .get(&id)
             .is_some_and(|ov| !store::matches_default(id, ov));
         if !customized && !chords.is_empty() {
             for raw_alias in spec_for(id).implicit_aliases {
                 if let Ok(alias_chord) = Chord::parse(raw_alias)
-                    && !chords.iter().any(|c| c.signature() == alias_chord.signature())
+                    && !resolved
+                        .iter()
+                        .flatten()
+                        .any(|c| c.signature() == alias_chord.signature())
                 {
                     table.push(DispatchEntry {
                         id,
@@ -253,7 +240,7 @@ pub fn reload_from_disk() {
     let _ = KEYBINDINGS_EVENT_BUS.send(());
 }
 
-/// Checks `keybindings.toml`'s mtime/size stamp (call from `spawn_blocking` off the GTK thread)
+/// Checks `keybindings.toml`'s mtime/size stamp (call from `spawn_blocking` off the UI thread)
 /// and reloads + broadcasts only when the file on disk actually changed.
 #[must_use]
 pub fn reload_if_changed_on_disk() -> bool {
@@ -322,11 +309,7 @@ where
 }
 
 /// Sets `chords` for `target`, optionally removing any conflicting chord from other actions.
-pub fn set_action_chords(
-    target: ShortcutId,
-    chords: Vec<Chord>,
-    displace_conflicts: bool,
-) {
+pub fn set_action_chords(target: ShortcutId, chords: Vec<Chord>, displace_conflicts: bool) {
     let _ = update_overrides(|map| {
         if displace_conflicts {
             let current = CompiledKeymap::from_overrides(map.clone(), Vec::new(), None);
@@ -389,7 +372,6 @@ mod tests {
             assert_eq!(ACTION_SPECS[idx].id, id);
             assert_eq!(id.as_str().parse::<ShortcutId>(), Ok(id));
 
-            // Every default and implicit alias must parse cleanly.
             for &trig in ACTION_SPECS[idx].default_triggers {
                 assert!(
                     Chord::parse(trig).is_ok(),
@@ -439,140 +421,144 @@ mod tests {
             Chord::parse("<Alt>Return").unwrap(),
             Chord::parse("Alt+Enter").unwrap()
         );
+        assert_eq!(
+            Chord::parse("ISO_Left_Tab").unwrap(),
+            Chord::parse("Shift+Tab").unwrap()
+        );
 
         let smart_copy = Chord::parse("performable:Ctrl+C").unwrap();
         assert!(smart_copy.performable);
         assert_eq!(smart_copy.to_human_string(), "performable:Ctrl+C");
-        assert_eq!(Chord::parse(&smart_copy.to_human_string()).unwrap(), smart_copy);
+        assert_eq!(
+            Chord::parse(&smart_copy.to_human_string()).unwrap(),
+            smart_copy
+        );
     }
 
     #[test]
     fn default_diagnostics_detect_swap_up_down_overriding_prompt_block_jump() {
         let km = CompiledKeymap::from_overrides(BTreeMap::new(), Vec::new(), None);
-
-        // SwapUp (`PaneOrOverlay`) overrides PrevPrompt (`TerminalFocused`) on `Ctrl+Shift+Up`,
-        // while PrevPrompt keeps `Ctrl+Shift+PageUp` active.
-        let swap_up_diag = km.diagnostics_for(ShortcutId::SwapUp);
-        assert_eq!(
-            swap_up_diag.outgoing_overrides,
-            vec![OutgoingOverride::Action {
-                chord: Chord::parse("Ctrl+Shift+Up").unwrap(),
-                shadowed_action: ShortcutId::PrevPrompt,
-                shadowed_has_active_alt: true,
-            }]
+        let prev_diag = km.diagnostics_for(ShortcutId::PrevPrompt);
+        assert!(prev_diag.has_shadowed_chords());
+        assert!(
+            prev_diag
+                .chord_statuses
+                .iter()
+                .any(|(c, st)| *c == Chord::parse("Ctrl+Shift+Up").unwrap()
+                    && *st == ChordStatus::ShadowedBy(ShortcutId::SwapUp))
+        );
+        assert!(
+            prev_diag
+                .chord_statuses
+                .iter()
+                .any(|(c, st)| *c == Chord::parse("Ctrl+Shift+PageUp").unwrap()
+                    && *st == ChordStatus::Active)
         );
 
-        let prev_prompt_diag = km.diagnostics_for(ShortcutId::PrevPrompt);
-        assert_eq!(prev_prompt_diag.chord_statuses.len(), 2);
-        assert_eq!(prev_prompt_diag.chord_statuses[0].1, ChordStatus::Active);
-        assert_eq!(
-            prev_prompt_diag.chord_statuses[1].1,
-            ChordStatus::ShadowedBy(ShortcutId::SwapUp)
-        );
+        let swap_diag = km.diagnostics_for(ShortcutId::SwapUp);
+        assert!(swap_diag.has_outgoing_overrides());
     }
 
     #[test]
-    fn terminal_signal_shadow_detected_until_performable_enabled() {
+    fn resolve_shortcut_respects_focus_and_performable_guard() {
         let mut overrides = BTreeMap::new();
         overrides.insert(
             ShortcutId::Copy,
-            OverrideValue::Chords(vec![Chord::parse("Ctrl+C").unwrap()]),
-        );
-        let km_hard = CompiledKeymap::from_overrides(overrides, Vec::new(), None);
-        let copy_diag = km_hard.diagnostics_for(ShortcutId::Copy);
-        assert!(matches!(
-            copy_diag.outgoing_overrides.as_slice(),
-            [OutgoingOverride::TerminalBuiltin {
-                can_make_performable: true,
-                ..
-            }]
-        ));
-
-        let mut smart_overrides = BTreeMap::new();
-        smart_overrides.insert(
-            ShortcutId::Copy,
             OverrideValue::Chords(vec![Chord::parse("performable:Ctrl+C").unwrap()]),
         );
-        let km_smart = CompiledKeymap::from_overrides(smart_overrides, Vec::new(), None);
-        assert_eq!(km_smart.diagnostics_for(ShortcutId::Copy).outgoing_overrides, []);
-    }
+        let km = CompiledKeymap::from_overrides(overrides, Vec::new(), None);
 
-    #[test]
-    fn sparse_toml_roundtrip_and_malformed_entry_recovery() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("keybindings.toml");
-
-        let mut map = BTreeMap::new();
-        map.insert(
-            ShortcutId::NewTab,
-            OverrideValue::Chords(vec![Chord::parse("Ctrl+T").unwrap()]),
-        );
-        map.insert(
-            ShortcutId::ToggleSidebar,
-            OverrideValue::Chords(vec![
-                Chord::parse("Ctrl+Shift+J").unwrap(),
-                Chord::parse("F9").unwrap(),
-            ]),
-        );
-        map.insert(ShortcutId::SwapUp, OverrideValue::Unbound);
-        // Setting an action to its exact factory default should be omitted from disk.
-        map.insert(
-            ShortcutId::Paste,
-            OverrideValue::Chords(vec![Chord::parse("Ctrl+Shift+V").unwrap()]),
-        );
-
-        store::save_overrides_to_path(&path, &map).unwrap();
-        let raw = std::fs::read_to_string(&path).unwrap();
-        assert!(raw.contains("new-tab = \"Ctrl+T\""));
-        assert!(raw.contains("toggle-sidebar = [\"Ctrl+Shift+J\", \"F9\"]"));
-        assert!(raw.contains("swap-up = \"none\""));
-        assert!(!raw.contains("paste ="));
-
-        let loaded = store::load_overrides_from_path(&path);
-        assert_eq!(loaded.warnings, []);
-        let km = CompiledKeymap::from_overrides(loaded.overrides, loaded.warnings, loaded.stamp);
-        assert!(km.is_customized(ShortcutId::NewTab));
-        assert!(km.is_customized(ShortcutId::SwapUp));
-        assert!(!km.is_customized(ShortcutId::Paste));
-        assert_eq!(km.chords_for(ShortcutId::SwapUp), []);
-        // With SwapUp unbound, PrevPrompt's Ctrl+Shift+Up is no longer shadowed!
-        assert!(
-            km.diagnostics_for(ShortcutId::PrevPrompt)
-                .chord_statuses
-                .iter()
-                .all(|(_, st)| *st == ChordStatus::Active)
-        );
-
-        // Hand-edited file with one invalid key should preserve valid entries and surface 1 warning.
-        let mixed = r#"
-[bindings]
-new-tab = "Ctrl+T"
-close-tab = "Ctrl+NotARealKey"
-"#;
-        let parsed = store::parse_overrides_toml(mixed, None);
-        assert_eq!(parsed.warnings.len(), 1);
-        assert_eq!(parsed.warnings[0].key, "close-tab");
-        assert!(parsed.overrides.contains_key(&ShortcutId::NewTab));
-    }
-
-    #[test]
-    fn legacy_claw_shortcut_migrates_only_when_non_default_and_file_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("keybindings.toml");
-
-        assert!(!migrate_legacy_claw_in(&path, "<Ctrl>slash"));
-        assert!(!path.exists());
-
-        assert!(migrate_legacy_claw_in(&path, "<Alt>space"));
-        assert!(path.exists());
-        let loaded = store::load_overrides_from_path(&path);
-        let km = CompiledKeymap::from_overrides(loaded.overrides, Vec::new(), None);
+        // When terminal has no selection (`can_perform = false`), performable Ctrl+C passes through.
         assert_eq!(
-            km.chords_for(ShortcutId::AskClaw),
-            &[Chord::parse("Alt+Space").unwrap()]
+            resolve_shortcut(
+                &km,
+                KeyCode::Char('c'),
+                None,
+                Modifiers::CTRL,
+                FocusContext::Terminal(TerminalInputMode::Normal),
+                |_| false,
+            ),
+            None
         );
 
-        // Subsequent startups never overwrite an existing `keybindings.toml`.
-        assert!(!migrate_legacy_claw_in(&path, "<Ctrl>k"));
+        // When terminal has a selection (`can_perform = true`), Copy fires.
+        assert_eq!(
+            resolve_shortcut(
+                &km,
+                KeyCode::Char('c'),
+                None,
+                Modifiers::CTRL,
+                FocusContext::Terminal(TerminalInputMode::Normal),
+                |id| id == ShortcutId::Copy,
+            ),
+            Some(ShortcutId::Copy)
+        );
+
+        // In ClawOverlay text input, Ctrl+C must NOT trigger terminal Copy.
+        assert_eq!(
+            resolve_shortcut(
+                &km,
+                KeyCode::Char('c'),
+                None,
+                Modifiers::CTRL,
+                FocusContext::ClawOverlay {
+                    in_text_input: true
+                },
+                |_| true,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_chosen_chord_beats_a_hidden_alias_of_another_action() {
+        let chord = Chord::parse("Ctrl+=").unwrap();
+        let resolve = |km: &CompiledKeymap| {
+            let focus = FocusContext::Terminal(TerminalInputMode::Normal);
+            resolve_shortcut(km, chord.key, None, chord.modifiers, focus, |_| true)
+        };
+        let defaults = CompiledKeymap::from_overrides(BTreeMap::new(), Vec::new(), None);
+        assert_eq!(resolve(&defaults), Some(ShortcutId::ZoomIn));
+
+        let chosen = BTreeMap::from([(ShortcutId::Copy, OverrideValue::Chords(vec![chord]))]);
+        let km = CompiledKeymap::from_overrides(chosen, Vec::new(), None);
+        assert_eq!(resolve(&km), Some(ShortcutId::Copy));
+    }
+
+    #[test]
+    fn typing_keys_are_reserved_and_every_default_is_free() {
+        let reserved = |raw: &str| reserved_reason(Chord::parse(raw).unwrap()).is_some();
+        for raw in [
+            "a",
+            "Shift+A",
+            "Enter",
+            "Tab",
+            "Shift+PageUp",
+            "Space",
+            "Esc",
+        ] {
+            assert!(reserved(raw), "{raw}");
+        }
+        for raw in ["F5", "Shift+F5", "Ctrl+A", "Alt+Enter", "Super+Up", "Copy"] {
+            assert!(!reserved(raw), "{raw}");
+        }
+        for id in ShortcutId::ALL {
+            for chord in store::default_chords_for(id) {
+                assert_eq!(reserved_reason(chord), None, "{chord}");
+                assert!(!is_usually_taken_by_desktop(chord), "{chord}");
+                assert_eq!(terminal_builtin_label(id, chord), None, "{chord}");
+            }
+        }
+    }
+
+    #[test]
+    fn keycaps_have_one_label_per_key() {
+        let labels = |raw: &str| Chord::parse(raw).expect("chord").key_labels();
+        assert_eq!(labels("Ctrl+Shift+N"), ["Ctrl", "Shift", "N"]);
+        assert_eq!(labels("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(labels("performable:Ctrl+C"), ["Ctrl", "C"]);
+        assert_eq!(labels("Alt+Left"), ["Alt", "←"]);
+        assert_eq!(labels("Ctrl+Page_Up"), ["Ctrl", "Page Up"]);
+        assert_eq!(labels("F11"), ["F11"]);
     }
 }

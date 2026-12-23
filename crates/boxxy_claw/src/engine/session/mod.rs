@@ -98,9 +98,9 @@ pub struct SessionState {
     pub title_requested: bool,
     pub pending_lazy_diagnosis: Option<(String, String, String)>,
     pub persistent_agent: Option<crate::engine::agent::ClawAgent>,
-    pub current_claw_model: Option<boxxy_model_selection::ModelProvider>,
+    pub current_claw_model: Option<boxxy_models::ModelProvider>,
     pub current_context_window: Option<u64>,
-    pub current_memory_model: Option<boxxy_model_selection::ModelProvider>,
+    pub current_memory_model: Option<boxxy_models::ModelProvider>,
     pub current_search_label: String,
     pub last_tools: Option<Vec<String>>,
     pub pending_tasks: Vec<crate::engine::ScheduledTask>,
@@ -369,7 +369,7 @@ impl ClawSession {
         let (tx, rx) = async_channel::unbounded();
         let (tx_ui, rx_ui) = async_channel::unbounded();
 
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
 
         let name = String::new();
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -484,7 +484,7 @@ impl ClawSession {
         self.incognito = is_incognito;
         self.session_id = session_id.clone();
         if let Ok(mut state) = self.state.try_lock() {
-            let settings = boxxy_preferences::Settings::load();
+            let settings = boxxy_settings::Settings::load();
             let resolved_claw = if is_incognito {
                 settings.claw_model.clone()
             } else {
@@ -547,7 +547,7 @@ impl ClawSession {
     pub(super) async fn emit_usage_updated(&self) {
         let (is_headless, total_tokens, context_tokens, context_window, total_cost_usd) = {
             let state_lock = self.state.lock().await;
-            let settings = boxxy_preferences::Settings::load();
+            let settings = boxxy_settings::Settings::load();
             let resolved_model = if state_lock.incognito {
                 settings.claw_model.clone()
             } else if !state_lock.character_id.is_empty() {

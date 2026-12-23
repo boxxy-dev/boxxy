@@ -6,6 +6,17 @@ Host-level daemon that sits between the Boxxy UI and the operating system. It ow
 
 A single instance serves all open UI windows per instance namespace. It is launched by the UI on demand via `ensure_agent_running` and claims `boxxy_sys_utils::agent_bus_name()` (`dev.boxxy.BoxxyAgent` in production, `dev.boxxy.BoxxyAgent.Devel` with `--dev` / `BOXXY_DEV=1`, or `dev.boxxy.BoxxyAgent.Devel.i_<slug>` with `--instance <slug>` / `BOXXY_INSTANCE=<slug>`) on the session bus; a second launch in the same namespace detects the existing instance and exits. All CLI subcommands (`stop`, `restart`, `list-sessions`, `status`) accept `--dev`, `--instance <slug>`, and `--ephemeral`.
 
+## No UI in the Agent (CRITICAL)
+
+The agent is a daemon without a display. **UI code must never get into it, neither directly nor through another crate.**
+
+- **Forbidden anywhere in its dependency tree:** `rune` and every `rune-*` crate, `naga`, any GUI toolkit (GTK, Libadwaita), and all Boxxy crates with UI: `boxxy-themes`, `boxxy-gpa`, `boxxy-core-widgets`, `boxxy-shaders`, `boxxy-preferences`, `boxxy-model-selection`, `boxxy-viewer`, `boxxy-terminal`, `boxxy-window`.
+- **This covers the crates below it too**, such as `boxxy-claw`, `boxxy-ai-core`, `boxxy-core-toolbox`, `boxxy-mcp`, `boxxy-db` and `boxxy-claw-protocol`. One import of a type from a UI crate brings in all of that crate.
+- **Data and logic that both sides need belong in a crate without UI**, such as `boxxy-settings` and `boxxy-models`. Do not hide UI behind a Cargo feature: the app and the agent are built in one command, so Cargo would switch the feature on for both.
+- **The agent sends data, the UI draws it.** Colours, layout, icons, widgets and dialogs stay on the other side of D-Bus.
+- **Why:** in the Flatpak, the agent is copied out of the sandbox and runs with the host's glibc and libraries. UI code raised its need from glibc 2.39 to 2.43, which stops it from starting on systems such as Ubuntu 24.04. It must run on glibc **2.39**.
+- **Checks:** `crates/boxxy_agent/tests/no_ui.rs` fails if a UI crate gets into the dependency tree; `cargo tree -p boxxy-agent -e normal -i <crate>` shows where it comes from. `scripts/check_glibc.sh` fails the release and Flatpak builds if the agent needs a glibc newer than 2.39. Never raise that limit: find the crate that calls the function.
+
 ## Binary Entry Points & CLI Boundary
 
 `boxxy-agent` is the low-level host daemon binary (managed automatically by `boxxy-terminal`). For everyday CLI inspection and control across Native, Nix, and Flatpak, users run `boxxy-terminal +agent <status|sessions|stop|restart>` (implemented in `boxxy-cli` on top of `boxxy_agent::cli_ops`).
@@ -19,7 +30,7 @@ The `boxxy-agent` binary itself also accepts subcommands (all supporting `--dev`
 - `boxxy-agent status`: prints daemon version, config directory, power source (AC/Battery), Dream Cycle state, active Claw pane count, and detached PTY count.
 - `--background`: daemonizes (double-fork + setsid) before starting the runtime. Called by the UI-side `agent_deployer` when it needs a host-detached process.
 
-The binary also extracts itself from the Flatpak GResource bundle on first launch and writes the host-side copy into `~/.local/boxxy-terminal/boxxy-agent` so it can run outside the sandbox.
+In the Flatpak, `crates/app/src/agent_deployer.rs` copies `/app/libexec/boxxy-agent` to `~/.local/boxxy-terminal/boxxy-agent` on the host and starts it there, outside the sandbox.
 
 ## Subsystems
 
@@ -29,7 +40,7 @@ Each D-Bus interface lives in its own module under `src/`. All of them share an 
 
 Latency-critical terminal I/O. Exposes:
 
-- `create_pty`, `spawn`: open a master PTY (`nix 0.32` `posix_openpt` / `grantpt` / `unlockpt` / thread-safe `ptsname_r` + `OwnedFd` I/O safety), set window size, inject zero-config shell integration (`pty/shell_integration.rs`) for interactive Bash (`--rcfile` with Bash 5.3 `${ ...; }` `PS0` and array `PROMPT_COMMAND` support), Zsh (`ZDOTDIR` shim), Fish (`XDG_DATA_DIRS` `vendor_conf.d` with self-cleaning `XDG_DATA_DIRS`), and Nushell (`XDG_DATA_DIRS` `nushell/vendor/autoload/boxxy.nu`) to emit `OSC 7` and `OSC 133;A/B/C/D` (`cl=line` / `click_events=1`) without modifying user dotfiles, then `fork/exec` the shell. The daemon `dup()`s the master FD at spawn and keeps it in the session record — idle while a UI is attached, activated when `detach()` is called.
+- `create_pty`, `spawn`: open a master PTY (`nix 0.32` `posix_openpt` / `grantpt` / `unlockpt` / thread-safe `ptsname_r` + `OwnedFd` I/O safety), set window size, inject zero-config shell integration (`pty/shell_integration.rs`) for interactive Bash (`--rcfile` with Bash 5.3 `${ ...; }` `PS0` and array `PROMPT_COMMAND` support), Zsh (`ZDOTDIR` shim), Fish (`XDG_DATA_DIRS` `vendor_conf.d` with self-cleaning `XDG_DATA_DIRS`), and Nushell (`XDG_DATA_DIRS` `nushell/vendor/autoload/boxxy.nu`) to emit `OSC 7` and `OSC 133;A/B/C/D` (`cl=line` / `click_events=1`; Bash adds `redraw=0` because Readline redraws only the last prompt line, and Zsh keeps its marks inside `PS1`/`PS2` so that they return with every redraw) without modifying user dotfiles, then `fork/exec` the shell. The daemon `dup()`s the master FD at spawn and keeps it in the session record — idle while a UI is attached, activated when `detach()` is called.
 - `signal_process_group`, `get_foreground_process`, `get_cwd`, `get_running_processes`, `get_environment_variable`, `set_foreground_tracking`: host-side process introspection used by the UI + Claw. Linux `/proc` command-wrapper resolution (`sudo`, `env`, interpreter-wrapped CLIs), `tpgid`/`wchan` inspection, and $O(k)$ `/proc/<pid>/task/*/children` descendant traversal live in **`pty/procfs.rs`**.
 - `set_persistence(pid, bool)`, `detach(pid)`, `reattach(pid)`, `list_detached_sessions()`, `list_detached_sessions_detailed()`, `get_exit_status(pid)`: persistent-shells and process exit status surface.
 - Emits `Exited`, `ForegroundProcessChanged` signals that the UI subscribes to.
@@ -85,7 +96,7 @@ Background-work status surface. `get_maintenance_status()` returns one of `idle`
 ## Security Posture
 
 - **Sandbox escape**: on Flatpak, the UI spawns `boxxy-agent` via `flatpak-spawn --host`. The binary lives at `~/.local/boxxy-terminal/boxxy-agent` and runs as the host user. The session bus is shared between sandbox and host, so D-Bus is the entire IPC surface.
-- **Settings hydration**: the daemon calls `boxxy_preferences::Settings::init()` before starting the runtime so the in-memory cache reads `settings.json` from disk. A `SettingsInvalidated` ClawMessage from the UI triggers `Settings::reload()` so the daemon picks up changes the UI just saved.
+- **Settings hydration**: the daemon calls `boxxy_settings::Settings::init()` before starting the runtime so the in-memory cache reads `settings.json` from disk. A `SettingsInvalidated` ClawMessage from the UI triggers `Settings::reload()` so the daemon picks up changes the UI just saved.
 - **Credential sync**: `update_credentials(api_keys, ollama_url)` lets the UI push effective credentials to the daemon, and the claw engine also falls back to `Settings::load().get_effective_api_keys()` when the IPC-pushed keys are empty.
 - **File I/O blacklist**: every `ClawSubsystem::read_file` / `write_file` / `delete_file` / `list_directory` call checks the path against `load_blacklist()` and rejects matches.
 

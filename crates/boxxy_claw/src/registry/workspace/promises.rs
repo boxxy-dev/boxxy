@@ -18,10 +18,7 @@ impl WorkspaceRegistry {
         let _ = self.tasks_changed_tx.send(());
     }
 
-    pub async fn get_pane_pending_tasks(
-        &self,
-        pane_id: &str,
-    ) -> Vec<crate::engine::ScheduledTask> {
+    pub async fn get_pane_pending_tasks(&self, pane_id: &str) -> Vec<crate::engine::ScheduledTask> {
         let all_tasks = self.tasks.read().await;
         all_tasks
             .get(pane_id)

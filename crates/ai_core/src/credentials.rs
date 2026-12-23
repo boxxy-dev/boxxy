@@ -1,6 +1,6 @@
 //! Unified AI credential container and zero-allocation key/endpoint resolution.
 
-use boxxy_model_selection::{OpenAiCompatibleEndpoint, normalize_llamacpp_base_url};
+use boxxy_models::{OpenAiCompatibleEndpoint, normalize_llamacpp_base_url};
 use boxxy_sys_utils::env::PROVIDER_ENV_KEY_MAP;
 use std::borrow::Cow;
 use std::collections::HashMap;

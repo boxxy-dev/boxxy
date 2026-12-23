@@ -281,8 +281,12 @@ mod tests {
             .expect("subscribe exited signal");
 
         let master_fd = pty_proxy.create_pty().await.expect("create_pty");
-        let fd_for_spawn =
-            zbus::OwnedFd::from(master_fd.as_fd().try_clone_to_owned().expect("clone master_fd"));
+        let fd_for_spawn = zbus::OwnedFd::from(
+            master_fd
+                .as_fd()
+                .try_clone_to_owned()
+                .expect("clone master_fd"),
+        );
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let options = SpawnOptions {
@@ -303,13 +307,10 @@ mod tests {
             .await
             .expect("spawn over p2p");
 
-        let signal = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            exited_stream.next(),
-        )
-        .await
-        .expect("timed out waiting for Exited signal")
-        .expect("stream ended unexpectedly");
+        let signal = tokio::time::timeout(std::time::Duration::from_secs(5), exited_stream.next())
+            .await
+            .expect("timed out waiting for Exited signal")
+            .expect("stream ended unexpectedly");
 
         let args = signal.args().expect("signal args");
         assert_eq!(args.pid, pid);
@@ -350,8 +351,12 @@ mod tests {
 
         let pty_proxy = AgentPtyProxy::new(&client_conn).await.expect("pty proxy");
         let master_fd = pty_proxy.create_pty().await.expect("create_pty");
-        let fd_for_spawn =
-            zbus::OwnedFd::from(master_fd.as_fd().try_clone_to_owned().expect("clone master_fd"));
+        let fd_for_spawn = zbus::OwnedFd::from(
+            master_fd
+                .as_fd()
+                .try_clone_to_owned()
+                .expect("clone master_fd"),
+        );
         // Drop the client's original master_fd so only the daemon holds it once detached
         drop(master_fd);
 
@@ -407,9 +412,7 @@ mod tests {
             "unexpected replay buffer: {replay_str:?}"
         );
 
-        let _ = pty_proxy
-            .signal_process_group(pid, libc::SIGKILL)
-            .await;
+        let _ = pty_proxy.signal_process_group(pid, libc::SIGKILL).await;
     }
 
     #[tokio::test]
@@ -441,8 +444,18 @@ mod tests {
         let pty_proxy = AgentPtyProxy::new(&client_conn).await.expect("pty proxy");
 
         // 1. Dangerous / untracked signal_process_group calls must fail with InvalidArgs
-        assert!(pty_proxy.signal_process_group(0, libc::SIGTERM).await.is_err());
-        assert!(pty_proxy.signal_process_group(1, libc::SIGTERM).await.is_err());
+        assert!(
+            pty_proxy
+                .signal_process_group(0, libc::SIGTERM)
+                .await
+                .is_err()
+        );
+        assert!(
+            pty_proxy
+                .signal_process_group(1, libc::SIGTERM)
+                .await
+                .is_err()
+        );
         assert!(
             pty_proxy
                 .signal_process_group(u32::MAX, libc::SIGTERM)
@@ -643,7 +656,10 @@ mod tests {
             .take_pending_character_spawns()
             .await
             .expect("take_pending_character_spawns");
-        assert_eq!(queued, vec![(first_char.config.id.clone(), "/tmp".to_string())]);
+        assert_eq!(
+            queued,
+            vec![(first_char.config.id.clone(), "/tmp".to_string())]
+        );
 
         // Second drain is empty
         let empty = agent_proxy
@@ -878,12 +894,11 @@ mod tests {
             )
             .await
             .expect("pane adopt claim");
-        let adopted: boxxy_claw_protocol::characters::ClaimedSession =
-            serde_json::from_str::<Result<_, boxxy_claw_protocol::characters::ClaimError>>(
-                &adopted_json,
-            )
-            .expect("parse adopted")
-            .expect("adopted ok");
+        let adopted: boxxy_claw_protocol::characters::ClaimedSession = serde_json::from_str::<
+            Result<_, boxxy_claw_protocol::characters::ClaimError>,
+        >(&adopted_json)
+        .expect("parse adopted")
+        .expect("adopted ok");
         assert_eq!(adopted.session_id, "sess-persisted-1");
 
         // Opening Companion while owned by `pane-adopt-1` attaches live to the terminal pane!
@@ -1145,20 +1160,19 @@ mod tests {
             .await
             .expect("subscribe mcp_status_changed");
 
-        let snap: RegistrySnapshot = serde_json::from_str(
-            &agent_proxy
-                .get_registry_snapshot()
-                .await
-                .expect("snapshot"),
-        )
-        .expect("valid snapshot json");
+        let snap: RegistrySnapshot =
+            serde_json::from_str(&agent_proxy.get_registry_snapshot().await.expect("snapshot"))
+                .expect("valid snapshot json");
         let char_id = snap.catalog[0].config.id.clone();
 
         // 1. Claiming a character broadcasts `ClaimsChanged(s)` via `emit_signal`
+        //
+        // A p2p client has no bus name, so a `Pane` claim would look detached and the reaper
+        // could remove it whenever another test changes the shared workspace tasks.
         let claim_raw = agent_proxy
             .try_claim_character(
-                "pane-zbus66-test".to_string(),
-                HolderKind::Pane as u8,
+                "companion-zbus66-test".to_string(),
+                HolderKind::Companion as u8,
                 char_id,
             )
             .await
@@ -1178,7 +1192,7 @@ mod tests {
             updated_snap
                 .claims
                 .iter()
-                .any(|c| c.holder_id == "pane-zbus66-test")
+                .any(|c| c.holder_id == "companion-zbus66-test")
         );
 
         // 2. Posting `Evict` emits `ClawEvent(ss)` built with `Message::signal` + `send_all`
@@ -1204,11 +1218,7 @@ mod tests {
         }
 
         // 3. `emit_mcp_status_changed` broadcasts `McpStatusChanged(s)` cleanly
-        emit_mcp_status_changed(
-            &server_conn_for_mcp,
-            &[("test-mcp".to_string(), true)],
-        )
-        .await;
+        emit_mcp_status_changed(&server_conn_for_mcp, &[("test-mcp".to_string(), true)]).await;
         let mcp_sig = tokio::time::timeout(Duration::from_secs(3), mcp_stream.next())
             .await
             .expect("timed out waiting for McpStatusChanged")
@@ -1219,7 +1229,7 @@ mod tests {
         assert_eq!(statuses, vec![("test-mcp".to_string(), true)]);
 
         agent_proxy
-            .release_holder("pane-zbus66-test".to_string())
+            .release_holder("companion-zbus66-test".to_string())
             .await
             .expect("release_holder");
     }
@@ -1228,8 +1238,7 @@ mod tests {
     fn is_service_unavailable_recognizes_fdo_errors() {
         let svc_unknown =
             zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown("gone".into())));
-        let no_owner =
-            zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner("none".into())));
+        let no_owner = zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner("none".into())));
         let unknown_obj =
             zbus::Error::FDO(Box::new(zbus::fdo::Error::UnknownObject("no path".into())));
         let other_fdo = zbus::Error::FDO(Box::new(zbus::fdo::Error::InvalidArgs("bad".into())));

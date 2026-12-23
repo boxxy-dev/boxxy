@@ -1,7 +1,7 @@
 use crate::utils::load_prompt_fallback;
 use boxxy_db::Db;
 use boxxy_db::store::Store;
-use boxxy_model_selection::ModelProvider;
+use boxxy_models::ModelProvider;
 use log::{debug, info};
 use rig::message::Message;
 use std::fmt::Write as _;
@@ -111,8 +111,7 @@ pub async fn flush_history(
                     .iter()
                     .filter_map(rig::message::AssistantContent::as_text)
                 {
-                    let trimmed =
-                        crate::engine::turn::history::strip_speaker_tag(raw_text).trim();
+                    let trimmed = crate::engine::turn::history::strip_speaker_tag(raw_text).trim();
                     if !trimmed.is_empty()
                         && trimmed != "[SILENT_ACK]"
                         && trimmed != "[Previous task was interrupted by the user]"

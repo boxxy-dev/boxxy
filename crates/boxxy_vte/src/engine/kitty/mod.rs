@@ -188,9 +188,9 @@ impl KittyImageData {
             Self::Dynamic(d) => (d.width() as usize)
                 .saturating_mul(d.height() as usize)
                 .saturating_mul(4),
-            Self::Indexed { data, .. }
-            | Self::RawRgb { data, .. }
-            | Self::RawRgba { data, .. } => data.len(),
+            Self::Indexed { data, .. } | Self::RawRgb { data, .. } | Self::RawRgba { data, .. } => {
+                data.len()
+            }
         }
     }
 
@@ -205,7 +205,6 @@ pub struct KittyImage {
     pub image_number: Option<u32>,
     pub unique_id: u64,
     pub data: KittyImageData,
-    pub texture: Option<gtk4::gdk::Texture>,
     pub is_anonymous: bool,
     pub transient: bool,
     pub last_used: AtomicU64,
@@ -385,8 +384,8 @@ impl KittyGraphics {
     }
 
     pub fn reap_unused_images(&mut self) {
-        let needs_quota_eviction =
-            self.images.len() > self.max_images || self.current_image_bytes() > self.max_image_bytes;
+        let needs_quota_eviction = self.images.len() > self.max_images
+            || self.current_image_bytes() > self.max_image_bytes;
         let has_anon = self.images.values().any(|img| img.is_anonymous);
 
         if !has_anon && !needs_quota_eviction {
@@ -525,7 +524,11 @@ impl KittyGraphics {
                         cmd.cursor_movement = CursorMovement::DoNotMove;
                     }
                 }
-                b"q" => cmd.quiet = parse_u32(value).and_then(|n| u8::try_from(n).ok()).unwrap_or(0),
+                b"q" => {
+                    cmd.quiet = parse_u32(value)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .unwrap_or(0)
+                }
                 b"m" => cmd.more = value == b"1",
                 _ => {}
             }
@@ -976,7 +979,6 @@ impl KittyGraphics {
                         image_number: cmd.image_number,
                         unique_id: seq,
                         data: img_data,
-                        texture: None,
                         is_anonymous,
                         transient: (cmd.usage_hints & 1) != 0,
                         last_used: AtomicU64::new(seq),

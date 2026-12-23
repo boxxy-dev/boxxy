@@ -2,7 +2,8 @@ use crate::actions::ActionContext;
 use crate::output::OutputFormat;
 use anyhow::Result;
 use boxxy_shaders::{
-    ShaderOrigin, ShaderSummary, discover_shader_catalog, summarize_shader_path,
+    BUNDLED_PREFIX, ShaderOrigin, discover_shader_catalog, load_and_compile_shader,
+    summarize_shader_path,
 };
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
@@ -23,10 +24,10 @@ pub enum ShaderSubcommand {
         #[arg(long)]
         json: bool,
     },
-    /// Validate `.glsl` metadata, `// control` annotations, and Naga GLSL 330 / GLES 300 compilation.
+    /// Validate `.glsl` metadata, `// control` annotations, and Naga WGSL compilation.
     Lint {
-        /// Optional path to a specific `.glsl` file (validates the entire catalog if omitted).
-        #[arg(value_name = "FILE")]
+        /// Optional bundled ID (`bundled:crt_classic`) or path to a `.glsl` file (validates all if omitted).
+        #[arg(value_name = "TARGET")]
         path: Option<PathBuf>,
         /// Output machine-readable JSON.
         #[arg(long)]
@@ -36,87 +37,183 @@ pub enum ShaderSubcommand {
 
 pub fn run(ctx: &ActionContext, args: &ShaderArgs) -> Result<ExitCode> {
     ctx.apply_dev_overrides();
-    let cmd = args
-        .command
-        .clone()
-        .unwrap_or(ShaderSubcommand::List { json: false });
-
-    match cmd {
-        ShaderSubcommand::List { json } => run_list(ctx, json),
-        ShaderSubcommand::Lint { path, json } => run_lint(ctx, path.as_deref(), json),
+    match args.command.as_ref() {
+        None => run_list(ctx, false),
+        Some(ShaderSubcommand::List { json }) => run_list(ctx, *json),
+        Some(ShaderSubcommand::Lint { path, json }) => run_lint(ctx, path.as_deref(), *json),
     }
 }
 
 fn run_list(ctx: &ActionContext, json: bool) -> Result<ExitCode> {
-    let items = discover_shader_catalog();
+    let catalog = discover_shader_catalog();
     if ctx.format(json) == OutputFormat::Json {
+        let items: Vec<serde_json::Value> = catalog
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "name": s.name,
+                    "origin": match s.origin {
+                        ShaderOrigin::Bundled => "bundled",
+                        ShaderOrigin::UserFile(_) => "user",
+                    },
+                    "category": format!("{:?}", s.category),
+                    "mode": format!("{:?}", s.default_mode),
+                    "animation": format!("{:?}", s.animation),
+                    "valid": s.valid,
+                    "controls": s.controls.len(),
+                })
+            })
+            .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
         return Ok(ExitCode::SUCCESS);
     }
 
-    println!("{}", ctx.style.bold("Available Terminal Shaders:"));
-    for s in &items {
-        let origin_tag = match s.origin {
-            ShaderOrigin::Bundled => ctx.style.cyan("[bundled]"),
-            ShaderOrigin::UserFile(_) => ctx.style.yellow("[custom] "),
+    println!(
+        "{} ({} shaders)",
+        ctx.style
+            .bold("Boxxy Terminal Shaders (GLSL -> Naga -> WGSL)"),
+        catalog.len()
+    );
+    for s in &catalog {
+        let origin = match s.origin {
+            ShaderOrigin::Bundled => "bundled",
+            ShaderOrigin::UserFile(_) => "user",
         };
         let status = if s.valid {
-            ctx.style.green("ok")
+            ctx.style.green("OK")
         } else {
-            ctx.style.red("error")
+            ctx.style.red("ERR")
         };
         println!(
-            "  {} {:<28} {:<14} {:<20} ({status})",
-            origin_tag,
+            "  [{status}] {:<28} {:<18} ({origin}, {:?}, {} controls)",
             s.id,
-            format!("{}", s.category),
-            format!("{}", s.animation),
+            s.name,
+            s.category,
+            s.controls.len()
         );
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn run_lint(ctx: &ActionContext, target: Option<&std::path::Path>, json: bool) -> Result<ExitCode> {
-    let items: Vec<ShaderSummary> = if let Some(path) = target {
-        vec![summarize_shader_path(path)]
-    } else {
-        discover_shader_catalog()
-    };
+    if let Some(target_path) = target {
+        let raw = target_path.to_string_lossy();
+        if raw.starts_with(BUNDLED_PREFIX) {
+            return match load_and_compile_shader(&raw) {
+                Ok(compiled) => {
+                    if ctx.format(json) == OutputFormat::Json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "id": compiled.id,
+                                "valid": true,
+                                "wgsl_bytes": compiled.fragment_wgsl.len(),
+                                "controls": compiled.controls.specs.len(),
+                                "uses_previous_frame": compiled.capabilities.uses_previous_frame,
+                                "animation": format!("{:?}", compiled.capabilities.effective_animation(&compiled.metadata)),
+                            }))?
+                        );
+                    } else {
+                        println!(
+                            "{} {} -> WGSL ({} bytes, {} controls, animation={:?})",
+                            ctx.style.green("PASS"),
+                            compiled.id,
+                            compiled.fragment_wgsl.len(),
+                            compiled.controls.specs.len(),
+                            compiled
+                                .capabilities
+                                .effective_animation(&compiled.metadata),
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(err) => {
+                    if ctx.format(json) == OutputFormat::Json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "id": raw,
+                                "valid": false,
+                                "error": err.to_string(),
+                            }))?
+                        );
+                    } else {
+                        eprintln!("{} {}: {err}", ctx.style.red("FAIL"), raw);
+                    }
+                    Ok(ExitCode::FAILURE)
+                }
+            };
+        }
 
-    let any_invalid = items.iter().any(|s| !s.valid);
-    if ctx.format(json) == OutputFormat::Json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
-        return Ok(if any_invalid {
-            ExitCode::FAILURE
+        let summary = summarize_shader_path(target_path);
+        if ctx.format(json) == OutputFormat::Json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "id": summary.id,
+                    "valid": summary.valid,
+                    "controls": summary.controls.len(),
+                    "diagnostics": summary.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                }))?
+            );
+        } else if summary.valid {
+            println!(
+                "{} {} ({} controls)",
+                ctx.style.green("PASS"),
+                summary.id,
+                summary.controls.len()
+            );
         } else {
+            eprintln!("{} {}", ctx.style.red("FAIL"), summary.id);
+            for d in &summary.diagnostics {
+                eprintln!("  {d}");
+            }
+        }
+        return Ok(if summary.valid {
             ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
         });
     }
 
-    for item in &items {
-        if item.valid {
-            println!(
-                "{} {} — {} · {} ({} controls)",
-                ctx.style.green("PASS"),
-                ctx.style.bold(&item.id),
-                item.default_mode,
-                item.animation,
-                item.controls.len()
-            );
-            for diag in &item.diagnostics {
-                println!("      hint: {diag}");
-            }
-        } else {
-            println!("{} {}", ctx.style.red("FAIL"), ctx.style.bold(&item.id));
-            for diag in &item.diagnostics {
-                println!("      {}", ctx.style.red(&diag.to_string()));
+    // Lint full catalog (bundled + user dir).
+    let catalog = discover_shader_catalog();
+    let failed = catalog.iter().filter(|s| !s.valid).count();
+    if ctx.format(json) == OutputFormat::Json {
+        let items: Vec<serde_json::Value> = catalog
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "valid": s.valid,
+                    "diagnostics": s.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "total": catalog.len(),
+                "failed": failed,
+                "shaders": items,
+            }))?
+        );
+    } else {
+        for s in &catalog {
+            if s.valid {
+                println!("{} {}", ctx.style.green("PASS"), s.id);
+            } else {
+                eprintln!("{} {}", ctx.style.red("FAIL"), s.id);
+                for d in &s.diagnostics {
+                    eprintln!("  {d}");
+                }
             }
         }
     }
-
-    Ok(if any_invalid {
-        ExitCode::FAILURE
-    } else {
+    Ok(if failed == 0 {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     })
 }

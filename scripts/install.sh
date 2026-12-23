@@ -1,101 +1,72 @@
 #!/usr/bin/env sh
+# Installs the latest nightly of Boxxy Terminal to ~/.local/boxxy-terminal, where it updates
+# itself from then on:
+#   curl -sSf https://raw.githubusercontent.com/boxxy-dev/boxxy/main/scripts/install.sh | sh
 set -eu
 
-# Boxxy Terminal Installation Script
-# Installs to ~/.local/boxxy-terminal
-
-REPO_OWNER="boxxy-dev"
-REPO_NAME="boxxy"
+RELEASE_URL="${BOXXY_RELEASE_URL:-https://github.com/boxxy-dev/boxxy/releases/download/nightly}"
 INSTALL_DIR="$HOME/.local/boxxy-terminal"
 BIN_DIR="$HOME/.local/bin"
 DESKTOP_DIR="$HOME/.local/share/applications"
-ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+download() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -O "$2" "$1"
+    else
+        fail "Could not find 'curl' or 'wget' in your path."
+    fi
+}
 
 main() {
-    platform="$(uname -s)"
-    arch="$(uname -m)"
+    [ "$(uname -s)" = "Linux" ] || fail "Boxxy Terminal currently only supports Linux."
+    [ "$(uname -m)" = "x86_64" ] || fail "There is no build of Boxxy Terminal for $(uname -m) yet."
 
-    if [ "$platform" != "Linux" ]; then
-        echo "Boxxy Terminal currently only supports Linux."
-        exit 1
-    fi
-
-    case "$arch" in
-        x86_64)
-            arch="x86_64"
-            ;;
-        aarch64 | arm64)
-            arch="aarch64"
-            ;;
-        *)
-            echo "Unsupported architecture: $arch"
-            exit 1
-            ;;
-    esac
-
-    # Create directories
-    mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$DESKTOP_DIR" "$ICON_DIR"
-
-    # Temporary directory for download
-    temp="$(mktemp -d "/tmp/boxxy-XXXXXX")"
+    name="boxxy-terminal-nightly-linux-x86_64"
+    temp="$(mktemp -d "${TMPDIR:-/tmp}/boxxy-XXXXXX")"
     trap 'rm -rf "$temp"' EXIT
 
-    echo "Downloading latest nightly for $arch..."
-    
-    # We target the 'nightly' tag
-    ASSET_NAME="boxxy-terminal-nightly-linux-$arch.tar.gz"
-    URL="https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/nightly/$ASSET_NAME"
-
-    if command -v curl >/dev/null 2>&1; then
-        curl -fL "$URL" > "$temp/boxxy.tar.gz"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -O "$temp/boxxy.tar.gz" "$URL"
-    else
-        echo "Could not find 'curl' or 'wget' in your path."
-        exit 1
-    fi
+    echo "Downloading the latest nightly..."
+    download "$RELEASE_URL/$name.tar.gz" "$temp/boxxy.tar.gz" || fail "The download failed."
+    download "$RELEASE_URL/$name.tar.gz.sha256" "$temp/sha256" || fail "The download failed."
+    echo "$(cut -d ' ' -f 1 "$temp/sha256")  $temp/boxxy.tar.gz" | sha256sum -c - >/dev/null 2>&1 ||
+        fail "The download is damaged. Please try again."
 
     echo "Extracting..."
     tar -xzf "$temp/boxxy.tar.gz" -C "$temp"
+    new="$temp/$name"
+    # Nothing is replaced by a version that does not run here.
+    "$new/bin/boxxy-terminal" +version >/dev/null && "$new/bin/boxxy-agent" --version >/dev/null ||
+        fail "Boxxy Terminal does not run on this system. Nothing was changed."
 
-    # The archive contains a directory named boxxy-terminal-nightly-linux-$arch
-    EXTRACTED_DIR=$(find "$temp" -maxdepth 1 -type d -name "boxxy-terminal-nightly*" | head -n 1)
+    mkdir -p "$INSTALL_DIR/bin" "$BIN_DIR" "$DESKTOP_DIR"
+    for program in boxxy-agent boxxy-terminal; do
+        # Renaming also works while the old one runs.
+        cp "$new/bin/$program" "$INSTALL_DIR/bin/$program.new"
+        mv -f "$INSTALL_DIR/bin/$program.new" "$INSTALL_DIR/bin/$program"
+        rm -f "$INSTALL_DIR/bin/$program.old"
+        ln -sf "$INSTALL_DIR/bin/$program" "$BIN_DIR/$program"
+    done
+    cp -r "$new/share" "$INSTALL_DIR/"
 
-    # Bypass "Text file busy" error if updating from within Boxxy itself
-    if [ -f "$INSTALL_DIR/bin/boxxy-terminal" ]; then
-        mv "$INSTALL_DIR/bin/boxxy-terminal" "$INSTALL_DIR/bin/boxxy-terminal.old" 2>/dev/null || true
-    fi
-    if [ -f "$INSTALL_DIR/bin/boxxy-agent" ]; then
-        mv "$INSTALL_DIR/bin/boxxy-agent" "$INSTALL_DIR/bin/boxxy-agent.old" 2>/dev/null || true
-    fi
-
-    # Sync files to INSTALL_DIR
-    cp -r "$EXTRACTED_DIR/"* "$INSTALL_DIR/"
-
-    # Create symlinks
-    echo "Creating symlinks..."
-    ln -sf "$INSTALL_DIR/bin/boxxy-terminal" "$BIN_DIR/boxxy-terminal"
-    ln -sf "$INSTALL_DIR/bin/boxxy-agent" "$BIN_DIR/boxxy-agent"
-
-    # Setup Desktop File
     echo "Installing desktop entry..."
-    DESKTOP_FILE="$DESKTOP_DIR/dev.boxxy.BoxxyTerminal.desktop"
-    cp "$INSTALL_DIR/share/applications/dev.boxxy.BoxxyTerminal.desktop" "$DESKTOP_FILE"
-    
-    # Patch the desktop file with absolute paths
-    sed -i "s|Exec=boxxy-terminal|Exec=$INSTALL_DIR/bin/boxxy-terminal|g" "$DESKTOP_FILE"
-    sed -i "s|Icon=dev.boxxy.BoxxyTerminal|Icon=$INSTALL_DIR/share/icons/hicolor/scalable/apps/dev.boxxy.BoxxyTerminal.png|g" "$DESKTOP_FILE"
-
-    # Update icon cache (if tool exists)
-    if command -v gtk4-update-icon-cache >/dev/null 2>&1; then
-        gtk4-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-    fi
+    icon="$INSTALL_DIR/share/icons/hicolor/scalable/apps/dev.boxxy.BoxxyTerminal.png"
+    sed -e "s|^Exec=boxxy-terminal|Exec=$INSTALL_DIR/bin/boxxy-terminal|" \
+        -e "s|^Icon=.*|Icon=$icon|" \
+        "$INSTALL_DIR/share/applications/dev.boxxy.BoxxyTerminal.desktop" \
+        >"$DESKTOP_DIR/dev.boxxy.BoxxyTerminal.desktop"
 
     echo ""
     echo "Boxxy Terminal has been installed successfully!"
     echo "You can run it with: boxxy-terminal"
+    echo "If Boxxy is open, close all of its windows first to get the new version."
 
-    # Check if BIN_DIR is in PATH
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
         *)

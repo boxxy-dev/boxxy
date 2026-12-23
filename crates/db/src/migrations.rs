@@ -255,9 +255,7 @@ async fn prepare_bootstrap_state(
                 create_pre_migration_backup(conn, path).await;
             }
             let did_reset = reset_legacy_pre_v15_database(conn, migrations).await?;
-            if did_reset
-                && let Some(path) = db_path
-            {
+            if did_reset && let Some(path) = db_path {
                 let bak = backup_path_for(path);
                 if bak.exists() {
                     crate::record_legacy_reset_backup(bak);
@@ -705,12 +703,11 @@ mod tests {
 
         let mut footprints = Vec::with_capacity(tables.len());
         for (tname,) in tables {
-            let cols: Vec<(i32, String, String, i32, Option<String>, i32)> = sqlx::query_as(
-                AssertSqlSafe(format!("PRAGMA table_info(\"{tname}\")")),
-            )
-            .fetch_all(pool)
-            .await
-            .unwrap();
+            let cols: Vec<(i32, String, String, i32, Option<String>, i32)> =
+                sqlx::query_as(AssertSqlSafe(format!("PRAGMA table_info(\"{tname}\")")))
+                    .fetch_all(pool)
+                    .await
+                    .unwrap();
             let columns = cols
                 .into_iter()
                 .map(|(_, name, ty, notnull, dflt, pk)| {
@@ -718,18 +715,16 @@ mod tests {
                 })
                 .collect();
 
-            let mut fks: Vec<(String, String, String, String)> = sqlx::query_as::<
-                _,
-                (i32, i32, String, String, String, String, String, String),
-            >(AssertSqlSafe(format!(
-                "PRAGMA foreign_key_list(\"{tname}\")"
-            )))
-            .fetch_all(pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|(_, _, table, from, to, _, on_delete, _)| (table, from, to, on_delete))
-            .collect();
+            let mut fks: Vec<(String, String, String, String)> =
+                sqlx::query_as::<_, (i32, i32, String, String, String, String, String, String)>(
+                    AssertSqlSafe(format!("PRAGMA foreign_key_list(\"{tname}\")")),
+                )
+                .fetch_all(pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(_, _, table, from, to, _, on_delete, _)| (table, from, to, on_delete))
+                .collect();
             fks.sort();
 
             let idx_list: Vec<(i32, String, i32)> = sqlx::query_as(AssertSqlSafe(format!(
@@ -1042,7 +1037,9 @@ mod tests {
         let step_a = Migration {
             id: "20261201000001_step_a",
             foreign_keys: true,
-            up: MigrationUp::Sql("CREATE TABLE test_steps (step TEXT PRIMARY KEY); INSERT INTO test_steps VALUES ('a');"),
+            up: MigrationUp::Sql(
+                "CREATE TABLE test_steps (step TEXT PRIMARY KEY); INSERT INTO test_steps VALUES ('a');",
+            ),
         };
         let step_b = Migration {
             id: "20261202000001_step_b",
@@ -1071,7 +1068,10 @@ mod tests {
         let first_run = apply_only(&mut conn, &[step_a, step_c], &HashSet::new())
             .await
             .unwrap();
-        assert_eq!(first_run, vec!["20261201000001_step_a", "20261203000001_step_c"]);
+        assert_eq!(
+            first_run,
+            vec!["20261201000001_step_a", "20261203000001_step_c"]
+        );
 
         let done = fetch_completed_ids(&mut conn).await.unwrap();
         let second_run = apply_only(&mut conn, &[step_a, step_b, step_c], &done)
@@ -1079,18 +1079,13 @@ mod tests {
             .unwrap();
         assert_eq!(second_run, vec!["20261202000001_step_b"]);
 
-        let steps: Vec<(String,)> =
-            sqlx::query_as("SELECT step FROM test_steps ORDER BY step ASC")
-                .fetch_all(&mut *conn)
-                .await
-                .unwrap();
+        let steps: Vec<(String,)> = sqlx::query_as("SELECT step FROM test_steps ORDER BY step ASC")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
         assert_eq!(
             steps,
-            vec![
-                ("a".to_string(),),
-                ("b".to_string(),),
-                ("c".to_string(),)
-            ]
+            vec![("a".to_string(),), ("b".to_string(),), ("c".to_string(),)]
         );
     }
 
@@ -1111,7 +1106,10 @@ mod tests {
         let err = apply_only(&mut conn, &[broken], &HashSet::new())
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("20261299000001_broken_fk_migration"));
+        assert!(
+            err.to_string()
+                .contains("20261299000001_broken_fk_migration")
+        );
 
         // `rollback_probe` must have been rolled back
         let probe: Option<(String,)> = sqlx::query_as(

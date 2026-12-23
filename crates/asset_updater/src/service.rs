@@ -3,9 +3,7 @@
 //! and reactive UI event broadcasting.
 
 use crate::github::GitHubReleaseClient;
-use crate::model::{
-    ApplyOutcome, AssetKey, AvailableAssetUpdate, UpdateError, UpdateSnapshot,
-};
+use crate::model::{ApplyOutcome, AssetKey, AvailableAssetUpdate, UpdateError, UpdateSnapshot};
 use crate::provider::{AssetUpdateProvider, CheckContext, CheckTrigger, ProgressSink};
 use crate::registry::AssetUpdateRegistry;
 use crate::store::AssetUpdateStateStore;
@@ -13,8 +11,8 @@ use futures_util::future::join_all;
 use parking_lot::{Mutex, RwLock};
 use rand::RngExt as _;
 use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore, broadcast};
 
@@ -154,7 +152,9 @@ impl AssetUpdateService {
             snap.has_completed_check = true;
             let out = snap.clone();
             drop(snap);
-            let _ = self.events_tx.send(AssetUpdateEvent::SnapshotUpdated(out.clone()));
+            let _ = self
+                .events_tx
+                .send(AssetUpdateEvent::SnapshotUpdated(out.clone()));
             return out;
         }
 
@@ -341,7 +341,9 @@ impl AssetUpdateService {
         };
 
         if let Some(updated) = next_snap {
-            let _ = self.events_tx.send(AssetUpdateEvent::SnapshotUpdated(updated));
+            let _ = self
+                .events_tx
+                .send(AssetUpdateEvent::SnapshotUpdated(updated));
         }
     }
 
@@ -434,9 +436,7 @@ impl AssetUpdateService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{
-        AssetCategory, AssetIcon, ManualManageTarget, PostUpdateAction,
-    };
+    use crate::model::{AssetCategory, AssetIcon, ManualManageTarget, PostUpdateAction};
     use async_trait::async_trait;
     use std::sync::atomic::AtomicUsize;
 

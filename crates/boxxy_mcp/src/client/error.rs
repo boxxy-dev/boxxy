@@ -293,9 +293,7 @@ pub fn format_service_error(err: &ServiceError) -> String {
         );
     }
     if let ServiceError::ResponseTooLarge { max_line_length } = err {
-        return format!(
-            "MCP Stdio response exceeded maximum line size ({max_line_length} bytes)"
-        );
+        return format!("MCP Stdio response exceeded maximum line size ({max_line_length} bytes)");
     }
     if is_session_expired(err) {
         return "MCP HTTP session expired on server (HTTP 404)".to_string();
@@ -441,10 +439,7 @@ mod tests {
 
         let pagination_err = ServiceError::ListPaginationExceeded { max_pages: 64 };
         assert!(!is_session_expired(&pagination_err));
-        assert!(
-            format_service_error(&pagination_err)
-                .contains("exceeded safety cap (64 pages)")
-        );
+        assert!(format_service_error(&pagination_err).contains("exceeded safety cap (64 pages)"));
     }
 
     #[test]
@@ -458,10 +453,9 @@ mod tests {
             source: json_err,
         };
         assert!(!is_session_expired(&svc_nested));
-        assert!(
-            format_service_error(&svc_nested)
-                .starts_with("MCP server returned malformed tools/list response at 'tools[0].inputSchema': ")
-        );
+        assert!(format_service_error(&svc_nested).starts_with(
+            "MCP server returned malformed tools/list response at 'tools[0].inputSchema': "
+        ));
 
         let root_json_err = serde_json::from_str::<serde_json::Value>("{invalid")
             .expect_err("malformed JSON must produce serde_json::Error");
@@ -482,10 +476,9 @@ mod tests {
             path: "capabilities.tools".to_string(),
             source: init_json_err,
         };
-        assert!(
-            format_client_init_error(&init_decode)
-                .starts_with("MCP server returned malformed initialize response at 'capabilities.tools': ")
-        );
+        assert!(format_client_init_error(&init_decode).starts_with(
+            "MCP server returned malformed initialize response at 'capabilities.tools': "
+        ));
 
         let init_oversize = ClientInitializeError::ResponseTooLarge {
             max_line_length: 32 * 1024 * 1024,

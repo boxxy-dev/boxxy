@@ -39,8 +39,8 @@ const BTW_STREAM_INTERVAL: std::time::Duration = std::time::Duration::from_milli
 struct InFlightTranscriptHook {
     slot: Arc<std::sync::Mutex<crate::engine::session::InFlightSnapshot>>,
     turn_start_idx: usize,
-    model: Option<boxxy_model_selection::ModelProvider>,
-    endpoints: Vec<boxxy_model_selection::OpenAiCompatibleEndpoint>,
+    model: Option<boxxy_models::ModelProvider>,
+    endpoints: Vec<boxxy_models::OpenAiCompatibleEndpoint>,
 }
 
 impl AgentHook for InFlightTranscriptHook {
@@ -191,10 +191,10 @@ impl ClawAgent {
         let supports_wire_tool_choice_none = !matches!(
             self.config.model,
             Some(
-                boxxy_model_selection::ModelProvider::Ollama(_)
-                    | boxxy_model_selection::ModelProvider::LlamaCpp(_)
-                    | boxxy_model_selection::ModelProvider::OpenRouter(_)
-                    | boxxy_model_selection::ModelProvider::OpenAiCompatible { .. }
+                boxxy_models::ModelProvider::Ollama(_)
+                    | boxxy_models::ModelProvider::LlamaCpp(_)
+                    | boxxy_models::ModelProvider::OpenRouter(_)
+                    | boxxy_models::ModelProvider::OpenAiCompatible { .. }
             )
         );
 
@@ -204,7 +204,9 @@ impl ClawAgent {
             .history(history)
             .add_hook(ForbidToolsHook);
         if supports_wire_tool_choice_none {
-            runner = runner.tool_choice(rig::message::ToolChoice::None).max_turns(1);
+            runner = runner
+                .tool_choice(rig::message::ToolChoice::None)
+                .max_turns(1);
         } else {
             runner = runner.max_turns(2);
         }
@@ -230,14 +232,13 @@ impl ClawAgent {
                         ..
                     } => {
                         reasoning_parts.insert(part.index(), (String::new(), None));
-                        let _ = tx_ui
-                            .try_send(ClawEngineEvent::BtwProgress {
-                                request_id,
-                                agent_name: agent_name.to_string(),
-                                character_id: character_id.to_string(),
-                                active_status: Some("Thinking…".to_string()),
-                                text_delta: None,
-                            });
+                        let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
+                            request_id,
+                            agent_name: agent_name.to_string(),
+                            character_id: character_id.to_string(),
+                            active_status: Some("Thinking…".to_string()),
+                            text_delta: None,
+                        });
                     }
                     rig::streaming::StreamEvent::Reasoning { part, text } => {
                         let (buf, last_title) = reasoning_parts
@@ -317,11 +318,8 @@ impl ClawAgent {
         let endpoints = &self.config.openai_compatible_endpoints;
         let context_window =
             boxxy_ai_core::model_context_window_with_endpoints(&self.config.model, endpoints);
-        let usage = boxxy_ai_core::enrich_prompt_response_usage(
-            &res,
-            &self.config.model,
-            endpoints,
-        );
+        let usage =
+            boxxy_ai_core::enrich_prompt_response_usage(&res, &self.config.model, endpoints);
 
         boxxy_telemetry::track_ai_turn(
             &self.provider_name,
@@ -691,7 +689,7 @@ pub async fn create_claw_agent(
 
     // Merge on-disk/env credentials with any IPC-pushed session keys so per-character
     // overrides and guest roundtable speakers always see every configured provider key.
-    let settings_snapshot = boxxy_preferences::Settings::load();
+    let settings_snapshot = boxxy_settings::Settings::load();
     let creds = crate::engine::agent_config::merge_session_credentials(
         &settings_snapshot,
         &ipc_keys,
@@ -882,76 +880,72 @@ pub async fn create_claw_agent(
         );
     }
 
-    // Conditional Core Toolbox tools
-    if config.file_tools_enabled {
-        tool_server = tool_server
-            .tool(FileReadTool {
-                env: (*env).clone(),
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            })
-            .tool(ListDirectoryTool {
-                env: (*env).clone(),
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            })
-            .tool(GlobSearchTool {
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            })
-            .tool(GrepSearchTool {
-                current_dir: current_dir.to_string(),
-                approval: approval_handler.clone(),
-            });
+    let env_tools = (*env).clone();
+    let approval = approval_handler.clone();
+    tool_server = tool_server
+        .tool(FileReadTool {
+            env: env_tools.clone(),
+            current_dir: current_dir.to_string(),
+            approval: approval.clone(),
+        })
+        .tool(ListDirectoryTool {
+            env: env_tools.clone(),
+            current_dir: current_dir.to_string(),
+            approval: approval.clone(),
+        })
+        .tool(GlobSearchTool {
+            current_dir: current_dir.to_string(),
+            approval: approval.clone(),
+        })
+        .tool(GrepSearchTool {
+            current_dir: current_dir.to_string(),
+            approval: approval.clone(),
+        })
+        .tool(GetSystemInfoTool {
+            env: env_tools.clone(),
+            approval: approval.clone(),
+        })
+        .tool(ListProcessesTool {
+            env: env_tools.clone(),
+            approval: approval.clone(),
+        })
+        .tool(HttpFetchTool {
+            approval: approval.clone(),
+        });
 
-        if !config.companion_mode {
-            tool_server = tool_server
-                .tool(FileWriteTool {
-                    env: (*env).clone(),
-                    current_dir: current_dir.to_string(),
-                    approval: approval_handler.clone(),
-                })
-                .tool(ReplaceInFileTool {
-                    env: (*env).clone(),
-                    current_dir: current_dir.to_string(),
-                    approval: approval_handler.clone(),
-                })
-                .tool(FileDeleteTool {
-                    env: (*env).clone(),
-                    current_dir: current_dir.to_string(),
-                    approval: approval_handler.clone(),
-                });
-        }
-    }
-
-    if config.system_tools_enabled {
+    if !config.companion_mode {
         tool_server = tool_server
-            .tool(GetSystemInfoTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
+            .tool(FileWriteTool {
+                env: env_tools.clone(),
+                current_dir: current_dir.to_string(),
+                approval: approval.clone(),
             })
-            .tool(ListProcessesTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
-            });
-    }
-
-    if config.dangerous_tools_enabled && !config.companion_mode {
-        tool_server = tool_server
+            .tool(ReplaceInFileTool {
+                env: env_tools.clone(),
+                current_dir: current_dir.to_string(),
+                approval: approval.clone(),
+            })
+            .tool(FileDeleteTool {
+                env: env_tools.clone(),
+                current_dir: current_dir.to_string(),
+                approval: approval.clone(),
+            })
             .tool(KillProcessTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
+                env: env_tools.clone(),
+                approval: approval.clone(),
             })
             .tool(RunBackgroundCommandTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
+                env: env_tools.clone(),
+                approval: approval.clone(),
+            })
+            .tool(GetClipboardTool {
+                env: env_tools.clone(),
+                approval: approval.clone(),
+            })
+            .tool(SetClipboardTool {
+                env: env_tools,
+                approval,
             });
-    }
-
-    if config.web_tools_enabled {
-        tool_server = tool_server.tool(HttpFetchTool {
-            approval: approval_handler.clone(),
-        });
     }
 
     let use_native_search = config.web_search_local_enabled
@@ -967,18 +961,6 @@ pub async fn create_claw_agent(
                 approval: approval_handler.clone(),
             });
         }
-    }
-
-    if config.clipboard_tools_enabled && !config.companion_mode {
-        tool_server = tool_server
-            .tool(GetClipboardTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
-            })
-            .tool(SetClipboardTool {
-                env: (*env).clone(),
-                approval: approval_handler.clone(),
-            });
     }
 
     // --- Inject MCP Tools ---

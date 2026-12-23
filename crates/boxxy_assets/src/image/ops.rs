@@ -111,8 +111,8 @@ impl RegionCrop {
             let scaled_h = (f64::from(base.height) / z)
                 .round()
                 .clamp(1.0, f64::from(base.height)) as u32;
-            let scaled_w_u64 = (u64::from(scaled_h) * u64::from(aw) + u64::from(ah) / 2)
-                / u64::from(ah);
+            let scaled_w_u64 =
+                (u64::from(scaled_h) * u64::from(aw) + u64::from(ah) / 2) / u64::from(ah);
             let scaled_w = u32::try_from(scaled_w_u64.clamp(1, u64::from(base.width))).unwrap_or(1);
             (scaled_w, scaled_h)
         };

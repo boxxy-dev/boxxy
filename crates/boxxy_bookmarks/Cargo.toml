@@ -1,32 +1,25 @@
 [package]
+name = "boxxy-bookmarks"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Script bookmarks manager, {{{var}}} template parser, sidebar page, and script editor."
 license.workspace = true
-name = "boxxy-bookmarks"
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
+boxxy-core-widgets.workspace = true
+boxxy-gpa.workspace = true
+boxxy-sys-utils.workspace = true
+boxxy-themes.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+rune.workspace = true
+rune-highlights.workspace = true
+rune-kit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uuid.workspace = true
 tokio.workspace = true
-regex = { workspace = true }
-log.workspace = true
-sourceview5.workspace = true
-boxxy-preferences = { path = "../preferences" }
-boxxy-themes = { path = "../themes" }
-boxxy-ai-core = { path = "../ai_core" }
-boxxy-core-widgets.workspace = true
-boxxy-keybindings.workspace = true
-boxxy-sys-utils.workspace = true
-parking_lot.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
-serial_test.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [lints]
 workspace = true

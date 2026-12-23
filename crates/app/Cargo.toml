@@ -7,7 +7,12 @@ authors.workspace = true
 description.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "boxxy-terminal"
+path = "src/main.rs"
+
 [features]
+default = []
 disable-self-update = [
     "boxxy-window/disable-self-update",
     "boxxy-cli/disable-self-update",
@@ -15,28 +20,55 @@ disable-self-update = [
 ]
 
 [dependencies]
+anyhow.workspace = true
+arc-swap.workspace = true
+async-channel.workspace = true
+boxxy-agent = { path = "../boxxy_agent" }
+boxxy-ai-core = { path = "../ai_core" }
+boxxy-asset-updater.workspace = true
+boxxy-assets.workspace = true
 boxxy-bookmarks.workspace = true
+boxxy-broadcast.workspace = true
 boxxy-cli.workspace = true
-boxxy-db = { path = "../db" }
-boxxy-preferences = { path = "../preferences" }
+boxxy-claw-protocol.workspace = true
+boxxy-claw-ui.workspace = true
+boxxy-claw-widget.workspace = true
+boxxy-command-palette.workspace = true
+boxxy-core-widgets.workspace = true
+boxxy-db.workspace = true
+boxxy-gpa.workspace = true
+boxxy-keybindings.workspace = true
+boxxy-model-selection.workspace = true
+boxxy-models.workspace = true
+boxxy-preferences.workspace = true
+boxxy-settings.workspace = true
+boxxy-shaders.workspace = true
+boxxy-store.workspace = true
 boxxy-sys-utils.workspace = true
 boxxy-telemetry.workspace = true
 boxxy-terminal.workspace = true
+boxxy-themes.workspace = true
+boxxy-viewer.workspace = true
+boxxy-vte.workspace = true
 boxxy-window.workspace = true
+chrono.workspace = true
 env_logger.workspace = true
-gtk4.workspace = true
-libadwaita.workspace = true
-libc.workspace = true
 log.workspace = true
+notify.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+uuid.workspace = true
+zbus.workspace = true
 
-[build-dependencies]
-glib-build-tools.workspace = true
-
-[[bin]]
-name = "boxxy-terminal"
-path = "src/main.rs"
+[dev-dependencies]
+flate2.workspace = true
+image.workspace = true
+scenario-runner = { path = "../scenario_runner" }
+tar.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -86,7 +86,7 @@ pub async fn query_status() -> Result<DaemonStatusReport> {
                 .unwrap_or_default()
         },
         query_bus_owner_footprint(&conn, &bus_name),
-        query_bus_owner_footprint(&conn, boxxy_sys_utils::gtk_app_id()),
+        query_bus_owner_footprint(&conn, boxxy_sys_utils::app_id()),
     );
 
     Ok(DaemonStatusReport {

@@ -1,81 +1,31 @@
 # boxxy-themes Agents & Architecture
 
 ## Responsibilities
-Palette-driven terminal theme engine and modular Custom Boxxy App Theme engine (`app_theme/{mod,colors,oklch,manifest,community,cascade}.rs` + `color_dot.rs`), with GTK4/Libadwaita/SourceView gated behind `default = ["ui"]` so headless consumers (`boxxy-store --no-default-features` and `boxxy-cli`) share the exact Themes v2 loader, validator, and terminal palette table without linking GTK.
-> **Full Specification:** See [`BOXXY_THEME_API.md`](./BOXXY_THEME_API.md) for the complete 4-layer CSS cascade, `Boxxy Dark` / `Boxxy Light` 3-color triad tables (`accent`, `secondary`, `highlight`), `@define-color` variable-to-component mapping, Shadow vs. Non-Shadow matrix, unified button geometry rules, and the **Themes v2 Package API** (`manifest.toml` + `THEME.toml` + `custom.toml`) & legacy `.toml` compatibility.
-- **Terminal Palettes:** The terminal palette is the single source of truth for terminal foreground/background, ANSI 16 colors, `.terminal-header` / `.claw-drawer` CSS overrides, and GtkSourceView XML schemes formatted on demand only for the active palette.
-- **Custom Boxxy App Themes (`app_theme/`):** Styles the application chrome (Sidebars, Preferences, HeaderBars, Popovers, Dialogs, Buttons, Navigation pills, Tags, and Discovery Badges) independently of the terminal canvas using a 4-layer GTK `CssProvider` cascade:
-  1. `resources/style.css` (`PRIORITY_APPLICATION` = 600) — Always-active geometry and Default GTK fallback (including native Adwaita `@define-color` fallbacks for `@boxxy_secondary_*`, `@boxxy_highlight_*`, and `@boxxy_search_match_*`).
-  2. `resources/themes/boxxy_skeleton.css` + `resources/themes/boxxy/*.css` (`STYLE_PROVIDER_PRIORITY_USER` = 800) — Modular playful neo-brutalist Boxxy skeleton loaded via native GTK `@import` statements into a single `CssProvider` when `AppThemeMode::Boxxy` is active (`tokens.css`, `reset.css`, `chrome.css`, `tabs.css`, `sidebar.css`, `buttons.css`, `inputs.css`, `lists-cards.css`, `menus-popovers.css`, `scrollbars.css`, `claw.css`, `dialogs-widgets.css`). Auto-bundled into `resources/resources.gresource.xml` by `crates/app/build.rs`.
-  3. Theme Color Tokens (`STYLE_PROVIDER_PRIORITY_USER + 10` = 810) — Generated `@define-color` CSS block (including the 3-color identity triad `accent` / `secondary` / `highlight` with OKLCH lightness-clamped standalone colors, derived subtle/search-match tokens, and Libadwaita semantic destructive/warning/success tokens whose foreground contrast follows WCAG `is_hex_dark(card_bg)` and publishes `"boxxy-card-is-dark"` on `gdk::Display::default()` so `boxxy-viewer` syntax highlighting adapts even on hybrid themes) from the two official built-in presets (`boxxy-dark`, `boxxy-light`), **Themes v2** `<slug>/{manifest.toml,THEME.toml}` package folders (with pre-derivation `custom.toml` user overrides and `[pairing].recommended_palette` metadata), or legacy v1 `.toml` files discovered in `boxxy_sys_utils::get_config_dir().join("themes")` (`~/.config/boxxy-terminal/themes/`, with an auto-refreshed `README.md`, mtime/size directory stamp cache, `invalidate_community_theme_cache()`, and `diagnose_themes_dir()` for `+doctor`). In `AppThemeMode::DefaultGtk` (Legacy Adwaita), Layer 3 supplies only `@boxxy_secondary_*`, `@boxxy_highlight_*`, and `@boxxy_search_match_*` (`generate_adwaita_tokens_css`, tracking live OS dark/light switches via `AdwStyleManager::connect_dark_notify`) while leaving surfaces and `@accent_*` bound to native Libadwaita and the OS system accent color. Community themes are strictly validated hex color definitions (`sanitize_hex_color` / `AppThemeColors::sanitize`) so they can never inject arbitrary CSS or break widget geometry.
-  4. Custom Accent Color Override (`STYLE_PROVIDER_PRIORITY_USER + 20` = 820) — Optional user accent color override (`@accent_color`, `@accent_bg_color`, and auto-contrasted `@accent_fg_color`), kept independent of `secondary` and `highlight`.
-- **`ColorDot` (`color_dot.rs`):** Lightweight `gtk::Widget` subclass that renders circular swatch fills via `GskRoundedRect` in `snapshot()`, eliminating per-dot global `GtkCssProvider` registrations in Preferences.
-- **Texture Cache:** Provides centralized texture caching for efficient background image rendering.
+Pure-Rust palette-driven terminal theme engine (`palettes.rs`), persistent background image helper (`backgrounds.rs`), Boxxy App Theme engine (`app_theme/`), and `rune_kit::Kit` + `BoxxyTokens` design-token bridge (`kit_bridge.rs`) with **zero GTK / Libadwaita / SourceView / CSS dependencies**. Legacy Adwaita / `DefaultGtk` themes are permanently removed; Boxxy's neo-brutalist visual grammar (`Boxxy Dark`, `Boxxy Light`, `Follow System`, Custom Accent Color overrides, Community **Themes v2** packages, legacy v1 `.toml` themes, and all 889 compiled terminal ANSI palettes) drives Rune directly.
 
-## Data Structures
+> **Full Design Reference:** See [`BOXXY_THEME_API.md`](./BOXXY_THEME_API.md) for the `Boxxy Dark` / `Boxxy Light` 18-token & 3-color triad tables (`accent`, `secondary`, `highlight`), `BoxxyTokens` → `rune_kit::Kit` (`Kit::metrics`) mapping, Shadow vs. Non-Shadow geometry rules, and the **Themes v2 Package API** (`manifest.toml` + `THEME.toml` + `custom.toml`).
 
-### `PaletteVariantStatic`
-A compact statically allocated light-or-dark variant of a palette:
-```rust
-pub struct PaletteVariantStatic {
-    pub background: &'static str,  // hex
-    pub foreground: &'static str,
-    pub cursor:     &'static str,
-    pub colors:     [&'static str; 16],  // ANSI Color0–Color15
-}
-```
+## Module Layout
+- **`build.rs`**: Compiles all 889 TOML files in `resources/palettes/` into `$OUT_DIR/generated_themes.rs` containing compact deduplicated `PaletteVariantStatic` / `ParsedPaletteStatic` constants.
+- **`src/lib.rs`**: Top-level crate facade re-exporting `palettes`, `backgrounds`, `kit_bridge` (aliased as `rune_kit_bridge`), and `effective_app_theme_id` / `resolve_effective_app_theme`.
+- **`src/palettes.rs`**: `PaletteVariantStatic`, `ParsedPaletteStatic`, `list_palettes()`, `load_palette()`, and zero-per-item-allocation `filter_palettes(query)` across all 889 compiled ANSI palettes.
+- **`src/backgrounds.rs`**: `copy_background_image()` and canonicalized `delete_background_image()` under `<config_dir>/backgrounds/`.
+- **`src/kit_bridge.rs`** (+ **`src/kit_bridge_tests.rs`**): `BoxxyTokens` (`impl rune_kit::KitExt`), `boxxy_tokens()`, `build_boxxy_kit_for_definition()` (wiring `Kit::c`, `Kit::elevation`, `Kit::radius`, `Kit::motion`, `Kit::ring = None`, and `Kit::metrics` for `Popover`, `Dialog`, `PopupRow`, `Field`, `Checkbox`, `SwitchLook`, `Menu`, and `PopupBackdrop`), O(1) revision-stamped `build_boxxy_kit()`, `hard_shadow()`, and GTK-parity auto-hiding overlay `ScrollBarStyle` (`overlay_scrollbar()` / `overlay_scrollbar_horizontal()`: `0.0` opacity at rest, `6.0 pt` thumb on scroll with `750 ms` hold, `12.0 pt` `accent` thumb + `window_bg @ 78%` trough on hover/drag, `5.0 pt` right-edge clearance, `0 Hz` settled idle).
+- **`src/chrome.rs`**: `BoxxyChrome` for `El`. `boxxy_scroll_bar(&tok)` is the overlay scroll bar with GTK's `2 pt` corners and ink outline, which `ScrollBarStyle` can't express. `dialog_layer(&tok)` (or `dialog_scrim` + `dialog_motion` when they belong on different elements) gives a dialog Adwaita's zoom, fade and dimming (`BoxxyTokens::dialog_dim`). Use these for every scroll viewport and dialog.
+- **`src/type_scale.rs`**: Shared `TextStyle`s (`TITLE_1`–`TITLE_4`, `HEADING`, `BODY`, `SUBTITLE`, `CAPTION`, `CAPTION_HEADING`, and `em()` for Boxxy CSS `em` sizes) matching GTK at an 11 pt interface font. Sizes are fixed; the window zoom handles the user's font size, so never combine them with `Kit::with_text_scale`. `kit_bridge.rs` also applies them to `Kit::ty` (`ui*`, `small*`).
+- **`src/app_theme/`**:
+  - **`mod.rs`**: Public re-exports plus `system_theme_pair()` (a theme and its `partner_theme` for Follow System), `effective_app_theme_id[_in]()` and `resolve_effective_app_theme()`.
+  - **`colors.rs`**: `AppThemeColors` (18 tokens, `preview_dots()`, `inspectable_tokens()` [14 Store tokens], `all_tokens()` [18 tokens], `with_accent_override()`, `card_is_dark()`, `readable_secondary_and_highlight()`), `ThemeStatusColors` (optional `[status]` colors), `AppThemeDefinition`, `ACCENT_PRESETS`, and `builtin_app_themes()` (`boxxy-dark`, `boxxy-light`).
+  - **`oklch.rs`**: Pure-Rust sRGB ↔ OKLCH math, WCAG luminance & `contrast_fg_for_hex()`, `is_hex_dark()`, `readable_color_on_surface()`, and strict `sanitize_hex_color()`.
+  - **`schema.rs`**: Themes v2 `<slug>/{manifest.toml,THEME.toml,custom.toml}` DTOs, SemVer/slug/UUIDv4/relative-path validators, pre-derivation `custom.toml` override merging, 5→18 WCAG derivation, and `load_theme_package_dir()`.
+  - **`community.rs`**: `<config_dir>/themes` discovery (`discover_community_themes[_in]`, `resolve_app_theme`), `(mtime, size)` metadata stamp cache (`invalidate_community_theme_cache`, `community_theme_revision`), auto-synced `SEEDED_README`, legacy v1 `.toml` parsing, and symlink-safe `remove_community_theme[_in]()`.
+  - **`diagnostics.rs`**: `ThemeDirDiagnostic`, `validate_theme_package_dir()`, and `+doctor` `diagnose_themes_dir()`.
+  - **`tests.rs`**: Comprehensive sibling unit test suite for `app_theme/*`.
+- **`src/tests.rs`**: Sibling unit test suite for `palettes` and crate root exports.
 
-### `ParsedPaletteStatic`
-A complete palette generated at compile time:
-```rust
-pub struct ParsedPaletteStatic {
-    pub name: &'static str,   // display name, e.g. "Dracula"
-    pub id:   &'static str,   // slug, e.g. "dracula"
-    pub light: PaletteVariantStatic,
-    pub dark:  PaletteVariantStatic,
-}
-```
-
-### `TextureCache`
-A global thread-safe cache (`Arc<parking_lot::Mutex<HashMap<String, gdk::Texture>>>`) for background images. Ensures that even if multiple terminal tabs use the same high-resolution background image, the texture is only decoded and uploaded to the GPU (VRAM) once.
-
-## Public API
-
-### `list_palettes() -> Vec<ParsedPaletteStatic>`
-Enumerates all palettes compiled into the binary via `build.rs`.
-
-### `load_palette(name: &str) -> Option<ParsedPaletteStatic>`
-Loads a single palette by exact or normalized display name stored in settings (e.g. "Dracula",
-"Adventure Time"). Returns `None` for "System" / "" (pure Adwaita, no custom palette).
-
-### `apply_palette(palette: Option<&ParsedPaletteStatic>, dark_mode: bool)`
-Applies GTK/Libadwaita theming derived from the active palette by formatting CSS on demand via `generate_gtk_css` when `(palette.id, dark_mode)` changes (`LAST_PALETTE_KEY`).
-- Manages a `thread_local!` `CssProvider` so old providers are removed before the new one is added.
-- Passing `None` clears the custom CSS provider.
-
-### `apply_sourceview_palette(buffer: &sourceview5::Buffer, palette: Option<&ParsedPaletteStatic>, dark_mode: bool)`
-Formats the active GtkSourceView XML style scheme on demand via `generate_sourceview_xml` (caching written `(id, dark_mode)` pairs in `WRITTEN_SCHEMES`), writes `~/.config/boxxy-terminal/styles/{id}.xml`, and activates it on the buffer.
-
-### Background Image Helpers
-- `get_texture_from_path(path: &str) -> Option<gdk::Texture>`: Retrieves a texture from the global cache, loading it from disk if necessary.
-- `copy_background_image(src_path: &Path) -> Option<String>`: Copies a user-selected image into `~/.config/boxxy-terminal/backgrounds/` to bypass Flatpak sandbox portal limitations upon application restart.
-
-## Palette File Format (TOML)
-Stored in `resources/palettes/*.toml` and parsed at compile-time by `build.rs`:
-```toml
-[colors.primary]
-background = '#282a36'
-foreground = '#f8f8f2'
-
-[colors.normal]
-black = '#21222c'
-# ...
-```
-
-## Build Process (`build.rs`)
-`build.rs` parses all 889 TOML files in `resources/palettes/` at compile time and generates `OUT_DIR/generated_themes.rs` containing only compact `PaletteVariantStatic` hex color constants (deduplicating identical `light` and `dark` variants into a single `const`) and the static `THEMES` slice — keeping `.rodata` compact instead of baking 1,778 expanded CSS/XML string literals into the binary.
-
-## Design Notes
-- No per-theme CSS/XML files shipped with the binary — color tables are baked into compact static structs, while `generate_gtk_css` and `generate_sourceview_xml` format HSL-adjusted strings strictly for the 1 active palette on theme switch.
-- `thread_local! { CURRENT_PROVIDER, LAST_PALETTE_KEY }` tracks the active `gtk::CssProvider` for $O(1)$ no-op skips and clean provider replacement.
-
+## Key Invariants
+1. **Zero GTK / Adwaita / CSS:** No `AppThemeMode::DefaultGtk`, no CSS string generation, and no GtkSourceView XML generation.
+2. **Zero Disk I/O in `view`:** `build_boxxy_kit()` hits an O(1) in-memory `KIT_CACHE` keyed by `(app_theme_id, system_dark while following it, accent, community_theme_revision())`; `effective_app_theme_id()` can look at the themes folder, so `view` must not call it; `filter_palettes()` scans compiled static data with zero per-item heap allocations.
+3. **Strict Hex Validation:** Every community theme token and accent override passes `sanitize_hex_color()` (opaque 6-digit `#rrggbb`) so external themes can never produce invisible surfaces or invalid colors.
+4. **Hybrid Theme Legibility:** `AppThemeColors::card_is_dark()` follows `is_hex_dark(&self.card_bg)` rather than `window_bg`, keeping code/diff blocks and standalone `secondary`/`highlight` text legible even on hybrid light-card / dark-chrome themes.
+5. **Cohesive Module Sizes:** Every source file in `crates/themes/src/` stays well under 800 non-test lines, with all unit tests placed in sibling `tests.rs` / `kit_bridge_tests.rs` modules.

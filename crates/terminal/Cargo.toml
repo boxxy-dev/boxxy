@@ -1,40 +1,46 @@
 [package]
+name = "boxxy-terminal"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 description.workspace = true
 license.workspace = true
-name = "boxxy-terminal"
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
-boxxy-vte = { path = "../boxxy_vte" }
-boxxy-preferences = { path = "../preferences" }
-boxxy-themes = { path = "../themes" }
-boxxy-sys-utils.workspace = true
-boxxy-agent = { path = "../boxxy_agent" }
-boxxy-claw = { path = "../boxxy_claw" }
-boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
-boxxy-telemetry.workspace = true
-boxxy-claw-widget = { path = "../boxxy_claw_widget" }
-boxxy-shaders = { workspace = true, features = ["gtk"] }
-boxxy-viewer.workspace = true
-async-channel.workspace = true
-ashpd.workspace = true
-tokio.workspace = true
-zbus.workspace = true
-async-trait.workspace = true
 anyhow.workspace = true
+arc-swap.workspace = true
+async-channel.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+boxxy-agent = { path = "../boxxy_agent" }
+boxxy-assets.workspace = true
+boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
+boxxy-claw-ui.workspace = true
+boxxy-claw-widget.workspace = true
+boxxy-core-widgets.workspace = true
+boxxy-viewer.workspace = true
+boxxy-gpa.workspace = true
+boxxy-keybindings.workspace = true
+boxxy-settings.workspace = true
+boxxy-shaders = { path = "../shaders" }
+boxxy-sys-utils.workspace = true
+boxxy-telemetry = { path = "../telemetry" }
+boxxy-themes.workspace = true
+boxxy-vte.workspace = true
+futures-util.workspace = true
+libc.workspace = true
+log.workspace = true
+nix.workspace = true
+parking_lot.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-libc.workspace = true
-futures-channel.workspace = true
-futures-util.workspace = true
-gstreamer.workspace = true
-log.workspace = true
-parking_lot.workspace = true
+shlex.workspace = true
+tokio.workspace = true
 uuid.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

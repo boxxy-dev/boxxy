@@ -1,16 +1,16 @@
 #![allow(clippy::redundant_pub_crate)]
 
 //! Boxxy Store client, local package provenance & update detector, SHA-256-verified
-//! atomic package installer, and optional GTK4/Libadwaita Store browser dialog (`ui` feature).
+//! atomic package installer across Characters v2, Themes v2, and Skills v2, and the
+//! native Rune `BoxxyStoreDialog` & unified `Asset Updates` browser (`feature = "ui"`).
 
 pub mod client;
 pub mod installer;
 pub mod receipt;
 pub mod schema;
-pub mod updater;
-
 #[cfg(feature = "ui")]
 pub mod ui;
+pub mod updater;
 
 pub use client::{CatalogSource, FetchedCatalog, StoreClient, StoreError};
 pub use installer::{
@@ -47,7 +47,10 @@ pub use updater::{
 
 #[cfg(feature = "ui")]
 pub use ui::{
-    ApplyNamedThemeFn, BoxxyStoreDialog, QueryActiveThemeFn, QuerySkillEnabledFn,
-    SetSkillEnabledFn, SkillsChangedFn, StoreSkillHost, StoreThemeHost, ThemeMiniPreview,
-    ThemesChangedFn,
+    BoxxyStoreDialog, CatalogLoad, CharacterQuestion, CharactersState, SkillQuestion, SkillsState,
+    StatusFilter, StoreAction, StoreDialogState, StoreHostSignal, StoreImage, StoreOpenRequest,
+    StoreSkillHost, StoreTab, StoreThemeHost, ThemeModeFilter, ThemeQuestion, ThemesState,
+    UpdateCounts, UpdateRow, UpdateStage, UpdatesState, demo_store_state, store_dialog_view,
+    store_dialog_view_with_search, store_question_view, theme_mini_preview,
+    theme_token_swatch_grid, theme_token_swatches,
 };

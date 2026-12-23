@@ -119,9 +119,7 @@ pub fn normalize_provider_name(provider: &str) -> &'static str {
         "moonshot" => "Moonshot",
         "xai" => "xAI",
         "z.ai" | "zai" => "Z.ai",
-        "z.ai coding plan" | "zai coding plan" | "zai-coding" | "zai_coding" => {
-            "Z.ai Coding Plan"
-        }
+        "z.ai coding plan" | "zai coding plan" | "zai-coding" | "zai_coding" => "Z.ai Coding Plan",
         "mistral" => "Mistral",
         "minimax" => "MiniMax",
         "groq" => "Groq",
@@ -244,30 +242,22 @@ pub fn normalize_pkg_type(raw: &str) -> &'static str {
     }
 }
 
-/// Resolves the active app theme mode and ID into one of the 4 privacy-safe telemetry buckets:
-/// `"Boxxy Dark"`, `"Boxxy Light"`, `"Boxxy Community"`, or `"Adwaita"`.
+/// Resolves the active app theme ID into one of the 3 privacy-safe Boxxy telemetry buckets:
+/// `"Boxxy Dark"`, `"Boxxy Light"`, or `"Boxxy Community"`.
 #[must_use]
-pub fn resolve_theme_telemetry(
-    mode: boxxy_preferences::AppThemeMode,
-    theme_id: &str,
-) -> &'static str {
-    match mode {
-        boxxy_preferences::AppThemeMode::DefaultGtk => "Adwaita",
-        boxxy_preferences::AppThemeMode::Boxxy => {
-            let trimmed = theme_id.trim();
-            if trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("boxxy-dark")
-                || trimmed.eq_ignore_ascii_case("boxxy dark")
-            {
-                "Boxxy Dark"
-            } else if trimmed.eq_ignore_ascii_case("boxxy-light")
-                || trimmed.eq_ignore_ascii_case("boxxy light")
-            {
-                "Boxxy Light"
-            } else {
-                "Boxxy Community"
-            }
-        }
+pub fn resolve_theme_telemetry(theme_id: &str) -> &'static str {
+    let trimmed = theme_id.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("boxxy-dark")
+        || trimmed.eq_ignore_ascii_case("boxxy dark")
+    {
+        "Boxxy Dark"
+    } else if trimmed.eq_ignore_ascii_case("boxxy-light")
+        || trimmed.eq_ignore_ascii_case("boxxy light")
+    {
+        "Boxxy Light"
+    } else {
+        "Boxxy Community"
     }
 }
 

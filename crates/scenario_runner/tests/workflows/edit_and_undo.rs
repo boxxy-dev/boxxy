@@ -176,9 +176,13 @@ async fn edit_proposal_reject_steer_approve_and_undo_workflow() {
         .expect("final diagnosis");
     assert!(diagnosis.contains("42"));
     assert!(
-        trace
-            .iter()
-            .any(|item| matches!(item, TurnTraceItem::Edit { auto_approved: false, .. })),
+        trace.iter().any(|item| matches!(
+            item,
+            TurnTraceItem::Edit {
+                auto_approved: false,
+                ..
+            }
+        )),
         "approved edit must be recorded in TurnTraceItem::Edit"
     );
     assert_eq!(ws.read_file("src/module.rs").await.unwrap(), initial_module);

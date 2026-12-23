@@ -10,8 +10,6 @@ use boxxy_asset_updater::{
     satisfies_min_version,
 };
 use boxxy_sys_utils::{is_flatpak, is_user_managed_path};
-use gtk4::glib;
-use gtk4::glib::variant::ToVariant;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -155,7 +153,7 @@ fn default_extension_dir() -> Option<PathBuf> {
             );
         }
     }
-    home::home_dir().map(|h| {
+    std::env::home_dir().map(|h| {
         h.join(".local")
             .join("share")
             .join("gnome-shell")
@@ -237,11 +235,58 @@ fn parse_metadata_version(json_raw: &str) -> (Option<String>, Option<String>) {
     (Some(ver), commit)
 }
 
+/// Reads a string array as `gsettings get` prints it. `None` when it is anything else, so that
+/// a list that is not understood is never written back.
+fn parse_gvariant_strv(raw: &str) -> Option<Vec<String>> {
+    let raw = raw.trim();
+    let raw = raw.strip_prefix("@as").map_or(raw, str::trim_start);
+    let mut chars = raw.strip_prefix('[')?.strip_suffix(']')?.chars().peekable();
+    let mut items = Vec::new();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        let Some(quote) = chars.next() else {
+            // Only an empty list ends where an item should start.
+            return items.is_empty().then_some(items);
+        };
+        if quote != '\'' && quote != '"' {
+            return None;
+        }
+        let mut item = String::new();
+        loop {
+            match chars.next()? {
+                c if c == quote => break,
+                '\\' => match chars.next()? {
+                    c @ ('\\' | '\'' | '"') => item.push(c),
+                    _ => return None,
+                },
+                c => item.push(c),
+            }
+        }
+        items.push(item);
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        match chars.next() {
+            None => return Some(items),
+            Some(',') => {}
+            Some(_) => return None,
+        }
+    }
+}
+
+fn print_gvariant_strv(items: &[String]) -> String {
+    if items.is_empty() {
+        return "@as []".to_string();
+    }
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|item| format!("'{}'", item.replace('\\', "\\\\").replace('\'', "\\'")))
+        .collect();
+    format!("[{}]", quoted.join(", "))
+}
+
 /// Parses a `gsettings get` `GVariant` string-array (`as`), inserts or removes `uuid`,
 /// and returns the canonical `GVariant` string if modified (`None` when unchanged or invalid).
 fn mutate_gvariant_strv(raw: &str, uuid: &str, insert: bool) -> Option<String> {
-    let parsed = glib::Variant::parse(Some(glib::VariantTy::STRING_ARRAY), raw.trim()).ok()?;
-    let mut items = parsed.get::<Vec<String>>()?;
+    let mut items = parse_gvariant_strv(raw)?;
 
     if insert {
         if items.iter().any(|item| item == uuid) {
@@ -256,7 +301,7 @@ fn mutate_gvariant_strv(raw: &str, uuid: &str, insert: bool) -> Option<String> {
         }
     }
 
-    Some(items.to_variant().print(false).into())
+    Some(print_gvariant_strv(&items))
 }
 
 /// Persists `boxxy@boxxy.dev` in `org.gnome.shell` `enabled-extensions` (and removes it from
@@ -267,7 +312,8 @@ fn mutate_gvariant_strv(raw: &str, uuid: &str, insert: bool) -> Option<String> {
 /// the extension activates automatically on the next login without a second manual step.
 async fn persist_extension_enabled_in_gsettings() {
     for (key, insert) in [("enabled-extensions", true), ("disabled-extensions", false)] {
-        let mut get_cmd = build_host_command(Path::new("gsettings"), &["get", "org.gnome.shell", key]);
+        let mut get_cmd =
+            build_host_command(Path::new("gsettings"), &["get", "org.gnome.shell", key]);
         get_cmd.stdin(Stdio::null());
         let Ok(Ok(out)) = tokio::time::timeout(CLI_PROBE_TIMEOUT, get_cmd.output()).await else {
             continue;
@@ -356,14 +402,16 @@ pub(super) async fn probe_local_status() -> LocalCompanionStatus {
     // requires logging out and back in once so GNOME Shell indexes the directory.
     let state = cli_info
         .as_ref()
-        .map_or(ExtensionState::NeedsRelogin, |info| match info.shell_state {
-            RawShellState::OutOfDate => ExtensionState::OutOfDate,
-            RawShellState::Error => ExtensionState::Error,
-            RawShellState::Active => ExtensionState::Enabled { active: true },
-            RawShellState::Other => match info.enabled {
-                Some(true) => ExtensionState::Enabled { active: false },
-                Some(false) | None => ExtensionState::Disabled,
-            },
+        .map_or(ExtensionState::NeedsRelogin, |info| {
+            match info.shell_state {
+                RawShellState::OutOfDate => ExtensionState::OutOfDate,
+                RawShellState::Error => ExtensionState::Error,
+                RawShellState::Active => ExtensionState::Enabled { active: true },
+                RawShellState::Other => match info.enabled {
+                    Some(true) => ExtensionState::Enabled { active: false },
+                    Some(false) | None => ExtensionState::Disabled,
+                },
+            }
         });
 
     let (mut version_label, mut commit) = metadata_raw
@@ -520,7 +568,10 @@ async fn check_for_updates_with(
     }
 
     let remote = fetch_nightly_asset_with(github).await?;
-    if !satisfies_min_version(env!("CARGO_PKG_VERSION"), remote.min_boxxy_version.as_deref()) {
+    if !satisfies_min_version(
+        env!("CARGO_PKG_VERSION"),
+        remote.min_boxxy_version.as_deref(),
+    ) {
         return Ok(UpdateCheckOutcome::UpToDate(local));
     }
     if !remote.shell_versions.is_empty() {
@@ -554,8 +605,8 @@ async fn check_for_updates_with(
                 commit: remote_sha.clone(),
                 published_at: Some(remote.published_at.clone()),
             };
-            let _ = tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp))
-                .await;
+            let _ =
+                tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp)).await;
         }
         if local.commit.is_none() {
             local.commit.clone_from(&remote_sha);
@@ -643,7 +694,10 @@ fn handle_install_command_output(
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if stderr.is_empty() {
-            return Err(format!("`gnome-extensions install` failed ({})", out.status));
+            return Err(format!(
+                "`gnome-extensions install` failed ({})",
+                out.status
+            ));
         }
         return Err(stderr);
     }
@@ -770,8 +824,7 @@ where
             commit: is_hex_sha(&asset.commit).then(|| shorten_sha(&asset.commit)),
             published_at: Some(asset.published_at),
         };
-        let _ =
-            tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp)).await;
+        let _ = tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp)).await;
     }
 
     let status = probe_local_status().await;
@@ -907,14 +960,23 @@ impl AssetUpdateProvider for GnomeCompanionProvider {
 
 #[cfg(test)]
 mod tests {
-    use boxxy_asset_updater::GithubAsset;
     use super::*;
+    use boxxy_asset_updater::GithubAsset;
 
     #[test]
     fn parses_gnome_shell_major_and_checks_compatibility() {
-        assert_eq!(parse_gnome_shell_major("GNOME Shell 51.0\n").as_deref(), Some("51"));
-        assert_eq!(parse_gnome_shell_major("GNOME Shell 50.2").as_deref(), Some("50"));
-        assert_eq!(parse_gnome_shell_major("GNOME Shell 49.rc").as_deref(), Some("49"));
+        assert_eq!(
+            parse_gnome_shell_major("GNOME Shell 51.0\n").as_deref(),
+            Some("51")
+        );
+        assert_eq!(
+            parse_gnome_shell_major("GNOME Shell 50.2").as_deref(),
+            Some("50")
+        );
+        assert_eq!(
+            parse_gnome_shell_major("GNOME Shell 49.rc").as_deref(),
+            Some("49")
+        );
         assert!(parse_gnome_shell_major("Unknown Shell").is_none());
 
         let supported = vec!["50".to_string(), "51".to_string()];
@@ -1007,6 +1069,28 @@ boxxy@boxxy.dev
             Some("['alpha@example.com']")
         );
         assert!(mutate_gvariant_strv("@as []", "boxxy@boxxy.dev", false).is_none());
+        assert_eq!(
+            mutate_gvariant_strv("['boxxy@boxxy.dev']", "boxxy@boxxy.dev", false).as_deref(),
+            Some("@as []")
+        );
+        assert_eq!(
+            mutate_gvariant_strv(r#"["it's", 'a\\b']"#, "x", true).as_deref(),
+            Some(r"['it\'s', 'a\\b', 'x']")
+        );
+        for unknown in [
+            "",
+            "nothing",
+            "[1, 2]",
+            "['a'",
+            "['a' 'b']",
+            "['a', ]",
+            r"['\u00e9']",
+        ] {
+            assert!(
+                mutate_gvariant_strv(unknown, "x", true).is_none(),
+                "{unknown}"
+            );
+        }
     }
 
     #[test]

@@ -66,8 +66,56 @@ impl AppThemeColors {
         ]
     }
 
-    /// Computes contrast-clamped `(secondary_color, highlight_color)` suitable for
-    /// standalone text or `GtkTextTag` token highlighting on top of `card_bg`.
+    /// Returns the 14 canonical inspectable `(role_name, hex)` color tokens displayed in the
+    /// Boxxy Store theme detail click-to-copy hex grid.
+    #[must_use]
+    pub fn inspectable_tokens(&self) -> [(&'static str, &str); 14] {
+        [
+            ("window_bg", &self.window_bg),
+            ("window_fg", &self.window_fg),
+            ("headerbar_bg", &self.headerbar_bg),
+            ("sidebar_bg", &self.sidebar_bg),
+            ("card_bg", &self.card_bg),
+            ("popover_bg", &self.popover_bg),
+            ("accent", &self.accent),
+            ("accent_fg", &self.accent_fg),
+            ("secondary", &self.secondary),
+            ("secondary_fg", &self.secondary_fg),
+            ("highlight", &self.highlight),
+            ("highlight_fg", &self.highlight_fg),
+            ("ink_border", &self.ink_border),
+            ("shadow", &self.shadow),
+        ]
+    }
+
+    /// Returns all 18 resolved `(role_name, hex)` tokens in canonical declaration order.
+    #[must_use]
+    pub fn all_tokens(&self) -> [(&'static str, &str); 18] {
+        [
+            ("window_bg", &self.window_bg),
+            ("window_fg", &self.window_fg),
+            ("sidebar_bg", &self.sidebar_bg),
+            ("sidebar_fg", &self.sidebar_fg),
+            ("card_bg", &self.card_bg),
+            ("card_fg", &self.card_fg),
+            ("headerbar_bg", &self.headerbar_bg),
+            ("headerbar_fg", &self.headerbar_fg),
+            ("popover_bg", &self.popover_bg),
+            ("popover_fg", &self.popover_fg),
+            ("accent", &self.accent),
+            ("accent_fg", &self.accent_fg),
+            ("secondary", &self.secondary),
+            ("secondary_fg", &self.secondary_fg),
+            ("highlight", &self.highlight),
+            ("highlight_fg", &self.highlight_fg),
+            ("ink_border", &self.ink_border),
+            ("shadow", &self.shadow),
+        ]
+    }
+
+    /// Computes contrast-clamped `(secondary_readable, highlight_readable)` suitable for
+    /// standalone text or Rune inline pill/tag highlighting (`@file`, `:character`) on top of
+    /// `card_bg`.
     #[must_use]
     pub fn readable_secondary_and_highlight(&self) -> (String, String) {
         let is_card_dark = is_hex_dark(&self.card_bg);
@@ -77,125 +125,32 @@ impl AppThemeColors {
         )
     }
 
-    /// Generates the `@define-color` CSS block for Layer 3 following Libadwaita conventions.
+    /// Returns whether `card_bg` is perceptually dark (used for hybrid-theme code/diff legibility
+    /// and status color contrast selection).
     #[must_use]
-    pub fn to_gtk_css(&self, is_dark: bool) -> String {
-        // Semantic status text/badges and standalone secondary/highlight text render on top of
-        // `@card_bg_color`, so their foreground contrast follows `is_hex_dark(card_bg)` rather
-        // than `window_bg` (supporting hybrid themes).
-        let is_card_dark = is_hex_dark(&self.card_bg);
-        let (secondary_readable, highlight_readable) = self.readable_secondary_and_highlight();
-
-        let (
-            destructive_bg,
-            destructive_fg,
-            destructive_color,
-            warning_bg,
-            warning_fg,
-            warning_color,
-            success_bg,
-            success_fg,
-            success_color,
-        ) = if is_card_dark {
-            (
-                "#c01c28",
-                "#ffffff",
-                "#ff7b63",
-                "#e5a50a",
-                "#111418",
-                "#f8e45c",
-                "#26a269",
-                "#ffffff",
-                "#8ff0a4",
-            )
-        } else {
-            let _ = is_dark;
-            (
-                "#e01b24",
-                "#ffffff",
-                "#c01c28",
-                "#e5a50a",
-                "#111418",
-                "#ae7b03",
-                "#2ec27e",
-                "#111418",
-                "#1b8553",
-            )
-        };
-
-        format!(
-            r#"
-@define-color window_bg_color {window_bg};
-@define-color window_fg_color {window_fg};
-@define-color view_bg_color {card_bg};
-@define-color view_fg_color {card_fg};
-@define-color headerbar_bg_color {headerbar_bg};
-@define-color headerbar_backdrop_color {headerbar_bg};
-@define-color headerbar_fg_color {headerbar_fg};
-@define-color headerbar_border_color {ink_border};
-@define-color sidebar_bg_color {sidebar_bg};
-@define-color sidebar_fg_color {sidebar_fg};
-@define-color sidebar_backdrop_color {sidebar_bg};
-@define-color sidebar_border_color {ink_border};
-@define-color secondary_sidebar_bg_color {sidebar_bg};
-@define-color secondary_sidebar_fg_color {sidebar_fg};
-@define-color secondary_sidebar_backdrop_color {sidebar_bg};
-@define-color secondary_sidebar_border_color {ink_border};
-@define-color card_bg_color {card_bg};
-@define-color card_fg_color {card_fg};
-@define-color dialog_bg_color {popover_bg};
-@define-color dialog_fg_color {popover_fg};
-@define-color popover_bg_color {popover_bg};
-@define-color popover_fg_color {popover_fg};
-@define-color accent_color {accent};
-@define-color accent_bg_color {accent};
-@define-color accent_fg_color {accent_fg};
-@define-color boxxy_secondary_bg_color {secondary};
-@define-color boxxy_secondary_fg_color {secondary_fg};
-@define-color boxxy_secondary_color {secondary_readable};
-@define-color boxxy_secondary_subtle alpha(@boxxy_secondary_bg_color, 0.16);
-@define-color boxxy_highlight_bg_color {highlight};
-@define-color boxxy_highlight_fg_color {highlight_fg};
-@define-color boxxy_highlight_color {highlight_readable};
-@define-color boxxy_highlight_subtle alpha(@boxxy_highlight_bg_color, 0.22);
-@define-color boxxy_search_match_bg alpha(@boxxy_highlight_bg_color, 0.32);
-@define-color boxxy_search_match_fg @card_fg_color;
-@define-color destructive_bg_color {destructive_bg};
-@define-color destructive_fg_color {destructive_fg};
-@define-color destructive_color {destructive_color};
-@define-color error_bg_color {destructive_bg};
-@define-color error_fg_color {destructive_fg};
-@define-color error_color {destructive_color};
-@define-color warning_bg_color {warning_bg};
-@define-color warning_fg_color {warning_fg};
-@define-color warning_color {warning_color};
-@define-color success_bg_color {success_bg};
-@define-color success_fg_color {success_fg};
-@define-color success_color {success_color};
-@define-color boxxy_ink {ink_border};
-@define-color boxxy_shadow {shadow};
-@define-color boxxy_surface_hover mix(@card_bg_color, @accent_bg_color, 0.82);
-"#,
-            window_bg = self.window_bg,
-            window_fg = self.window_fg,
-            headerbar_bg = self.headerbar_bg,
-            headerbar_fg = self.headerbar_fg,
-            sidebar_bg = self.sidebar_bg,
-            sidebar_fg = self.sidebar_fg,
-            card_bg = self.card_bg,
-            card_fg = self.card_fg,
-            popover_bg = self.popover_bg,
-            popover_fg = self.popover_fg,
-            accent = self.accent,
-            accent_fg = self.accent_fg,
-            secondary = self.secondary,
-            secondary_fg = self.secondary_fg,
-            highlight = self.highlight,
-            highlight_fg = self.highlight_fg,
-            ink_border = self.ink_border,
-            shadow = self.shadow,
-        )
+    pub fn card_is_dark(&self) -> bool {
+        is_hex_dark(&self.card_bg)
     }
+
+    /// Returns a cloned copy with `accent` and auto-contrasted `accent_fg` overridden when
+    /// `accent_hex` is a valid opaque hex color, leaving `secondary` and `highlight` untouched.
+    #[must_use]
+    pub fn with_accent_override(&self, accent_hex: &str) -> Self {
+        let mut next = self.clone();
+        if let Some(safe_accent) = sanitize_hex_color(accent_hex) {
+            next.accent_fg = contrast_fg_for_hex(&safe_accent);
+            next.accent = safe_accent;
+        }
+        next
+    }
+}
+
+/// The status colors a theme brings along. Boxxy's own stand in for `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThemeStatusColors {
+    pub danger: Option<String>,
+    pub warning: Option<String>,
+    pub success: Option<String>,
 }
 
 /// A built-in or community Boxxy App Theme (Themes v2 package or legacy v1 `.toml` file).
@@ -221,8 +176,11 @@ pub struct AppThemeDefinition {
     pub license: Option<String>,
     pub homepage: Option<String>,
     pub recommended_palette: Option<String>,
+    /// Slug of the same theme in the other mode.
+    pub partner_theme: Option<String>,
     pub tags: Vec<String>,
     pub colors: AppThemeColors,
+    pub status: ThemeStatusColors,
 }
 
 /// Curated accent color presets for quick selection in Preferences → Themes.
@@ -256,6 +214,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
             license: Some("MIT".to_string()),
             homepage: None,
             recommended_palette: None,
+            partner_theme: None,
             tags: vec![
                 "dark".to_string(),
                 "carbon".to_string(),
@@ -281,6 +240,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
                 ink_border: "#050505".to_string(),
                 shadow: "#050505".to_string(),
             },
+            status: ThemeStatusColors::default(),
         },
         AppThemeDefinition {
             id: "boxxy-light".to_string(),
@@ -299,6 +259,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
             license: Some("MIT".to_string()),
             homepage: None,
             recommended_palette: None,
+            partner_theme: None,
             tags: vec![
                 "light".to_string(),
                 "playful".to_string(),
@@ -324,102 +285,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
                 ink_border: "#111418".to_string(),
                 shadow: "#111418".to_string(),
             },
+            status: ThemeStatusColors::default(),
         },
     ]
-}
-
-/// Curated surface preview and `(secondary, highlight)` identity constants for Legacy Adwaita
-/// (`AppThemeMode::DefaultGtk`).
-///
-/// Primary `@accent_*` is intentionally left untouched so Libadwaita follows the live OS
-/// system accent color (`AdwStyleManager:accent-color`). `secondary` uses Iris Lavender
-/// (`#a594f9`) so it remains distinct from Adwaita's default Blue accent (`#3584e4` / `#78aeed`)
-/// as well as semantic Green/Yellow/Red status colors, paired with Warm Solar Amber (`#f5b971`)
-/// in dark mode and Tangerine Gold (`#ff9f43`) in light mode.
-pub const ADWAITA_DARK_WINDOW_BG: &str = "#222226";
-pub const ADWAITA_DARK_SECONDARY: &str = "#a594f9";
-pub const ADWAITA_DARK_SECONDARY_FG: &str = "#111418";
-pub const ADWAITA_DARK_HIGHLIGHT: &str = "#f5b971";
-pub const ADWAITA_DARK_HIGHLIGHT_FG: &str = "#201407";
-
-pub const ADWAITA_LIGHT_WINDOW_BG: &str = "#fafafb";
-pub const ADWAITA_LIGHT_SECONDARY: &str = "#a594f9";
-pub const ADWAITA_LIGHT_SECONDARY_FG: &str = "#111418";
-pub const ADWAITA_LIGHT_HIGHLIGHT: &str = "#ff9f43";
-pub const ADWAITA_LIGHT_HIGHLIGHT_FG: &str = "#111418";
-
-/// Returns `(secondary, secondary_fg, highlight, highlight_fg)` for Legacy Adwaita dark or light mode.
-#[must_use]
-pub const fn adwaita_extra_colors(
-    is_dark: bool,
-) -> (&'static str, &'static str, &'static str, &'static str) {
-    if is_dark {
-        (
-            ADWAITA_DARK_SECONDARY,
-            ADWAITA_DARK_SECONDARY_FG,
-            ADWAITA_DARK_HIGHLIGHT,
-            ADWAITA_DARK_HIGHLIGHT_FG,
-        )
-    } else {
-        (
-            ADWAITA_LIGHT_SECONDARY,
-            ADWAITA_LIGHT_SECONDARY_FG,
-            ADWAITA_LIGHT_HIGHLIGHT,
-            ADWAITA_LIGHT_HIGHLIGHT_FG,
-        )
-    }
-}
-
-/// Computes contrast-clamped `(secondary_color, highlight_color)` for Legacy Adwaita dark or
-/// light surfaces, used for standalone chip text and `GtkTextTag` input highlighting.
-#[must_use]
-pub fn adwaita_readable_secondary_and_highlight(is_dark: bool) -> (String, String) {
-    let (secondary, _, highlight, _) = adwaita_extra_colors(is_dark);
-    (
-        readable_color_on_surface(secondary, is_dark),
-        readable_color_on_surface(highlight, is_dark),
-    )
-}
-
-/// Generates the `@define-color` CSS block supplying Boxxy's `secondary` and `highlight`
-/// tokens in Legacy Adwaita mode (`AppThemeMode::DefaultGtk`).
-///
-/// Leaves all Libadwaita surface tokens, semantic status colors, and OS `@accent_*` variables untouched.
-#[must_use]
-pub fn generate_adwaita_tokens_css(is_dark: bool) -> String {
-    let (secondary, secondary_fg, highlight, highlight_fg) = adwaita_extra_colors(is_dark);
-    let (secondary_readable, highlight_readable) =
-        adwaita_readable_secondary_and_highlight(is_dark);
-
-    format!(
-        r#"
-@define-color boxxy_secondary_bg_color {secondary};
-@define-color boxxy_secondary_fg_color {secondary_fg};
-@define-color boxxy_secondary_color {secondary_readable};
-@define-color boxxy_secondary_subtle alpha(@boxxy_secondary_bg_color, 0.16);
-@define-color boxxy_highlight_bg_color {highlight};
-@define-color boxxy_highlight_fg_color {highlight_fg};
-@define-color boxxy_highlight_color {highlight_readable};
-@define-color boxxy_highlight_subtle alpha(@boxxy_highlight_bg_color, 0.22);
-@define-color boxxy_search_match_bg alpha(@boxxy_highlight_bg_color, 0.32);
-@define-color boxxy_search_match_fg @card_fg_color;
-"#
-    )
-}
-
-/// Generates the Layer 4 custom accent color override CSS block.
-///
-/// Intentionally overrides only `@accent_*` tokens so a user's personal accent choice
-/// does not clobber a theme's curated `secondary` and `highlight` roles.
-#[must_use]
-pub fn generate_accent_override_css(accent_hex: &str) -> Option<String> {
-    let safe_accent = sanitize_hex_color(accent_hex)?;
-    let safe_fg = contrast_fg_for_hex(&safe_accent);
-    Some(format!(
-        r#"
-@define-color accent_color {safe_accent};
-@define-color accent_bg_color {safe_accent};
-@define-color accent_fg_color {safe_fg};
-"#
-    ))
 }

@@ -14,12 +14,15 @@ fn main() {
 
     println!("cargo:rustc-env=GIT_HASH={}", output);
     println!("cargo:rerun-if-env-changed=GIT_HASH");
-    // Re-run if git HEAD changes
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
-    if let Ok(ref_path) = std::fs::read_to_string("../../.git/HEAD")
-        && let Some(stripped) = ref_path.strip_prefix("ref: ")
-    {
-        let path = format!("../../.git/{}", stripped.trim());
-        println!("cargo:rerun-if-changed={}", path);
+    // Only track git HEAD changes in release builds so dev/test commits don't
+    // invalidate boxxy-agent and every downstream UI crate.
+    if std::env::var("PROFILE").as_deref() == Ok("release") {
+        println!("cargo:rerun-if-changed=../../.git/HEAD");
+        if let Ok(ref_path) = std::fs::read_to_string("../../.git/HEAD")
+            && let Some(stripped) = ref_path.strip_prefix("ref: ")
+        {
+            let path = format!("../../.git/{}", stripped.trim());
+            println!("cargo:rerun-if-changed={}", path);
+        }
     }
 }

@@ -296,6 +296,9 @@ pub struct ThemeCatalogItem {
     pub min_boxxy_version: Option<String>,
     #[serde(default)]
     pub recommended_palette: Option<String>,
+    /// Slug of the same theme in the other mode.
+    #[serde(default)]
+    pub partner_theme: Option<String>,
     #[serde(default)]
     pub change_summary: Option<String>,
 }
@@ -333,10 +336,10 @@ impl ThemeCatalogItem {
         if let Some(found) = builtins.iter().find(|t| t.is_dark == want_dark) {
             return found.colors.clone();
         }
-        builtins.into_iter().next().map_or_else(
-            || self.colors.clone(),
-            |t| t.colors,
-        )
+        builtins
+            .into_iter()
+            .next()
+            .map_or_else(|| self.colors.clone(), |t| t.colors)
     }
 
     /// Returns the public web detail deep-link (`https://boxxy.dev/store/themes/#<slug>`).

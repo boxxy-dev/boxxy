@@ -1,308 +1,373 @@
-use std::cell::RefCell;
-use std::fmt::Write as _;
-use std::rc::Rc;
-use std::sync::OnceLock;
+//! The menu of a tab: closing and moving it, its title and its color. Opened with a right-click
+//! on the tab, in the strip or in the Tabs Overview.
 
-use gtk4::gio;
-use gtk4::prelude::*;
+#![forbid(unsafe_code)]
 
-use crate::state::TabColor;
+use boxxy_core_widgets::{EditField, MenuLead, item_menu, menu_item};
+use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
+use rune::{Align, Anim, Color, El, Side, TextEdit, Tx, col, el, row, text_input};
+use rune_kit::{ColorPicker, Hsv, Kit};
 
-const SWATCH_COLORS: [(TabColor, &str); 10] = [
-    (TabColor::Default, "rgba(255,255,255,0.1)"),
-    (TabColor::Blue, "#3584e4"),
-    (TabColor::Teal, "#2190a4"),
-    (TabColor::Green, "#3a944a"),
-    (TabColor::Yellow, "#c88800"),
-    (TabColor::Orange, "#ed5b00"),
-    (TabColor::Red, "#e62d42"),
-    (TabColor::Pink, "#d56199"),
-    (TabColor::Purple, "#9141ac"),
-    (TabColor::Slate, "#6f8396"),
-];
+use crate::shell::WindowTab;
+use crate::tab_bar::TabBarAction;
 
-fn ensure_swatch_css_registered() {
-    static SWATCH_CSS: OnceLock<()> = OnceLock::new();
-    SWATCH_CSS.get_or_init(|| {
-        let Some(display) = gtk4::gdk::Display::default() else {
-            return;
+const SWATCH_SIZE: f32 = 36.0;
+const DOT_SIZE: f32 = 28.0;
+const SWATCH_GAP: f32 = 8.0;
+const SWATCHES_PER_ROW: usize = 6;
+const TITLE_FIELD: &str = "tab-menu-title";
+
+/// The color of a tab's dot: one of the nine tags, or any other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabColor {
+    Blue,
+    Teal,
+    Green,
+    Yellow,
+    Orange,
+    Red,
+    Pink,
+    Purple,
+    Slate,
+    Custom([u8; 3]),
+}
+
+impl TabColor {
+    /// The tags, without custom colors.
+    pub const ALL: [Self; 9] = [
+        Self::Blue,
+        Self::Teal,
+        Self::Green,
+        Self::Yellow,
+        Self::Orange,
+        Self::Red,
+        Self::Pink,
+        Self::Purple,
+        Self::Slate,
+    ];
+
+    #[must_use]
+    pub const fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Blue => [0x35, 0x84, 0xe4],
+            Self::Teal => [0x21, 0x90, 0xa4],
+            Self::Green => [0x3a, 0x94, 0x4a],
+            Self::Yellow => [0xc8, 0x88, 0x00],
+            Self::Orange => [0xed, 0x5b, 0x00],
+            Self::Red => [0xe6, 0x2d, 0x42],
+            Self::Pink => [0xd5, 0x61, 0x99],
+            Self::Purple => [0x91, 0x41, 0xac],
+            Self::Slate => [0x6f, 0x83, 0x96],
+            Self::Custom(rgb) => rgb,
+        }
+    }
+
+    #[must_use]
+    pub fn hex(self) -> String {
+        let [r, g, b] = self.rgb();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Teal => "Teal",
+            Self::Green => "Green",
+            Self::Yellow => "Yellow",
+            Self::Orange => "Orange",
+            Self::Red => "Red",
+            Self::Pink => "Pink",
+            Self::Purple => "Purple",
+            Self::Slate => "Slate",
+            Self::Custom(_) => "Custom",
+        }
+    }
+}
+
+/// Where the tab was that the menu was opened on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabMenuPlace {
+    #[default]
+    Strip,
+    Overview,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TabContextMenuState {
+    pub open_tab_id: Option<String>,
+    pub place: TabMenuPlace,
+    /// The color in the picker, while it shows.
+    pub picking: Option<Hsv>,
+}
+
+impl TabContextMenuState {
+    pub fn open(&mut self, tab_id: String, place: TabMenuPlace) {
+        *self = Self {
+            open_tab_id: Some(tab_id),
+            place,
+            picking: None,
         };
-        let mut css = String::with_capacity(2048);
-        for (idx, (_, hex)) in SWATCH_COLORS.iter().enumerate() {
-            let _ = writeln!(
-                css,
-                "button.tab-color-swatch-{idx} {{ background-color: {hex}; min-width: 22px; min-height: 22px; padding: 0; margin: 2px; border-radius: 9999px; border: 2px solid transparent; transition: border-color 0.15s; opacity: 1.0; }} \
-                 button.tab-color-swatch-{idx}:hover {{ border-color: rgba(255,255,255,0.5); }}"
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Shows the picker, starting with the color the tab has, or hides it.
+    pub fn toggle_picker(&mut self, current: Option<TabColor>) {
+        let start = current.unwrap_or(TabColor::Blue).rgb();
+        self.picking = match self.picking {
+            Some(_) => None,
+            None => Some(Hsv::from_srgb8(start)),
+        };
+    }
+}
+
+/// The open menu for `tab`. Belongs at the window's root, so that nothing clips it.
+pub fn tab_context_menu_view<S, F>(
+    menu: &TabContextMenuState,
+    tab: &WindowTab,
+    tab_count: usize,
+    title: Option<&EditField<'_, S>>,
+    kit: &Kit,
+    on_action: F,
+) -> El
+where
+    S: 'static,
+    F: Fn(&mut S, TabBarAction, &mut Tx) + Clone + 'static,
+{
+    let tok = boxxy_tokens(kit);
+    let id = || tab.meta.id.clone();
+    let press = |action: TabBarAction| {
+        let on_action = on_action.clone();
+        move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx)
+    };
+    let item = |key, label, action, enabled: bool| {
+        let item = menu_item(key, MenuLead::None, label, tok.popover_fg, &tok);
+        if enabled {
+            item.on_press(press(action))
+        } else {
+            item.disabled(true).opacity(0.45)
+        }
+    };
+    let has_others = tab_count > 1;
+    let mut list = item_menu("tab-menu", "Tab Options", kit)
+        .child(item(
+            "tab-menu-close",
+            "Close Tab",
+            TabBarAction::CloseTab(id()),
+            true,
+        ))
+        .child(item(
+            "tab-menu-close-others",
+            "Close Other Tabs",
+            TabBarAction::CloseOtherTabs(id()),
+            has_others,
+        ))
+        .child(item(
+            "tab-menu-new-window",
+            "Move to New Window",
+            TabBarAction::MoveTabToNewWindow(id()),
+            has_others && !tab.meta.pinned,
+        ));
+
+    if !tab.is_non_terminal {
+        if let Some(field) = title {
+            list = list.child(title_row(tab, field, kit, &on_action));
+        }
+        list = list
+            .child(
+                el().w_full()
+                    .h(1.5)
+                    .my(4.0)
+                    .fill(tok.ink_border.alpha(0.35)),
+            )
+            .child(swatches(tab, menu.picking.is_some(), &tok, &on_action));
+        if let Some(hsv) = menu.picking {
+            let (on_pick, tab_id) = (on_action.clone(), id());
+            list = list.child(
+                col().w_full().px(4.0).pt(6.0).pb(4.0).child(
+                    ColorPicker::new(hsv)
+                        .label("Custom Tab Color")
+                        .size(256.0, 120.0)
+                        .on_change(move |s: &mut S, hsv, tx: &mut Tx| {
+                            on_pick(s, TabBarAction::PickTabColor(tab_id.clone(), hsv), tx);
+                        })
+                        .build(kit)
+                        .key("tab-menu-picker"),
+                ),
             );
         }
-        let provider = gtk4::CssProvider::new();
-        provider.load_from_string(&css);
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_USER + 50,
+    }
+
+    let anchor = match menu.place {
+        TabMenuPlace::Strip => format!("tab-{}", tab.meta.id),
+        TabMenuPlace::Overview => format!("ov-card-hdr-{}", tab.meta.id),
+    };
+    list.anchored_fit(anchor, Side::Bottom, Align::Center, 4.0)
+        .modal_tx(true, press(TabBarAction::DismissContextMenu))
+}
+
+/// The field for a title of one's own. Enter saves it, and an empty one gives the automatic
+/// title back.
+fn title_row<S, F>(tab: &WindowTab, field: &EditField<'_, S>, kit: &Kit, on_action: &F) -> El
+where
+    S: 'static,
+    F: Fn(&mut S, TabBarAction, &mut Tx) + Clone + 'static,
+{
+    let tok = boxxy_tokens(kit);
+    let border = if field.edit.focused {
+        tok.accent
+    } else {
+        tok.ink_border
+    };
+    let save = {
+        let (access, on_action, id) =
+            (field.access.clone(), on_action.clone(), tab.meta.id.clone());
+        move |s: &mut S, tx: &mut Tx| {
+            let title = access(s).text.trim().to_string();
+            let title = (!title.is_empty()).then_some(title);
+            on_action(s, TabBarAction::RenameTab(id.clone(), title), tx);
+            on_action(s, TabBarAction::DismissContextMenu, tx);
+        }
+    };
+    let access = field.access.clone();
+    let mut shell = row()
+        .key("tab-menu-title-shell")
+        .w_full()
+        .h(34.0)
+        .pl(10.0)
+        .pr(5.0)
+        .gap(4.0)
+        .items_center()
+        .radius(kit.radius.md)
+        .fill(tok.card_bg)
+        .border(tok.border_width, border)
+        .child(
+            text_input(field.edit, type_scale::BODY)
+                .key(TITLE_FIELD)
+                .label("Tab Title")
+                .placeholder("Set Title", tok.card_fg.alpha(0.5))
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .color(tok.card_fg)
+                .on_edit(rune::edit_access(move |s: &mut S| access(s)))
+                .on_submit(save),
         );
-    });
-}
-
-pub type TabPageLookup = Box<dyn Fn(&libadwaita::TabPage) -> Option<String>>;
-
-pub struct TabContextCallbacks {
-    pub on_close_page: Box<dyn Fn(libadwaita::TabPage)>,
-    pub on_move_to_new_window: Box<dyn Fn(libadwaita::TabPage)>,
-    pub on_set_color: Box<dyn Fn(libadwaita::TabPage, TabColor)>,
-    pub on_set_title: Box<dyn Fn(libadwaita::TabPage, Option<String>)>,
-    pub get_custom_title: TabPageLookup,
-    pub get_cwd: TabPageLookup,
-    pub on_menu_closed: Box<dyn Fn()>,
-}
-
-struct TabMenuInner {
-    popover: gtk4::Popover,
-    host_weak: gtk4::glib::WeakRef<gtk4::Widget>,
-    tv_weak: gtk4::glib::WeakRef<libadwaita::TabView>,
-    current_page: Rc<RefCell<Option<libadwaita::TabPage>>>,
-    close_btn: gtk4::Button,
-    move_btn: gtk4::Button,
-    title_entry: gtk4::Entry,
-    color_box: gtk4::Box,
-    get_custom_title: TabPageLookup,
-    get_cwd: TabPageLookup,
-}
-
-#[derive(Clone)]
-pub struct TabContextMenu {
-    inner: Rc<TabMenuInner>,
-}
-
-impl TabContextMenu {
-    /// Parents the context popover to `host` (typically `workspace_overlay`, which stays
-    /// mapped across both normal headerbar mode, `BoxxyTabOverview`, and future headerless mode).
-    pub fn new(
-        host: &impl IsA<gtk4::Widget>,
-        tab_view: &libadwaita::TabView,
-        callbacks: TabContextCallbacks,
-    ) -> Self {
-        ensure_swatch_css_registered();
-
-        let TabContextCallbacks {
-            on_close_page,
-            on_move_to_new_window,
-            on_set_color,
-            on_set_title,
-            get_custom_title,
-            get_cwd,
-            on_menu_closed,
-        } = callbacks;
-
-        let current_page: Rc<RefCell<Option<libadwaita::TabPage>>> = Rc::new(RefCell::new(None));
-
-        tab_view.set_menu_model(None::<&gio::MenuModel>);
-
-        let popover = gtk4::Popover::builder()
-            .position(gtk4::PositionType::Bottom)
-            .has_arrow(false)
-            .build();
-
-        popover.add_css_class("menu");
-        let host_widget: &gtk4::Widget = host.upcast_ref();
-        popover.set_parent(host_widget);
-
-        popover.connect_closed(move |_| {
-            on_menu_closed();
-        });
-
-        let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-        vbox.set_margin_top(6);
-        vbox.set_margin_bottom(6);
-        vbox.set_margin_start(6);
-        vbox.set_margin_end(6);
-
-        let close_btn = gtk4::Button::builder()
-            .label("Close Tab")
-            .css_classes(["flat"])
-            .halign(gtk4::Align::Fill)
-            .build();
-        if let Some(lbl) = close_btn.child().and_downcast::<gtk4::Label>() {
-            lbl.set_xalign(0.0);
-        }
-
-        let move_btn = gtk4::Button::builder()
-            .label("Move to New Window")
-            .css_classes(["flat"])
-            .halign(gtk4::Align::Fill)
-            .build();
-        if let Some(lbl) = move_btn.child().and_downcast::<gtk4::Label>() {
-            lbl.set_xalign(0.0);
-        }
-
-        let title_entry = gtk4::Entry::builder()
-            .placeholder_text("Set Title")
-            .secondary_icon_name("boxxy-edit-clear-symbolic")
-            .margin_top(4)
-            .margin_bottom(4)
-            .build();
-
-        let cp_title = current_page.clone();
-        let on_set_title = Rc::new(on_set_title);
-        let pop_clone_title = popover.clone();
-
-        let on_set_title_activate = on_set_title.clone();
-        title_entry.connect_activate(move |entry| {
-            if let Some(page) = cp_title.borrow().clone() {
-                let text = entry.text().to_string();
-                let title = (!text.is_empty()).then_some(text);
-                on_set_title_activate(page, title);
-            }
-            pop_clone_title.popdown();
-        });
-
-        let cp_title_clear = current_page.clone();
-        let on_set_title_clear = on_set_title;
-        title_entry.connect_icon_press(move |entry, pos| {
-            if pos == gtk4::EntryIconPosition::Secondary {
-                entry.set_text("");
-                if let Some(page) = cp_title_clear.borrow().clone() {
-                    on_set_title_clear(page, None);
-                }
-            }
-        });
-
-        let color_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-        color_box.set_halign(gtk4::Align::Center);
-        color_box.set_margin_top(4);
-        color_box.set_margin_bottom(4);
-
-        let cp = current_page.clone();
-        let on_set_color = Rc::new(on_set_color);
-        let pop_clone_color = popover.clone();
-
-        for (idx, (color, _)) in SWATCH_COLORS.into_iter().enumerate() {
-            let class_name = format!("tab-color-swatch-{idx}");
-            let btn = gtk4::Button::builder()
-                .width_request(22)
-                .height_request(22)
-                .css_classes(["flat", class_name.as_str()])
-                .build();
-
-            if color == TabColor::Default {
-                btn.set_icon_name("boxxy-edit-clear-symbolic");
-            }
-
-            let cp_inner = cp.clone();
-            let on_set_color_inner = on_set_color.clone();
-            let pop_inner = pop_clone_color.clone();
-            btn.connect_clicked(move |_| {
-                if let Some(page) = cp_inner.borrow().clone() {
-                    on_set_color_inner(page, color);
-                }
-                pop_inner.popdown();
-            });
-            color_box.append(&btn);
-        }
-
-        vbox.append(&close_btn);
-        vbox.append(&move_btn);
-        vbox.append(&title_entry);
-        vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        vbox.append(&color_box);
-
-        popover.set_child(Some(&vbox));
-
-        let cp_close = cp.clone();
-        let pop_clone = popover.clone();
-        close_btn.connect_clicked(move |_| {
-            if let Some(page) = cp_close.borrow().clone() {
-                on_close_page(page);
-            }
-            pop_clone.popdown();
-        });
-
-        let cp_move = cp;
-        let pop_clone2 = popover.clone();
-        move_btn.connect_clicked(move |_| {
-            if let Some(page) = cp_move.borrow().clone() {
-                on_move_to_new_window(page);
-            }
-            pop_clone2.popdown();
-        });
-
-        Self {
-            inner: Rc::new(TabMenuInner {
-                popover,
-                host_weak: host_widget.downgrade(),
-                tv_weak: tab_view.downgrade(),
-                current_page,
-                close_btn,
-                move_btn,
-                title_entry,
-                color_box,
-                get_custom_title,
-                get_cwd,
-            }),
-        }
+    if let Some(cwd) = &tab.cwd {
+        shell = shell.help(cwd.clone());
     }
+    if !field.edit.text.is_empty() || tab.meta.custom_title.is_some() {
+        let (access, on_clear, id) = (field.access.clone(), on_action.clone(), tab.meta.id.clone());
+        shell = shell.child(
+            el().key("tab-menu-title-clear")
+                .role("button")
+                .label("Clear Title")
+                .focusable(true)
+                .press_on_return()
+                .size(22.0, 22.0)
+                .center()
+                .radius(11.0)
+                .hover_fill(tok.surface_hover)
+                .hover_group()
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .child(
+                    boxxy_gpa::icon_el("boxxy-edit-clear-symbolic", 14.0, tok.card_fg)
+                        .group_color(tok.accent_fg),
+                )
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    *access(s) = TextEdit::new("");
+                    on_clear(s, TabBarAction::RenameTab(id.clone(), None), tx);
+                    tx.focus(TITLE_FIELD, false);
+                }),
+        );
+    }
+    el().w_full().px(4.0).pt(4.0).child(shell)
+}
 
-    pub fn popup_for_widget(&self, anchor: &impl IsA<gtk4::Widget>, page: &libadwaita::TabPage) {
-        let inner = &self.inner;
-        let (Some(host), Some(tv)) = (inner.host_weak.upgrade(), inner.tv_weak.upgrade()) else {
-            return;
-        };
-        *inner.current_page.borrow_mut() = Some(page.clone());
-
-        let is_pinned = page.is_pinned();
-        let is_terminal =
-            !page.child().has_css_class("non-terminal-tab") && page.title() != "Bookmarks";
-        let can_move = !is_pinned && (tv.n_pages() - tv.n_pinned_pages()) > 1;
-
-        inner.close_btn.set_sensitive(true);
-        inner.move_btn.set_sensitive(can_move);
-        inner.title_entry.set_sensitive(is_terminal);
-        inner.color_box.set_sensitive(is_terminal);
-
-        if let Some(custom) = (inner.get_custom_title)(page) {
-            inner.title_entry.set_text(&custom);
-        } else {
-            inner.title_entry.set_text("");
-        }
-        let cwd = (inner.get_cwd)(page);
-        inner.title_entry.set_tooltip_text(cwd.as_deref());
-
-        let anchor_widget: &gtk4::Widget = anchor.upcast_ref();
-        let rect = if let Some(bounds) = anchor_widget.compute_bounds(&host) {
-            // Anchor right below the tab strip or overview card header bar (~36px)
-            let target_y = (bounds.y() + bounds.height().min(36.0)) as i32;
-            gtk4::gdk::Rectangle::new(
-                (bounds.x() + bounds.width() * 0.5) as i32,
-                target_y,
-                1,
-                1,
+/// No color, the tags, and the button for any other color.
+fn swatches<S, F>(tab: &WindowTab, picking: bool, tok: &BoxxyTokens, on_action: &F) -> El
+where
+    S: 'static,
+    F: Fn(&mut S, TabBarAction, &mut Tx) + Clone + 'static,
+{
+    let current = tab.meta.color;
+    let dot = |color: Option<Color>| {
+        el().size(DOT_SIZE, DOT_SIZE)
+            .center()
+            .radius(DOT_SIZE * 0.5)
+            .fill(color.unwrap_or(tok.popover_fg.alpha(0.12)))
+            .border(tok.border_width, tok.ink_border)
+    };
+    let swatch = |key: String, label: &str, selected: bool, dot: El, action: TabBarAction| {
+        let on_action = on_action.clone();
+        el().key(key)
+            .role("button")
+            .label(label)
+            .help(label)
+            .checked(selected)
+            .focusable(true)
+            .press_on_return()
+            .size(SWATCH_SIZE, SWATCH_SIZE)
+            .center()
+            .radius(SWATCH_SIZE * 0.5)
+            .border(
+                2.0,
+                if selected {
+                    tok.popover_fg
+                } else {
+                    Color::TRANSPARENT
+                },
             )
-        } else {
-            gtk4::gdk::Rectangle::new(host.width() / 2, 36, 1, 1)
-        };
-        inner.popover.set_pointing_to(Some(&rect));
-        inner.popover.popup();
-    }
+            .hover_border(tok.popover_fg.alpha(if selected { 1.0 } else { 0.5 }))
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx))
+            .child(dot)
+    };
+    let set = |color| TabBarAction::SetTabColor(tab.meta.id.clone(), color);
+    let glyph = |name| boxxy_gpa::icon_el(name, 16.0, tok.popover_fg);
 
-    pub fn unparent(&self) {
-        if self.inner.popover.parent().is_some() {
-            self.inner.popover.unparent();
-        }
-    }
+    let mut all = vec![swatch(
+        "tab-menu-color-none".to_string(),
+        "No Color",
+        current.is_none(),
+        dot(None).child(glyph("boxxy-cross-small-symbolic")),
+        set(None),
+    )];
+    all.extend(TabColor::ALL.map(|color| {
+        swatch(
+            format!("tab-menu-color-{}", color.name()),
+            color.name(),
+            current == Some(color),
+            dot(Some(parse_rune_color(&color.hex(), tok.accent))),
+            set(Some(color)),
+        )
+    }));
+    let custom = match current {
+        Some(color @ TabColor::Custom(_)) => dot(Some(parse_rune_color(&color.hex(), tok.accent))),
+        _ => dot(None).child(glyph("boxxy-plus-symbolic")),
+    };
+    all.push(
+        swatch(
+            "tab-menu-color-custom".to_string(),
+            "Custom Color",
+            matches!(current, Some(TabColor::Custom(_))),
+            custom,
+            TabBarAction::ToggleColorPicker,
+        )
+        .expanded(picking),
+    );
 
-    #[cfg(test)]
-    pub(crate) fn popover(&self) -> &gtk4::Popover {
-        &self.inner.popover
+    let mut rows = col().key("tab-menu-colors").px(4.0).py(2.0).gap(4.0);
+    let mut all = all.into_iter().peekable();
+    while all.peek().is_some() {
+        rows = rows.child(
+            row()
+                .gap(SWATCH_GAP)
+                .children(all.by_ref().take(SWATCHES_PER_ROW)),
+        );
     }
-
-    #[cfg(test)]
-    pub(crate) fn title_entry(&self) -> &gtk4::Entry {
-        &self.inner.title_entry
-    }
-
-    #[cfg(test)]
-    pub(crate) fn color_box(&self) -> &gtk4::Box {
-        &self.inner.color_box
-    }
+    rows
 }

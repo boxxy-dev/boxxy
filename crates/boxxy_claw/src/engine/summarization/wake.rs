@@ -24,7 +24,7 @@ pub async fn summarize_wake_delta<S: std::hash::BuildHasher + Send + Sync>(
             recent_commands.join("\n")
         ))
     } else {
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let model_config = settings.effective_memory_model();
 
         let creds = {

@@ -12,9 +12,7 @@
 //!   removes both the latch and any still-undrained Ghost-Mode entry so transient problems
 //!   that resolved before the user opened a window never show stale warnings.
 
-use boxxy_claw_protocol::{
-    DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
-};
+use boxxy_claw_protocol::{DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -90,9 +88,9 @@ impl NotificationHub {
         inner
             .active_faults
             .retain(|k, _| !k.starts_with(prefix) || still_failing_keys.contains(k));
-        inner
-            .pending
-            .retain(|n| !n.dedup_key.starts_with(prefix) || still_failing_keys.contains(&n.dedup_key));
+        inner.pending.retain(|n| {
+            !n.dedup_key.starts_with(prefix) || still_failing_keys.contains(&n.dedup_key)
+        });
     }
 
     /// Drains all notifications queued before a UI window attached.
@@ -240,8 +238,14 @@ mod tests {
         let hub = NotificationHub::new();
 
         // Fault occurs in Ghost Mode, updates in-place, then recovers before UI opens.
-        assert!(hub.record_fault(true, sample_notif("dream:auth", "401 v1")).is_none());
-        assert!(hub.record_fault(true, sample_notif("dream:auth", "401 v2")).is_none());
+        assert!(
+            hub.record_fault(true, sample_notif("dream:auth", "401 v1"))
+                .is_none()
+        );
+        assert!(
+            hub.record_fault(true, sample_notif("dream:auth", "401 v2"))
+                .is_none()
+        );
         hub.clear_fault("dream:auth");
         assert!(
             hub.take_pending().is_empty(),

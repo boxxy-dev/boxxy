@@ -39,7 +39,9 @@ pub enum StoreError {
     PayloadTooLarge { url: String, limit_bytes: usize },
     #[error("Invalid store JSON payload: {0}")]
     InvalidJson(String),
-    #[error("Unsupported store schema version {0} (update Boxxy Terminal to browse newer catalogs)")]
+    #[error(
+        "Unsupported store schema version {0} (update Boxxy Terminal to browse newer catalogs)"
+    )]
     UnsupportedSchema(u32),
     #[error("SHA-256 verification failed for {label}: expected {expected}, got {actual}")]
     ChecksumMismatch {
@@ -329,10 +331,7 @@ impl StoreClient {
             .unwrap_or(default_rel_url);
         let cat_url = self.resolve_url(raw_cat_url);
 
-        let cat_bytes = match self
-            .fetch_bytes_bounded(&cat_url, max_catalog_bytes)
-            .await
-        {
+        let cat_bytes = match self.fetch_bytes_bounded(&cat_url, max_catalog_bytes).await {
             Ok(bytes) => bytes,
             Err(err) => {
                 if let Some(cached) = cached_catalog {
@@ -553,7 +552,9 @@ impl StoreClient {
         let max_bytes = usize::try_from(declared_size)
             .ok()
             .and_then(|s| s.checked_add(64 * 1024))
-            .map_or(hard_ceiling_bytes, |s| s.clamp(min_floor, hard_ceiling_bytes));
+            .map_or(hard_ceiling_bytes, |s| {
+                s.clamp(min_floor, hard_ceiling_bytes)
+            });
 
         let url = self.resolve_url(raw_url);
         let bytes = self.fetch_bytes_bounded(&url, max_bytes).await?;

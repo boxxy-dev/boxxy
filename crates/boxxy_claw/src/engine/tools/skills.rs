@@ -66,11 +66,7 @@ impl Tool for ActivateSkillTool {
 
         let matched = all_skills.iter().find(|s| {
             s.frontmatter.name.eq_ignore_ascii_case(args.name.trim())
-                || s.frontmatter
-                    .name
-                    .replace(['-', '_'], " ")
-                    .to_lowercase()
-                    == target_norm
+                || s.frontmatter.name.replace(['-', '_'], " ").to_lowercase() == target_norm
         });
 
         let out = if let Some(skill) = matched {

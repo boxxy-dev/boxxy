@@ -24,14 +24,14 @@ Write a `.glsl` file using `file_write` into:
 
 - `<slug>` must be lowercase `snake_case` or `kebab-case` (`[a-z0-9_-]`, e.g., `matrix_rain.glsl`, `vhs_tracking.glsl`, `cursor_sparks.glsl`).
 - **Never** start filenames with `.` (hidden files are rejected) and never overwrite `README.md`.
-- Avoid built-in slugs (`bg_boxxy_aurora`, `bg_starfield`, `bg_cyber_grid`, `bg_film_grain`, `crt_classic`, `phosphor_bloom`, `command_glitch`, `cursor_blaze`, `cursor_glow`, `cursor_ripple`) unless the user explicitly wants to shadow a built-in preset.
+- Avoid built-in slugs (`bg_boxxy_aurora`, `bg_starfield`, `crt_classic`, `command_glitch`, `cursor_blaze`, `cursor_sparks`) unless the user explicitly wants to shadow a built-in preset.
 
 ## 2. Shader Entry Point & Architecture Stages
-Every Boxxy shader defines `void mainImage(out vec4 fragColor, in vec2 fragCoord)` — **never** include `#version`, `void main()`, or custom `layout(...)` blocks (Boxxy wraps `mainImage` automatically for both OpenGL 3.3 Core and OpenGL ES 3.0).
+Every Boxxy shader defines `void mainImage(out vec4 fragColor, in vec2 fragCoord)` — **never** include `#version`, `void main()`, or custom `layout(...)` blocks (Boxxy wraps `mainImage` automatically).
 
 Choose the right pipeline stage for what the user wants:
 1. **Stage 1 Background (`category = "background"`, `mode = "background"`):**
-   - Renders behind crisp native Pango glyphs and Kitty images (`draw_background = false`).
+   - Renders behind crisp glyphs and Kitty images (`draw_background = false`).
    - Blend your effect over `iBackgroundColor.rgb` and **preserve `iBackgroundColor.a`** (`fragColor = vec4(col, iBackgroundColor.a);`) so window opacity and Wayland Frosted Glass continue to work.
 2. **Stage 1 Cursor / Event Overlay (`category = "cursor"`, `mode = "background"`, `animation = "on_event"`):**
    - Renders an alpha-blended overlay triggered by cursor movement, keystrokes, or shell events, then sleeps at **0% GPU** after `settle_seconds`.
@@ -51,7 +51,7 @@ Choose the right pipeline stage for what the user wants:
    - `iPreviousFrame` is also available when you want phosphor persistence or motion trails (`vec3 prev = texture(iPreviousFrame, uv).rgb;`). Preserve `term.a` in `fragColor.a` so translucent windows stay translucent.
 
 ## 3. Metadata Header & Live Preferences Controls (`/*! boxxy-shader ... */` & `// control`)
-Include a `/*! boxxy-shader ... */` TOML header and `// control` uniform annotations so the shader gets a rich title, full description, category placement, and live interactive UI controls in **Preferences → Shaders**:
+Include a `/*! boxxy-shader ... */` TOML header and `// control` uniform annotations so the shader gets a rich title, full description, category placement, and live interactive UI controls in **Preferences → Shaders**. Keep it simple: two or three controls are enough, and theme colors beat a color picker:
 
 ```glsl
 /*! boxxy-shader
@@ -118,8 +118,8 @@ uniform int uStyle;
   - Shell & input telemetry: `float iTimeKeyPress`, `vec4 iCommand` (`OSC 133` — `x`: `0.0`=idle, `1.0`=running, `2.0`=success, `3.0`=error; `y`: exit code; `z`: change `iTime`; `w`: `1.0` while running), `vec4 iProgress` (`OSC 9;4` — `x`: state, `y`: fraction `0.0..1.0`, `z`: active `0.0/1.0`), `vec4 iScroll` (`[display_offset, screen_lines, history_size, normalized_depth]`).
 
 ## 5. Strict Naga GLSL Validation & Linting (MANDATORY)
-Boxxy compiles shaders through **`naga` (Vulkan GLSL 450 → GLSL 330 Core + GLES 300 es)**. Keep your GLSL strictly typed so it passes with **zero** driver-fallback warnings:
+Boxxy compiles shaders through **`naga` (Vulkan GLSL 450 → WGSL)**. Keep your GLSL strictly typed:
 1. **No implicit `int` → `float` conversions:** Always write `0.0`, `1.0`, `vec2(1.0)`, `vec3(0.0)`, and cast integers explicitly (`float(iFrame)`, `float(uColumns)`).
 2. **Safe math:** Guard denominators with `max(denom, 1e-4)` and clamp bases before `pow(max(x, 0.0), y)`.
 3. **Lint before finishing:** After writing `<slug>.glsl`, validate it using `boxxy-terminal +shader lint <full_path_to_shader.glsl>` if shell execution is available, and fix any reported line/column diagnostics until it reports `OK`.
-4. **Wrap up clearly:** Tell the user the shader hot-reloads automatically and is ready to pick under **Preferences → Shaders** (noting whether to enable **Enable Terminal Shaders** and pick it under **Background and Post-Process** or **Cursor Effect**), and mention the live **Shader Controls** sliders you exposed for tuning!
+4. **Wrap up clearly:** Tell the user the shader hot-reloads automatically and is ready to pick in **Preferences → Shaders**, under **Screen Effects** or **Cursor Effects** (which also turns shaders on), and mention the sliders you exposed there for tuning!

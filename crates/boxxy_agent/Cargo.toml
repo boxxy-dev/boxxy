@@ -31,8 +31,7 @@ notify-debouncer-mini = { workspace = true }
 walkdir = { workspace = true }
 boxxy-telemetry = { path = "../telemetry" }
 boxxy-db = { path = "../db" }
-boxxy-preferences = { path = "../preferences" }
-boxxy-model-selection = { path = "../model_selection" }
+boxxy-settings.workspace = true
 boxxy-ai-core = { path = "../ai_core" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-claw = { path = "../boxxy_claw" }

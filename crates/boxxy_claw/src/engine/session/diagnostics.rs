@@ -35,8 +35,7 @@ impl ClawSession {
                     // Skip leading `VAR=val` inline environment assignments before the binary name.
                     !tok.split_once('=').is_some_and(|(k, _)| {
                         !k.is_empty()
-                            && k.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                            && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                             && !k.bytes().next().unwrap_or(b'0').is_ascii_digit()
                     })
                 })
@@ -107,7 +106,8 @@ impl ClawSession {
                 // in the terminal ("ghost dismiss" per State Machine Rule 3): record that the
                 // proposed command was skipped and do NOT misclassify user commands as agent-owned.
                 state_lock.pending_inject_command = false;
-                let note = format!("\n\n[Proposed command `{unaccepted}` — dismissed without running]");
+                let note =
+                    format!("\n\n[Proposed command `{unaccepted}` — dismissed without running]");
                 let mut appended = false;
                 if let Some(rig::message::Message::Assistant(turn)) = state_lock.history.last_mut()
                 {
@@ -302,7 +302,8 @@ mod tests {
 
         // Real error (`exit 2` on grep syntax/missing file, or `cargo check` exit 1/101) must NOT be ignored
         assert!(!ClawSession::should_ignore_exit_code(2, osc133_grep));
-        let osc133_cargo_fail = "\n[COMMAND]\n```bash\ncargo test\n```\n\n[OUTPUT]\n```text\ntest failed\n```";
+        let osc133_cargo_fail =
+            "\n[COMMAND]\n```bash\ncargo test\n```\n\n[OUTPUT]\n```text\ntest failed\n```";
         assert!(!ClawSession::should_ignore_exit_code(1, osc133_cargo_fail));
         assert!(ClawSession::should_ignore_exit_code(130, osc133_cargo_fail));
     }

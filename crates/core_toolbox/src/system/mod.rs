@@ -5,7 +5,9 @@ mod info;
 mod kill;
 mod processes;
 
-pub use background::{RunBackgroundCommandArgs, RunBackgroundCommandOutput, RunBackgroundCommandTool};
+pub use background::{
+    RunBackgroundCommandArgs, RunBackgroundCommandOutput, RunBackgroundCommandTool,
+};
 pub use info::{
     CpuInfo, DiskInfo, GetSystemInfoArgs, GetSystemInfoOutput, GetSystemInfoTool, GpuInfo,
     LoadAvgInfo, MemoryInfo, OsInfo, ThermalSensorInfo,

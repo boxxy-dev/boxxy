@@ -3,8 +3,6 @@ use super::github::{
     build_host_command, commits_match, is_hex_sha, is_wayland_session, load_json_stamp,
     resolve_checksum_source, save_json_stamp, shared_github_client, shorten_sha,
 };
-use crate::config::Settings;
-use crate::mcp::make_unique_mcp_name;
 use async_trait::async_trait;
 use boxxy_asset_updater::{
     ApplyOutcome, AssetCategory, AssetIcon, AssetKey, AssetUpdateProvider, AvailableAssetUpdate,
@@ -12,6 +10,7 @@ use boxxy_asset_updater::{
     satisfies_min_version,
 };
 use boxxy_mcp::config::{BackoffConfig, McpServerConfig, McpTransport};
+use boxxy_settings::Settings;
 use boxxy_sys_utils::{is_flatpak, is_user_managed_path};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -123,8 +122,8 @@ pub(super) fn managed_binary_path() -> Result<PathBuf, String> {
             .join("bin")
             .join(BINARY_NAME));
     }
-    let home =
-        home::home_dir().ok_or_else(|| String::from("Could not resolve user home directory"))?;
+    let home = std::env::home_dir()
+        .ok_or_else(|| String::from("Could not resolve user home directory"))?;
     Ok(home.join(".local").join("bin").join(BINARY_NAME))
 }
 
@@ -182,9 +181,9 @@ pub(super) fn upsert_gnome_mcp_server(servers: &mut Vec<McpServerConfig>, binary
         return;
     }
 
-    let name = make_unique_mcp_name(servers, DEFAULT_MCP_NAME, None);
+    // No entry has this name, or it would have been found above.
     servers.push(McpServerConfig {
-        name,
+        name: DEFAULT_MCP_NAME.to_string(),
         transport: McpTransport::Stdio {
             command: cmd_str,
             args: Vec::new(),
@@ -452,7 +451,10 @@ async fn check_for_updates_with(
     }
 
     let remote = fetch_nightly_asset_with(github).await?;
-    if !satisfies_min_version(env!("CARGO_PKG_VERSION"), remote.min_boxxy_version.as_deref()) {
+    if !satisfies_min_version(
+        env!("CARGO_PKG_VERSION"),
+        remote.min_boxxy_version.as_deref(),
+    ) {
         return Ok(UpdateCheckOutcome::UpToDate(local));
     }
 
@@ -474,8 +476,8 @@ async fn check_for_updates_with(
                 commit: remote_sha.clone(),
                 published_at: Some(remote.published_at.clone()),
             };
-            let _ = tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp))
-                .await;
+            let _ =
+                tokio::task::spawn_blocking(move || save_json_stamp(STAMP_FILE_NAME, &stamp)).await;
         }
         if local.commit.is_none() {
             local.commit.clone_from(&remote_sha);

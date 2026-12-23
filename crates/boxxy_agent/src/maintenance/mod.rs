@@ -50,7 +50,7 @@ impl MaintenanceSubsystem {
     /// any server not currently in circuit-breaker cooldown so both the Claw
     /// sidebar status list and Turn 1 tool discovery stay warm and accurate.
     async fn get_mcp_statuses(&self) -> fdo::Result<Vec<(String, bool)>> {
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         Ok(boxxy_claw::sync_and_probe_mcp_servers(settings.mcp_servers.clone()).await)
     }
 

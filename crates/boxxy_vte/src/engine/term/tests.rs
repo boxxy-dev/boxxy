@@ -1479,18 +1479,25 @@ fn vs16_emoji_presentation_widens_only_standard_emoji_sequences() {
     // 1. Standard emoji presentation sequence `❤️` (U+2764 + U+FE0F) widens to 2 columns
     term.input('\u{2764}');
     term.input('\u{FE0F}');
-    assert!(term.grid[Line(0)][Column(0)].flags.contains(Flags::WIDE_CHAR));
-    assert!(term.grid[Line(0)][Column(1)]
-        .flags
-        .contains(Flags::WIDE_CHAR_SPACER));
+    assert!(
+        term.grid[Line(0)][Column(0)]
+            .flags
+            .contains(Flags::WIDE_CHAR)
+    );
+    assert!(
+        term.grid[Line(0)][Column(1)]
+            .flags
+            .contains(Flags::WIDE_CHAR_SPACER)
+    );
     assert_eq!(term.grid.cursor.point.column, Column(2));
 
     // 2. Non-emoji box-drawing `─` (U+2500) followed by U+FE0F stays 1 column
     term.input('\u{2500}');
     term.input('\u{FE0F}');
-    assert!(!term.grid[Line(0)][Column(2)].flags.contains(Flags::WIDE_CHAR));
+    assert!(
+        !term.grid[Line(0)][Column(2)]
+            .flags
+            .contains(Flags::WIDE_CHAR)
+    );
     assert_eq!(term.grid.cursor.point.column, Column(3));
 }
-
-
-

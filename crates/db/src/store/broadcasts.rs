@@ -90,12 +90,11 @@ impl Store<'_> {
 
         let mut tx = self.pool.begin().await?;
 
-        let existing_baseline_raw: Option<String> = sqlx::query_scalar(
-            "SELECT value FROM broadcast_meta WHERE key = ? LIMIT 1",
-        )
-        .bind(META_INITIAL_BASELINE_AT)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let existing_baseline_raw: Option<String> =
+            sqlx::query_scalar("SELECT value FROM broadcast_meta WHERE key = ? LIMIT 1")
+                .bind(META_INITIAL_BASELINE_AT)
+                .fetch_optional(&mut *tx)
+                .await?;
 
         let baseline_dt = if let Some(raw) = existing_baseline_raw {
             Some(parse_rfc3339_utc(&raw).unwrap_or(server_dt))
@@ -423,12 +422,11 @@ impl Store<'_> {
 
     /// Returns the epoch millisecond timestamp of the last successful feed sync, if any.
     pub async fn get_broadcast_last_sync_ms(&self) -> Result<Option<i64>> {
-        let raw: Option<String> = sqlx::query_scalar(
-            "SELECT value FROM broadcast_meta WHERE key = ? LIMIT 1",
-        )
-        .bind(META_LAST_SYNC_MS)
-        .fetch_optional(self.pool)
-        .await?;
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT value FROM broadcast_meta WHERE key = ? LIMIT 1")
+                .bind(META_LAST_SYNC_MS)
+                .fetch_optional(self.pool)
+                .await?;
 
         Ok(raw.and_then(|v| v.trim().parse::<i64>().ok()))
     }
@@ -571,7 +569,11 @@ mod tests {
         assert_eq!(pending.id, alpha_id);
         assert!(pending.is_unread());
 
-        let silent_row = store.get_broadcast_article(silent_id).await.unwrap().unwrap();
+        let silent_row = store
+            .get_broadcast_article(silent_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(silent_row.disposition, "baseline");
         assert!(!silent_row.is_unread());
 
@@ -583,10 +585,24 @@ mod tests {
         assert_eq!(archived_row.disposition, "baseline");
 
         // 3. User clicks `×` on toast -> transitions 'pending' -> 'dismissed' (still unread in list, never re-toasts)
-        assert!(store.mark_broadcast_dismissed(alpha_id, 3_000).await.unwrap());
-        assert!(!store.mark_broadcast_dismissed(alpha_id, 3_100).await.unwrap());
+        assert!(
+            store
+                .mark_broadcast_dismissed(alpha_id, 3_000)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .mark_broadcast_dismissed(alpha_id, 3_100)
+                .await
+                .unwrap()
+        );
         assert_eq!(store.get_next_pending_broadcast().await.unwrap(), None);
-        let dismissed_alpha = store.get_broadcast_article(alpha_id).await.unwrap().unwrap();
+        let dismissed_alpha = store
+            .get_broadcast_article(alpha_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(dismissed_alpha.disposition, "dismissed");
         assert!(dismissed_alpha.is_unread());
 
@@ -601,7 +617,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(store.get_next_pending_broadcast().await.unwrap(), None);
-        let updated_alpha = store.get_broadcast_article(alpha_id).await.unwrap().unwrap();
+        let updated_alpha = store
+            .get_broadcast_article(alpha_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(updated_alpha.title, "Updated Title");
         assert_eq!(updated_alpha.revision, 2);
         assert_eq!(updated_alpha.disposition, "dismissed");
@@ -610,8 +630,17 @@ mod tests {
         //    and a late `mark_broadcast_dismissed` never downgrades 'read' back to 'dismissed'.
         assert!(store.mark_broadcast_read(alpha_id, 5_000).await.unwrap());
         assert!(!store.mark_broadcast_read(alpha_id, 5_200).await.unwrap());
-        assert!(!store.mark_broadcast_dismissed(alpha_id, 5_500).await.unwrap());
-        let read_alpha = store.get_broadcast_article(alpha_id).await.unwrap().unwrap();
+        assert!(
+            !store
+                .mark_broadcast_dismissed(alpha_id, 5_500)
+                .await
+                .unwrap()
+        );
+        let read_alpha = store
+            .get_broadcast_article(alpha_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(read_alpha.disposition, "read");
         assert!(!read_alpha.is_unread());
 
@@ -621,7 +650,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.get_next_pending_broadcast().await.unwrap(), None);
-        let stale_row = store.get_broadcast_article(stale_id).await.unwrap().unwrap();
+        let stale_row = store
+            .get_broadcast_article(stale_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stale_row.disposition, "baseline");
 
         // 7. New pending post arrives and is then withdrawn -> removed from cache & pending cancelled
@@ -657,7 +690,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.get_next_pending_broadcast().await.unwrap(), None);
-        assert_eq!(store.get_broadcast_article(withdrawn_id).await.unwrap(), None);
+        assert_eq!(
+            store.get_broadcast_article(withdrawn_id).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -738,7 +774,12 @@ mod tests {
             .unwrap();
         assert_eq!(store.list_broadcast_articles().await.unwrap().len(), 2);
         assert_eq!(
-            store.get_next_pending_broadcast().await.unwrap().unwrap().id,
+            store
+                .get_next_pending_broadcast()
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
             hard_deleted_id
         );
 
@@ -751,7 +792,10 @@ mod tests {
         let remaining = store.list_broadcast_articles().await.unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, keep_id);
-        assert_eq!(store.get_broadcast_article(hard_deleted_id).await.unwrap(), None);
+        assert_eq!(
+            store.get_broadcast_article(hard_deleted_id).await.unwrap(),
+            None
+        );
 
         // Older `keep_post` keeps its unread dot (`'dismissed'`) without queueing a second toast
         assert!(remaining[0].is_unread());
@@ -781,9 +825,27 @@ mod tests {
         let id_3 = "00000000-0000-4000-8000-000000000033";
 
         let batch = [
-            sample_article(id_3, "post-3-newest", "2026-11-26T13:00:00Z", "published", true),
-            sample_article(id_2, "post-2-middle", "2026-11-26T12:00:00Z", "published", true),
-            sample_article(id_1, "post-1-older", "2026-11-26T11:00:00Z", "published", true),
+            sample_article(
+                id_3,
+                "post-3-newest",
+                "2026-11-26T13:00:00Z",
+                "published",
+                true,
+            ),
+            sample_article(
+                id_2,
+                "post-2-middle",
+                "2026-11-26T12:00:00Z",
+                "published",
+                true,
+            ),
+            sample_article(
+                id_1,
+                "post-1-older",
+                "2026-11-26T11:00:00Z",
+                "published",
+                true,
+            ),
         ];
 
         store

@@ -77,11 +77,11 @@ fn parse_clean_usize_token(tok: &str) -> Option<usize> {
 }
 
 fn is_image_noun(tok: &str) -> bool {
-    let alpha: String = tok
-        .chars()
-        .filter(char::is_ascii_alphabetic)
-        .collect();
-    matches!(alpha.as_str(), "image" | "images" | "img" | "imgs" | "picture" | "pictures")
+    let alpha: String = tok.chars().filter(char::is_ascii_alphabetic).collect();
+    matches!(
+        alpha.as_str(),
+        "image" | "images" | "img" | "imgs" | "picture" | "pictures"
+    )
 }
 
 /// Extracts an explicit integer image limit `N` from normalized lowercase error text
@@ -106,7 +106,14 @@ fn extract_image_count_limit(lower: &str) -> Option<usize> {
             let has_qualifier = p_words.iter().any(|&w| {
                 matches!(
                     w,
-                    "most" | "max" | "maximum" | "limit" | "only" | "exceed" | "exceeds" | "exceeded"
+                    "most"
+                        | "max"
+                        | "maximum"
+                        | "limit"
+                        | "only"
+                        | "exceed"
+                        | "exceeds"
+                        | "exceeded"
                 )
             }) || p_words
                 .windows(2)
@@ -574,7 +581,9 @@ mod tests {
     #[test]
     fn classifies_image_count_and_payload_errors_without_false_positives() {
         assert_eq!(
-            classify_media_or_payload_error("InvalidRequestError: At most 5 image(s) may be provided in one request."),
+            classify_media_or_payload_error(
+                "InvalidRequestError: At most 5 image(s) may be provided in one request."
+            ),
             Some(MediaOrPayloadFailure::ImageCountExceeded { max: Some(5) })
         );
         assert_eq!(
@@ -594,7 +603,9 @@ mod tests {
             Some(MediaOrPayloadFailure::PayloadTooLarge)
         );
         assert_eq!(
-            classify_media_or_payload_error("{\"error\":{\"code\":\"user_request_timeout\",\"message\":\"Request timed out\"}}"),
+            classify_media_or_payload_error(
+                "{\"error\":{\"code\":\"user_request_timeout\",\"message\":\"Request timed out\"}}"
+            ),
             Some(MediaOrPayloadFailure::PayloadTooLarge)
         );
 

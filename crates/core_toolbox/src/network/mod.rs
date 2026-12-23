@@ -309,7 +309,10 @@ mod tests {
             "http://192.168.1.1/",
         ] {
             let parsed = reqwest::Url::parse(priv_url).unwrap();
-            assert!(is_local_or_private_url(&parsed), "expected private: {priv_url}");
+            assert!(
+                is_local_or_private_url(&parsed),
+                "expected private: {priv_url}"
+            );
         }
 
         let public = reqwest::Url::parse("https://example.com/docs").unwrap();
@@ -346,7 +349,12 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(file_scheme.error.unwrap().contains("Unsupported URL scheme"));
+        assert!(
+            file_scheme
+                .error
+                .unwrap()
+                .contains("Unsupported URL scheme")
+        );
         assert_eq!(approval.results.lock().len(), 2);
     }
 }

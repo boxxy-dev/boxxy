@@ -43,6 +43,8 @@ tags = ["ghibli", "warm", "botanical", "light"] # 1..=6 lowercase kebab-case tag
 [pairing]
 # Optional: suggest an existing built-in terminal ANSI palette name when one pairs naturally
 # recommended_palette = "Gruvbox Light"
+# Optional: slug of the same theme in the other mode. When both are installed and name each other, Follow System switches between them
+# partner_theme = "ghibli-night"
 ```
 
 ### File 2: `<slug>/THEME.toml`
@@ -78,6 +80,12 @@ highlight_fg = "#111418"   # High-contrast text on top of highlight badges (#111
 # --- Neo-Brutalist Ink & Shadows ---
 ink_border = "#1d261f"     # 2px neo-brutalist outline color (always a deep, crisp dark ink!)
 shadow = "#1d261f"         # Hard offset drop-shadow color (usually matches ink_border)
+
+# --- Status Colors (OPTIONAL, leave out to keep Boxxy's own) ---
+[status]
+danger = "#c0392b"         # Errors and Remove buttons
+warning = "#d9a21b"        # Warnings
+success = "#3f8f5b"        # Success badges and added lines
 ```
 
 *(Note: Users can also create an optional `<slug>/custom.toml` later to override individual `[colors]` locally without losing changes across Boxxy Store updates.)*

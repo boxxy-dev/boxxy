@@ -5,7 +5,7 @@ use crate::credentials::AiCredentials;
 use crate::hook::ModelContextHook;
 use crate::providers::{build_provider_model_with_options, configure_agent_builder};
 use crate::search::{append_citations_to_output, attach_native_search};
-use boxxy_model_selection::{ModelProvider, OpenAiCompatibleEndpoint};
+use boxxy_models::{ModelProvider, OpenAiCompatibleEndpoint};
 use futures_util::StreamExt as _;
 use rig::agent::{Agent, MultiTurnStreamItem, PromptResponse};
 use rig::completion::{PromptError, Usage};
@@ -71,11 +71,7 @@ impl BoxxyAgent {
                 "\n=== MODEL RESPONSE ===\n{output}\n======================\n"
             );
         }
-        let usage = enrich_prompt_response_usage(
-            &res,
-            &self.state.provider,
-            &self.state.endpoints,
-        );
+        let usage = enrich_prompt_response_usage(&res, &self.state.provider, &self.state.endpoints);
         (output, Some(usage), Some(res.messages))
     }
 
@@ -329,7 +325,7 @@ pub fn create_agent_with_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::{CustomModelConfig, OpenAiApiRoute};
+    use boxxy_models::{CustomModelConfig, OpenAiApiRoute};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
 
@@ -422,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn stateless_responses_agent_sends_store_false_and_scopes_finish_reasons() {
         use crate::providers::needs_relaxed_finish_reasons;
-        use boxxy_model_selection::{AnthropicModel, GeminiModel, OpenAiModel};
+        use boxxy_models::{AnthropicModel, GeminiModel, OpenAiModel};
 
         assert!(!needs_relaxed_finish_reasons(&ModelProvider::Gemini(
             GeminiModel::Flash3_8,
@@ -443,7 +439,7 @@ mod tests {
             "local-model.gguf".to_string()
         )));
         assert!(needs_relaxed_finish_reasons(&ModelProvider::OpenRouter(
-            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5")
+            boxxy_models::OpenRouterConfig::new("anthropic/claude-sonnet-5")
         )));
         assert!(needs_relaxed_finish_reasons(
             &ModelProvider::OpenAiCompatible {
@@ -641,8 +637,8 @@ mod tests {
 
         let _ = crate::refresh_chatgpt_auth_status();
         let provider = Some(ModelProvider::ChatGpt(
-            boxxy_model_selection::ChatGptModel::new("gpt-6.2-sol"),
-            Some(boxxy_model_selection::ThinkingLevel::High),
+            boxxy_models::ChatGptModel::new("gpt-6.2-sol"),
+            Some(boxxy_models::ThinkingLevel::High),
         ));
         let creds = AiCredentials::default();
         let agent = create_agent_with_config(
@@ -728,8 +724,8 @@ mod tests {
 
         // 1. Explicit thinking level + comma-separated provider routing + session ID
         let or_configured = ModelProvider::OpenRouter(
-            boxxy_model_selection::OpenRouterConfig::new("vendor/reasoning-model")
-                .with_thinking(Some(boxxy_model_selection::ThinkingLevel::Medium))
+            boxxy_models::OpenRouterConfig::new("vendor/reasoning-model")
+                .with_thinking(Some(boxxy_models::ThinkingLevel::Medium))
                 .with_provider_routing(Some("google-vertex, fireworks".to_string())),
         );
         let reasoning = crate::resolve_model_reasoning(
@@ -761,7 +757,7 @@ mod tests {
         assert_eq!(resp_1.output(), "ok");
 
         // 2. Default thinking (None) + empty provider routing + stateless
-        let or_default = ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
+        let or_default = ModelProvider::OpenRouter(boxxy_models::OpenRouterConfig::new(
             "vendor/reasoning-model",
         ));
         let model_2 = rig::providers::openai::OpenAIConfig::with_key(
@@ -879,7 +875,7 @@ mod tests {
 
     #[tokio::test]
     async fn openai_responses_multi_turn_tool_replay_preserves_call_ids_status_and_omits_temperature()
-    {
+     {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -910,8 +906,8 @@ mod tests {
         });
 
         let provider = ModelProvider::OpenAi(
-            boxxy_model_selection::OpenAiModel::new("gpt-6.2-sol"),
-            Some(boxxy_model_selection::ThinkingLevel::High),
+            boxxy_models::OpenAiModel::new("gpt-6.2-sol"),
+            Some(boxxy_models::ThinkingLevel::High),
         );
         let reasoning =
             crate::resolve_model_reasoning(&provider, provider.effective_thinking_level());
@@ -968,8 +964,10 @@ mod tests {
 
         // Both Request 2 (intra-turn tool continuation) and Request 3 (cross-turn history replay)
         // must round-trip `function_call` and `function_call_output` with matching `call_id` & `status`.
-        for (req_label, body) in [("intra-turn step 2", &bodies[1]), ("cross-turn replay", &bodies[2])]
-        {
+        for (req_label, body) in [
+            ("intra-turn step 2", &bodies[1]),
+            ("cross-turn replay", &bodies[2]),
+        ] {
             let input = body["input"]
                 .as_array()
                 .expect("Responses API `input` array");
@@ -984,7 +982,9 @@ mod tests {
             let fn_out = input
                 .iter()
                 .find(|item| item["type"] == "function_call_output")
-                .unwrap_or_else(|| panic!("{req_label}: missing function_call_output in {input:?}"));
+                .unwrap_or_else(|| {
+                    panic!("{req_label}: missing function_call_output in {input:?}")
+                });
             assert_eq!(fn_out["call_id"], "call_mod_42");
             assert_eq!(fn_out["output"], "module `parser` ok");
             assert_eq!(fn_out["status"], "completed");

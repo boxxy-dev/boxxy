@@ -144,7 +144,10 @@ fn classify_single_installed_theme(
     local: &InstalledThemeEntry,
 ) -> LocalInstallState {
     let inv = &local.inventory;
-    if inv.package_sha256.eq_ignore_ascii_case(&item.package_sha256) {
+    if inv
+        .package_sha256
+        .eq_ignore_ascii_case(&item.package_sha256)
+    {
         return LocalInstallState::Installed {
             local_slug: local.slug.clone(),
             version: local.version.clone(),
@@ -205,7 +208,10 @@ fn diff_theme_changed_aspects(
     }
 
     for name in all_names {
-        let same = match (baseline_files.get(name), item.download.file_sha256.get(name)) {
+        let same = match (
+            baseline_files.get(name),
+            item.download.file_sha256.get(name),
+        ) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => false,
         };

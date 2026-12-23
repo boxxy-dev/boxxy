@@ -3,21 +3,22 @@ name = "boxxy-claw-ui"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+description.workspace = true
 license.workspace = true
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
-boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
-boxxy-db = { path = "../db" }
-boxxy-preferences = { path = "../preferences" }
-boxxy-sys-utils = { workspace = true }
-boxxy-viewer.workspace = true
+boxxy-assets.workspace = true
+boxxy-claw-protocol.workspace = true
 boxxy-core-widgets.workspace = true
-serde = { workspace = true }
-serde_json = { workspace = true }
-uuid = { workspace = true }
-chrono = { workspace = true }
+boxxy-gpa.workspace = true
+boxxy-themes.workspace = true
+boxxy-viewer.workspace = true
+chrono.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

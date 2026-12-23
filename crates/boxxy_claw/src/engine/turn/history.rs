@@ -9,15 +9,13 @@ pub const UNDO_HISTORY_PREFIX: &str = "[System: The user ran /undo";
 /// Maximum characters retained per tool result in turns older than the freshness window
 /// (matches `OpenCode` V2's `TRANSCRIPT_CLIP = 2000` in `session/compaction.ts`).
 const TRANSCRIPT_CLIP_CHARS: usize = 2_000;
-const TRANSCRIPT_CLIP_SUFFIX: &str =
-    "\n...[stale tool output clipped — re-run file_read or grep_search if current contents are needed]";
+const TRANSCRIPT_CLIP_SUFFIX: &str = "\n...[stale tool output clipped — re-run file_read or grep_search if current contents are needed]";
 const TOOL_IMAGE_CLIP_TEXT: &str =
     "[stale tool image output clipped outside 4-turn freshness window]";
 const ATTACHMENT_CLIP_SUFFIX: &str = "\n...[stale attachment output clipped]";
 const ROUNDTABLE_HANDOFF_BRIDGE: &str = "[Roundtable handoff]";
 const COMPLETED_TOOL_STEP_BRIDGE: &str = "[Completed tool step]";
-const USER_INTERRUPTION_PREFIX: &str =
-    "[USER_INTERRUPTION]: The user did not approve this proposal and instead sent a new instruction: \"";
+const USER_INTERRUPTION_PREFIX: &str = "[USER_INTERRUPTION]: The user did not approve this proposal and instead sent a new instruction: \"";
 const USER_INTERRUPTION_SUFFIX: &str =
     "\". Do NOT retry the rejected proposal; address the user's new instruction immediately.";
 
@@ -337,10 +335,11 @@ pub fn build_checkpoint_pair(evicted: &[Message]) -> Option<(Message, Message)> 
                                 prior_checkpoint = rest.trim().to_string();
                                 continue;
                             }
-                            let cleaned = crate::engine::summarization::history::clean_user_text_for_flush(
-                                trimmed,
-                            )
-                            .trim();
+                            let cleaned =
+                                crate::engine::summarization::history::clean_user_text_for_flush(
+                                    trimmed,
+                                )
+                                .trim();
                             if !cleaned.is_empty()
                                 && !cleaned.starts_with("[WHILE_YOU_SLEPT]")
                                 && !cleaned.starts_with("[ROUNDTABLE TURN")
@@ -353,7 +352,8 @@ pub fn build_checkpoint_pair(evicted: &[Message]) -> Option<(Message, Message)> 
                                     &mut current_tools,
                                     &mut current_reply,
                                 );
-                                let one_line = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+                                let one_line =
+                                    cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
                                 let end = one_line.floor_char_boundary(180);
                                 let snippet = if end < one_line.len() {
                                     format!("{}...", &one_line[..end])
@@ -371,7 +371,8 @@ pub fn build_checkpoint_pair(evicted: &[Message]) -> Option<(Message, Message)> 
                                     &mut current_tools,
                                     &mut current_reply,
                                 );
-                                let one_line = steered.split_whitespace().collect::<Vec<_>>().join(" ");
+                                let one_line =
+                                    steered.split_whitespace().collect::<Vec<_>>().join(" ");
                                 let end = one_line.floor_char_boundary(180);
                                 let snippet = if end < one_line.len() {
                                     format!("{}...", &one_line[..end])
@@ -800,9 +801,8 @@ pub fn prepare_settled_history_for_speaker(
                                     clip_json_strings_in_place(value);
                                 }
                                 rig::message::ToolResultContent::Image(_) => {
-                                    *tc = rig::message::ToolResultContent::text(
-                                        TOOL_IMAGE_CLIP_TEXT,
-                                    );
+                                    *tc =
+                                        rig::message::ToolResultContent::text(TOOL_IMAGE_CLIP_TEXT);
                                 }
                             }
                         }
@@ -824,17 +824,18 @@ pub fn prepare_settled_history_for_speaker(
                 let mut other_speaker: Option<(String, String)> = None;
                 for item in &mut turn.content {
                     if let rig::message::AssistantContent::Text(t) = item
-                        && let Some((spk_id, spk_name, body)) = parse_speaker_tag(&t.text) {
-                            let is_other = !current_speaker_id.is_empty()
-                                && !spk_id.is_empty()
-                                && spk_id != current_speaker_id;
-                            let spk_name_owned = spk_name.to_string();
-                            let body_owned = body.to_string();
-                            t.text = body_owned.clone();
-                            if is_other && !has_tool_call {
-                                other_speaker = Some((spk_name_owned, body_owned));
-                            }
+                        && let Some((spk_id, spk_name, body)) = parse_speaker_tag(&t.text)
+                    {
+                        let is_other = !current_speaker_id.is_empty()
+                            && !spk_id.is_empty()
+                            && spk_id != current_speaker_id;
+                        let spk_name_owned = spk_name.to_string();
+                        let body_owned = body.to_string();
+                        t.text = body_owned.clone();
+                        if is_other && !has_tool_call {
+                            other_speaker = Some((spk_name_owned, body_owned));
                         }
+                    }
                 }
 
                 if let Some((spk_name, body)) = other_speaker {
@@ -938,11 +939,15 @@ pub fn format_in_flight_bridge(
     recent_trace: &[boxxy_claw_protocol::TurnTraceItem],
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
-    let trace_summary = boxxy_claw_protocol::ActivitySummary::summarize(recent_trace).format_label();
+    let trace_summary =
+        boxxy_claw_protocol::ActivitySummary::summarize(recent_trace).format_label();
     if !trace_summary.is_empty() {
         parts.push(format!("completed so far in this turn: {trace_summary}"));
     }
-    if let Some(proposal) = pending_proposal_summary.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(proposal) = pending_proposal_summary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("paused awaiting user approval on: {proposal}"));
     } else if let Some(status) = active_status.map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(format!("currently active step: {status}"));
@@ -957,7 +962,7 @@ pub fn format_in_flight_bridge(
 /// Builds the history vector for an ephemeral `/btw` side question without mutating session state.
 #[must_use]
 pub fn build_btw_history(
-    in_flight_messages: Option<&[ std::sync::Arc<Message> ]>,
+    in_flight_messages: Option<&[std::sync::Arc<Message>]>,
     settled_history: Vec<Message>,
     current_speaker_id: &str,
     default_host_name: &str,
@@ -1049,16 +1054,24 @@ mod tests {
         ];
 
         // From Levi's perspective (`id-levi`), Levi's turn is Assistant and Niko's turn is User
-        let levi_view =
-            prepare_query_history_for_speaker(history.clone(), history.len(), "id-levi", "Niko Una");
+        let levi_view = prepare_query_history_for_speaker(
+            history.clone(),
+            history.len(),
+            "id-levi",
+            "Niko Una",
+        );
         assert!(matches!(levi_view[0], Message::User { .. }));
         assert!(matches!(levi_view[1], Message::Assistant(_)));
         assert!(matches!(levi_view[2], Message::User { .. }));
         assert!(matches!(levi_view.last(), Some(Message::Assistant(_))));
 
         // From Niko's perspective (`id-niko`), Levi's turn is merged into User and Niko's turn is Assistant
-        let niko_view =
-            prepare_query_history_for_speaker(history.clone(), history.len(), "id-niko", "Niko Una");
+        let niko_view = prepare_query_history_for_speaker(
+            history.clone(),
+            history.len(),
+            "id-niko",
+            "Niko Una",
+        );
         assert_eq!(niko_view.len(), 2);
         assert!(matches!(niko_view[0], Message::User { .. }));
         assert!(matches!(niko_view[1], Message::Assistant(_)));
@@ -1212,7 +1225,9 @@ mod tests {
         let json_tool_res = Message::User {
             content: vec![rig::message::UserContent::ToolResult(
                 rig::message::ToolResult {
-                    call: rig::message::ProviderCallId::new("call_json_1").unwrap().into(),
+                    call: rig::message::ProviderCallId::new("call_json_1")
+                        .unwrap()
+                        .into(),
                     name: rig::message::ToolName::new("file_read").unwrap(),
                     content: vec![rig::message::ToolResultContent::Json {
                         value: serde_json::json!({
@@ -1265,7 +1280,10 @@ mod tests {
             assert!(t.text.starts_with("Turn 4 recent"));
             assert!(!t.text.contains("## YOUR IDENTITY"));
             assert!(!t.text.contains("RELEVANT PAST INTERACTIONS"));
-            assert!(t.text.contains("Terminal Snapshot:\n```\n$ cargo test\nok\n```"));
+            assert!(
+                t.text
+                    .contains("Terminal Snapshot:\n```\n$ cargo test\nok\n```")
+            );
         } else {
             panic!("Expected cleaned Turn 4 user message");
         }
@@ -1381,7 +1399,10 @@ mod tests {
             assert!(!t.text.contains("## YOUR IDENTITY"));
             assert!(!t.text.contains("SNAPSHOT_EMPTY"));
             assert!(t.text.contains("1: fn version() -> u32 { 1 }"));
-            assert!(t.text.contains("2: // --------------------------------------------------"));
+            assert!(
+                t.text
+                    .contains("2: // --------------------------------------------------")
+            );
         } else {
             panic!("Expected Turn 5 user message with retained @file block");
         }
@@ -1394,7 +1415,9 @@ mod tests {
         let steered_tool_res = Message::User {
             content: vec![rig::message::UserContent::ToolResult(
                 rig::message::ToolResult {
-                    call: rig::message::ProviderCallId::new("call_steer").unwrap().into(),
+                    call: rig::message::ProviderCallId::new("call_steer")
+                        .unwrap()
+                        .into(),
                     name: rig::message::ToolName::new("replace_in_file").unwrap(),
                     content: vec![rig::message::ToolResultContent::Json {
                         value: serde_json::json!({
@@ -1536,7 +1559,10 @@ mod tests {
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
             assert!(t.text.contains("Agent Name: **Sample**"));
-            assert!(t.text.contains("Terminal Snapshot:\n```\n$ cargo test\nok\n```"));
+            assert!(
+                t.text
+                    .contains("Terminal Snapshot:\n```\n$ cargo test\nok\n```")
+            );
         } else {
             panic!("Expected intact recent fenced attachment");
         }
@@ -1544,7 +1570,8 @@ mod tests {
 
     #[test]
     fn collaborative_handoff_with_guest_tool_call_maintains_strict_bidirectional_alternation() {
-        let niko_opening = tag_assistant_text("id-niko", "Niko Una", "Stepping aside for @levi-kujo!");
+        let niko_opening =
+            tag_assistant_text("id-niko", "Niko Una", "Stepping aside for @levi-kujo!");
         let levi_reply = tag_assistant_text("id-levi", "Levi Kujo", "Generated the asset cleanly.");
 
         // Host Niko calls `invite_character` -> Guest Levi runs `[COLLABORATIVE HANDOFF]` and calls `generate_image` -> User sends Turn 2 to Niko!
@@ -1560,8 +1587,12 @@ mod tests {
             user("Now add that icon to README.md"),
         ];
 
-        let niko_view =
-            prepare_query_history_for_speaker(history.clone(), history.len(), "id-niko", "Niko Una");
+        let niko_view = prepare_query_history_for_speaker(
+            history.clone(),
+            history.len(),
+            "id-niko",
+            "Niko Una",
+        );
 
         // Verify strict User/Assistant alternation with zero consecutive Assistant or consecutive User messages!
         for pair in niko_view.windows(2) {
@@ -1696,7 +1727,8 @@ mod tests {
                 t.text
             );
             assert!(
-                t.text.starts_with("Check crash\n\nTerminal Snapshot:\n````"),
+                t.text
+                    .starts_with("Check crash\n\nTerminal Snapshot:\n````"),
                 "no hoisted blocks may appear between user prompt and Terminal Snapshot:\n{}",
                 t.text
             );

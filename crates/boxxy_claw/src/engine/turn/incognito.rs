@@ -21,7 +21,7 @@ pub(super) async fn run_incognito_turn(
     tx_ui: async_channel::Sender<ClawEngineEvent>,
     tx_self: async_channel::Sender<ClawMessage>,
 ) {
-    let settings = boxxy_preferences::Settings::load();
+    let settings = boxxy_settings::Settings::load();
     let preamble = if session_ctx.trim().is_empty() {
         crate::utils::load_prompt_fallback(
             "/dev/boxxy/BoxxyTerminal/prompts/ai_chat.md",
@@ -52,11 +52,8 @@ pub(super) async fn run_incognito_turn(
 
     let ipc_keys = api_keys.read().await.clone();
     let ipc_ollama = ollama_url.read().await.clone();
-    let creds = crate::engine::agent_config::merge_session_credentials(
-        &settings,
-        &ipc_keys,
-        &ipc_ollama,
-    );
+    let creds =
+        crate::engine::agent_config::merge_session_credentials(&settings, &ipc_keys, &ipc_ollama);
 
     let agent = boxxy_ai_core::create_agent_with_config(
         &settings.claw_model,
@@ -69,8 +66,12 @@ pub(super) async fn run_incognito_turn(
         },
     );
 
-    let mut final_history =
-        history::prepare_query_history_for_speaker(history, history_len, &character_id, &agent_name);
+    let mut final_history = history::prepare_query_history_for_speaker(
+        history,
+        history_len,
+        &character_id,
+        &agent_name,
+    );
 
     let mut query_for_chat =
         multimodal::build_interleaved_user_message(&prompt, "", images, &image_meta);
@@ -157,8 +158,7 @@ pub(super) async fn run_incognito_turn(
             .await;
     }
 
-    match stream_res
-    {
+    match stream_res {
         Ok((response, usage_opt, _messages)) => {
             let _ = tx_ui
                 .send(ClawEngineEvent::AgentThinking {

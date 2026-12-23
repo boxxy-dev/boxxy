@@ -170,9 +170,7 @@ pub(crate) async fn build_pending_tasks_snapshot(
             .filter(|s| !s.is_empty())
             .unwrap_or(fallback_agent_name);
         let character_name = crate::pty::prettify_character_name(&raw_character_name);
-        let character_slug = char_info
-            .map(|c| c.config.name.clone())
-            .unwrap_or_default();
+        let character_slug = char_info.map(|c| c.config.name.clone()).unwrap_or_default();
 
         let (pid, pty_detached) = match pty_registry.find_pid_by_pane_id(&pane_id).await {
             Some((p, det)) => (Some(p), det),

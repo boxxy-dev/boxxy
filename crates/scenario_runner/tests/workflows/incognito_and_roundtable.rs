@@ -3,7 +3,7 @@
 
 use boxxy_claw_protocol::AgentStatus;
 use boxxy_db::store::Store;
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, TestWorkspace};
 use serial_test::serial;
 use std::time::Duration;
@@ -106,7 +106,9 @@ async fn roundtable_debate_perspective_flips_peer_messages_and_honors_turn_limit
         // Opening turn by Host (Niko Una):
         MockStep::text("Bounded channels prevent unbounded memory growth, @levi-kujo!"),
         // Autonomous Round 1 by Guest (Levi Kujo):
-        MockStep::text("Agreed on backpressure, @niko-una, though ring buffers shine for telemetry."),
+        MockStep::text(
+            "Agreed on backpressure, @niko-una, though ring buffers shine for telemetry.",
+        ),
         // Autonomous Round 2 (final turn of `for 2 turns`) by Host (Niko Una):
         MockStep::text("Fair point — bounded MPSC for commands and ring buffers for logs it is."),
     ]);
@@ -168,9 +170,9 @@ async fn roundtable_debate_perspective_flips_peer_messages_and_honors_turn_limit
         "Guest turn must use Guest character's own system prompt, not Host's"
     );
     assert!(
-        levi_req
-            .conversation_text()
-            .contains("[Character Niko Una said]:\nBounded channels prevent unbounded memory growth"),
+        levi_req.conversation_text().contains(
+            "[Character Niko Una said]:\nBounded channels prevent unbounded memory growth"
+        ),
         "Host reply must be perspective-flipped into `[Character Niko Una said]:` for Guest:\n{}",
         levi_req.conversation_text()
     );

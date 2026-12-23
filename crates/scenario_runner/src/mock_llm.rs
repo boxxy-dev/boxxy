@@ -223,7 +223,9 @@ impl MockStep {
                 *c = completion_tokens;
             }
             Self::Gated { inner, .. } => {
-                let updated = (**inner).clone().with_usage(prompt_tokens, completion_tokens);
+                let updated = (**inner)
+                    .clone()
+                    .with_usage(prompt_tokens, completion_tokens);
                 **inner = updated;
             }
             Self::HttpError { .. } | Self::Dynamic(_) => {}
@@ -525,9 +527,7 @@ impl Drop for MockLlmServer {
     }
 }
 
-async fn read_http_json_body(
-    stream: &mut TcpStream,
-) -> Result<(String, Option<String>, Value)> {
+async fn read_http_json_body(stream: &mut TcpStream) -> Result<(String, Option<String>, Value)> {
     let mut buf = Vec::with_capacity(16 * 1024);
     let mut chunk = [0_u8; 8192];
     let header_end;

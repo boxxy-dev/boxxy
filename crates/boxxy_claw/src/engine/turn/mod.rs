@@ -167,7 +167,14 @@ pub fn spawn_turn(
     let session_ctx_clone = _session_ctx.to_string();
 
     tokio::spawn(async move {
-        let (speaker, host_agent_name, _host_character_id, is_incognito, is_headless, is_autonomous_wake) = {
+        let (
+            speaker,
+            host_agent_name,
+            _host_character_id,
+            is_incognito,
+            is_headless,
+            is_autonomous_wake,
+        ) = {
             let mut state_lock = state.lock().await;
             state_lock.last_turn_paused_queue = false;
             let autonomous_wake = std::mem::take(&mut state_lock.autonomous_wake_in_flight);
@@ -196,7 +203,14 @@ pub fn spawn_turn(
             };
             let host_name = host_speaker.display_name.clone();
             let spk = state_lock.active_speaker.clone().unwrap_or(host_speaker);
-            (spk, host_name, host_cid, state_lock.incognito, is_headless, autonomous_wake)
+            (
+                spk,
+                host_name,
+                host_cid,
+                state_lock.incognito,
+                is_headless,
+                autonomous_wake,
+            )
         };
         let agent_name = speaker.display_name.clone();
         let character_id = speaker.character_id.clone();
@@ -274,7 +288,7 @@ pub fn spawn_turn(
             crate::engine::context::retrieve_memories(&db_opt, &user_authored_prompt, &cwd_clone)
                 .await;
 
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
 
         // 1. Build Skills Context & Pre-Load `@file` References (only from user-authored text)
         let (active_skills_text, available_skills_text, triggered_skill_names) =
@@ -415,7 +429,9 @@ pub fn spawn_turn(
                     std::mem::take(&mut state_lock.current_turn_snapshots);
             }
             state_lock.generated_images_this_turn.clear();
-            state_lock.current_turn_user_images.clone_from(&images_clone);
+            state_lock
+                .current_turn_user_images
+                .clone_from(&images_clone);
             state_lock.current_turn_trace.clear();
             for skill_name in &triggered_skill_names {
                 state_lock
@@ -604,16 +620,7 @@ pub fn spawn_turn(
             let char_id = character_id.clone();
 
             (
-                agent,
-                mcp,
-                web,
-                vibe,
-                companion,
-                drama_mode,
-                h,
-                l,
-                turn_tail,
-                char_id,
+                agent, mcp, web, vibe, companion, drama_mode, h, l, turn_tail, char_id,
             )
         };
 
@@ -662,9 +669,7 @@ pub fn spawn_turn(
                         state_lock.next_roundtable_turn = None;
                         state_lock.roundtable.clear();
                     }
-                    log::warn!(
-                        "Pane {pane_id} ({agent_name}): Failed to create Claw agent: {err}"
-                    );
+                    log::warn!("Pane {pane_id} ({agent_name}): Failed to create Claw agent: {err}");
                     let err_card = ClawEngineEvent::DiagnosisComplete {
                         agent_name: agent_name.clone(),
                         character_id: character_id.clone(),
@@ -734,7 +739,10 @@ pub fn spawn_turn(
         );
         let (in_flight_snapshot, active_media_budget) = {
             let state_lock = state.lock().await;
-            (state_lock.in_flight_snapshot.clone(), state_lock.media_budget)
+            (
+                state_lock.in_flight_snapshot.clone(),
+                state_lock.media_budget,
+            )
         };
         media_limits::enforce_media_budget(
             &mut final_history,
@@ -816,8 +824,7 @@ pub fn spawn_turn(
             res
         };
 
-        match stream_res
-        {
+        match stream_res {
             Ok((response, mut usage, messages)) => {
                 let duration = start_time.elapsed();
                 let _ = tx_ui
@@ -829,8 +836,7 @@ pub fn spawn_turn(
                     .await;
 
                 if let Some(ref msgs) = messages
-                    && let Some(search_summary) =
-                        boxxy_ai_core::extract_native_search_summary(msgs)
+                    && let Some(search_summary) = boxxy_ai_core::extract_native_search_summary(msgs)
                 {
                     boxxy_telemetry::track_tool_use("native_web_search").await;
                     if let Some(item) = boxxy_claw_protocol::tool_result_to_trace_item(
@@ -882,10 +888,7 @@ pub fn spawn_turn(
                 }
 
                 let mut display_response = history::strip_speaker_tag(&response)
-                    .replace(
-                        crate::engine::session::roundtable::YIELD_TO_USER_MARKER,
-                        "",
-                    )
+                    .replace(crate::engine::session::roundtable::YIELD_TO_USER_MARKER, "")
                     .trim()
                     .to_string();
 
@@ -927,7 +930,8 @@ pub fn spawn_turn(
                                 true
                             });
                             if !updated_first && !display_response.is_empty() {
-                                turn.content.push(rig::message::AssistantContent::text(tagged));
+                                turn.content
+                                    .push(rig::message::AssistantContent::text(tagged));
                             }
                         }
                         state_lock.history.extend(new_tail);
@@ -975,7 +979,7 @@ pub fn spawn_turn(
                 // stay 100% synchronized in the UI sidebar without guest-model window bleed.
                 let (auth_total_tokens, auth_context_tokens, host_context_window, auth_total_cost) = {
                     let mut state_lock = state.lock().await;
-                    let latest_settings = boxxy_preferences::Settings::load();
+                    let latest_settings = boxxy_settings::Settings::load();
                     let host_model =
                         latest_settings.resolve_character_model(&state_lock.character_id);
                     let win = boxxy_ai_core::model_context_window_with_endpoints(
@@ -1015,26 +1019,21 @@ pub fn spawn_turn(
 
                 let mut had_blocking_proposal = false;
                 if clean_diagnosis.trim() == "[SILENT_ACK]" {
-                    info!(
-                        "Pane {pane_id} ({agent_name}): Agent acknowledged rejection silently."
-                    );
+                    info!("Pane {pane_id} ({agent_name}): Agent acknowledged rejection silently.");
                     had_blocking_proposal = true;
                     let _ = tx_ui.send(ClawEngineEvent::DismissDrawer).await;
                 } else if clean_diagnosis.trim().is_empty()
                     && command_opt.is_none()
                     && completed_trace.is_empty()
                 {
-                    info!(
-                        "Pane {pane_id} ({agent_name}): Agent response was empty."
-                    );
+                    info!("Pane {pane_id} ({agent_name}): Agent response was empty.");
                 } else if let Some(command) = command_opt {
-                    let latest_settings = boxxy_preferences::Settings::load();
+                    let latest_settings = boxxy_settings::Settings::load();
                     // If this turn already created or modified files (`file_write` / `replace_in_file`),
                     // a trailing markdown ```bash block in prose is almost always an optional
                     // "Run it with:" suggestion rather than an explicit execution tool call —
                     // present it as "Accept & Run" instead of silently auto-running it in Vibe Mode.
-                    let turn_modified_files =
-                        !state.lock().await.current_turn_snapshots.is_empty();
+                    let turn_modified_files = !state.lock().await.current_turn_snapshots.is_empty();
                     let auto_approve = vibe_enabled
                         && !turn_modified_files
                         && crate::engine::vibe_guard::is_safe_vibe_command(
@@ -1128,17 +1127,15 @@ pub fn spawn_turn(
                     if had_blocking_proposal {
                         state_lock.last_turn_paused_queue = true;
                     }
-                    state_lock.next_roundtable_turn = state_lock.roundtable.on_turn_completed(
-                        &speaker,
-                        &response,
-                        blocking,
-                        &pane_id,
-                        &catalog,
-                    );
+                    state_lock.next_roundtable_turn = state_lock
+                        .roundtable
+                        .on_turn_completed(&speaker, &response, blocking, &pane_id, &catalog);
                     state_lock
                         .next_roundtable_turn
                         .as_ref()
-                        .map(|(next_spk, _)| (next_spk.display_name.clone(), next_spk.character_id.clone()))
+                        .map(|(next_spk, _)| {
+                            (next_spk.display_name.clone(), next_spk.character_id.clone())
+                        })
                 };
 
                 // If another character is queued to speak next, immediately transition the UI
@@ -1198,14 +1195,12 @@ pub fn spawn_turn(
                     std::mem::take(&mut state_lock.current_turn_trace)
                 };
 
-                log::error!(
-                    "Pane {pane_id} ({agent_name}): Boxxy-Claw agent failed: {e}"
-                );
+                log::error!("Pane {pane_id} ({agent_name}): Boxxy-Claw agent failed: {e}");
 
                 if salvaged_on_stream_err && !is_headless {
                     let (hist_json_opt, tot_tok, ctx_tok, ctx_win, tot_cost) = {
                         let state_lock = state.lock().await;
-                        let latest_settings = boxxy_preferences::Settings::load();
+                        let latest_settings = boxxy_settings::Settings::load();
                         let host_model =
                             latest_settings.resolve_character_model(&state_lock.character_id);
                         let win = boxxy_ai_core::model_context_window_with_endpoints(
@@ -1397,8 +1392,9 @@ pub(crate) fn append_missing_generated_images(
             if !display_response.is_empty() {
                 display_response.push_str("\n\n");
             }
-            display_response
-                .push_str(&crate::engine::tools::image::format_markdown_image(caption, img_path));
+            display_response.push_str(&crate::engine::tools::image::format_markdown_image(
+                caption, img_path,
+            ));
         }
     }
 
@@ -1480,8 +1476,8 @@ mod tests {
         assert!(stalled_msg.contains("Stream Timed Out"));
         assert!(stalled_msg.contains("300s"));
 
-        let auth_report = ErrorReport::new(ErrorKind::ProviderResponse, "invalid api key")
-            .with_http_status(401);
+        let auth_report =
+            ErrorReport::new(ErrorKind::ProviderResponse, "invalid api key").with_http_status(401);
         let auth_msg = format_turn_error(&PromptError::Report(auth_report));
         assert!(auth_msg.contains("Authentication Failed"));
         assert!(auth_msg.contains("Preferences -> APIs"));

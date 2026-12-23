@@ -1,7 +1,7 @@
 //! Thinking-level to `rig::completion::Reasoning` resolution with catalog & custom-endpoint clamping.
 
 use crate::catalog::{find_custom_model, model_output_limit_for_provider, resolve_catalog_spec};
-use boxxy_model_selection::{ModelProvider, OpenAiCompatibleEndpoint, ThinkingLevel};
+use boxxy_models::{ModelProvider, OpenAiCompatibleEndpoint, ThinkingLevel};
 use rig::completion::{Effort, Reasoning};
 
 const MIN_THINKING_BUDGET_TOKENS: u32 = 1_024;
@@ -197,7 +197,10 @@ pub fn resolve_model_reasoning_with_endpoints(
     thinking: Option<ThinkingLevel>,
     endpoints: &[OpenAiCompatibleEndpoint],
 ) -> Option<Reasoning> {
-    if matches!(provider, ModelProvider::Ollama(_) | ModelProvider::LlamaCpp(_)) {
+    if matches!(
+        provider,
+        ModelProvider::Ollama(_) | ModelProvider::LlamaCpp(_)
+    ) {
         return None;
     }
     let level = thinking?;
@@ -279,7 +282,7 @@ pub fn resolve_model_reasoning_with_endpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::AnthropicModel;
+    use boxxy_models::AnthropicModel;
 
     #[test]
     fn clamps_unsupported_effort_to_nearest_supported() {
@@ -362,7 +365,7 @@ mod tests {
 
     #[test]
     fn openrouter_resolves_unified_effort_and_leaves_default_unset() {
-        use boxxy_model_selection::OpenRouterConfig;
+        use boxxy_models::OpenRouterConfig;
 
         let default_or = ModelProvider::OpenRouter(OpenRouterConfig::new("vendor/unlisted-model"));
         assert_eq!(resolve_model_reasoning(&default_or, None), None);

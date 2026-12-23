@@ -30,6 +30,12 @@ pub const fn full_version_str() -> &'static str {
     concat!(env!("CARGO_PKG_VERSION"), "+", env!("GIT_HASH"))
 }
 
+/// The commit that this build was made from, or `unknown`.
+#[must_use]
+pub const fn git_hash() -> &'static str {
+    env!("GIT_HASH")
+}
+
 pub fn run(ctx: &ActionContext, args: &VersionArgs) -> Result<ExitCode> {
     ctx.apply_dev_overrides();
 
@@ -44,7 +50,7 @@ pub fn run(ctx: &ActionContext, args: &VersionArgs) -> Result<ExitCode> {
     let report = VersionReport {
         name: "boxxy-terminal",
         version: env!("CARGO_PKG_VERSION"),
-        git_hash: env!("GIT_HASH"),
+        git_hash: git_hash(),
         full_version: full_version_str(),
         channel,
         arch: std::env::consts::ARCH,

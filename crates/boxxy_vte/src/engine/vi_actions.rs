@@ -535,7 +535,9 @@ impl<T: EventListener> Term<T> {
         }
         let mut start = point.column.0;
         let mut end = point.column.0;
-        let is_url_char = |c: char| !c.is_whitespace() && c != '\0' && !matches!(c, '<' | '>' | '"' | '\'' | '(' | ')');
+        let is_url_char = |c: char| {
+            !c.is_whitespace() && c != '\0' && !matches!(c, '<' | '>' | '"' | '\'' | '(' | ')')
+        };
         if !is_url_char(self.grid()[line][Column(start)].c) {
             return None;
         }
@@ -545,9 +547,16 @@ impl<T: EventListener> Term<T> {
         while end + 1 < cols && is_url_char(self.grid()[line][Column(end + 1)].c) {
             end += 1;
         }
-        let token = self.bounds_to_string(Point::new(line, Column(start)), Point::new(line, Column(end)));
+        let token = self.bounds_to_string(
+            Point::new(line, Column(start)),
+            Point::new(line, Column(end)),
+        );
         let trimmed = token.trim_end_matches(['.', ',', ';', ':', ')', ']', '}']);
-        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        if trimmed.starts_with("https://")
+            || trimmed.starts_with("http://")
+            || trimmed.starts_with("file://")
+            || trimmed.starts_with("mailto:")
+        {
             Some(trimmed.to_string())
         } else {
             None
@@ -576,8 +585,7 @@ impl<T: EventListener> Term<T> {
                 .iter()
                 .fold(Flags::empty(), |acc, c| acc | c.flags)
         };
-        let semantic_mask =
-            Flags::SEMANTIC_PROMPT | Flags::SEMANTIC_CMD | Flags::SEMANTIC_OUTPUT;
+        let semantic_mask = Flags::SEMANTIC_PROMPT | Flags::SEMANTIC_CMD | Flags::SEMANTIC_OUTPUT;
 
         if row_flags(point.line).intersects(semantic_mask) {
             // Walk up to the start of this command's prompt block.
@@ -643,7 +651,7 @@ impl<T: EventListener> Term<T> {
 /// that begin or end with a regex word character (`[0-9A-Za-z_]`) so semantic tokens
 /// like `--release`, `/etc/hosts`, or `$PATH` still match cleanly.
 #[must_use]
-pub(crate) fn build_word_search_regex(word: &str) -> String {
+pub fn build_word_search_regex(word: &str) -> String {
     let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
     let mut escaped = String::with_capacity(word.len() * 2 + 4);
     if word.chars().next().is_some_and(is_word_char) {
@@ -845,8 +853,7 @@ mod tests {
 
         let re_flag = build_word_search_regex("--flag");
         assert_eq!(re_flag, r"--flag\b");
-        let mut s_flag =
-            crate::engine::term::search::RegexSearch::new(&re_flag, false).unwrap();
+        let mut s_flag = crate::engine::term::search::RegexSearch::new(&re_flag, false).unwrap();
         let m = term
             .search_next(
                 &mut s_flag,
@@ -860,8 +867,7 @@ mod tests {
 
         let re_id = build_word_search_regex("alpha_1");
         assert_eq!(re_id, r"\balpha_1\b");
-        let mut s_id =
-            crate::engine::term::search::RegexSearch::new(&re_id, false).unwrap();
+        let mut s_id = crate::engine::term::search::RegexSearch::new(&re_id, false).unwrap();
         // Skips `alpha_12` and lands on exact whole-word `alpha_1` at col 30.
         let m2 = term
             .search_next(

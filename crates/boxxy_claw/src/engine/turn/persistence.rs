@@ -10,7 +10,7 @@ pub struct PersistenceContext {
     pub agent_name: String,
     pub user_query: String,
     pub cwd: String,
-    pub settings: boxxy_preferences::Settings,
+    pub settings: boxxy_settings::Settings,
     pub db: Arc<Mutex<Option<Db>>>,
     pub tx_self: async_channel::Sender<ClawMessage>,
 }
@@ -39,9 +39,9 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
             && state_lock.context_tokens >= (limit * 75 / 100).max(1)
     });
     let should_compact = token_budget_exceeded || state_lock.history.len() >= 80;
-    let high_pressure = input_limit.is_some_and(|limit| {
-        limit > 0 && state_lock.context_tokens >= (limit * 85 / 100).max(1)
-    }) || state_lock.history.len() >= 80;
+    let high_pressure = input_limit
+        .is_some_and(|limit| limit > 0 && state_lock.context_tokens >= (limit * 85 / 100).max(1))
+        || state_lock.history.len() >= 80;
     let safe_cut = if should_compact {
         super::history::find_safe_exchange_cut(&state_lock.history, 6).or_else(|| {
             high_pressure
@@ -138,8 +138,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
                 .to_string()
         });
 
-    let should_attempt_title =
-        !state_lock.title_requested && !initial_user_query.trim().is_empty();
+    let should_attempt_title = !state_lock.title_requested && !initial_user_query.trim().is_empty();
     if should_attempt_title {
         state_lock.title_requested = true;
     }
@@ -292,7 +291,10 @@ mod tests {
 
         let s_after = store.get_session(session_id).await.unwrap().unwrap();
         let needs_title_after = s_after.title.as_deref().unwrap_or("").trim().is_empty();
-        assert!(!needs_title_after, "Session with title should not need title");
+        assert!(
+            !needs_title_after,
+            "Session with title should not need title"
+        );
         assert_eq!(s_after.title.as_deref(), Some("Configuring Fish Shell"));
 
         // 3. Ensure subsequent state upsert preserves existing title

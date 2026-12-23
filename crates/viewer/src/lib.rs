@@ -1,60 +1,47 @@
-pub mod cache;
-pub mod parser;
-pub mod registry;
-pub mod renderer;
-pub mod widget;
+//! `boxxy-viewer`: Native Rune structured Markdown, 190-language code highlighting,
+//! Mermaid diagrams, GFM tables, responsive Split/Compact diffs, and media galleries.
 
-pub use parser::blocks::{ContentBlock, GalleryItem, ListItem, TableAlignment, TableCell};
+#![forbid(unsafe_code)]
+
+pub mod cache;
+pub mod diff;
+pub mod highlight;
+pub mod media;
+pub mod parser;
+mod stream;
+pub mod view;
+
+#[cfg(test)]
+mod tests;
+
+pub use cache::{
+    CachedThumbnail, MediaKind, ThumbnailCacheKey, compute_disk_cache_key, decode_disk_cache_blob,
+    detect_media_kind, encode_disk_cache_blob, extract_ffmpeg_cover, get_cached_highlight,
+    get_cached_thumbnail, get_or_load_thumbnail_dedup, get_or_parse_markdown,
+    insert_cached_highlight, insert_cached_thumbnail, is_allowed_link, is_allowed_media_url,
+    is_remote_url, load_disk_cached_thumbnail, local_media_path, metadata_signature,
+    save_disk_cached_thumbnail,
+};
+pub use diff::{
+    DiffPayload, DiffPayloadCell, DiffPayloadHunk, DiffPayloadKind, DiffPayloadPairRow,
+    DiffPayloadSpan, DiffPayloadStats, DiffRowTone, PreparedDiff, PreparedDiffLine, PreparedHunk,
+    SPLIT_WIDTH_THRESHOLD, get_or_prepare_diff, prepare_from_payload,
+};
+pub use highlight::{
+    AUTO_COLLAPSE_CODE_LINES, CODE_CHUNK_LINES, HighlightedCode, StreamCodeLexer, SyntaxSpan,
+    VIRTUALIZE_LINE_THRESHOLD, always_expand_code_blocks, code_blocks_policy_generation,
+    compute_highlighted_code, get_or_highlight_code, is_shell_language, resolve_lang,
+    set_always_expand_code_blocks, strip_trailing_fence_newline,
+};
+pub use parser::blocks::{
+    ContentBlock, GalleryItem, LinkSafetyPolicy, ListItem, TableAlignment, TableCell,
+};
+pub use parser::inline::{DecodedRichText, decode_inline_markup};
 pub use parser::markdown::{
     escape_pango, escape_pango_attr, normalize_fence_language, parse_markdown, strip_pango_markup,
     write_escaped_pango, write_escaped_pango_attr,
 };
-pub use registry::{LinkSafetyPolicy, ViewerRegistry};
-pub use renderer::code::{
-    AUTO_COLLAPSE_CODE_LINES, CodeBlockWidget, always_expand_code_blocks,
-    code_blocks_policy_generation, set_always_expand_code_blocks,
+pub use view::{
+    BlockId, MediaCommand, MediaHost, StructuredViewerState, ViewerAction, ViewerEffect, ViewerUi,
+    demo_viewer_state, media_host_view, process_table, structured_viewer_view,
 };
-pub use renderer::{BlockRenderer, RenderContext};
-pub use widget::StructuredViewer;
-
-/// Runs GTK widget unit tests sequentially on a single dedicated OS thread that owns `gtk4::init()`.
-/// Prevents `g_static_resource_init` races and GTK main-thread affinity segfaults under parallel `cargo test`.
-#[cfg(test)]
-pub(crate) fn run_gtk_test<F>(f: F)
-where
-    F: FnOnce() + Send + 'static,
-{
-    type Task = Box<dyn FnOnce() + Send>;
-    type TaskResult = Result<(), Box<dyn std::any::Any + Send>>;
-    type GtkJobMsg = (Task, std::sync::mpsc::SyncSender<TaskResult>);
-    static GTK_THREAD: std::sync::LazyLock<
-        std::sync::Mutex<std::sync::mpsc::SyncSender<GtkJobMsg>>,
-    > = std::sync::LazyLock::new(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<GtkJobMsg>(1);
-        std::thread::Builder::new()
-            .name("boxxy-viewer-gtk-test".to_string())
-            .spawn(move || {
-                let gtk_ok = gtk4::init().is_ok();
-                while let Ok((job, done_tx)) = rx.recv() {
-                    let res = if gtk_ok {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                    } else {
-                        Ok(())
-                    };
-                    let _ = done_tx.send(res);
-                }
-            })
-            .expect("spawn gtk test thread");
-        std::sync::Mutex::new(tx)
-    });
-
-    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-    GTK_THREAD
-        .lock()
-        .expect("gtk test mutex")
-        .send((Box::new(f), done_tx))
-        .expect("send gtk test job");
-    if let Err(panic_payload) = done_rx.recv().expect("gtk test completion") {
-        std::panic::resume_unwind(panic_payload);
-    }
-}

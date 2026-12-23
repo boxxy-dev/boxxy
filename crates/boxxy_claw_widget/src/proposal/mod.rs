@@ -1,0 +1,41 @@
+//! UI-shaped, host-agnostic description of an agent proposal.
+
+mod actions;
+mod view;
+
+pub use actions::fill_template;
+pub(crate) use view::proposal_card_view;
+pub use view::proposal_field_key;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Proposal {
+    None,
+    Command {
+        command: String,
+        target_pane_id: Option<String>,
+        target_pane_label: Option<String>,
+    },
+    Bookmark {
+        filename: String,
+        script: String,
+        placeholders: Vec<String>,
+    },
+    FileWrite {
+        path: String,
+        content: String,
+        diff: Option<boxxy_claw_protocol::FileDiff>,
+    },
+    FileDelete {
+        path: String,
+    },
+    KillProcess {
+        pid: u32,
+        name: String,
+    },
+    BackgroundCommand {
+        command: String,
+        explanation: String,
+    },
+    GetClipboard,
+    SetClipboard(String),
+}

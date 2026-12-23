@@ -181,7 +181,8 @@ mod tests {
             "transport": { "type": "http", "url": "https://example.com/mcp" },
             "always_inline": true
         }"#;
-        let pinned: McpServerConfig = serde_json::from_str(pinned_raw).expect("valid pinned config");
+        let pinned: McpServerConfig =
+            serde_json::from_str(pinned_raw).expect("valid pinned config");
         assert!(pinned.always_inline);
         let roundtrip: McpServerConfig =
             serde_json::from_str(&serde_json::to_string(&pinned).unwrap()).unwrap();

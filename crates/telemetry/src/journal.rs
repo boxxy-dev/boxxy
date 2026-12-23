@@ -58,7 +58,9 @@ pub(crate) async fn record_metrics(records: &[MetricRecord]) {
     }
 
     let Some(install_id) = valid_install_id() else {
-        log::debug!("Telemetry: skipping local journal write because install_id is missing/invalid.");
+        log::debug!(
+            "Telemetry: skipping local journal write because install_id is missing/invalid."
+        );
         return;
     };
     let sid = session_id();

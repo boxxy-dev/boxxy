@@ -15,14 +15,10 @@ pub mod workspace_search;
 pub use approval::{ApprovalHandler, ApprovalOutcome};
 pub use boxxy_claw_protocol::FileDiff;
 pub use clipboard::{GetClipboardTool, SetClipboardTool};
-pub use file::{
-    FileDeleteTool, FileReadTool, FileWriteTool, ListDirectoryTool, ReplaceInFileTool,
-};
+pub use file::{FileDeleteTool, FileReadTool, FileWriteTool, ListDirectoryTool, ReplaceInFileTool};
 pub use network::HttpFetchTool;
 pub use search::{TavilyProvider, WebSearchTool};
-pub use system::{
-    GetSystemInfoTool, KillProcessTool, ListProcessesTool, RunBackgroundCommandTool,
-};
+pub use system::{GetSystemInfoTool, KillProcessTool, ListProcessesTool, RunBackgroundCommandTool};
 pub use workspace_search::{GlobSearchTool, GrepSearchTool};
 
 /// Computes a deterministic 64-bit FNV-1a hash of file content for stale-file detection.

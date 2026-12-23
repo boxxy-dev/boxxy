@@ -1,708 +1,440 @@
-//! Past Conversations resume list rendered inside the Claw sidebar on blank panes.
+//! Past conversations, shown while the pane has none, and the menu behind each one's `⋮`.
 
-use crate::character_style::{
-    format_relative_age, load_cached_texture, prettify_character_name,
-    resolve_character_display_name,
-};
-use boxxy_core_widgets::ObjectExtSafe;
-use gtk4 as gtk;
-use gtk4::glib;
-use gtk4::prelude::*;
-use libadwaita as adw;
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-pub(super) type RenderedSessionSig = (
-    Vec<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        bool,
-        i64,
-        Option<String>,
-    )>,
-    Vec<(String, String, bool)>,
-);
+use boxxy_core_widgets::{
+    EditField, MenuLead, RenameLabels, item_menu, menu_item, rename_item, rename_row,
+};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
+use rune::{Align, Color, El, HasPopup, Pixels, ScrollSpec, Side, Tx, col, el, row, text};
+use rune_kit::Kit;
 
-pub(super) type ResumeSessionCallback =
-    Rc<RefCell<Option<Rc<dyn Fn(String, Option<String>) + 'static>>>>;
+use crate::character_style::round_avatar;
 
-#[derive(Clone)]
-pub(super) struct PastSessionsCtx {
-    pub(super) sessions_box: gtk::Box,
-    pub(super) sessions_list: gtk::ListBox,
-    pub(super) hero_box: gtk::Box,
-    pub(super) hero_icon: gtk::Image,
-    pub(super) is_new_session: Rc<Cell<bool>>,
-    pub(super) fetch_seq: Rc<Cell<u64>>,
-    pub(super) rendered_sessions_sig: Rc<RefCell<RenderedSessionSig>>,
-    pub(super) active_options_popover: Rc<RefCell<Option<gtk::Popover>>>,
-    pub(super) on_resume_session: ResumeSessionCallback,
+/// Characters look the same size in the list and in "Continue with…".
+const AVATAR_SIZE: f32 = 22.0;
+
+const RENAME: RenameLabels<'static> = RenameLabels {
+    prefix: "past",
+    item: "Rename Conversation",
+    field: "Conversation name",
+};
+
+/// Who has the character of a conversation now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SessionUse {
+    #[default]
+    Free,
+    /// This conversation is open in a pane, or in the background.
+    Active { background: bool },
+    /// The character is busy with another conversation, so this one cannot be resumed.
+    Busy { background: bool },
 }
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn populate_past_sessions(ctx: PastSessionsCtx, force: bool) {
-    if !force
-        && ctx
-            .active_options_popover
-            .borrow()
-            .as_ref()
-            .is_some_and(gtk::prelude::WidgetExt::is_visible)
-    {
-        return;
+#[derive(Debug, Clone, Default)]
+pub struct PastSessionItem {
+    pub session_id: String,
+    /// Empty when it has none yet.
+    pub title: String,
+    pub agent_name: String,
+    pub color_hex: String,
+    pub avatar: Option<Pixels>,
+    pub messages: i64,
+    pub age: String,
+    pub pinned: bool,
+    pub in_use: SessionUse,
+    /// Who else could continue it.
+    pub others: Rc<[OtherCharacter]>,
+}
+
+/// A free character that can take over a conversation.
+#[derive(Debug, Clone)]
+pub struct OtherCharacter {
+    pub id: String,
+    pub name: String,
+    pub color_hex: String,
+    pub avatar: Option<Pixels>,
+}
+
+/// The open menu of one conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionMenu {
+    pub session_id: String,
+    pub renaming: bool,
+    pub choosing_character: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PastSessionAction {
+    Resume(String),
+    ContinueWith {
+        session_id: String,
+        character_id: String,
+    },
+    SetPinned {
+        session_id: String,
+        pinned: bool,
+    },
+    Rename {
+        session_id: String,
+        title: String,
+    },
+    Delete(String),
+    OpenMenu(String),
+    CloseMenu,
+    ToggleRename,
+    ToggleCharacters,
+}
+
+impl PastSessionItem {
+    fn shown_title(&self) -> &str {
+        match self.title.trim() {
+            "" => "Untitled Session",
+            title => title,
+        }
     }
 
-    let seq = ctx.fetch_seq.get().wrapping_add(1);
-    ctx.fetch_seq.set(seq);
+    fn summary(&self) -> String {
+        let prefix = match self.in_use {
+            SessionUse::Busy { background: true } => "In Background • ",
+            SessionUse::Busy { background: false } => "In Use • ",
+            SessionUse::Free | SessionUse::Active { .. } => "",
+        };
+        let word = if self.messages == 1 { "msg" } else { "msgs" };
+        format!(
+            "{prefix}{} • {} {word} • {}",
+            self.agent_name, self.messages, self.age
+        )
+    }
 
-    glib::spawn_future_local(async move {
-        let fetched = boxxy_sys_utils::runtime()
-            .spawn(async move {
-                let db = boxxy_db::Db::new().await?;
-                let store = boxxy_db::store::Store::new(db.pool());
-                store.get_recent_active_sessions(10).await
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default();
-
-        // Drop stale out-of-order DB query completions if a newer refresh was started.
-        if ctx.fetch_seq.get() != seq {
-            return;
-        }
-
-        if !force
-            && ctx
-                .active_options_popover
-                .borrow()
-                .as_ref()
-                .is_some_and(gtk::prelude::WidgetExt::is_visible)
-        {
-            return;
-        }
-
-        if !ctx.is_new_session.get() {
-            *ctx.rendered_sessions_sig.borrow_mut() = (Vec::new(), Vec::new());
-            while let Some(row) = ctx.sessions_list.row_at_index(0) {
-                ctx.sessions_list.remove(&row);
+    const fn help(&self) -> Option<&'static str> {
+        match self.in_use {
+            SessionUse::Free => None,
+            SessionUse::Active { background: true } => Some("Reattach active background session"),
+            SessionUse::Active { background: false } => Some("Focus active session"),
+            SessionUse::Busy { background: true } => {
+                Some("Character is already running in the background")
             }
-            ctx.sessions_box.set_visible(false);
-            return;
+            SessionUse::Busy { background: false } => Some("Character is currently in use"),
         }
+    }
+}
 
-        if fetched.is_empty() {
-            *ctx.rendered_sessions_sig.borrow_mut() = (Vec::new(), Vec::new());
-            while let Some(row) = ctx.sessions_list.row_at_index(0) {
-                ctx.sessions_list.remove(&row);
-            }
-            ctx.sessions_box.set_visible(false);
-            ctx.hero_box.set_visible(true);
-            ctx.hero_box.set_vexpand(true);
-            ctx.hero_box.set_valign(gtk::Align::Center);
-            ctx.hero_icon.set_pixel_size(72);
-            return;
-        }
-
-        ctx.hero_box.set_visible(false);
-        ctx.sessions_box.set_visible(true);
-
-        let registry = boxxy_claw_protocol::characters::CHARACTER_CACHE.load();
-        let claims = boxxy_claw_protocol::characters::CLAIMS_CACHE.load();
-
-        let new_sessions_sig: Vec<_> = fetched
-            .iter()
-            .map(|s| {
-                (
-                    s.id.clone(),
-                    s.character_id.clone(),
-                    s.agent_name.clone(),
-                    s.title.clone(),
-                    s.pinned,
-                    s.message_count,
-                    s.updated_at.clone(),
-                )
-            })
-            .collect();
-        let new_claims_sig: Vec<(String, String, bool)> = claims
-            .iter()
-            .map(|c| {
-                (
-                    c.character_id.clone(),
-                    c.session_id.clone(),
-                    c.owner_bus_name.is_empty(),
-                )
-            })
-            .collect();
-        let new_sig = (new_sessions_sig, new_claims_sig);
-
-        if !force
-            && *ctx.rendered_sessions_sig.borrow() == new_sig
-            && ctx.sessions_list.row_at_index(0).is_some()
-        {
-            return;
-        }
-        *ctx.rendered_sessions_sig.borrow_mut() = new_sig;
-
-        if let Some(prev_pop) = ctx.active_options_popover.borrow_mut().take() {
-            prev_pop.popdown();
-        }
-        while let Some(row) = ctx.sessions_list.row_at_index(0) {
-            ctx.sessions_list.remove(&row);
-        }
-
-        let chars_dir = boxxy_claw_protocol::character_loader::get_characters_dir().ok();
-
-        for session in fetched {
-            let session_id = session.id.clone();
-            let is_pinned = session.pinned;
-
-            let mut title = session
-                .title
-                .clone()
-                .unwrap_or_else(|| "Untitled Session".to_string());
-            if title.trim().is_empty() {
-                title = "Untitled Session".to_string();
-            }
-
-            let raw_agent = session.agent_name.clone().unwrap_or_default();
-            let fallback_names = [
-                session.character_display_name.as_str(),
-                raw_agent.as_str(),
-                session.name.as_str(),
-            ];
-            let char_info = boxxy_claw_protocol::characters::resolve_character(
-                &registry,
-                &session.character_id,
-                &fallback_names,
+/// The list, or a placeholder while it is empty.
+pub(super) fn past_sessions_view<S: 'static>(
+    sessions: &[PastSessionItem],
+    menu: Option<&SessionMenu>,
+    tok: &BoxxyTokens,
+    on_action: impl Fn(&mut S, PastSessionAction, &mut Tx) + Clone + 'static,
+) -> El {
+    if sessions.is_empty() {
+        return col()
+            .key("past-sessions-empty")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(10.0)
+            .px(8.0)
+            .center()
+            .child(boxxy_gpa::icon_el("boxxyclaw", 72.0, tok.sidebar_fg))
+            .child(
+                text("Conversations will appear here")
+                    .shrink()
+                    .wrap()
+                    .align(Align::Center)
+                    .font(type_scale::BODY)
+                    .color(tok.sidebar_fg.alpha(0.55)),
             );
+    }
+    col()
+        .key("past-sessions-scroll")
+        .label("Past conversations")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                // Room for the shadow of a highlighted row.
+                .pr(4.0)
+                .pb(4.0)
+                .gap(2.0)
+                .children(sessions.iter().map(|item| {
+                    let menu_open = menu.is_some_and(|m| m.session_id == item.session_id);
+                    session_row(item, menu_open, tok, on_action.clone())
+                })),
+        )
+        .boxxy_scroll_bar(&tok)
+}
 
-            let active_claim =
-                char_info.and_then(|info| claims.iter().find(|c| c.character_id == info.config.id));
-            let is_active_session = active_claim.is_some_and(|c| c.session_id == session_id);
-            let is_in_background = active_claim.is_some_and(|c| c.owner_bus_name.is_empty());
-            let is_disabled_row = active_claim.is_some() && !is_active_session;
+fn menu_button_key(session_id: &str) -> String {
+    format!("past-menu-{session_id}")
+}
 
-            let char_display = char_info.map_or_else(
-                || {
-                    if !session.character_display_name.is_empty() {
-                        prettify_character_name(&session.character_display_name)
-                    } else if !raw_agent.is_empty() {
-                        prettify_character_name(&raw_agent)
-                    } else {
-                        "AI Agent".to_string()
-                    }
-                },
-                resolve_character_display_name,
-            );
+fn session_row<S: 'static>(
+    item: &PastSessionItem,
+    menu_open: bool,
+    tok: &BoxxyTokens,
+    on_action: impl Fn(&mut S, PastSessionAction, &mut Tx) + Clone + 'static,
+) -> El {
+    let busy = matches!(item.in_use, SessionUse::Busy { .. });
+    // The open menu keeps its row highlighted.
+    let on_row = |c: Color| if menu_open { tok.accent_fg } else { c };
 
-            let age = session.updated_at.as_deref().map_or_else(
-                || "recent".to_string(),
-                |ts| format_relative_age(ts, "recent"),
-            );
+    let mut meta = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .child(round_avatar(
+            item.avatar.as_ref(),
+            &item.agent_name,
+            parse_rune_color(&item.color_hex, tok.accent),
+            AVATAR_SIZE,
+        ))
+        .child(
+            text(item.summary())
+                .shrink()
+                .truncate()
+                .font(type_scale::CAPTION)
+                .color(on_row(tok.sidebar_fg.alpha(0.55)))
+                .group_color(tok.accent_fg),
+        );
+    if item.pinned {
+        meta = meta.child(
+            boxxy_gpa::icon_el("boxxy-view-pin-symbolic", 14.0, on_row(tok.accent))
+                .group_color(tok.accent_fg),
+        );
+    }
+    if matches!(item.in_use, SessionUse::Active { .. }) {
+        meta = meta.child(
+            boxxy_gpa::icon_el("boxxy-vibe-symbolic", 14.0, on_row(tok.success_text))
+                .group_color(tok.accent_fg),
+        );
+    }
 
-            let msg_word = if session.message_count == 1 {
-                "msg"
-            } else {
-                "msgs"
-            };
-            let base_meta = format!(
-                "{} • {} {} • {}",
-                char_display, session.message_count, msg_word, age
-            );
-            let subtitle_text = if is_disabled_row && !is_active_session {
-                if is_in_background {
-                    format!("In Background • {base_meta}")
-                } else {
-                    format!("In Use • {base_meta}")
-                }
-            } else {
-                base_meta
-            };
-
-            let row = gtk::ListBoxRow::new();
-            row.add_css_class("past-session-row");
-            row.add_css_class("activatable");
-            row.set_safe_data("session_id", session_id.clone());
-            if is_disabled_row {
-                row.set_activatable(false);
-                row.set_focusable(false);
-            }
-
-            let outer_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            outer_hbox.set_margin_top(6);
-            outer_hbox.set_margin_bottom(6);
-            outer_hbox.set_margin_start(2);
-            outer_hbox.set_margin_end(2);
-            outer_hbox.set_hexpand(true);
-            if is_active_session {
-                outer_hbox.set_tooltip_text(Some(if is_in_background {
-                    "Reattach active background session"
-                } else {
-                    "Focus active session"
-                }));
-            } else if is_disabled_row {
-                outer_hbox.set_tooltip_text(Some(if is_in_background {
-                    "Character is already running in the background"
-                } else {
-                    "Character is currently in use"
-                }));
-            }
-
-            let text_vbox = gtk::Box::new(gtk::Orientation::Vertical, 4);
-            text_vbox.set_hexpand(true);
-            text_vbox.set_valign(gtk::Align::Center);
-            if is_disabled_row {
-                text_vbox.set_opacity(0.5);
-            }
-
-            let title_lbl = gtk::Label::builder()
-                .label(&title)
-                .halign(gtk::Align::Start)
-                .hexpand(true)
-                .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .build();
-            text_vbox.append(&title_lbl);
-
-            let sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            sub_hbox.set_hexpand(true);
-            sub_hbox.set_halign(gtk::Align::Fill);
-
-            let avatar = adw::Avatar::new(22, Some(&char_display), true);
-            avatar.set_valign(gtk::Align::Center);
-            if let Some(info) = char_info
-                && let Some(ref dir) = chars_dir
-                && let Some(avatar_path) =
-                    boxxy_claw_protocol::character_loader::resolve_character_avatar_path_in(
-                        dir, info,
-                    )
-                && let Some(texture) = load_cached_texture(&avatar_path)
-            {
-                avatar.set_custom_image(Some(&texture));
-            }
-            sub_hbox.append(&avatar);
-
-            let sub_lbl = gtk::Label::builder()
-                .label(&subtitle_text)
-                .css_classes(["caption", "dim-label"])
-                .halign(gtk::Align::Start)
-                .valign(gtk::Align::Center)
-                .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .build();
-            sub_hbox.append(&sub_lbl);
-            if is_pinned {
-                let pin_icon = gtk::Image::builder()
-                    .icon_name("boxxy-view-pin-symbolic")
-                    .pixel_size(14)
-                    .css_classes(["accent"])
-                    .valign(gtk::Align::Center)
-                    .build();
-                sub_hbox.append(&pin_icon);
-            }
-            if is_active_session {
-                let bolt_icon = gtk::Image::builder()
-                    .icon_name("boxxy-vibe-symbolic")
-                    .pixel_size(14)
-                    .css_classes(["success"])
-                    .valign(gtk::Align::Center)
-                    .build();
-                sub_hbox.append(&bolt_icon);
-            }
-            text_vbox.append(&sub_hbox);
-            outer_hbox.append(&text_vbox);
-
-            let options_btn = gtk::Button::builder()
-                .icon_name("view-more-symbolic")
-                .css_classes(["flat", "circular", "past-session-options-btn"])
-                .valign(gtk::Align::Center)
-                .focus_on_click(false)
-                .tooltip_text("Conversation Options")
-                .build();
-
-            let popover = gtk::Popover::builder()
-                .has_arrow(false)
-                .autohide(true)
-                .position(gtk::PositionType::Bottom)
-                .width_request(280)
-                .build();
-            popover.add_css_class("menu");
-            popover.add_css_class("past-session-popover");
-            popover.set_parent(&ctx.sessions_box);
-
-            {
-                let btn_weak = options_btn.downgrade();
-                let row_weak = row.downgrade();
-                popover.connect_visible_notify(move |pop| {
-                    let is_vis = pop.is_visible();
-                    if let Some(btn) = btn_weak.upgrade() {
-                        if is_vis {
-                            btn.add_css_class("menu-open");
-                        } else {
-                            btn.remove_css_class("menu-open");
-                        }
-                    }
-                    if let Some(r) = row_weak.upgrade() {
-                        if is_vis {
-                            r.add_css_class("menu-open");
-                        } else {
-                            r.remove_css_class("menu-open");
-                        }
-                    }
-                });
-            }
-
-            let popover_cleanup = popover.clone();
-            row.connect_destroy(move |_| {
-                if popover_cleanup.parent().is_some() {
-                    popover_cleanup.unparent();
-                }
+    let mut body = col()
+        .key(format!("past-open-{}", item.session_id))
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .pl(8.0)
+        .py(7.0)
+        .role("button")
+        .label(format!("{}, {}", item.shown_title(), item.summary()))
+        .child(
+            text(item.shown_title())
+                .shrink()
+                .truncate()
+                .font(type_scale::BODY)
+                .color(on_row(tok.sidebar_fg))
+                .group_color(tok.accent_fg),
+        )
+        .child(meta);
+    if let Some(help) = item.help() {
+        body = body.help(help);
+    }
+    if busy {
+        body = body.opacity(0.5).disabled(true);
+    } else {
+        let (on_resume, id) = (on_action.clone(), item.session_id.clone());
+        body = body
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                on_resume(s, PastSessionAction::Resume(id.clone()), tx);
             });
+    }
 
-            {
-                let pop_toggle = popover.clone();
-                let active_pop_slot = ctx.active_options_popover.clone();
-                let sessions_box_weak = ctx.sessions_box.downgrade();
-                options_btn.connect_clicked(move |btn| {
-                    if pop_toggle.is_visible() {
-                        pop_toggle.popdown();
-                    } else {
-                        if let Some(prev) = active_pop_slot.borrow_mut().replace(pop_toggle.clone())
-                            && prev != pop_toggle
-                        {
-                            prev.popdown();
-                        }
-                        if let Some(host) = sessions_box_weak.upgrade()
-                            && let Some(bounds) = btn.compute_bounds(&host)
-                        {
-                            pop_toggle.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
-                                bounds.x().round() as i32,
-                                bounds.y().round() as i32,
-                                bounds.width().round().max(1.0) as i32,
-                                bounds.height().round().max(1.0) as i32,
-                            )));
-                        }
-                        pop_toggle.popup();
+    let id = item.session_id.clone();
+    let mut dots = el()
+        .key(menu_button_key(&item.session_id))
+        .role("button")
+        .label("Conversation Options")
+        .help("Conversation Options")
+        .has_popup(HasPopup::Menu)
+        .expanded(menu_open)
+        .focusable(true)
+        .press_on_return()
+        .size(28.0, 28.0)
+        .radius(14.0)
+        .center()
+        .hover_group()
+        .hover_fill(tok.window_bg)
+        .on_press(move |s: &mut S, tx: &mut Tx| {
+            on_action(s, PastSessionAction::OpenMenu(id.clone()), tx);
+        });
+    if menu_open {
+        dots = dots.fill(tok.window_bg);
+    }
+    let dots = dots.child(
+        boxxy_gpa::icon_el(
+            "boxxy-view-more-symbolic",
+            16.0,
+            if menu_open {
+                tok.window_fg
+            } else {
+                tok.accent_fg
+            },
+        )
+        .group_color(tok.window_fg),
+    );
+
+    let shown = |rest| if menu_open { 1.0 } else { rest };
+    row()
+        .key(format!("past-sess-{}", item.session_id))
+        .w_full()
+        .pr(6.0)
+        .gap(6.0)
+        .items_center()
+        .hover_group()
+        .child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radius(10.0)
+                .fill(tok.surface_hover)
+                .border(tok.border_width, tok.ink_border)
+                .box_shadow(tok.shadow_control)
+                .group_opacity(shown(0.0), 1.0),
+        )
+        .child(body)
+        .child(el().group_opacity(shown(0.0), 1.0).child(dots))
+}
+
+/// The open conversation menu. Belongs at the window's root, so the sidebar does not clip it.
+pub(super) fn session_menu_view<S: 'static>(
+    item: &PastSessionItem,
+    menu: &SessionMenu,
+    rename: Option<&EditField<'_, S>>,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, PastSessionAction, &mut Tx) + Clone + 'static,
+) -> El {
+    let tok = boxxy_tokens(kit);
+    let active = matches!(item.in_use, SessionUse::Active { .. });
+    let press = |action: PastSessionAction| {
+        let on_action = on_action.clone();
+        move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx)
+    };
+    let id = || item.session_id.clone();
+
+    let mut list = item_menu("past-menu", "Conversation Options", kit).child(
+        menu_item(
+            "past-menu-pin",
+            MenuLead::Icon("boxxy-view-pin-symbolic"),
+            if item.pinned {
+                "Unpin Conversation"
+            } else {
+                "Pin Conversation"
+            },
+            tok.popover_fg,
+            &tok,
+        )
+        .on_press(press(PastSessionAction::SetPinned {
+            session_id: id(),
+            pinned: !item.pinned,
+        })),
+    );
+
+    if let Some(field) = rename {
+        list = list.child(rename_item(
+            RENAME,
+            item.title.trim(),
+            menu.renaming,
+            field,
+            &tok,
+            press(PastSessionAction::ToggleRename),
+        ));
+        if menu.renaming {
+            let (on_save, session_id) = (on_action.clone(), id());
+            list = list.child(rename_row(RENAME, field, kit, move |s, title, tx| {
+                let action = if title.is_empty() {
+                    PastSessionAction::CloseMenu
+                } else {
+                    PastSessionAction::Rename {
+                        session_id: session_id.clone(),
+                        title,
                     }
-                });
-            }
-
-            let menu_vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            menu_vbox.set_margin_top(4);
-            menu_vbox.set_margin_bottom(4);
-            menu_vbox.set_margin_start(4);
-            menu_vbox.set_margin_end(4);
-
-            let pin_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            pin_hbox.append(&gtk::Image::from_icon_name("boxxy-view-pin-symbolic"));
-            pin_hbox.append(
-                &gtk::Label::builder()
-                    .label(if is_pinned {
-                        "Unpin Conversation"
-                    } else {
-                        "Pin Conversation"
-                    })
-                    .halign(gtk::Align::Start)
-                    .xalign(0.0)
-                    .build(),
-            );
-            let pin_btn = gtk::Button::builder()
-                .css_classes(["flat"])
-                .child(&pin_hbox)
-                .build();
-
-            let rename_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            rename_hbox.append(&gtk::Image::from_icon_name("boxxy-document-edit-symbolic"));
-            rename_hbox.append(
-                &gtk::Label::builder()
-                    .label("Rename Conversation")
-                    .halign(gtk::Align::Start)
-                    .hexpand(true)
-                    .xalign(0.0)
-                    .build(),
-            );
-            let rename_btn = gtk::Button::builder()
-                .css_classes(["flat"])
-                .child(&rename_hbox)
-                .build();
-
-            let rename_revealer = gtk::Revealer::builder()
-                .transition_type(gtk::RevealerTransitionType::SlideDown)
-                .transition_duration(150)
-                .reveal_child(false)
-                .build();
-
-            let rename_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            rename_row.set_margin_top(2);
-            rename_row.set_margin_bottom(4);
-            rename_row.set_margin_start(4);
-            rename_row.set_margin_end(4);
-
-            let initial_title_text = session.title.clone().unwrap_or_default();
-            let rename_entry = gtk::Entry::builder()
-                .placeholder_text("Conversation name")
-                .text(initial_title_text.trim())
-                .width_chars(24)
-                .hexpand(true)
-                .build();
-            let rename_save_btn = gtk::Button::builder()
-                .icon_name("boxxy-object-select-symbolic")
-                .css_classes(["flat", "circular", "suggested-action"])
-                .valign(gtk::Align::Center)
-                .tooltip_text("Save Name")
-                .build();
-            rename_row.append(&rename_entry);
-            rename_row.append(&rename_save_btn);
-            rename_revealer.set_child(Some(&rename_row));
-
-            let del_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            del_hbox.append(&gtk::Image::from_icon_name("boxxy-user-trash-symbolic"));
-            del_hbox.append(
-                &gtk::Label::builder()
-                    .label("Delete Conversation")
-                    .halign(gtk::Align::Start)
-                    .xalign(0.0)
-                    .build(),
-            );
-            let del_btn = gtk::Button::builder()
-                .css_classes(["flat", "error"])
-                .child(&del_hbox)
-                .sensitive(!is_active_session)
-                .build();
-
-            {
-                let pop_weak = popover.downgrade();
-                let sid_pin = session_id.clone();
-                let ctx_for_pin = ctx.clone();
-                pin_btn.connect_clicked(move |_| {
-                    if let Some(p) = pop_weak.upgrade() {
-                        p.popdown();
-                    }
-                    let sid = sid_pin.clone();
-                    let next_pinned = !is_pinned;
-                    let ctx_refresh = ctx_for_pin.clone();
-                    glib::spawn_future_local(async move {
-                        let _ = boxxy_sys_utils::runtime()
-                            .spawn(async move {
-                                if let Ok(db) = boxxy_db::Db::new().await {
-                                    let store = boxxy_db::store::Store::new(db.pool());
-                                    let _ = store.set_session_pinned(&sid, next_pinned).await;
-                                }
-                            })
-                            .await;
-                        populate_past_sessions(ctx_refresh, true);
-                    });
-                });
-            }
-
-            {
-                let pop_weak = popover.downgrade();
-                let sid_del = session_id.clone();
-                let ctx_for_del = ctx.clone();
-                del_btn.connect_clicked(move |_| {
-                    if let Some(p) = pop_weak.upgrade() {
-                        p.popdown();
-                    }
-                    let sid = sid_del.clone();
-                    let ctx_refresh = ctx_for_del.clone();
-                    glib::spawn_future_local(async move {
-                        let _ = boxxy_sys_utils::runtime()
-                            .spawn(async move {
-                                if let Ok(db) = boxxy_db::Db::new().await {
-                                    let store = boxxy_db::store::Store::new(db.pool());
-                                    let _ = store.delete_session(&sid).await;
-                                }
-                            })
-                            .await;
-                        populate_past_sessions(ctx_refresh, true);
-                    });
-                });
-            }
-
-            {
-                let pop_weak = popover.downgrade();
-                let sid_rename = session_id.clone();
-                let ctx_for_rename = ctx.clone();
-                let entry_for_save = rename_entry.clone();
-                let commit_rename: Rc<dyn Fn()> = Rc::new(move || {
-                    let new_title = entry_for_save.text().trim().to_string();
-                    if let Some(p) = pop_weak.upgrade() {
-                        p.popdown();
-                    }
-                    if new_title.is_empty() {
-                        return;
-                    }
-                    let sid = sid_rename.clone();
-                    let ctx_refresh = ctx_for_rename.clone();
-                    glib::spawn_future_local(async move {
-                        let _ = boxxy_sys_utils::runtime()
-                            .spawn(async move {
-                                if let Ok(db) = boxxy_db::Db::new().await {
-                                    let store = boxxy_db::store::Store::new(db.pool());
-                                    let _ = store.rename_session_title(&sid, &new_title).await;
-                                }
-                            })
-                            .await;
-                        populate_past_sessions(ctx_refresh, true);
-                    });
-                });
-
-                let commit_enter = commit_rename.clone();
-                rename_entry.connect_activate(move |_| {
-                    commit_enter();
-                });
-                rename_save_btn.connect_clicked(move |_| {
-                    commit_rename();
-                });
-            }
-            {
-                let rev_toggle = rename_revealer.clone();
-                let entry_focus = rename_entry.clone();
-                let initial_for_toggle = initial_title_text;
-                rename_btn.connect_clicked(move |_| {
-                    let next = !rev_toggle.reveals_child();
-                    rev_toggle.set_reveal_child(next);
-                    if next {
-                        entry_focus.set_text(initial_for_toggle.trim());
-                        entry_focus.grab_focus();
-                        entry_focus.select_region(0, -1);
-                    }
-                });
-            }
-            {
-                let rev_weak = rename_revealer.downgrade();
-                popover.connect_visible_notify(move |pop| {
-                    if !pop.is_visible()
-                        && let Some(rev) = rev_weak.upgrade()
-                    {
-                        rev.set_reveal_child(false);
-                    }
-                });
-            }
-
-            menu_vbox.append(&pin_btn);
-            menu_vbox.append(&rename_btn);
-            menu_vbox.append(&rename_revealer);
-
-            if !is_active_session {
-                let current_char_id =
-                    char_info.map_or(session.character_id.as_str(), |c| c.config.id.as_str());
-                let available_others: Vec<_> =
-                    boxxy_claw_protocol::characters::find_available_characters_in(
-                        &registry, &claims, None,
-                    )
-                    .into_iter()
-                    .filter(|c| c.config.id != current_char_id)
-                    .collect();
-
-                if !available_others.is_empty() {
-                    let continue_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                    continue_hbox.append(&gtk::Image::from_icon_name("boxxy-chat-symbolic"));
-                    continue_hbox.append(
-                        &gtk::Label::builder()
-                            .label("Continue with…")
-                            .halign(gtk::Align::Start)
-                            .hexpand(true)
-                            .xalign(0.0)
-                            .build(),
-                    );
-                    let chevron = gtk::Image::from_icon_name("boxxy-down-symbolic");
-                    chevron.add_css_class("dim-label");
-                    continue_hbox.append(&chevron);
-
-                    let continue_btn = gtk::Button::builder()
-                        .css_classes(["flat"])
-                        .child(&continue_hbox)
-                        .build();
-
-                    let continue_revealer = gtk::Revealer::builder()
-                        .transition_type(gtk::RevealerTransitionType::SlideDown)
-                        .transition_duration(150)
-                        .reveal_child(false)
-                        .build();
-
-                    let chars_vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                    chars_vbox.set_margin_start(14);
-                    chars_vbox.set_margin_top(2);
-                    chars_vbox.set_margin_bottom(2);
-
-                    for alt_char in available_others {
-                        let alt_display = resolve_character_display_name(alt_char);
-
-                        let alt_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                        let alt_avatar = adw::Avatar::new(18, Some(&alt_display), true);
-                        alt_avatar.set_valign(gtk::Align::Center);
-                        if let Some(ref dir) = chars_dir
-                            && let Some(avatar_path) =
-                                boxxy_claw_protocol::character_loader::resolve_character_avatar_path_in(
-                                    dir, alt_char,
-                                )
-                            && let Some(texture) = load_cached_texture(&avatar_path)
-                        {
-                            alt_avatar.set_custom_image(Some(&texture));
-                        }
-                        alt_hbox.append(&alt_avatar);
-                        alt_hbox.append(
-                            &gtk::Label::builder()
-                                .label(&alt_display)
-                                .halign(gtk::Align::Start)
-                                .xalign(0.0)
-                                .build(),
-                        );
-
-                        let alt_btn = gtk::Button::builder()
-                            .css_classes(["flat"])
-                            .child(&alt_hbox)
-                            .build();
-
-                        let pop_weak = popover.downgrade();
-                        let sid_alt = session_id.clone();
-                        let target_cid = alt_char.config.id.clone();
-                        let cb_alt = ctx.on_resume_session.clone();
-                        alt_btn.connect_clicked(move |_| {
-                            if let Some(p) = pop_weak.upgrade() {
-                                p.popdown();
-                            }
-                            if let Some(cb) = cb_alt.borrow().as_ref().cloned() {
-                                cb(sid_alt.clone(), Some(target_cid.clone()));
-                            }
-                        });
-                        chars_vbox.append(&alt_btn);
-                    }
-
-                    continue_revealer.set_child(Some(&chars_vbox));
-
-                    {
-                        let rev_toggle = continue_revealer.clone();
-                        continue_btn.connect_clicked(move |_| {
-                            rev_toggle.set_reveal_child(!rev_toggle.reveals_child());
-                        });
-                    }
-                    {
-                        let rev_weak = continue_revealer.downgrade();
-                        popover.connect_visible_notify(move |pop| {
-                            if !pop.is_visible()
-                                && let Some(rev) = rev_weak.upgrade()
-                            {
-                                rev.set_reveal_child(false);
-                            }
-                        });
-                    }
-
-                    menu_vbox.append(&continue_btn);
-                    menu_vbox.append(&continue_revealer);
-                }
-            }
-
-            menu_vbox.append(&del_btn);
-            popover.set_child(Some(&menu_vbox));
-
-            outer_hbox.append(&options_btn);
-
-            row.set_child(Some(&outer_hbox));
-            ctx.sessions_list.append(&row);
+                };
+                on_save(s, action, tx);
+            }));
         }
+    }
+
+    if !active && !item.others.is_empty() {
+        list = list.child(
+            menu_item(
+                "past-menu-continue",
+                MenuLead::Icon("boxxy-chat-symbolic"),
+                "Continue with…",
+                tok.popover_fg,
+                &tok,
+            )
+            .expanded(menu.choosing_character)
+            .on_press(press(PastSessionAction::ToggleCharacters))
+            .child(el().grow(1.0))
+            .child(boxxy_gpa::icon_el(
+                if menu.choosing_character {
+                    "boxxy-up-symbolic"
+                } else {
+                    "boxxy-down-symbolic"
+                },
+                14.0,
+                tok.popover_fg.alpha(0.55),
+            )),
+        );
+        if menu.choosing_character {
+            let others = item.others.iter().map(|other| {
+                menu_item(
+                    &format!("past-menu-char-{}", other.id),
+                    MenuLead::Picture(round_avatar(
+                        other.avatar.as_ref(),
+                        &other.name,
+                        parse_rune_color(&other.color_hex, tok.accent),
+                        AVATAR_SIZE,
+                    )),
+                    &other.name,
+                    tok.popover_fg,
+                    &tok,
+                )
+                .on_press(press(PastSessionAction::ContinueWith {
+                    session_id: id(),
+                    character_id: other.id.clone(),
+                }))
+            });
+            list = list.child(
+                col()
+                    .key("past-menu-characters")
+                    .w_full()
+                    .shrink()
+                    .min_h(0.0)
+                    .max_h(240.0)
+                    .pl(14.0)
+                    .scroll(ScrollSpec::default())
+                    .child(col().w_full().gap(2.0).children(others))
+                    .boxxy_scroll_bar(&tok),
+            );
+        }
+    }
+
+    let delete = menu_item(
+        "past-menu-delete",
+        MenuLead::Icon("boxxy-user-trash-symbolic"),
+        "Delete Conversation",
+        tok.destructive_text,
+        &tok,
+    );
+    list = list.child(if active {
+        delete.disabled(true).opacity(0.45)
+    } else {
+        delete.on_press(press(PastSessionAction::Delete(id())))
     });
+
+    list.anchored_fit(
+        menu_button_key(&item.session_id),
+        Side::Bottom,
+        Align::Center,
+        4.0,
+    )
+    .modal_tx(true, press(PastSessionAction::CloseMenu))
 }

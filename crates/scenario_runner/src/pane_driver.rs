@@ -47,10 +47,12 @@ impl CompanionTable {
     #[must_use]
     pub fn find_by_id_or_alias(&self, key: &str) -> Option<CompanionPane> {
         let guard = self.inner.lock();
-        guard
-            .get(key)
-            .cloned()
-            .or_else(|| guard.values().find(|p| p.alias.eq_ignore_ascii_case(key)).cloned())
+        guard.get(key).cloned().or_else(|| {
+            guard
+                .values()
+                .find(|p| p.alias.eq_ignore_ascii_case(key))
+                .cloned()
+        })
     }
 
     fn insert(&self, pane: CompanionPane) {
@@ -184,7 +186,9 @@ impl PaneDriver {
 
         if !is_companion {
             let workspace = global_workspace().await;
-            workspace.register_pane_tx(pane_id.clone(), tx.clone()).await;
+            workspace
+                .register_pane_tx(pane_id.clone(), tx.clone())
+                .await;
             workspace
                 .update_pane_state(
                     pane_id.clone(),
@@ -463,7 +467,9 @@ impl PaneDriver {
     #[must_use]
     pub fn events_since(&self, index: usize) -> Vec<ClawEngineEvent> {
         let guard = self.events.lock();
-        guard.get(index..).map_or_else(Vec::new, <[ClawEngineEvent]>::to_vec)
+        guard
+            .get(index..)
+            .map_or_else(Vec::new, <[ClawEngineEvent]>::to_vec)
     }
 
     /// Advances the read cursor to the current tail of the event stream.
@@ -531,7 +537,11 @@ impl PaneDriver {
     ///
     /// # Errors
     /// Returns an error if `timeout` expires before reaching `expected`.
-    pub async fn wait_for_status(&mut self, expected: &AgentStatus, timeout: Duration) -> Result<()> {
+    pub async fn wait_for_status(
+        &mut self,
+        expected: &AgentStatus,
+        timeout: Duration,
+    ) -> Result<()> {
         self.wait_for_next(timeout, |ev| match ev {
             ClawEngineEvent::SessionStateChanged { status, .. } if status == expected => Some(()),
             _ => None,

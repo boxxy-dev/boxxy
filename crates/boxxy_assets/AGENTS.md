@@ -1,6 +1,6 @@
 # boxxy-assets
 
-Headless, synchronous asset processing crate. No GTK deps, no async — CPU-bound work belongs here. Callers wrap entry points in `tokio::task::spawn_blocking` before calling from async or GTK UI code.
+Headless, synchronous asset processing crate. No UI framework deps, no async — CPU-bound work belongs here. Callers wrap entry points in `tokio::task::spawn_blocking` before calling from async or Rune UI code.
 
 ## Module Layout
 
@@ -54,7 +54,7 @@ Future asset types (audio, icons, etc.) add a new sibling module alongside `imag
 pub fn get_user_dir() -> PathBuf         // <config_dir>/user
 pub fn get_user_avatar_path() -> PathBuf // <config_dir>/user/AVATAR.png
 ```
-Pure, infallible path resolvers that perform **zero disk I/O** (safe to call on the GTK main thread). Callers writing `AVATAR.png` create `get_user_dir()` asynchronously via `tokio::fs::create_dir_all`.
+Pure, infallible path resolvers that perform **zero disk I/O** (safe to call on the Rune UI thread). Callers writing `AVATAR.png` create `get_user_dir()` asynchronously via `tokio::fs::create_dir_all`.
 
 ## `AssetError` Variants (`error.rs`)
 - `ImageDecode(image::ImageError)` — format stream decode failure

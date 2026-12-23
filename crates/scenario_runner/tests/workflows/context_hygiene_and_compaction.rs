@@ -12,9 +12,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 #[serial(boxxy_e2e)]
 async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workflow() {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    ws.write_file("src/parser.rs", "pub fn parse_header() -> bool {\n    true\n}\n")
-        .await
-        .expect("write parser.rs");
+    ws.write_file(
+        "src/parser.rs",
+        "pub fn parse_header() -> bool {\n    true\n}\n",
+    )
+    .await
+    .expect("write parser.rs");
     let big_content = format!("// header\n{}\n", "let value = 1;\n".repeat(260));
     assert!(big_content.len() > 3_500);
     ws.write_file("src/large.rs", &big_content)
@@ -28,9 +31,12 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
         .await
         .expect("create auth dir");
     let oauth_file = auth_dir.join("chatgpt.json");
-    tokio::fs::write(&oauth_file, "{\"access_token\":\"SYNTHETIC_OAUTH_SECRET\"}\n")
-        .await
-        .expect("write synthetic oauth file");
+    tokio::fs::write(
+        &oauth_file,
+        "{\"access_token\":\"SYNTHETIC_OAUTH_SECRET\"}\n",
+    )
+    .await
+    .expect("write synthetic oauth file");
 
     let mut pane = ws.spawn_pane("pane-ctx-1", 0).await.expect("spawn pane");
     pane.wait_ready(TIMEOUT).await.expect("ready");
@@ -38,10 +44,8 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
     // --- Turn 1: Empty terminal snapshot, `@src/parser.rs` preload, blacklisted `@<auth>/chatgpt.json`,
     //             and `file_read` on `src/large.rs` (> 3,500 chars) ---
     ws.llm.push_steps([
-        MockStep::tool_call("file_read", &json!({ "path": "src/large.rs" }))
-            .with_usage(1_000, 50),
-        MockStep::text("Turn 1 complete: inspected parser and large module.")
-            .with_usage(2_000, 80),
+        MockStep::tool_call("file_read", &json!({ "path": "src/large.rs" })).with_usage(1_000, 50),
+        MockStep::text("Turn 1 complete: inspected parser and large module.").with_usage(2_000, 80),
     ]);
 
     let oauth_mention = format!("@{}", oauth_file.display());
@@ -99,8 +103,7 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
         .await;
 
     ws.llm.push_steps([
-        MockStep::tool_call("file_read", &json!({ "path": "src/parser.rs" }))
-            .with_usage(2_200, 40),
+        MockStep::tool_call("file_read", &json!({ "path": "src/parser.rs" })).with_usage(2_200, 40),
         MockStep::text("Turn 2 complete: re-read externally modified parser.rs.")
             .with_usage(2_500, 60),
     ]);

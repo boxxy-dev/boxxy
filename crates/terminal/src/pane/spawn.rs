@@ -1,486 +1,238 @@
-use super::{PaneInner, TerminalPaneComponent};
-use crate::{PaneOutput, is_flatpak};
-use boxxy_claw_protocol::{AgentStatus, ClawMessage};
-use boxxy_preferences::Settings;
-use gtk4::glib;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+//! Async PTY spawning (`F_DUPFD_CLOEXEC`) and detached-shell reattachment via `AgentManager`.
 
-#[allow(clippy::too_many_arguments)]
-fn attach_process_watchers(
-    inner_rc: &Rc<RefCell<PaneInner>>,
-    pane_id: &str,
-    exit_rx: async_channel::Receiver<i32>,
-    fg_rx: async_channel::Receiver<String>,
-    claw_sender: &async_channel::Sender<ClawMessage>,
-    is_claw_active_cell: &Rc<Cell<bool>>,
-) {
-    let inner_weak_exit = Rc::downgrade(inner_rc);
-    let id_for_exit = pane_id.to_string();
-    let active_for_exit = is_claw_active_cell.clone();
-    glib::spawn_future_local(async move {
-        if let Ok(exit_code) = exit_rx.recv().await
-            && let Some(inner) = inner_weak_exit.upgrade()
-        {
-            active_for_exit.set(false);
-            let (session_opt, hold, cb) = {
-                let mut inner_mut = inner.borrow_mut();
-                (
-                    inner_mut.mark_pty_exited(),
-                    inner_mut.hold_on_exit,
-                    inner_mut.callback.clone(),
-                )
-            };
-            let Some(session_arc) = session_opt else {
-                return;
-            };
-            let pane_id_for_rpc = id_for_exit.clone();
-            glib::spawn_future_local(async move {
-                let sid = session_arc.lock().await.take();
-                let agent = crate::get_agent().await;
-                if sid.is_some() {
-                    let _ = agent.release_holder(pane_id_for_rpc).await;
-                } else {
-                    let _ = agent.unregister_workspace_pane(pane_id_for_rpc).await;
-                }
-            });
-            if hold {
-                cb(PaneOutput::ForegroundProcessChanged(
-                    id_for_exit,
-                    String::new(),
-                ));
-            } else {
-                cb(PaneOutput::Exited(id_for_exit, exit_code));
-            }
-        }
-    });
+#![forbid(unsafe_code)]
 
-    let inner_weak_fg = Rc::downgrade(inner_rc);
-    let claw_tx = claw_sender.clone();
-    let id_for_fg = pane_id.to_string();
-    let active_for_fg = is_claw_active_cell.clone();
-    glib::spawn_future_local(async move {
-        while let Ok(process_name) = fg_rx.recv().await {
-            let Some(inner) = inner_weak_fg.upgrade() else {
-                break;
-            };
-            if active_for_fg.get() {
-                let _ = claw_tx
-                    .send(ClawMessage::ForegroundProcessChanged {
-                        process_name: process_name.clone(),
-                    })
-                    .await;
-            } else {
-                let status = if process_name.is_empty() {
-                    "Idle".to_string()
-                } else {
-                    format!("Running: {process_name}")
-                };
-                let pane_id_for_rpc = id_for_fg.clone();
-                glib::spawn_future_local(async move {
-                    let agent = crate::get_agent().await;
-                    let _ = agent
-                        .update_workspace_pane(
-                            pane_id_for_rpc,
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                            status,
-                        )
-                        .await;
-                });
-            }
+use std::os::fd::OwnedFd;
 
-            let cb = {
-                let mut inner_mut = inner.borrow_mut();
-                let new_fg = (!process_name.is_empty()).then(|| process_name.clone());
-                if new_fg.is_none() && inner_mut.foreground_process.is_some() {
-                    inner_mut.last_title = None;
-                }
-                inner_mut.foreground_process = new_fg;
-                inner_mut.callback.clone()
-            };
-            cb(PaneOutput::ForegroundProcessChanged(
-                id_for_fg.clone(),
-                process_name,
-            ));
-        }
-    });
+use anyhow::{Context, Result};
+use boxxy_agent::ipc::pty::SpawnOptions;
+use boxxy_claw_protocol::ClawMessage;
+use boxxy_settings::Settings;
+use boxxy_vte::engine::event::Event as VteEvent;
+use boxxy_vte::terminal::{RuneWaker, TerminalBackend};
+
+use crate::agent_manager::{AgentManager, SubscriptionGuard};
+
+/// Result of spawning or reattaching a PTY through `boxxy-agent`.
+pub struct SpawnedPty {
+    pub pid: u32,
+    pub backend: TerminalBackend,
+    pub vte_rx: async_channel::Receiver<VteEvent>,
+    pub exit_rx: async_channel::Receiver<i32>,
+    pub fg_rx: async_channel::Receiver<String>,
+    pub subscriptions: Vec<SubscriptionGuard>,
+    pub reattached_claw_session: Option<String>,
+    /// Folder of a reattached shell, which may have changed while it was detached.
+    pub cwd: Option<String>,
+    /// The program that a reattached shell is running, if any.
+    pub foreground: Option<String>,
 }
 
-impl TerminalPaneComponent {
-    pub fn spawn(&self) {
-        let inner_rc = self.inner.clone();
-        let id = self.id();
-        let claw_sender = self.claw_sender.clone();
-        let is_claw_active_cell = self.is_claw_active.clone();
-        let session_status_cell = self.session_status.clone();
-        let is_pinned_cell = self.is_pinned.clone();
-        let is_web_search_cell = self.is_web_search.clone();
-        let is_vibe_cell = self.is_vibe.clone();
-        let pane_for_reattach = self.clone();
-        let agent_name_reattach = self.agent_name.clone();
+/// Duplicates a PTY master FD safely with `F_DUPFD_CLOEXEC` (via `std::os::fd::OwnedFd::try_clone`)
+/// so the UI's `TerminalBackend` and `AgentManager::spawn_process` each own an independent handle.
+pub fn clone_pty_master_fd(master_fd: &OwnedFd) -> Result<OwnedFd> {
+    master_fd
+        .try_clone()
+        .context("Failed to duplicate PTY master FD with F_DUPFD_CLOEXEC")
+}
 
-        glib::spawn_future_local(async move {
-            let (reattach_pid, command_override, layout_tag, settings, working_dir) = {
-                let mut inner = inner_rc.borrow_mut();
-                let settings = inner
-                    .current_settings
-                    .clone()
-                    .unwrap_or_else(|| (*Settings::load()).clone());
-                (
-                    inner.reattach_pid.take(),
-                    inner.command_override.take(),
-                    inner.layout_tag.clone(),
-                    settings,
-                    inner.working_dir.clone(),
-                )
-            };
-
-            let agent = crate::get_agent().await;
-
-            // Reattach path: restore buffered output and attach existing PTY master FD.
-            if let Some(pid) = reattach_pid {
-                match agent.reattach(pid).await {
-                    Ok((replay_bytes, master_fd)) => {
-                        inner_rc.borrow_mut().pid = Some(pid);
-                        let _ = agent.set_pane_id(pid, layout_tag).await;
-
-                        // Rebind any backgrounded ClawSession associated with this detached PTY.
-                        let (event_tx, session_id_ref, claw_sub_ref) = {
-                            let inner = inner_rc.borrow();
-                            (
-                                inner.claw_event_tx.clone(),
-                                inner.session_id.clone(),
-                                inner.claw_subscription.clone(),
-                            )
-                        };
-                        if let Ok(Some((sid, sub_guard))) = agent
-                            .reattach_holder_by_pid_with_sender(pid, id.clone(), event_tx)
-                            .await
-                        {
-                            let (pop, msg_bar) = pane_for_reattach.ensure_claw_ui_mounted();
-                            *claw_sub_ref.lock() = Some(sub_guard);
-                            *session_id_ref.lock().await = Some(sid);
-                            is_claw_active_cell.set(true);
-                            *session_status_cell.borrow_mut() = AgentStatus::Waiting;
-                            msg_bar.update_ui(
-                                AgentStatus::Waiting,
-                                is_pinned_cell.get(),
-                                is_web_search_cell.get(),
-                                is_vibe_cell.get(),
-                            );
-                            {
-                                let inner = inner_rc.borrow();
-                                if let Some(ind) = &inner.claw_indicator {
-                                    ind.set_visible(true);
-                                }
-                                (inner.callback)(PaneOutput::ClawStateChanged(
-                                    id.clone(),
-                                    true,
-                                    false,
-                                ));
-                            }
-                            let aname = agent_name_reattach.clone();
-                            glib::timeout_add_local_once(
-                                std::time::Duration::from_millis(60),
-                                move || {
-                                    let name = aname.borrow().clone();
-                                    if !name.is_empty() && !pop.is_visible() {
-                                        pop.show_chat_only(&name);
-                                    }
-                                },
-                            );
-                        }
-
-                        let has_osc_title = replay_bytes
-                            .windows(4)
-                            .any(|w| w == b"\x1b]0;" || w == b"\x1b]2;");
-
-                        inner_rc
-                            .borrow()
-                            .terminal
-                            .attach_pty_with_replay(master_fd, replay_bytes);
-
-                        if let Ok(cwd) = agent.get_cwd(pid).await
-                            && !cwd.is_empty()
-                        {
-                            let cb = {
-                                let mut inner = inner_rc.borrow_mut();
-                                inner.working_dir = Some(cwd.clone());
-                                if let Some(ref mb) = inner.msg_bar {
-                                    mb.set_working_dir(Some(cwd.clone()));
-                                }
-                                inner.callback.clone()
-                            };
-                            cb(PaneOutput::DirectoryChanged(id.clone(), cwd.clone()));
-
-                            if !has_osc_title {
-                                let pretty_cwd = if let Ok(home) = std::env::var("HOME")
-                                    && !home.is_empty()
-                                    && cwd.starts_with(&home)
-                                {
-                                    format!("~{}", &cwd[home.len()..])
-                                } else {
-                                    cwd.clone()
-                                };
-                                inner_rc.borrow_mut().last_title = Some(pretty_cwd.clone());
-                                cb(PaneOutput::TitleChanged(id.clone(), pretty_cwd));
-                            }
-                            let _ = agent
-                                .update_workspace_pane(
-                                    id.clone(),
-                                    cwd,
-                                    String::new(),
-                                    String::new(),
-                                    String::new(),
-                                )
-                                .await;
-                        } else {
-                            let _ = agent
-                                .update_workspace_pane(
-                                    id.clone(),
-                                    working_dir.unwrap_or_default(),
-                                    String::new(),
-                                    String::new(),
-                                    String::new(),
-                                )
-                                .await;
-                        }
-
-                        let (exit_rx, exit_guard) = agent.subscribe_process_exit(pid).await;
-                        let (fg_rx, fg_guard) = agent.subscribe_foreground_process(pid);
-                        {
-                            let mut inner = inner_rc.borrow_mut();
-                            inner.process_subscriptions.push(exit_guard);
-                            inner.process_subscriptions.push(fg_guard);
-                        }
-
-                        attach_process_watchers(
-                            &inner_rc,
-                            &id,
-                            exit_rx,
-                            fg_rx,
-                            &claw_sender,
-                            &is_claw_active_cell,
-                        );
-
-                        let (_, fg_res) = tokio::join!(
-                            agent.set_foreground_tracking(pid, true),
-                            agent.get_foreground_process(pid),
-                        );
-                        if let Ok(proc_name) = fg_res
-                            && !proc_name.is_empty()
-                        {
-                            let cb = {
-                                let mut inner = inner_rc.borrow_mut();
-                                inner.foreground_process = Some(proc_name.clone());
-                                inner.callback.clone()
-                            };
-                            cb(PaneOutput::ForegroundProcessChanged(
-                                id.clone(),
-                                proc_name.clone(),
-                            ));
-                            if is_claw_active_cell.get() {
-                                let _ = claw_sender
-                                    .send(ClawMessage::ForegroundProcessChanged {
-                                        process_name: proc_name,
-                                    })
-                                    .await;
-                            } else {
-                                let _ = agent
-                                    .update_workspace_pane(
-                                        id,
-                                        String::new(),
-                                        String::new(),
-                                        String::new(),
-                                        format!("Running: {proc_name}"),
-                                    )
-                                    .await;
-                            }
-                        }
-                        return;
-                    }
-                    Err(e) => {
-                        log::warn!(
-                            "Failed to reattach to detached pid={pid}: {e:#}; spawning fresh shell"
-                        );
-                    }
-                }
-            }
-
-            let (shell_res, pty_res) =
-                tokio::join!(agent.get_preferred_shell(), agent.create_pty());
-
-            let shell = match shell_res {
-                Ok(s) => s,
-                Err(e) => {
-                    log::warn!("get_preferred_shell failed: {e:#}, falling back");
-                    crate::get_host_shell()
-                }
-            };
-
-            let cmd = if let Some(cli_argv) = command_override.filter(|v| !v.is_empty()) {
-                // If `-e` received a single shell-like string containing whitespace (e.g.
-                // `-e "cargo test && echo done"`) and no literal file with that name exists,
-                // evaluate it via `$SHELL -c`; otherwise execute `argv` directly.
-                if cli_argv.len() == 1
-                    && cli_argv[0].chars().any(char::is_whitespace)
-                    && !std::path::Path::new(&cli_argv[0]).is_file()
-                {
-                    vec![shell, "-c".into(), cli_argv[0].clone()]
-                } else {
-                    cli_argv
-                }
-            } else if settings.use_custom_command && !settings.custom_command.trim().is_empty() {
-                match glib::shell_parse_argv(&settings.custom_command) {
-                    Ok(argv) if !argv.is_empty() => argv
-                        .into_iter()
-                        .map(|os| os.to_string_lossy().into_owned())
-                        .collect(),
-                    _ => vec![
-                        "/bin/sh".into(),
-                        "-c".into(),
-                        settings.custom_command.clone(),
-                    ],
-                }
-            } else {
-                let mut c = vec![shell];
-                if settings.login_shell {
-                    c.push("--login".into());
-                }
-                c
-            };
-
-            match pty_res {
-                Ok(master_fd) => {
-                    // Safe FD duplication via `F_DUPFD_CLOEXEC` (replaces raw unchecked `libc::dup`).
-                    let master_fd_for_agent =
-                        match std::os::fd::AsFd::as_fd(&master_fd).try_clone_to_owned() {
-                            Ok(cloned) => zbus::OwnedFd::from(cloned),
-                            Err(e) => {
-                                log::error!("Failed to clone PTY master FD: {e}");
-                                return;
-                            }
-                        };
-
-                    let mut env: Vec<(String, String)> = if is_flatpak() {
-                        Vec::new()
-                    } else {
-                        std::env::vars().collect()
-                    };
-                    env.push(("TERM".to_string(), "xterm-256color".to_string()));
-                    env.push(("COLORTERM".to_string(), "truecolor".to_string()));
-                    env.push(("TERM_PROGRAM".to_string(), "Boxxy".to_string()));
-                    env.push((
-                        "TERM_PROGRAM_VERSION".to_string(),
-                        env!("CARGO_PKG_VERSION").to_string(),
-                    ));
-
-                    let (cols, rows) = {
-                        let inner = inner_rc.borrow();
-                        let c = if inner.n_columns > 0 {
-                            inner.n_columns as u16
-                        } else {
-                            80
-                        };
-                        let r = if inner.n_rows > 0 {
-                            inner.n_rows as u16
-                        } else {
-                            24
-                        };
-                        (c, r)
-                    };
-
-                    let initial_cwd = working_dir.unwrap_or_default();
-                    let options = boxxy_agent::ipc::pty::SpawnOptions {
-                        cwd: initial_cwd.clone(),
-                        argv: cmd,
-                        env,
-                        cols,
-                        rows,
-                        pane_id: id.clone(),
-                    };
-
-                    match agent.spawn_process(master_fd_for_agent, options).await {
-                        Ok(pid) => {
-                            {
-                                let mut inner = inner_rc.borrow_mut();
-                                inner.pid = Some(pid);
-                                inner.terminal.attach_pty(master_fd);
-                            }
-
-                            let effective_cwd = if !initial_cwd.is_empty() {
-                                initial_cwd
-                            } else {
-                                agent
-                                    .get_cwd(pid)
-                                    .await
-                                    .ok()
-                                    .filter(|c| !c.is_empty())
-                                    .or_else(|| std::env::var("HOME").ok())
-                                    .unwrap_or_default()
-                            };
-                            {
-                                let mut inner = inner_rc.borrow_mut();
-                                if inner.working_dir.is_none() && !effective_cwd.is_empty() {
-                                    inner.working_dir = Some(effective_cwd.clone());
-                                    if let Some(ref mb) = inner.msg_bar {
-                                        mb.set_working_dir(Some(effective_cwd.clone()));
-                                    }
-                                }
-                            }
-                            if !effective_cwd.is_empty() {
-                                let cb = inner_rc.borrow().callback.clone();
-                                cb(PaneOutput::DirectoryChanged(
-                                    id.clone(),
-                                    effective_cwd.clone(),
-                                ));
-                            }
-                            let _ = tokio::join!(
-                                agent.set_pane_id(pid, layout_tag),
-                                agent.update_workspace_pane(
-                                    id.clone(),
-                                    effective_cwd,
-                                    String::new(),
-                                    String::new(),
-                                    String::new(),
-                                ),
-                            );
-
-                            let (exit_rx, exit_guard) = agent.subscribe_process_exit(pid).await;
-                            let (fg_rx, fg_guard) = agent.subscribe_foreground_process(pid);
-                            {
-                                let mut inner = inner_rc.borrow_mut();
-                                inner.process_subscriptions.push(exit_guard);
-                                inner.process_subscriptions.push(fg_guard);
-                            }
-
-                            attach_process_watchers(
-                                &inner_rc,
-                                &id,
-                                exit_rx,
-                                fg_rx,
-                                &claw_sender,
-                                &is_claw_active_cell,
-                            );
-
-                            let _ = agent.set_foreground_tracking(pid, true).await;
-                        }
-                        Err(e) => {
-                            log::error!("Failed to spawn process via agent: {e:#}");
-                            let msg =
-                                format!("\x1b[1;31mFailed to execute command:\x1b[0m {e}\r\n");
-                            let mut inner = inner_rc.borrow_mut();
-                            inner.hold_on_exit = true;
-                            inner
-                                .terminal
-                                .attach_pty_with_replay(master_fd, msg.into_bytes());
-                        }
-                    }
-                }
-                Err(e) => log::error!("Failed to create PTY via agent: {e:#}"),
-            }
-        });
+/// What a new pane runs: `command`, else the user's custom command, else `shell`.
+#[must_use]
+pub fn pane_argv(command: Option<Vec<String>>, settings: &Settings, shell: String) -> Vec<String> {
+    if let Some(argv) = command.filter(|argv| !argv.is_empty()) {
+        // One argument with spaces, like `-e "cargo test && echo done"`, is a line for the shell.
+        let is_line = argv.len() == 1
+            && argv[0].contains(char::is_whitespace)
+            && !std::path::Path::new(&argv[0]).is_file();
+        return if is_line {
+            vec![shell, "-c".to_string(), argv[0].clone()]
+        } else {
+            argv
+        };
     }
+    let custom = settings.custom_command.trim();
+    if settings.use_custom_command && !custom.is_empty() {
+        return shlex::split(custom)
+            .filter(|argv| !argv.is_empty())
+            .unwrap_or_else(|| vec!["/bin/sh".to_string(), "-c".to_string(), custom.to_string()]);
+    }
+    if settings.login_shell {
+        vec![shell, "-l".to_string()]
+    } else {
+        vec![shell]
+    }
+}
+
+/// Spawns a fresh host PTY via `AgentManager` at default `80×24` dimensions and attaches a lock-free [`TerminalBackend`].
+pub async fn spawn_new_pty(
+    agent: &AgentManager,
+    pane_id: String,
+    layout_tag: String,
+    working_dir: Option<String>,
+    command_override: Option<Vec<String>>,
+    settings: &Settings,
+    waker: Option<RuneWaker>,
+) -> Result<SpawnedPty> {
+    spawn_new_pty_with_size(
+        agent,
+        pane_id,
+        layout_tag,
+        working_dir,
+        command_override,
+        settings,
+        waker,
+        80,
+        24,
+    )
+    .await
+}
+
+/// Spawns a fresh host PTY via `AgentManager` with explicit initial `(cols, rows)` dimensions
+/// and attaches a lock-free [`TerminalBackend`].
+#[allow(clippy::too_many_arguments)]
+pub async fn spawn_new_pty_with_size(
+    agent: &AgentManager,
+    pane_id: String,
+    layout_tag: String,
+    working_dir: Option<String>,
+    command_override: Option<Vec<String>>,
+    settings: &Settings,
+    waker: Option<RuneWaker>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedPty> {
+    let master_fd = agent.create_pty().await?;
+    let std_fd: OwnedFd = OwnedFd::from(master_fd);
+    let backend_fd = clone_pty_master_fd(&std_fd)?;
+
+    let shell = match agent.get_preferred_shell().await {
+        Ok(s) if !s.is_empty() => s,
+        _ => crate::get_host_shell(),
+    };
+
+    let argv = pane_argv(command_override, settings, shell);
+    let program = argv[0].clone();
+
+    let options = SpawnOptions {
+        cwd: working_dir.unwrap_or_default(),
+        argv,
+        env: Vec::new(),
+        cols: cols.max(2),
+        rows: rows.max(1),
+        pane_id,
+    };
+
+    let pid = agent
+        .spawn_process(zbus::OwnedFd::from(std_fd), options)
+        .await
+        .with_context(|| format!("Failed to spawn host process '{program}'"))?;
+
+    let (vte_tx, vte_rx) = async_channel::unbounded();
+    let backend = TerminalBackend::from_fd_with_waker(vte_tx, backend_fd, waker);
+    let (exit_rx, exit_guard) = agent.subscribe_process_exit(pid).await;
+    let (fg_rx, fg_guard) = agent.subscribe_foreground_process(pid);
+    // The pane id given above stays the session's owner; a layout tag only groups its tab.
+    let _ = agent.set_pane_id(pid, layout_tag).await;
+    let _ = agent.set_foreground_tracking(pid, true).await;
+
+    Ok(SpawnedPty {
+        pid,
+        backend,
+        vte_rx,
+        exit_rx,
+        fg_rx,
+        subscriptions: vec![exit_guard, fg_guard],
+        reattached_claw_session: None,
+        cwd: None,
+        foreground: None,
+    })
+}
+
+/// Reattaches a detached background PTY session by `pid`, replaying its ring buffer
+/// before live bytes arrive and rebinding any associated Claw session.
+pub async fn reattach_detached_pty(
+    agent: &AgentManager,
+    pid: u32,
+    pane_id: String,
+    layout_tag: String,
+    claw_event_tx: async_channel::Sender<boxxy_claw_protocol::ClawEngineEvent>,
+    waker: Option<RuneWaker>,
+) -> Result<SpawnedPty> {
+    let (replay_bytes, master_fd) = agent.reattach(pid).await?;
+    let _ = agent.set_pane_id(pid, layout_tag).await;
+
+    let mut subscriptions = Vec::new();
+    let reattached_claw_session = match agent
+        .reattach_holder_by_pid_with_sender(pid, pane_id.clone(), claw_event_tx)
+        .await
+    {
+        Ok(Some((sid, sub_guard))) => {
+            subscriptions.push(sub_guard);
+            Some(sid)
+        }
+        _ => None,
+    };
+
+    let cwd = agent.get_cwd(pid).await.ok().filter(|c| !c.is_empty());
+    let _ = agent
+        .update_workspace_pane(
+            pane_id,
+            cwd.clone().unwrap_or_default(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
+        .await;
+
+    let (vte_tx, vte_rx) = async_channel::unbounded();
+    let backend = TerminalBackend::from_fd_with_replay_and_waker(
+        vte_tx,
+        OwnedFd::from(master_fd),
+        replay_bytes,
+        waker,
+    );
+    let (exit_rx, exit_guard) = agent.subscribe_process_exit(pid).await;
+    let (fg_rx, fg_guard) = agent.subscribe_foreground_process(pid);
+    subscriptions.push(exit_guard);
+    subscriptions.push(fg_guard);
+    // Tracking only reports changes, and may have stayed on while the shell was detached.
+    let _ = agent.set_foreground_tracking(pid, true).await;
+    let foreground = agent.get_foreground_process(pid).await.ok();
+    let foreground = foreground.filter(|p| !p.trim().is_empty());
+
+    Ok(SpawnedPty {
+        pid,
+        backend,
+        vte_rx,
+        exit_rx,
+        fg_rx,
+        subscriptions,
+        reattached_claw_session,
+        cwd,
+        foreground,
+    })
+}
+
+/// Forwards an `OSC 133;D` command completion into the active Claw session or
+/// daemon workspace registry.
+pub async fn bridge_osc133_command_finished(
+    agent: &AgentManager,
+    pane_id: String,
+    exit_code: i32,
+    snapshot: String,
+    cwd: String,
+    claw_tx: Option<&async_channel::Sender<ClawMessage>>,
+) {
+    if let Some(tx) = claw_tx {
+        let _ = tx
+            .send(ClawMessage::CommandFinished {
+                exit_code,
+                snapshot: snapshot.clone(),
+                cwd: cwd.clone(),
+            })
+            .await;
+    }
+    let _ = agent
+        .notify_pane_command_finished(pane_id, exit_code, snapshot, cwd)
+        .await;
 }

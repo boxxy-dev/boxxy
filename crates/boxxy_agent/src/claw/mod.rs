@@ -388,13 +388,10 @@ mod tests {
             "set -e; sleep 0.35; echo 'post-window stderr log' >&2; printf 'ok' > '{}'",
             marker.display()
         );
-        let pid = ClawEnvironment::spawn_detached(
-            &sub,
-            cmd,
-            tmp.path().to_string_lossy().into_owned(),
-        )
-        .await
-        .expect("spawn_detached should succeed");
+        let pid =
+            ClawEnvironment::spawn_detached(&sub, cmd, tmp.path().to_string_lossy().into_owned())
+                .await
+                .expect("spawn_detached should succeed");
         assert!(pid > 0);
 
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;

@@ -3,19 +3,20 @@ pub mod image;
 pub mod orchestration;
 pub mod scrollback;
 pub mod skills;
+pub mod sys_shell;
 pub mod tasks;
 pub mod terminal;
 pub mod workspace;
 
+use crate::engine::ClawEngineEvent;
 use crate::engine::session::SessionState;
-use crate::engine::{ClawEngineEvent, ClawEnvironment};
 use boxxy_core_toolbox::{ApprovalHandler, ApprovalOutcome};
-use rig::tool::{Tool, ToolContext};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use boxxy_db::Db;
+pub use sys_shell::{SysShellArgs, SysShellOutput, SysShellTool};
 
 #[derive(Clone)]
 pub struct ClawApprovalHandler {
@@ -74,7 +75,7 @@ impl ApprovalHandler for ClawApprovalHandler {
             return ApprovalOutcome::Rejected;
         }
 
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let auto_approve = vibe_enabled
             && crate::engine::vibe_guard::is_safe_vibe_path(
                 &path,
@@ -265,7 +266,7 @@ impl ApprovalHandler for ClawApprovalHandler {
             let mut state = self.state.lock().await;
             state.pending_background_reply = Some(tx);
             state.pending_proposal_summary =
-                Some(format!("run_background_command `{command}` ({explanation})"));
+                Some(format!("background command `{command}` ({explanation})"));
         }
 
         let event = ClawEngineEvent::ProposeBackgroundCommand {
@@ -471,16 +472,14 @@ impl ApprovalHandler for ClawApprovalHandler {
     ) {
         const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
         let mut state = self.state.lock().await;
-        state.read_file_hashes.insert(path.clone(), new_content_hash);
+        state
+            .read_file_hashes
+            .insert(path.clone(), new_content_hash);
 
         // Only capture the pre-turn state of `path` the first time it is modified in a turn
         // so multiple edits to the same file within one turn roll back all the way to the
         // pre-turn baseline on `/undo`.
-        if !state
-            .current_turn_snapshots
-            .iter()
-            .any(|(p, _)| p == &path)
-        {
+        if !state.current_turn_snapshots.iter().any(|(p, _)| p == &path) {
             let current_bytes: usize = state
                 .current_turn_snapshots
                 .iter()
@@ -536,125 +535,15 @@ impl boxxy_mcp::rig_bridge::tool::McpToolObserver for ClawApprovalHandler {
     }
 }
 
-#[derive(Deserialize)]
-pub struct SysShellArgs {
-    pub command: String,
-    pub timeout_secs: Option<u64>,
-}
-
-#[derive(Serialize)]
-pub struct SysShellOutput {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: i32,
-}
-
-/// Tool for executing host-level commands via `boxxy-agent` IPC
-pub struct SysShellTool {
-    pub env: Arc<dyn ClawEnvironment>,
-    pub current_dir: String,
-    pub approval: Arc<ClawApprovalHandler>,
-}
-
-impl Tool for SysShellTool {
-    const NAME: &'static str = "sys_shell_exec";
-
-    type Error = std::io::Error;
-    type Args = SysShellArgs;
-    type Output = SysShellOutput;
-
-    fn description(&self) -> String {
-        "Execute non-interactive bash commands in the background on the host system (default 120s timeout, up to 180s) to inspect, build, or test (e.g. `git status`, `git diff`, `cargo check`, `cargo test`, `pytest`) without polluting the user's interactive terminal. Prefer structured tools (`file_read`, `replace_in_file`, `grep_search`, `glob_search`, `list_processes`, `get_system_info`) when possible, and only resort to `sys_shell_exec` when no structured tool provides the needed detail. DO NOT use interactive commands (like `top` without `-b`, `less`, `vim`) or long-running servers (use `run_background_command` instead).".to_string()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The exact bash command to execute."
-                },
-                "timeout_secs": {
-                    "type": "integer",
-                    "description": "Optional timeout in seconds (default: 120, max: 180)."
-                }
-            },
-            "required": ["command"]
-        })
-    }
-
-    async fn call(
-        &self,
-        _context: &mut ToolContext,
-        args: Self::Args,
-    ) -> Result<Self::Output, Self::Error> {
-        let timeout_secs = args.timeout_secs.unwrap_or(120).clamp(5, 180);
-        self.approval
-            .report_tool_started(Self::NAME.to_string())
-            .await;
-        boxxy_telemetry::track_tool_use(Self::NAME).await;
-        let base_dir = self
-            .approval
-            .current_dir()
-            .await
-            .unwrap_or_else(|| self.current_dir.clone());
-        let command = if base_dir.is_empty() {
-            args.command
-        } else {
-            format!(
-                "cd '{}' && {}",
-                base_dir.replace('\'', "'\\''"),
-                args.command
-            )
-        };
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(timeout_secs),
-            self.env.exec_shell(command),
-        )
-        .await
-        {
-            Ok(Ok((exit_code, stdout, stderr))) => {
-                let out = SysShellOutput {
-                    stdout,
-                    stderr,
-                    exit_code,
-                };
-                self.approval
-                    .report_tool_result(
-                        Self::NAME.to_string(),
-                        serde_json::to_string(&out).unwrap_or_default(),
-                    )
-                    .await;
-                Ok(out)
-            }
-            Ok(Err(e)) => Err(std::io::Error::other(format!("Environment Error: {e}"))),
-            Err(_) => {
-                let out = SysShellOutput {
-                    stdout: String::new(),
-                    stderr: format!(
-                        "[ERROR: Command timed out after {timeout_secs} seconds. Pass a higher `timeout_secs` (up to 180) or narrow the test/build target.]"
-                    ),
-                    exit_code: 124,
-                };
-                self.approval
-                    .report_tool_result(
-                        Self::NAME.to_string(),
-                        serde_json::to_string(&out).unwrap_or_default(),
-                    )
-                    .await;
-                Ok(out)
-            }
-        }
-    }
-}
 pub mod set_state;
 pub mod summon_headless;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ClawEnvironment;
     use crate::engine::session::ClawSession;
+    use rig::tool::{Tool, ToolContext};
 
     struct CaptureCmdEnv {
         commands: std::sync::Mutex<Vec<String>>,
@@ -720,7 +609,8 @@ mod tests {
         tool.call(
             &mut ctx,
             SysShellArgs {
-                command: "cargo check".to_string(),
+                command: "git status".to_string(),
+                explanation: String::new(),
                 timeout_secs: None,
             },
         )
@@ -732,7 +622,8 @@ mod tests {
         tool.call(
             &mut ctx,
             SysShellArgs {
-                command: "cargo test".to_string(),
+                command: "git diff".to_string(),
+                explanation: String::new(),
                 timeout_secs: Some(60),
             },
         )
@@ -743,10 +634,70 @@ mod tests {
         assert_eq!(
             recorded,
             vec![
-                "cd '/turn1/dir' && cargo check".to_string(),
-                "cd '/turn2/new_dir' && cargo test".to_string(),
+                "cd '/turn1/dir' && git status".to_string(),
+                "cd '/turn2/new_dir' && git diff".to_string(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn commands_that_change_things_wait_for_approval() {
+        let (session, _tx, _rx) = ClawSession::new("pane_ask".to_string());
+        let state = session.state.clone();
+        let (tx_ui, rx_ui) = async_channel::unbounded();
+        let env = Arc::new(CaptureCmdEnv {
+            commands: std::sync::Mutex::new(Vec::new()),
+        });
+        let tool = SysShellTool {
+            env: env.clone(),
+            current_dir: String::new(),
+            approval: Arc::new(ClawApprovalHandler {
+                tx_ui,
+                state: state.clone(),
+                db: Arc::new(Mutex::new(None)),
+                session_id: session.session_id.clone(),
+                pane_id: "pane_ask".to_string(),
+            }),
+        };
+        let run = || SysShellArgs {
+            command: "make install".to_string(),
+            explanation: "Installs it.".to_string(),
+            timeout_secs: None,
+        };
+        let ran = || env.commands.lock().unwrap().len();
+
+        for approved in [false, true] {
+            let answer = async {
+                loop {
+                    if let ClawEngineEvent::ProposeBackgroundCommand { command, .. } =
+                        rx_ui.recv().await.unwrap()
+                    {
+                        assert_eq!(command, "make install");
+                        assert_eq!(ran(), 0);
+                        break;
+                    }
+                }
+                let reply = state.lock().await.pending_background_reply.take().unwrap();
+                let _ = reply.send(if approved {
+                    ApprovalOutcome::Approved
+                } else {
+                    ApprovalOutcome::Rejected
+                });
+            };
+            let mut ctx = ToolContext::default();
+            let (out, ()) = tokio::join!(tool.call(&mut ctx, run()), answer);
+            let out = out.unwrap();
+            assert_eq!(out.stderr.contains("[USER_EXPLICIT_REJECT]"), !approved);
+            assert_eq!(ran(), usize::from(approved));
+        }
+
+        // Nobody could answer a worker without a pane.
+        state.lock().await.is_headless = true;
+        let mut ctx = ToolContext::default();
+        let out = tool.call(&mut ctx, run()).await.unwrap();
+        assert_eq!(out.exit_code, 126);
+        assert!(!out.stderr.contains("[USER_EXPLICIT_REJECT]"));
+        assert_eq!(ran(), 1);
     }
 
     #[tokio::test]

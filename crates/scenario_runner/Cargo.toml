@@ -19,8 +19,8 @@ boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-core-toolbox = { path = "../core_toolbox" }
 boxxy-db = { path = "../db" }
 boxxy-mcp = { path = "../boxxy_mcp" }
-boxxy-model-selection.workspace = true
-boxxy-preferences = { path = "../preferences" }
+boxxy-models.workspace = true
+boxxy-settings.workspace = true
 boxxy-sys-utils.workspace = true
 env_logger.workspace = true
 libc.workspace = true
@@ -35,6 +35,17 @@ uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+boxxy-claw-ui.workspace = true
+boxxy-claw-widget.workspace = true
 boxxy-cli.workspace = true
+boxxy-command-palette.workspace = true
+boxxy-preferences.workspace = true
+boxxy-shaders.workspace = true
+boxxy-store.workspace = true
+boxxy-terminal.workspace = true
+boxxy-themes.workspace = true
+boxxy-window.workspace = true
 image.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
 serial_test.workspace = true

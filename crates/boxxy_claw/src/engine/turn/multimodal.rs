@@ -49,9 +49,7 @@ pub(crate) fn validate_base64_image(
     } else {
         base64::engine::general_purpose::STANDARD
             .decode(clean.as_bytes())
-            .or_else(|_| {
-                base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean.as_bytes())
-            })
+            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean.as_bytes()))
             .ok()?
     };
 
@@ -73,12 +71,9 @@ fn is_valid_at_mention_boundary(line: &str, byte_start: usize, byte_end: usize) 
     let before_ok = if byte_start == 0 {
         true
     } else {
-        line[..byte_start]
-            .chars()
-            .next_back()
-            .is_none_or(|c| {
-                c.is_whitespace() || matches!(c, '(' | '[' | ']' | '{' | '}' | '"' | '\'' | ',' | ';')
-            })
+        line[..byte_start].chars().next_back().is_none_or(|c| {
+            c.is_whitespace() || matches!(c, '(' | '[' | ']' | '{' | '}' | '"' | '\'' | ',' | ';')
+        })
     };
     if !before_ok {
         return false;
@@ -91,16 +86,20 @@ fn is_valid_at_mention_boundary(line: &str, byte_start: usize, byte_end: usize) 
     let Some(next_ch) = rest.chars().next() else {
         return true;
     };
-    if next_ch.is_whitespace() || matches!(next_ch, ',' | ';' | '!' | '?' | ')' | ']' | '}' | '"' | '\'') {
+    if next_ch.is_whitespace()
+        || matches!(
+            next_ch,
+            ',' | ';' | '!' | '?' | ')' | ']' | '}' | '"' | '\''
+        )
+    {
         return true;
     }
     if next_ch == '.' {
         let after_dot = &rest[1..];
         return after_dot.is_empty()
-            || after_dot
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_whitespace() || matches!(c, ',' | ';' | '!' | '?' | ')' | ']' | '}'));
+            || after_dot.chars().next().is_some_and(|c| {
+                c.is_whitespace() || matches!(c, ',' | ';' | '!' | '?' | ')' | ']' | '}')
+            });
     }
     false
 }
@@ -227,7 +226,10 @@ pub(crate) fn merge_and_order_turn_images(
 
     for (idx, b64) in extra_images.into_iter().enumerate() {
         let m = extra_meta.get(idx).cloned().unwrap_or_default();
-        if let Some(existing) = pairs.iter_mut().find(|(existing_b64, _)| *existing_b64 == b64) {
+        if let Some(existing) = pairs
+            .iter_mut()
+            .find(|(existing_b64, _)| *existing_b64 == b64)
+        {
             if existing.1.token.is_empty() && !m.token.is_empty() {
                 existing.1 = m;
             }
@@ -367,7 +369,9 @@ pub(crate) fn build_interleaved_user_message(
                 let tag = format_annotated_image_tag(&meta, one_based);
                 text_buf.push_str(&tag);
                 if !text_buf.is_empty() {
-                    contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
+                    contents.push(rig::message::UserContent::text(std::mem::take(
+                        &mut text_buf,
+                    )));
                 }
                 contents.push(rig::message::UserContent::image_base64(
                     clean_b64,
@@ -405,7 +409,9 @@ pub(crate) fn build_interleaved_user_message(
                 let meta = image_meta.get(img_idx).cloned().unwrap_or_default();
                 let tag = format_annotated_image_tag(&meta, one_based);
                 text_buf.push_str(&tag);
-                contents.push(rig::message::UserContent::text(std::mem::take(&mut text_buf)));
+                contents.push(rig::message::UserContent::text(std::mem::take(
+                    &mut text_buf,
+                )));
                 contents.push(rig::message::UserContent::image_base64(
                     clean_b64,
                     Some(media_type),

@@ -570,9 +570,7 @@ impl ClawSession {
                 }
 
                 let thumb_paths = cache_user_attachment_thumbnails(&image_attachments).await;
-                if user_bubble.is_some()
-                    || !thumb_paths.is_empty()
-                    || !text_attachments.is_empty()
+                if user_bubble.is_some() || !thumb_paths.is_empty() || !text_attachments.is_empty()
                 {
                     self.send_ui(ClawEngineEvent::UserMessage {
                         content: user_bubble.unwrap_or_default(),
@@ -611,7 +609,10 @@ impl ClawSession {
                         let steered_payload = if resolved_refs.context_block.trim().is_empty() {
                             effective_query.clone()
                         } else {
-                            format!("{effective_query}\n\n{}", resolved_refs.context_block.trim())
+                            format!(
+                                "{effective_query}\n\n{}",
+                                resolved_refs.context_block.trim()
+                            )
                         };
 
                         let mut fulfilled = {
@@ -1415,7 +1416,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompts_submitted_during_active_turn_enqueue_in_fifo_order_and_support_remove_recall_and_park() {
+    async fn prompts_submitted_during_active_turn_enqueue_in_fifo_order_and_support_remove_recall_and_park()
+     {
         let (session, _tx, rx_ui) = ClawSession::new("pane-queue-test".to_string());
         let session = session.with_identity(
             "char-host".to_string(),
@@ -1464,9 +1466,7 @@ mod tests {
             .await;
 
         assert!(
-            ctx.current_turn
-                .as_ref()
-                .is_some_and(|h| !h.is_finished()),
+            ctx.current_turn.as_ref().is_some_and(|h| !h.is_finished()),
             "Active turn must keep running when follow-up messages are queued"
         );
         assert_eq!(ctx.queued_prompts.len(), 2);

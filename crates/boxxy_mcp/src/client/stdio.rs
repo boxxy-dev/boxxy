@@ -8,10 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use rmcp::service::{ClientCacheConfig, RunningService};
-#[cfg(unix)]
-use rmcp::transport::child_process::process_wrap::tokio::ProcessGroup;
 use rmcp::transport::child_process::process_wrap::tokio::{CommandWrap, KillOnDrop};
-use rmcp::transport::child_process::TokioChildProcess;
+use rmcp::transport::child_process::{TokioChildProcess, TokioChildProcessBuilder};
 use rmcp::{RoleClient, serve_client};
 use tokio::io::AsyncReadExt;
 use tokio::process::ChildStderr;
@@ -84,17 +82,15 @@ impl StderrStartupCapture {
     }
 }
 
-/// Wraps a Stdio MCP command with `rmcp`'s re-exported `process-wrap` handles so
-/// shutdown (`SIGTERM` -> `SIGKILL`) and drop cleanup terminate the entire child
-/// process group (e.g. `npx`/`uvx`/`sh` wrapper trees) rather than orphaning grandchildren.
-fn wrap_stdio_command(cmd: tokio::process::Command) -> CommandWrap {
+/// Prepares a Stdio MCP command for spawning. It must not carry a `ProcessGroup` wrapper: `rmcp`
+/// only cleans up servers that outlive their launcher (`npx`, `uvx`, `sh`) in a group it created
+/// itself, which it does by default.
+fn stdio_transport(cmd: tokio::process::Command) -> TokioChildProcessBuilder {
     let mut wrapped = CommandWrap::from(cmd);
     wrapped.wrap(KillOnDrop);
-    #[cfg(unix)]
-    {
-        wrapped.wrap(ProcessGroup::leader());
-    }
-    wrapped
+    TokioChildProcess::builder(wrapped)
+        .stderr(Stdio::piped())
+        .max_line_length(MAX_STDIO_LINE_BYTES)
 }
 
 /// Spawns a child-process MCP server over Stdio and completes the `initialize` handshake.
@@ -135,9 +131,7 @@ pub async fn build_stdio_client<S: BuildHasher + Sync>(
         }
     }
 
-    let (transport, stderr_opt) = TokioChildProcess::builder(wrap_stdio_command(cmd))
-        .stderr(Stdio::piped())
-        .max_line_length(MAX_STDIO_LINE_BYTES)
+    let (transport, stderr_opt) = stdio_transport(cmd)
         .spawn()
         .context("Failed to initialize Stdio MCP transport")?;
 
@@ -265,8 +259,7 @@ mod tests {
         let mut cmd = rmcp::transport::which_command("sh").expect("sh must be in PATH");
         cmd.args(["-c", "sleep 30"]);
 
-        let (transport, _stderr) = TokioChildProcess::builder(wrap_stdio_command(cmd))
-            .stderr(Stdio::piped())
+        let (transport, _stderr) = stdio_transport(cmd)
             .spawn()
             .expect("wrapped child must spawn");
 
@@ -291,5 +284,49 @@ mod tests {
         if let Some(mut child) = transport.into_inner() {
             let _ = Box::into_pin(child.kill()).await;
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn closing_stops_a_server_that_outlives_its_launcher() {
+        fn is_running(pid: &str) -> bool {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+            })
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        // The launcher exits on SIGTERM, but the server it started ignores the signal.
+        let mut cmd = rmcp::transport::which_command("sh").expect("sh must be in PATH");
+        cmd.env("PID_FILE", &pid_file).args([
+            "-c",
+            r#"sh -c 'trap "" TERM; echo $$ > "$PID_FILE"; while :; do sleep 0.1; done' >/dev/null 2>&1 & wait"#,
+        ]);
+        let (mut transport, _stderr) = stdio_transport(cmd).spawn().expect("launcher spawns");
+        let mut pid = String::new();
+        for _ in 0..200 {
+            pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if pid.ends_with('\n') {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = pid.trim();
+        assert!(is_running(pid), "the server started");
+
+        transport.graceful_shutdown().await.expect("shutdown");
+        // The kill takes a moment to arrive.
+        for _ in 0..50 {
+            if !is_running(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::process::Command::new("kill")
+            .args(["-9", pid])
+            .status();
+        panic!("server {pid} outlived its launcher");
     }
 }

@@ -134,14 +134,11 @@ async fn run_btw_query(params: BtwQueryParams) {
         })
         .await;
 
-    let settings = boxxy_preferences::Settings::load();
+    let settings = boxxy_settings::Settings::load();
     let ipc_keys = api_keys_lock.read().await.clone();
     let ipc_ollama = ollama_url_lock.read().await.clone();
-    let creds = crate::engine::agent_config::merge_session_credentials(
-        &settings,
-        &ipc_keys,
-        &ipc_ollama,
-    );
+    let creds =
+        crate::engine::agent_config::merge_session_credentials(&settings, &ipc_keys, &ipc_ollama);
 
     let mut prompt_body = String::with_capacity(trimmed_question.len() + 384);
     prompt_body.push_str(BTW_INSTRUCTIONS);
@@ -195,7 +192,7 @@ async fn run_btw_query(params: BtwQueryParams) {
         let model_opt = settings.claw_model.clone();
         let label = model_opt
             .as_ref()
-            .map_or_else(String::new, boxxy_model_selection::ModelProvider::display_model_name);
+            .map_or_else(String::new, boxxy_models::ModelProvider::display_model_name);
         let agent = boxxy_ai_core::create_agent_with_config(
             &model_opt,
             &creds,
@@ -266,7 +263,7 @@ async fn run_btw_query(params: BtwQueryParams) {
         let model_opt = settings.resolve_character_model(&character_id);
         let label = model_opt
             .as_ref()
-            .map_or_else(String::new, boxxy_model_selection::ModelProvider::display_model_name);
+            .map_or_else(String::new, boxxy_models::ModelProvider::display_model_name);
         let agent = boxxy_ai_core::create_agent_with_config(
             &model_opt,
             &creds,
@@ -392,7 +389,10 @@ async fn run_btw_query(params: BtwQueryParams) {
                     .map_err(|e| format_turn_error(&e));
                 (res, label)
             }
-            Err(err) => (Err(format!("**Configuration Error:** {err}")), String::new()),
+            Err(err) => (
+                Err(format!("**Configuration Error:** {err}")),
+                String::new(),
+            ),
         }
     };
 
@@ -405,9 +405,7 @@ async fn run_btw_query(params: BtwQueryParams) {
                 .trim()
                 .to_string();
 
-            if !is_incognito
-                && let Some(ref usage) = usage_opt
-            {
+            if !is_incognito && let Some(ref usage) = usage_opt {
                 let (new_total_tokens, new_total_cost) = {
                     let mut state_lock = state.lock().await;
                     state_lock.total_tokens =
@@ -485,8 +483,8 @@ async fn run_btw_query(params: BtwQueryParams) {
 #[allow(clippy::too_many_arguments)]
 async fn run_boxxy_agent_btw(
     agent: &boxxy_ai_core::BoxxyAgent,
-    model_opt: Option<&boxxy_model_selection::ModelProvider>,
-    endpoints: &[boxxy_model_selection::OpenAiCompatibleEndpoint],
+    model_opt: Option<&boxxy_models::ModelProvider>,
+    endpoints: &[boxxy_models::OpenAiCompatibleEndpoint],
     msg: rig::message::Message,
     history: Vec<rig::message::Message>,
     request_id: Uuid,

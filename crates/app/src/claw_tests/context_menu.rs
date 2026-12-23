@@ -1,0 +1,190 @@
+//! The right-click menu over the terminal, the Claw drawer and the sidebar, and how dialogs open.
+
+use rune::PointerButton;
+
+use super::*;
+
+const SIZE: (f32, f32) = (920.0, 600.0);
+
+impl Harness {
+    fn right_click(&mut self, x: f32, y: f32) {
+        self.rt.button_down(x, y, PointerButton::Secondary);
+        self.rt.button_up(x, y, PointerButton::Secondary);
+        self.frame();
+    }
+
+    /// The open menu's key prefix, frame and opacity.
+    fn menu(&self) -> Option<(String, [f32; 4], f32)> {
+        self.rt.elements().into_iter().find_map(|e| {
+            let key = e.key.as_deref()?.strip_suffix("-menu-popover")?.to_string();
+            Some((key, e.rect, e.opacity))
+        })
+    }
+
+    fn has_item(&self, item: &str) -> bool {
+        let (prefix, ..) = self.menu().expect("menu");
+        self.rt.find(&format!("{prefix}-menu-{item}")).is_some()
+    }
+
+    fn element(&self, key: &str) -> Option<([f32; 4], f32)> {
+        let e = self
+            .rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))?;
+        Some((e.rect, e.opacity))
+    }
+}
+
+#[test]
+fn it_opens_whole_and_at_once_wherever_the_terminal_is_clicked() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-edges", SIZE);
+    for x in [30.0, 460.0, 700.0, 910.0] {
+        for y in [70.0, 300.0, 450.0, 565.0] {
+            h.right_click(x, y);
+            let (_, [mx, my, mw, mh], opacity) = h.menu().unwrap_or_else(|| panic!("at {x}, {y}"));
+            assert_eq!(opacity, 1.0);
+            assert!(
+                mx >= 7.9 && my >= 7.9 && mx + mw <= SIZE.0 - 7.9 && my + mh <= SIZE.1 - 7.9,
+                "at {x}, {y}: {:?}",
+                [mx, my, mw, mh]
+            );
+            h.key(Key::Escape, PLAIN);
+            assert!(h.menu().is_none(), "Escape closes it at once");
+        }
+    }
+    h.assert_pty_silent();
+}
+
+#[test]
+fn it_scrolls_in_a_window_shorter_than_the_menu() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-short", (420.0, 260.0));
+    h.right_click(200.0, 150.0);
+    let (prefix, [x, y, w, height], _) = h.menu().expect("menu");
+    assert!(
+        x >= 7.9 && y >= 7.9 && x + w <= 412.1 && y + height <= 252.1,
+        "{y} {height}"
+    );
+    let last = format!("{prefix}-menu-preferences");
+    h.rt.wheel(x + 50.0, y + 50.0, -400.0);
+    h.wait(0.5);
+    let ([_, item_y, _, item_h], _) = h.element(&last).expect("last item");
+    assert!(
+        item_y + item_h <= y + height,
+        "{item_y} is still below the menu"
+    );
+}
+
+#[test]
+fn a_right_click_outside_only_closes_it() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-outside", SIZE);
+    h.right_click(100.0, 100.0);
+    assert!(h.menu().is_some());
+    h.right_click(700.0, 500.0);
+    assert!(h.menu().is_none());
+    h.right_click(700.0, 500.0);
+    assert!(h.menu().is_some(), "the next one opens it again");
+    h.rt.pointer_down(100.0, 100.0);
+    h.rt.pointer_up(100.0, 100.0);
+    h.frame();
+    assert!(h.menu().is_none());
+}
+
+#[test]
+fn the_drawer_and_sidebar_offer_only_what_applies_there() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-surfaces", SIZE);
+    h.right_click(400.0, 300.0);
+    assert!(h.has_item("paste") && h.has_item("open-in-files"));
+    h.key(Key::Escape, PLAIN);
+
+    h.open_drawer();
+    h.wait(0.5);
+    let key = format!("pane-{}-claw-pos", h.pane_id());
+    let ([x, y, w, _], _) = h.element(&key).expect("drawer");
+    h.right_click(x + w - 30.0, y + 60.0);
+    assert!(!h.has_item("paste"));
+    for item in ["open-in-files", "command-palette", "preferences"] {
+        assert!(h.has_item(item), "{item}");
+    }
+    h.rt.click(&format!("{}-menu-preferences", h.menu().expect("menu").0));
+    h.frame();
+    assert!(h.menu().is_none());
+    assert!(h.rt.find("pref-dialog-card").is_some());
+    h.key(Key::Escape, PLAIN);
+    h.wait(0.5);
+
+    h.rt.update(|s, _| {
+        let mut win = s.live.window.borrow_mut();
+        win.sidebar_open = true;
+        win.sidebar_tab = SidebarTab::Colors;
+    });
+    h.wait(0.5);
+    h.right_click(200.0, 560.0);
+    assert!(!h.has_item("paste") && !h.has_item("open-in-files"));
+    assert!(h.has_item("command-palette") && h.has_item("preferences"));
+}
+
+#[test]
+fn dialogs_zoom_in_over_a_dimmed_window_and_zoom_out() {
+    let _serial = serial();
+    let mut h = Harness::with_size("dialog-motion", SIZE);
+    h.key(Key::Text(",".into()), CTRL);
+    let (first, _) = h.element("pref-dialog-card").expect("dialog");
+    h.wait(0.6);
+    let (full, _) = h.element("pref-dialog-card").expect("dialog");
+    assert!(first[2] < full[2] * 0.95, "{first:?} grows to {full:?}");
+    let (scrim, opacity) = h.element("dialog-scrim").expect("dimming");
+    assert_eq!(opacity, 1.0);
+    assert!(scrim[0] <= 0.0 && scrim[2] >= SIZE.0);
+
+    h.key(Key::Escape, PLAIN);
+    h.wait(0.3);
+    assert!(h.element("pref-dialog-card").is_none());
+    assert!(!h.rt.frame(0.016), "nothing moves afterwards");
+}
+
+#[test]
+fn without_a_header_bar_it_opens_and_closes_the_sidebar() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-sidebar", SIZE);
+    let open = |h: &Harness| h.rt.state.live.window.borrow().sidebar_open;
+    h.right_click(700.0, 300.0);
+    assert!(!h.has_item("toggle-sidebar"));
+    h.key(Key::Escape, PLAIN);
+
+    // The switch in Preferences takes effect at once.
+    let mut controls = std::mem::take(&mut h.rt.state.live_prefs_controls);
+    h.rt.state
+        .live
+        .open_preferences_category(Some("terminal"), &mut controls, true);
+    h.rt.state.live_prefs_controls = controls;
+    h.wait(0.5);
+    h.rt.update(|_, tx| tx.scroll_into_view("pref-hide-headerbar"));
+    h.wait(0.5);
+    h.rt.click("pref-hide-headerbar");
+    h.wait(0.3);
+    assert!(h.rt.state.live.window.borrow().hide_headerbar);
+    h.key(Key::Escape, PLAIN);
+    h.wait(0.5);
+    assert!(h.rt.find("boxxy-headerbar").is_none());
+
+    // From the terminal, then from the sidebar itself.
+    for close_at in [700.0, 200.0] {
+        for (x, label, opens) in [
+            (700.0, "Open Sidebar", true),
+            (close_at, "Close Sidebar", false),
+        ] {
+            h.right_click(x, 560.0);
+            assert!(h.shows(label), "{label} at {x}");
+            let (prefix, ..) = h.menu().expect("menu");
+            h.rt.click(&format!("{prefix}-menu-toggle-sidebar"));
+            h.wait(0.5);
+            assert_eq!(open(&h), opens);
+        }
+    }
+    let _ = boxxy_settings::Settings::update(|s| s.hide_headerbar = false);
+}

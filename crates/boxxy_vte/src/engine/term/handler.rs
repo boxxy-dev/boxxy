@@ -8,7 +8,8 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::engine::ansi::{
     self, Attr, CharsetIndex, Color, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
-    KeyboardModesApplyBehavior, ModifyOtherKeys, NamedColor, PrivateMode, Rgb, StandardCharset,
+    KeyboardModesApplyBehavior, ModifyOtherKeys, NamedColor, PrivateMode, PromptMark, Rgb,
+    StandardCharset,
 };
 use crate::engine::event::{Event, EventListener};
 use crate::engine::grid::Dimensions;
@@ -96,10 +97,7 @@ impl<T> Term<T> {
             return None;
         };
 
-        if self.grid[line][col]
-            .flags
-            .contains(Flags::WIDE_CHAR_SPACER)
-        {
+        if self.grid[line][col].flags.contains(Flags::WIDE_CHAR_SPACER) {
             col.0 = col.0.saturating_sub(1);
         }
         Some(col)
@@ -234,9 +232,7 @@ impl<T> Term<T> {
                                                 .flags
                                                 .contains(Flags::WIDE_CHAR_SPACER)
                                             && is_regional_indicator(row_cells[col - 2].c));
-                                    if u == 0xFE0F
-                                        || (0x1F3FB..=0x1F3FF).contains(&u)
-                                        || prev_is_ri
+                                    if u == 0xFE0F || (0x1F3FB..=0x1F3FF).contains(&u) || prev_is_ri
                                     {
                                         break;
                                     }
@@ -293,7 +289,9 @@ impl<T> Term<T> {
                                 } else if u != 0x200D && col > 0 {
                                     self.has_any_extra = true;
                                     let mut target_col = col - 1;
-                                    if row_cells[target_col].flags.contains(Flags::WIDE_CHAR_SPACER)
+                                    if row_cells[target_col]
+                                        .flags
+                                        .contains(Flags::WIDE_CHAR_SPACER)
                                     {
                                         target_col = target_col.saturating_sub(1);
                                     }
@@ -727,9 +725,10 @@ impl<T: EventListener> Handler for Term<T> {
             let check_end = end_col.min(old_occ);
             let has_wide_collision = !freshly_scrolled
                 && start_col < check_end
-                && row[Column(start_col)..Column(check_end)]
-                    .iter()
-                    .any(|c| c.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER));
+                && row[Column(start_col)..Column(check_end)].iter().any(|c| {
+                    c.flags
+                        .intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+                });
             freshly_scrolled = false;
 
             if has_wide_collision {
@@ -1703,6 +1702,7 @@ impl<T: EventListener> Handler for Term<T> {
         }
         self.kitty_graphics.clear_all_placements();
         self.cl_mode = None;
+        self.live_prompt = false;
 
         // Preserve vi mode across resets.
         self.mode &= TermMode::VI;
@@ -1981,9 +1981,9 @@ impl<T: EventListener> Handler for Term<T> {
                 b"Tc" | b"Su" | b"fullkbd" => Some(b""),
                 b"colors" => Some(b"256"),
                 b"Smulx" => Some(b"\x1b[4:%p1%dm"),
-                b"Setulc" => Some(
-                    b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm",
-                ),
+                b"Setulc" => {
+                    Some(b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm")
+                }
                 b"Ss" => Some(b"\x1b[%p1%d q"),
                 b"Se" => Some(b"\x1b[0 q"),
                 b"Ms" => Some(b"\x1b]52;%p1%s;%p2%s\x07"),
@@ -2010,7 +2010,11 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
-    fn osc_133_a(&mut self, cl: Option<String>) {
+    fn osc_133_a(&mut self, cl: Option<String>, mark: PromptMark) {
+        if mark.starts_prompt && !self.mode.contains(TermMode::ALT_SCREEN) {
+            self.live_prompt = mark.redraws;
+            self.grid.mark_prompt_start();
+        }
         if let Some(mode) = cl {
             self.cl_mode = Some(mode);
         }
@@ -2028,17 +2032,20 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn osc_133_secondary_prompt(&mut self) {
+        if self.live_prompt && !self.mode.contains(TermMode::ALT_SCREEN) {
+            self.grid.mark_prompt_start();
+        }
+    }
+
+    #[inline]
     fn osc_133_b(&mut self) {
         self.grid
             .cursor
             .template
             .flags
             .remove(Flags::SEMANTIC_PROMPT | Flags::SEMANTIC_OUTPUT);
-        self.grid
-            .cursor
-            .template
-            .flags
-            .insert(Flags::SEMANTIC_CMD);
+        self.grid.cursor.template.flags.insert(Flags::SEMANTIC_CMD);
         self.event_proxy.send_event(Event::Osc133B);
     }
 
@@ -2047,6 +2054,7 @@ impl<T: EventListener> Handler for Term<T> {
         // Command is now executing; disable prompt click-to-move-cursor navigation
         // until the next prompt start (`OSC 133;A`).
         self.cl_mode = None;
+        self.live_prompt = false;
         self.grid
             .cursor
             .template
@@ -2062,9 +2070,12 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn osc_133_d(&mut self, exit_code: Option<i32>) {
-        self.grid.cursor.template.flags.remove(
-            Flags::SEMANTIC_PROMPT | Flags::SEMANTIC_CMD | Flags::SEMANTIC_OUTPUT,
-        );
+        self.live_prompt = false;
+        self.grid
+            .cursor
+            .template
+            .flags
+            .remove(Flags::SEMANTIC_PROMPT | Flags::SEMANTIC_CMD | Flags::SEMANTIC_OUTPUT);
         self.event_proxy.send_event(Event::Osc133D(exit_code));
     }
 

@@ -1,26 +1,35 @@
+//! GLSL 450 -> Naga -> WGSL compiler for Ghostty & Shadertoy terminal shaders.
+//!
+//! Parses user/bundled `mainImage(out vec4 fragColor, in vec2 fragCoord)` shaders
+//! with `naga::front::glsl`, validates via `naga::valid::Validator`, extracts
+//! [`ShaderCapabilities`] via AST introspection, and emits WebGPU-ready WGSL
+//! (`@group(0) @binding(0..9)`) targeting `rune-gpu` (`wgpu`).
+
 use crate::controls::{ControlGlslType, ParsedControls, parse_shader_controls};
 use crate::error::{ShaderDiagnostic, ShaderError};
 use crate::introspection::{ShaderCapabilities, inspect_module};
 use crate::metadata::{ShaderMetadata, parse_shader_metadata};
-use crate::types::{GlTarget, MAX_SHADER_SOURCE_BYTES};
+use crate::noise::GeneratedNoiseTexture;
+use crate::types::MAX_SHADER_SOURCE_BYTES;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-/// Logical texture unit bindings expected by the GPU pipeline.
+/// Logical texture binding slots in `@group(0)` matching `build_vulkan_450_wrapper`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
 pub enum SamplerSlot {
-    Channel0 = 0,
-    Channel1 = 1,
-    Channel2 = 2,
-    Channel3 = 3,
-    PreviousFrame = 4,
+    Channel0 = 3,
+    Channel1 = 4,
+    Channel2 = 5,
+    Channel3 = 6,
+    PreviousFrame = 7,
 }
 
 impl SamplerSlot {
     #[must_use]
-    pub const fn unit(self) -> i32 {
-        self as i32
+    pub const fn binding(self) -> u32 {
+        self as u32
     }
 
     #[must_use]
@@ -36,25 +45,17 @@ impl SamplerSlot {
     }
 }
 
-/// Exact uniform block and sampler identifiers in a compiled GLSL fragment shader.
+/// Exact uniform block and texture bindings discovered in the compiled WGSL shader.
 #[derive(Debug, Clone, Default)]
 pub struct CompiledStageBindings {
-    pub globals_block: Option<String>,
-    pub boxxy_ext_block: Option<String>,
-    pub user_controls_block: Option<String>,
-    pub samplers: BTreeMap<SamplerSlot, Vec<String>>,
+    pub has_globals: bool,
+    pub has_boxxy_ext: bool,
+    pub has_user_controls: bool,
+    pub samplers: BTreeMap<SamplerSlot, String>,
+    pub has_linear_sampler: bool,
 }
 
-/// Target-specific fragment + vertex GLSL pair ready for `glCompileShader`.
-#[derive(Debug, Clone)]
-pub struct TargetGlsl {
-    pub vertex_glsl: String,
-    pub fragment_glsl: String,
-    pub bindings: CompiledStageBindings,
-    pub used_driver_fallback: bool,
-}
-
-/// Fully parsed, validated, introspected, and transpiled shader artifact.
+/// Fully parsed, validated, introspected, and WGSL-transpiled shader artifact.
 #[derive(Debug, Clone)]
 pub struct CompiledShader {
     pub id: String,
@@ -64,18 +65,11 @@ pub struct CompiledShader {
     pub controls: ParsedControls,
     pub capabilities: ShaderCapabilities,
     pub diagnostics: Vec<ShaderDiagnostic>,
-    pub desktop_330: TargetGlsl,
-    pub embedded_300_es: TargetGlsl,
-}
-
-impl CompiledShader {
-    #[must_use]
-    pub const fn target_glsl(&self, target: GlTarget) -> &TargetGlsl {
-        match target {
-            GlTarget::Desktop330 => &self.desktop_330,
-            GlTarget::Embedded300Es => &self.embedded_300_es,
-        }
-    }
+    pub vertex_wgsl: String,
+    pub fragment_wgsl: String,
+    pub bindings: CompiledStageBindings,
+    /// Pictures for `iChannel0..3`, which `load_and_compile_shader` fills in.
+    pub channels: [Option<Arc<GeneratedNoiseTexture>>; 4],
 }
 
 const SHARED_UNIFORM_BODY: &str = r"    vec3  iResolution;
@@ -123,7 +117,8 @@ const BOXXY_EXT_BODY: &str = r"    float iOpacity;
     vec4  iBoxxySecondaryColor;
     vec4  iBoxxyHighlightColor;
     vec4  iBoxxyCharacterColor;
-    vec4  iBoxxyClawState;";
+    vec4  iBoxxyClawState;
+    vec4  _boxxyScreenRect;";
 
 const COMMON_DEFINES: &str = r"#define CURSORSTYLE_BLOCK        0
 #define CURSORSTYLE_BLOCK_HOLLOW 1
@@ -132,35 +127,39 @@ const COMMON_DEFINES: &str = r"#define CURSORSTYLE_BLOCK        0
 #define CURSORSTYLE_LOCK         4
 #define texture2D                texture";
 
-/// Generates the zero-VBO `gl_VertexID` fullscreen triangle vertex shader for `target`.
+/// Generates the zero-VBO `@builtin(vertex_index)` fullscreen triangle vertex WGSL.
+///
+/// Emits `@location(0) local_uv: vec2<f32>` spanning `[0.0, 1.0]` across the active
+/// viewport (`y = 0` at top, matching `wgpu` textures and `EffectSite::backdrop`).
 #[must_use]
-pub fn fullscreen_vertex_glsl(target: GlTarget) -> String {
-    let header = match target {
-        GlTarget::Desktop330 => "#version 330 core\n",
-        GlTarget::Embedded300Es => "#version 300 es\nprecision highp float;\n",
-    };
-    format!(
-        "{header}void main() {{\n    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n    gl_Position = vec4(pos, 0.0, 1.0);\n}}\n"
-    )
+pub fn fullscreen_vertex_wgsl() -> String {
+    r"struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local_uv: vec2<f32>,
 }
 
-/// Compiles, validates, introspects, and transpiles a `.glsl` shader source string.
-///
-/// Runs a 2-tier compilation pipeline:
-/// 1. Primary path: wraps `mainImage` in Vulkan GLSL 450, parses via `naga::front::glsl`,
-///    validates via `naga::valid::Validator`, extracts [`ShaderCapabilities`], and emits
-///    clean `#version 330 core` and `#version 300 es` GLSL with exact reflection bindings.
-/// 2. Permissive fallback (optional via `allow_driver_fallback`): if a legacy Shadertoy
-///    shorthand trips `naga`'s strict GLSL 450 parser while basic structure (`mainImage`)
-///    is valid, emits direct `#version 330 core` / `#version 300 es` wrappers and records
-///    a diagnostic hint.
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    let x = select(-1.0, 3.0, idx == 1u);
+    let y = select(-1.0, 3.0, idx == 2u);
+    var out: VsOut;
+    out.pos = vec4<f32>(x, y, 0.0, 1.0);
+    // NDC (-1, 1) -> top-left UV (0, 0); NDC (1, -1) -> bottom-right UV (1, 1)
+    out.local_uv = vec2<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5);
+    return out;
+}
+"
+    .to_string()
+}
+
+/// Compiles, validates, introspects, and transpiles a `.glsl` shader source string to WGSL.
 ///
 /// # Errors
-/// Returns [`ShaderError`] if size limits, metadata, controls, or GLSL validation fail.
+/// Returns [`ShaderError`] if size limits, metadata, controls, or GLSL/WGSL validation fail.
 pub fn compile_shader_source(
     id: &str,
     source: &str,
-    allow_driver_fallback: bool,
+    _allow_driver_fallback: bool,
 ) -> Result<CompiledShader, ShaderError> {
     if source.len() > MAX_SHADER_SOURCE_BYTES {
         return Err(ShaderError::SourceTooLarge {
@@ -182,56 +181,26 @@ pub fn compile_shader_source(
     let (vulkan_source, preamble_lines) =
         build_vulkan_450_wrapper(&sanitized_user, &controls, metadata.premultiplied);
 
-    match compile_via_naga(&vulkan_source, preamble_lines) {
-        Ok((capabilities, desktop_330, embedded_300_es)) => Ok(CompiledShader {
-            id: id.to_string(),
-            source_sha256: sha256,
-            metadata,
-            has_explicit_metadata,
-            controls,
-            capabilities,
-            diagnostics: Vec::new(),
-            desktop_330,
-            embedded_300_es,
-        }),
-        Err(naga_err) => {
-            if allow_driver_fallback && looks_like_shadertoy_main_image(&sanitized_user) {
-                let fallback_hint = ShaderDiagnostic::hint(format!(
-                    "Using driver GLSL fallback (strict Naga lint reported: {naga_err})"
-                ));
-                let desktop_330 = build_direct_driver_target(
-                    GlTarget::Desktop330,
-                    &sanitized_user,
-                    &controls,
-                    metadata.premultiplied,
-                );
-                let embedded_300_es = build_direct_driver_target(
-                    GlTarget::Embedded300Es,
-                    &sanitized_user,
-                    &controls,
-                    metadata.premultiplied,
-                );
-                let capabilities = conservative_fallback_capabilities(&sanitized_user);
-                return Ok(CompiledShader {
-                    id: id.to_string(),
-                    source_sha256: sha256,
-                    metadata,
-                    has_explicit_metadata,
-                    controls,
-                    capabilities,
-                    diagnostics: vec![fallback_hint],
-                    desktop_330,
-                    embedded_300_es,
-                });
-            }
-            Err(naga_err)
-        }
-    }
+    let (capabilities, fragment_wgsl, bindings) =
+        compile_via_naga_wgsl(&vulkan_source, preamble_lines)?;
+
+    Ok(CompiledShader {
+        id: id.to_string(),
+        source_sha256: sha256,
+        metadata,
+        has_explicit_metadata,
+        controls,
+        capabilities,
+        diagnostics: Vec::new(),
+        vertex_wgsl: fullscreen_vertex_wgsl(),
+        fragment_wgsl,
+        bindings,
+        channels: Default::default(),
+    })
 }
 
 /// Replaces hoisted `uniform ...;` lines, strips stray `#version` directives, and
-/// normalizes explicit `in` function-parameter qualifiers (which are no-ops in GLSL
-/// but unimplemented in `naga::front::glsl`) while preserving exact line numbers.
+/// normalizes explicit `in` function-parameter qualifiers while preserving exact line numbers.
 #[must_use]
 pub(crate) fn sanitize_user_source(source: &str, hoisted_lines: &[u32]) -> String {
     let hoisted: HashSet<u32> = hoisted_lines.iter().copied().collect();
@@ -250,9 +219,6 @@ pub(crate) fn sanitize_user_source(source: &str, hoisted_lines: &[u32]) -> Strin
     out
 }
 
-/// Replaces `(in <type>` / `, in <type>` parameter qualifiers with spaces of identical
-/// byte length so `naga::front::glsl` parses standard `mainImage(out vec4, in vec2)`
-/// signatures while keeping column numbers 100% intact.
 fn strip_noop_param_in_qualifier(line: &str) -> String {
     if !line.contains("in ") && !line.contains("in\t") {
         return line.to_string();
@@ -261,7 +227,6 @@ fn strip_noop_param_in_qualifier(line: &str) -> String {
     let mut buf = bytes.to_vec();
     let mut i = 0;
     while i + 3 < buf.len() {
-        // Stop if we hit a `//` line comment.
         if buf[i] == b'/' && buf[i + 1] == b'/' {
             break;
         }
@@ -286,15 +251,11 @@ fn strip_noop_param_in_qualifier(line: &str) -> String {
     String::from_utf8(buf).unwrap_or_else(|_| line.to_string())
 }
 
-fn write_user_controls_block(out: &mut String, controls: &ParsedControls, with_vulkan_set: bool) {
+fn write_user_controls_block(out: &mut String, controls: &ParsedControls) {
     if controls.specs.is_empty() {
         return;
     }
-    if with_vulkan_set {
-        out.push_str("layout(std140, set = 0, binding = 2) uniform UserControls {\n");
-    } else {
-        out.push_str("layout(std140) uniform UserControls {\n");
-    }
+    out.push_str("layout(std140, set = 0, binding = 2) uniform UserControls {\n");
     for spec in &controls.specs {
         let ty = spec.glsl_type.ubo_member_glsl_type();
         if spec.glsl_type == ControlGlslType::Bool {
@@ -312,8 +273,6 @@ fn write_user_controls_block(out: &mut String, controls: &ParsedControls, with_v
 }
 
 fn write_epilogue_main(out: &mut String, premultiplied_override: Option<bool>) {
-    // Default to premultiplied output so alpha<1.0 shaders composite cleanly with GTK4's
-    // R8g8b8a8Premultiplied textures and FrostedGlassContainer Wayland blur.
     let premul_stmt = if premultiplied_override == Some(true) {
         "    // Shader already outputs premultiplied RGBA.\n"
     } else {
@@ -325,11 +284,14 @@ fn write_epilogue_main(out: &mut String, premultiplied_override: Option<bool>) {
         r"
 void main() {{
     vec4 col = vec4(0.0);
-    mainImage(col, gl_FragCoord.xy);
+    vec2 localFrag = vec2(_boxxyLocalUv.x, 1.0 - _boxxyLocalUv.y) * iResolution.xy;
+    mainImage(col, localFrag);
     col = clamp(col, vec4(0.0), vec4(1.0));
     col.rgb *= iBrightness;
     if (iFullContent > 0.5) {{
-        col.a *= iOpacity;
+        // The copied picture is premultiplied, so its translucent parts stay as they are.
+        _boxxyFragColor = vec4(col.rgb, max(iOpacity, max(col.r, max(col.g, col.b))));
+        return;
     }}
 {premul_stmt}    _boxxyFragColor = col;
 }}
@@ -345,6 +307,7 @@ pub(crate) fn build_vulkan_450_wrapper(
 ) -> (String, u32) {
     let mut pre = String::with_capacity(2048);
     pre.push_str("#version 450 core\n\n");
+    pre.push_str("layout(location = 0) in vec2 _boxxyLocalUv;\n");
     pre.push_str("layout(location = 0) out vec4 _boxxyFragColor;\n\n");
     pre.push_str("layout(std140, set = 0, binding = 0) uniform Globals {\n");
     pre.push_str(SHARED_UNIFORM_BODY);
@@ -352,7 +315,7 @@ pub(crate) fn build_vulkan_450_wrapper(
     pre.push_str("layout(std140, set = 0, binding = 1) uniform BoxxyExt {\n");
     pre.push_str(BOXXY_EXT_BODY);
     pre.push_str("\n};\n\n");
-    write_user_controls_block(&mut pre, controls, true);
+    write_user_controls_block(&mut pre, controls);
     pre.push_str(
         r"
 layout(set = 0, binding = 3) uniform texture2D _boxxy_tex_iChannel0;
@@ -361,10 +324,11 @@ layout(set = 0, binding = 5) uniform texture2D _boxxy_tex_iChannel2;
 layout(set = 0, binding = 6) uniform texture2D _boxxy_tex_iChannel3;
 layout(set = 0, binding = 7) uniform texture2D _boxxy_tex_iPreviousFrame;
 layout(set = 0, binding = 8) uniform sampler _boxxy_linear_sampler;
+layout(set = 0, binding = 9) uniform sampler _boxxy_repeat_sampler;
 #define iChannel0 sampler2D(_boxxy_tex_iChannel0, _boxxy_linear_sampler)
-#define iChannel1 sampler2D(_boxxy_tex_iChannel1, _boxxy_linear_sampler)
-#define iChannel2 sampler2D(_boxxy_tex_iChannel2, _boxxy_linear_sampler)
-#define iChannel3 sampler2D(_boxxy_tex_iChannel3, _boxxy_linear_sampler)
+#define iChannel1 sampler2D(_boxxy_tex_iChannel1, _boxxy_repeat_sampler)
+#define iChannel2 sampler2D(_boxxy_tex_iChannel2, _boxxy_repeat_sampler)
+#define iChannel3 sampler2D(_boxxy_tex_iChannel3, _boxxy_repeat_sampler)
 #define iPreviousFrame sampler2D(_boxxy_tex_iPreviousFrame, _boxxy_linear_sampler)
 ",
     );
@@ -378,226 +342,203 @@ layout(set = 0, binding = 8) uniform sampler _boxxy_linear_sampler;
     (full, preamble_lines)
 }
 
-fn build_direct_driver_target(
-    target: GlTarget,
-    sanitized_user: &str,
-    controls: &ParsedControls,
-    premultiplied: Option<bool>,
-) -> TargetGlsl {
-    let mut frag = String::with_capacity(sanitized_user.len() + 2048);
-    match target {
-        GlTarget::Desktop330 => {
-            frag.push_str("#version 330 core\n");
-        }
-        GlTarget::Embedded300Es => {
-            frag.push_str("#version 300 es\nprecision highp float;\nprecision highp int;\n");
-        }
-    }
-    frag.push_str("layout(location = 0) out vec4 _boxxyFragColor;\n\n");
-    frag.push_str("layout(std140) uniform Globals {\n");
-    frag.push_str(SHARED_UNIFORM_BODY);
-    frag.push_str("\n};\n\n");
-    frag.push_str("layout(std140) uniform BoxxyExt {\n");
-    frag.push_str(BOXXY_EXT_BODY);
-    frag.push_str("\n};\n\n");
-    write_user_controls_block(&mut frag, controls, false);
-    frag.push('\n');
-    frag.push_str(COMMON_DEFINES);
-    frag.push_str(
-        r"
-uniform sampler2D iChannel0;
-uniform sampler2D iChannel1;
-uniform sampler2D iChannel2;
-uniform sampler2D iChannel3;
-uniform sampler2D iPreviousFrame;
-",
-    );
-    frag.push_str(sanitized_user);
-    write_epilogue_main(&mut frag, premultiplied);
-
-    let mut samplers = BTreeMap::new();
-    samplers.insert(SamplerSlot::Channel0, vec!["iChannel0".to_string()]);
-    samplers.insert(SamplerSlot::Channel1, vec!["iChannel1".to_string()]);
-    samplers.insert(SamplerSlot::Channel2, vec!["iChannel2".to_string()]);
-    samplers.insert(SamplerSlot::Channel3, vec!["iChannel3".to_string()]);
-    samplers.insert(
-        SamplerSlot::PreviousFrame,
-        vec!["iPreviousFrame".to_string()],
-    );
-
-    TargetGlsl {
-        vertex_glsl: fullscreen_vertex_glsl(target),
-        fragment_glsl: frag,
-        bindings: CompiledStageBindings {
-            globals_block: Some("Globals".to_string()),
-            boxxy_ext_block: Some("BoxxyExt".to_string()),
-            user_controls_block: (!controls.specs.is_empty())
-                .then(|| "UserControls".to_string()),
-            samplers,
-        },
-        used_driver_fallback: true,
-    }
-}
-
-fn compile_via_naga(
+fn compile_via_naga_wgsl(
     vulkan_source: &str,
     preamble_lines: u32,
-) -> Result<(ShaderCapabilities, TargetGlsl, TargetGlsl), ShaderError> {
+) -> Result<(ShaderCapabilities, String, CompiledStageBindings), ShaderError> {
     let mut frontend = naga::front::glsl::Frontend::default();
     let options = naga::front::glsl::Options::from(naga::ShaderStage::Fragment);
+    let module = frontend
+        .parse(&options, vulkan_source)
+        .map_err(|parse_errs| {
+            let diagnostics: Vec<ShaderDiagnostic> = parse_errs
+                .errors
+                .iter()
+                .map(|err| {
+                    let loc = err.meta.location(vulkan_source);
+                    let user_line = loc.line_number.saturating_sub(preamble_lines).max(1);
+                    ShaderDiagnostic::error(
+                        format!("{}", err.kind),
+                        Some(user_line),
+                        Some(loc.line_position),
+                    )
+                })
+                .collect();
+            let summary = diagnostics
+                .first()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "GLSL parse error".to_string());
+            ShaderError::GlslParse {
+                summary,
+                diagnostics,
+            }
+        })?;
 
-    let module = frontend.parse(&options, vulkan_source).map_err(|parse_errs| {
-        let mut diags = Vec::with_capacity(parse_errs.errors.len());
-        for err in &parse_errs.errors {
-            let (line, col) = span_to_user_line_col(vulkan_source, err.meta, preamble_lines);
-            diags.push(ShaderDiagnostic::error(err.kind.to_string(), line, col));
-        }
-        let summary = diags
-            .first()
-            .map_or_else(|| "unknown GLSL syntax error".to_string(), ToString::to_string);
-        ShaderError::GlslParse {
-            summary,
-            diagnostics: diags,
-        }
-    })?;
+    let capabilities = inspect_module(&module);
 
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
+        naga::valid::Capabilities::default(),
     );
-    let info = validator.validate(&module).map_err(|val_err| {
-        let span = val_err
-            .spans()
-            .next()
-            .map_or(naga::Span::UNDEFINED, |(s, _)| *s);
-        let (line, col) = span_to_user_line_col(vulkan_source, span, preamble_lines);
-        let msg = val_err.as_inner().to_string();
-        let diag = ShaderDiagnostic::error(msg, line, col);
-        let summary = diag.to_string();
+    let module_info = validator.validate(&module).map_err(|err| {
+        let summary = err.emit_to_string(vulkan_source);
+        let diag = ShaderDiagnostic::error(summary.clone(), None, None);
         ShaderError::Validation {
             summary,
             diagnostics: vec![diag],
         }
     })?;
 
-    let capabilities = inspect_module(&module);
-    let desktop_330 = emit_naga_glsl(&module, &info, GlTarget::Desktop330)?;
-    let embedded_300_es = emit_naga_glsl(&module, &info, GlTarget::Embedded300Es)?;
-
-    Ok((capabilities, desktop_330, embedded_300_es))
-}
-
-fn emit_naga_glsl(
-    module: &naga::Module,
-    info: &naga::valid::ModuleInfo,
-    target: GlTarget,
-) -> Result<TargetGlsl, ShaderError> {
-    let version = match target {
-        GlTarget::Desktop330 => naga::back::glsl::Version::Desktop(330),
-        GlTarget::Embedded300Es => naga::back::glsl::Version::new_gles(300),
-    };
-    let options = naga::back::glsl::Options {
-        version,
-        writer_flags: naga::back::glsl::WriterFlags::empty(),
-        binding_map: naga::back::glsl::BindingMap::default(),
-        zero_initialize_workgroup_memory: false,
-    };
-    let pipeline_options = naga::back::glsl::PipelineOptions {
-        shader_stage: naga::ShaderStage::Fragment,
-        entry_point: "main".to_string(),
-        multiview: None,
-    };
-
-    let mut fragment_glsl = String::with_capacity(4096);
-    let mut writer = naga::back::glsl::Writer::new(
-        &mut fragment_glsl,
-        module,
-        info,
-        &options,
-        &pipeline_options,
-        naga::proc::BoundsCheckPolicies::default(),
-    )
-    .map_err(|e| ShaderError::Codegen(e.to_string()))?;
-
-    let reflection = writer
-        .write()
-        .map_err(|e| ShaderError::Codegen(e.to_string()))?;
-
     let mut bindings = CompiledStageBindings::default();
-    for (gv_handle, emitted_block_name) in reflection.uniforms {
-        let ty_name = module.types[module.global_variables[gv_handle].ty]
-            .name
-            .as_deref();
-        match ty_name {
-            Some("Globals") => bindings.globals_block = Some(emitted_block_name),
-            Some("BoxxyExt") => bindings.boxxy_ext_block = Some(emitted_block_name),
-            Some("UserControls") => bindings.user_controls_block = Some(emitted_block_name),
+    for (_, gv) in module.global_variables.iter() {
+        let Some(ref rb) = gv.binding else {
+            continue;
+        };
+        if rb.group != 0 {
+            continue;
+        }
+        match rb.binding {
+            0 => bindings.has_globals = true,
+            1 => bindings.has_boxxy_ext = true,
+            2 => bindings.has_user_controls = true,
+            3 => {
+                bindings
+                    .samplers
+                    .insert(SamplerSlot::Channel0, gv.name.clone().unwrap_or_default());
+            }
+            4 => {
+                bindings
+                    .samplers
+                    .insert(SamplerSlot::Channel1, gv.name.clone().unwrap_or_default());
+            }
+            5 => {
+                bindings
+                    .samplers
+                    .insert(SamplerSlot::Channel2, gv.name.clone().unwrap_or_default());
+            }
+            6 => {
+                bindings
+                    .samplers
+                    .insert(SamplerSlot::Channel3, gv.name.clone().unwrap_or_default());
+            }
+            7 => {
+                bindings.samplers.insert(
+                    SamplerSlot::PreviousFrame,
+                    gv.name.clone().unwrap_or_default(),
+                );
+            }
+            8 => bindings.has_linear_sampler = true,
             _ => {}
         }
     }
 
-    for (glsl_sampler_name, mapping) in reflection.texture_mapping {
-        if let Some(orig_name) = module.global_variables[mapping.texture].name.as_deref()
-            && let Some(slot) = SamplerSlot::from_glsl_name(orig_name)
+    let wgsl = naga::back::wgsl::write_string(
+        &module,
+        &module_info,
+        naga::back::wgsl::WriterFlags::empty(),
+    )
+    .map_err(|e| ShaderError::Codegen(format!("WGSL emit error: {e}")))?;
+
+    Ok((capabilities, flip_screen_samples(&wgsl), bindings))
+}
+
+/// Shaders count rows from the bottom, as in Ghostty and Shadertoy, and GPU textures from the top.
+/// So the coordinates of the terminal picture and the previous frame are turned upside down here.
+/// The terminal is also only a part of its texture, which has the whole window.
+fn flip_screen_samples(wgsl: &str) -> String {
+    let mut out = String::with_capacity(wgsl.len() + 512);
+    let mut rest = wgsl;
+    while let Some(at) = ["textureSample", "textureLoad"]
+        .iter()
+        .filter_map(|name| rest.find(name))
+        .min()
+    {
+        let is_load = rest[at..].starts_with("textureLoad");
+        let Some(open) = rest[at..].find('(').map(|i| at + i + 1) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let mut args = split_call_args(rest);
+        let len = args.iter().map(|a| a.len() + 1).sum::<usize>() - 1;
+        let texture = args[0].trim().to_string();
+        let place = if texture.starts_with("_boxxy_tex_iChannel0") {
+            Some("_boxxy_screen")
+        } else if texture.starts_with("_boxxy_tex_iPreviousFrame") {
+            Some("_boxxy_flip")
+        } else {
+            None
+        };
+        let coords = if is_load { 1 } else { 2 };
+        if let Some(place) = place
+            && args.len() > coords
         {
-            bindings
-                .samplers
-                .entry(slot)
-                .or_default()
-                .push(glsl_sampler_name);
+            let suffix = if is_load { "_texel" } else { "" };
+            args[coords] = format!(
+                " {place}{suffix}({}, textureDimensions({texture}))",
+                args[coords].trim()
+            )
+            .into();
+        }
+        out.push_str(&args.join(","));
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    // naga picks the name of the uniform block.
+    let ext = wgsl
+        .split_once(": BoxxyExt;")
+        .and_then(|(before, _)| before.rsplit(' ').next())
+        .unwrap_or("global_1");
+    let _ = write!(
+        out,
+        r"
+fn _boxxy_flip(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {{
+    return vec2<f32>(uv.x, 1.0 - uv.y);
+}}
+
+fn _boxxy_flip_texel(at: vec2<i32>, size: vec2<u32>) -> vec2<i32> {{
+    return vec2<i32>(at.x, i32(size.y) - 1 - at.y);
+}}
+
+fn _boxxy_screen(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {{
+    if ({ext}.iFullContent < 0.5) {{
+        return uv;
+    }}
+    let pane = {ext}._boxxyScreenRect;
+    let at = vec2<f32>(uv.x, 1.0 - uv.y) * pane.zw;
+    return (pane.xy + clamp(at, vec2<f32>(0.5), pane.zw - 0.5)) / vec2<f32>(size);
+}}
+
+fn _boxxy_screen_texel(at: vec2<i32>, size: vec2<u32>) -> vec2<i32> {{
+    if ({ext}.iFullContent < 0.5) {{
+        return at;
+    }}
+    let pane = vec4<i32>({ext}._boxxyScreenRect);
+    return pane.xy + clamp(vec2<i32>(at.x, pane.w - 1 - at.y), vec2<i32>(0), pane.zw - 1);
+}}
+"
+    );
+    out
+}
+
+/// The arguments of a call, given everything after its opening parenthesis.
+fn split_call_args(after_open: &str) -> Vec<std::borrow::Cow<'_, str>> {
+    let (mut args, mut depth, mut start) = (Vec::new(), 0usize, 0);
+    for (i, ch) in after_open.char_indices() {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' if depth == 0 => {
+                args.push(after_open[start..i].into());
+                return args;
+            }
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                args.push(after_open[start..i].into());
+                start = i + 1;
+            }
+            _ => {}
         }
     }
-    for names in bindings.samplers.values_mut() {
-        names.sort();
-    }
-
-    Ok(TargetGlsl {
-        vertex_glsl: fullscreen_vertex_glsl(target),
-        fragment_glsl,
-        bindings,
-        used_driver_fallback: false,
-    })
-}
-
-fn span_to_user_line_col(
-    combined_source: &str,
-    span: naga::Span,
-    preamble_lines: u32,
-) -> (Option<u32>, Option<u32>) {
-    let loc = span.location(combined_source);
-    if loc.line_number == 0 {
-        return (None, None);
-    }
-    if loc.line_number <= preamble_lines {
-        return (Some(1), Some(loc.line_position));
-    }
-    let user_line = loc.line_number - preamble_lines;
-    (Some(user_line), Some(loc.line_position))
-}
-
-fn looks_like_shadertoy_main_image(source: &str) -> bool {
-    source.contains("mainImage")
-}
-
-fn conservative_fallback_capabilities(source: &str) -> ShaderCapabilities {
-    ShaderCapabilities {
-        uses_continuous_time: source.contains("iTime")
-            || source.contains("iFrame")
-            || source.contains("iDate"),
-        uses_cursor: source.contains("Cursor"),
-        uses_cursor_time: source.contains("iTimeCursorChange"),
-        uses_keypress_time: source.contains("iTimeKeyPress"),
-        uses_focus_time: source.contains("iTimeFocus"),
-        uses_command_state: source.contains("iCommand"),
-        uses_mouse: source.contains("iMouse"),
-        uses_palette: source.contains("iPalette"),
-        uses_boxxy_theme: source.contains("iBoxxy"),
-        samples_channel: [
-            source.contains("iChannel0"),
-            source.contains("iChannel1"),
-            source.contains("iChannel2"),
-            source.contains("iChannel3"),
-        ],
-        uses_previous_frame: source.contains("iPreviousFrame"),
-    }
+    args.push(after_open[start..].into());
+    args
 }
