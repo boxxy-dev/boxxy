@@ -3,10 +3,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod preview;
 pub mod view;
 
 use crate::pane::{PaneDragPayload, PaneState};
 
+pub use preview::tab_preview_view;
 pub use view::{
     TabAction, TabTerminalState, parse_layout_tag, tab_terminal_view, tab_terminal_view_with_tx,
 };

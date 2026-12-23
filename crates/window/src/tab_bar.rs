@@ -13,7 +13,8 @@ use rune::{
 };
 use rune_kit::{Hsv, Kit};
 
-use crate::application_detector::{ApplicationCategory, BELL_GPA_ICON, TabIndicatorKind};
+use crate::application_detector::{ApplicationCategory, TabIndicatorKind};
+use crate::tab_bell::TabBell;
 use crate::tab_menu::{TabColor, TabContextMenuState, TabMenuPlace};
 use crate::tab_title::ResolvedTabTitle;
 
@@ -42,7 +43,7 @@ pub struct TabMeta {
     pub custom_title: Option<String>,
     pub color: Option<TabColor>,
     pub indicator: TabIndicatorKind,
-    pub bell_ringing: bool,
+    pub bell: Option<TabBell>,
     pub pinned: bool,
 }
 
@@ -228,6 +229,7 @@ where
             .hover_group()
             .hover_fill(tok.window_bg)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .keyboard_focus_only()
             .on_press(move |s: &mut S| on_close(s, TabBarAction::CloseTab(tab_id_close.clone())))
             .child(cross(if is_active { fg } else { hover_fg }).group_color(tok.window_fg));
         let close_btn = el().child(close_btn).group_opacity(
@@ -248,6 +250,7 @@ where
             .hover_group()
             .hover_fill(if plain_hover { bg } else { tok.surface_hover })
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .keyboard_focus_only()
             .on_press(move |s: &mut S| on_sel(s, TabBarAction::SelectTab(idx)))
             .child(close_btn);
 
@@ -349,6 +352,7 @@ where
         .fill(Color::TRANSPARENT)
         .hover_fill(tok.surface_hover)
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .keyboard_focus_only()
         .on_press(move |s: &mut S| on_new(s, TabBarAction::NewTab))
         .child(boxxy_gpa::icon_el(
             "boxxy-plus-symbolic",
@@ -428,14 +432,8 @@ fn tab_face(
             .child(boxxy_gpa::gpa_el(icon_name, None, 0.0, 13.0, fg).group_color(hover_fg));
     }
 
-    if meta.bell_ringing {
-        left_group = left_group.child(boxxy_gpa::gpa_el(
-            BELL_GPA_ICON,
-            Some("ringing"),
-            0.0,
-            13.0,
-            tok.highlight_readable,
-        ));
+    if let Some(bell) = &meta.bell {
+        left_group = left_group.child(bell.view(13.0, tok.highlight_readable));
     }
 
     // Permanently reserved 16pt App Category .gpa slot before centered title (0 px shift).

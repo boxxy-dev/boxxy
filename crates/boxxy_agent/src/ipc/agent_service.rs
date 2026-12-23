@@ -518,10 +518,14 @@ impl AgentInterface {
             let _ = conn_clone.flush().await;
             match reload_spec {
                 Ok((c_exe, c_args)) => {
-                    let Err(errno) = nix::unistd::execvp(&c_exe, &c_args);
-                    log::error!(
-                        "request_reload: execvp({c_exe:?}) failed: {errno}; closing bus connection"
-                    );
+                    // Any other thread would hang up the shells.
+                    crate::pty::parent_thread::run(move || {
+                        let Err(errno) = nix::unistd::execvp(&c_exe, &c_args);
+                        log::error!(
+                            "request_reload: execvp({c_exe:?}) failed: {errno}; closing bus connection"
+                        );
+                    })
+                    .await;
                 }
                 Err(reason) => {
                     log::error!("request_reload: {reason}; closing bus connection");

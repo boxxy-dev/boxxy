@@ -725,7 +725,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
                         menu.toggle_picker(Some(boxxy_window::TabColor::Purple));
                     }
                     AppScene::TabOverview => {
-                        w.tab_overview.open_anchored(0, "tab-1".to_string());
+                        w.open_tab_overview();
                         w.tab_overview.search_open = true;
                     }
                     AppScene::CloseDialog => {

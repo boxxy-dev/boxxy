@@ -15,6 +15,8 @@ pub(crate) struct ShellLaunch {
     pub(crate) cwd: Option<String>,
     pub(crate) command: Option<Vec<String>>,
     pub(crate) title: Option<String>,
+    /// The pane stays open after its program has ended.
+    pub(crate) hold: bool,
 }
 
 impl From<LaunchRequest> for ShellLaunch {
@@ -25,6 +27,7 @@ impl From<LaunchRequest> for ShellLaunch {
                 .map(|dir| dir.to_string_lossy().into_owned()),
             command: request.command,
             title: request.title,
+            hold: request.hold,
         }
     }
 }
@@ -36,10 +39,7 @@ impl LiveSession {
             return None;
         }
         let win = self.window.borrow();
-        let tab = win.active_tab()?;
-        let pane = tab.terminal.active_pane();
-        pane.and_then(|p| p.working_dir.clone())
-            .or_else(|| tab.cwd.clone())
+        win.active_tab()?.cwd().map(str::to_string)
     }
 
     /// Does what the launch asked for, and brings its window to the front.

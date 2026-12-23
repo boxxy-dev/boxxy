@@ -38,6 +38,9 @@ pub enum Event {
     /// Reset to the default window title.
     ResetTitle,
 
+    /// A full-screen program took over the terminal, or gave it back.
+    AltScreenChanged(bool),
+
     /// Current working directory change (OSC 7).
     CwdChanged(String),
 
@@ -109,6 +112,7 @@ impl Debug for Event {
             Event::PtyWrite(text) => write!(f, "PtyWrite({text})"),
             Event::Title(title) => write!(f, "Title({title})"),
             Event::CwdChanged(cwd) => write!(f, "CwdChanged({cwd})"),
+            Event::AltScreenChanged(entered) => write!(f, "AltScreenChanged({entered})"),
             Event::Osc133A => write!(f, "Osc133A"),
             Event::Osc133B => write!(f, "Osc133B"),
             Event::Osc133C => write!(f, "Osc133C"),

@@ -499,12 +499,7 @@ impl LiveSession {
             } => self.alert(pane_id, &agent_name, &character_id, summary, is_reminder),
             ClawEffect::Bell => {
                 let mut win = self.window.borrow_mut();
-                let active = win.active_tab_idx;
-                for (idx, tab) in win.tabs.iter_mut().enumerate() {
-                    if idx != active && tab.terminal.panes.contains_key(pane_id) {
-                        tab.meta.bell_ringing = true;
-                    }
-                }
+                win.ring_bell(pane_id, tx.clock());
             }
         }
     }

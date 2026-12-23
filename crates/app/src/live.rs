@@ -28,8 +28,9 @@ use boxxy_viewer::{MediaHost, ViewerEffect};
 use boxxy_vte::engine::event::Event as VteEvent;
 use boxxy_vte::engine::event_loop::Msg as VteLoopMsg;
 use boxxy_window::{
-    AppWindowState, CloseScope, PaletteAction, SidebarTab, TAB_SCROLL_KEY, TabBarAction,
-    TabOverviewAction, ToastAction, ToastItem, ToastKind, UpdateAction, WindowAction, WindowTab,
+    AppWindowState, CloseScope, OVERVIEW_SCROLL_KEY, PaletteAction, SidebarTab, TAB_SCROLL_KEY,
+    TabBarAction, TabOverviewAction, ToastAction, ToastItem, ToastKind, UpdateAction, WindowAction,
+    WindowTab, deserves_bell, overview_card_key,
 };
 use rune::{Tx, WakeKey, Waker};
 use uuid::Uuid;
@@ -54,6 +55,8 @@ use crate::windows::{self, MAIN_WINDOW};
 const WAKE_CURSOR_BLINK: WakeKey = WakeKey::new(0xB0CC_0600);
 /// Removes toasts that have been up long enough.
 const WAKE_TOASTS: WakeKey = WakeKey::new(0xB0CC_0604);
+const WAKE_TAB_BELL: WakeKey = WakeKey::new(0xB0CC_060B);
+const BELL_FRAME_SECS: f64 = 1.0 / 60.0;
 /// Cursor blink half-period (`600 ms` visible / `600 ms` hidden).
 pub(crate) const CURSOR_BLINK_INTERVAL_SECS: f64 = 0.600;
 
@@ -189,6 +192,9 @@ pub(crate) struct LiveSession {
     pub(crate) initial_command: Rc<RefCell<Option<Vec<String>>>>,
     pub(crate) last_settings: Rc<RefCell<Option<(Arc<Settings>, bool)>>>,
     pub(crate) last_viewport: Rc<RefCell<(f32, f32, f32)>>,
+    /// Whether the Tabs Overview was open, and its selected card, at the last poll.
+    overview_shown: Rc<Cell<bool>>,
+    overview_revealed: Rc<Cell<Option<usize>>>,
     pub(crate) window_snapshot: Rc<Cell<WindowSnapshot>>,
     /// Interface scale from the desktop font's size; excludes the system text scale.
     pub(crate) interface_font_scale: Rc<Cell<f32>>,
@@ -279,6 +285,8 @@ impl LiveSession {
             initial_working_dir: Rc::new(RefCell::new(None)),
             initial_command: Rc::new(RefCell::new(None)),
             last_settings: Rc::new(RefCell::new(None)),
+            overview_shown: Rc::default(),
+            overview_revealed: Rc::default(),
             last_viewport: Rc::new(RefCell::new((
                 app_state.window_width as f32,
                 app_state.window_height as f32,
@@ -551,10 +559,11 @@ impl LiveSession {
         tx: &mut Tx,
     ) -> bool {
         let mut changed = false;
+        let mut woke = false;
         while let Ok(ev) = self.rx.try_recv() {
             changed = true;
             match ev {
-                LiveEvent::PtyWakeup => {}
+                LiveEvent::PtyWakeup => woke = true,
                 LiveEvent::Launch(payload) => self.launch(*payload),
                 LiveEvent::PtySpawnFailed { pane_id, message } => {
                     let mut win = self.window.borrow_mut();
@@ -593,12 +602,10 @@ impl LiveSession {
                         {
                             pane.attach_backend(pid, spawned.backend);
                             if cwd.is_some() {
-                                pane.working_dir.clone_from(&cwd);
-                                tab.cwd = cwd;
+                                pane.working_dir = cwd;
                             }
                             if foreground.is_some() {
-                                pane.foreground_process.clone_from(&foreground);
-                                tab.foreground_process = foreground;
+                                pane.foreground_process = foreground;
                             }
                             true
                         } else {
@@ -658,30 +665,23 @@ impl LiveSession {
                 }
                 LiveEvent::Vte { pane_id, event } => {
                     let mut open_model_char = None;
+                    let mut output_ended = false;
                     {
                         let mut win = self.window.borrow_mut();
-                        if let Some(tab) = win
-                            .tabs
-                            .iter_mut()
-                            .find(|t| t.terminal.panes.contains_key(&pane_id))
-                            && let Some(pane) = tab.terminal.panes.get_mut(&pane_id)
+                        let mut rings = false;
+                        if let Some(pane) = win.pane_mut(&pane_id)
                             && let Some(output) =
                                 pane.handle_vte_event_with_tx::<S>(event, None, Some(tx))
                         {
                             match output {
-                                PaneOutput::TitleChanged(_, title) => {
-                                    tab.raw_title =
-                                        if title.is_empty() { None } else { Some(title) };
-                                }
-                                PaneOutput::DirectoryChanged(_, cwd) => {
-                                    tab.cwd = Some(cwd);
-                                }
-                                PaneOutput::Exited(_, _) => {
-                                    pane.pid = None;
-                                    pane.backend = None;
-                                }
-                                PaneOutput::Osc133D(_, Some(exit_code)) => {
-                                    pane.report_command_finished(exit_code);
+                                PaneOutput::BellRung(_) => rings = true,
+                                PaneOutput::Exited(_, _) => output_ended = true,
+                                PaneOutput::Osc133A(_) | PaneOutput::Osc133D(..) => {
+                                    if let PaneOutput::Osc133D(_, Some(exit_code)) = output {
+                                        pane.report_command_finished(exit_code);
+                                    }
+                                    let ended = pane.running_command.take();
+                                    rings = ended.is_some_and(|command| deserves_bell(&command));
                                 }
                                 PaneOutput::OpenModelSelection(_, cid) => {
                                     open_model_char = Some(cid);
@@ -689,6 +689,12 @@ impl LiveSession {
                                 _ => {}
                             }
                         }
+                        if rings {
+                            win.ring_bell(&pane_id, now);
+                        }
+                    }
+                    if output_ended {
+                        self.close_exited(&pane_id, bookmark_editor, tx);
                     }
                     if let Some(cid) = open_model_char {
                         self.open_model_selection(model_host, cid, false);
@@ -696,31 +702,14 @@ impl LiveSession {
                 }
                 LiveEvent::ForegroundChanged { pane_id, process } => {
                     let mut win = self.window.borrow_mut();
-                    if let Some(tab) = win
-                        .tabs
-                        .iter_mut()
-                        .find(|t| t.terminal.panes.contains_key(&pane_id))
-                    {
-                        let proc_opt = (!process.trim().is_empty()).then_some(process);
-                        tab.foreground_process = proc_opt.clone();
-                        if let Some(pane) = tab.terminal.panes.get_mut(&pane_id) {
-                            pane.foreground_process = proc_opt;
-                            pane.report_foreground_process();
-                        }
+                    let pane = win.pane_mut(&pane_id);
+                    let ended = pane.and_then(|pane| pane.set_foreground_process(process));
+                    if ended.is_some_and(|command| deserves_bell(&command)) {
+                        win.ring_bell(&pane_id, now);
                     }
                 }
                 LiveEvent::PtyExited { pane_id } => {
-                    self.end_claw_session(&pane_id, tx);
-                    let mut win = self.window.borrow_mut();
-                    if let Some(tab) = win
-                        .tabs
-                        .iter_mut()
-                        .find(|t| t.terminal.panes.contains_key(&pane_id))
-                        && let Some(pane) = tab.terminal.panes.get_mut(&pane_id)
-                    {
-                        pane.pid = None;
-                        pane.backend = None;
-                    }
+                    self.close_exited(&pane_id, bookmark_editor, tx);
                 }
                 LiveEvent::ViWordSearched { pane_id, word } => {
                     let mut win = self.window.borrow_mut();
@@ -736,16 +725,7 @@ impl LiveSession {
                 LiveEvent::ViOpenLink { pane_id, uri } => {
                     let cwd = {
                         let win = self.window.borrow();
-                        win.tabs
-                            .iter()
-                            .find(|t| t.terminal.panes.contains_key(&pane_id))
-                            .and_then(|t| {
-                                t.terminal
-                                    .panes
-                                    .get(&pane_id)
-                                    .and_then(|p| p.working_dir.clone())
-                                    .or_else(|| t.cwd.clone())
-                            })
+                        win.pane(&pane_id).and_then(|p| p.working_dir.clone())
                     };
                     let _ = boxxy_terminal::open_uri_or_path_with_tx(&uri, cwd.as_deref(), tx);
                 }
@@ -834,6 +814,13 @@ impl LiveSession {
                 LiveEvent::Claw(update) => self.handle_claw_update(claw_inputs, update, tx),
             }
         }
+        if woke {
+            let mut win = self.window.borrow_mut();
+            for tab in &mut win.tabs {
+                let panes = tab.terminal.panes.values_mut();
+                panes.for_each(PaneState::follow_terminal);
+            }
+        }
         changed |= media.poll(now, tx);
         if self.media_was_open.replace(media.is_open()) && !media.is_open() {
             self.focus_open_composer();
@@ -850,6 +837,7 @@ impl LiveSession {
         changed |= self.window.borrow_mut().tick_pane_drag(now);
         changed |= self.sync_characters();
         changed |= self.tick_claw_timers(now, tx);
+        changed |= self.tick_tab_bells(now, tx);
         changed |= self.sync_claw_sidebar(now, tx);
         changed |= self.sync_news_toast();
         changed |= self.check_default_model();
@@ -864,6 +852,18 @@ impl LiveSession {
             changed = true;
         }
         self.reveal_active_tab(tx);
+        self.follow_tab_overview(tx);
+        changed
+    }
+
+    /// Moves the bells of other tabs for as long as they ring.
+    fn tick_tab_bells(&self, now: f64, tx: &mut Tx) -> bool {
+        let mut win = self.window.borrow_mut();
+        let animate = win.window_visible && !self.reduced_motion.get();
+        let (changed, ringing) = win.tick_bells(now, animate);
+        if ringing {
+            tx.wake_at_key(WAKE_TAB_BELL, now + BELL_FRAME_SECS);
+        }
         changed
     }
 
@@ -880,6 +880,23 @@ impl LiveSession {
         }
         tx.scroll_into_view_in(TAB_SCROLL_KEY, format!("tab-{}", tab.meta.id));
         *revealed = (tab.meta.id.clone(), win.tabs.len(), win.sidebar_open);
+    }
+
+    /// Keeps the selected card in view, and takes the keyboard from whatever had it when the
+    /// overview opens or closes: Space must not press a button that is behind it or gone.
+    fn follow_tab_overview(&self, tx: &mut Tx) {
+        let win = self.window.borrow();
+        let open = win.tab_overview.open;
+        let was_open = self.overview_shown.replace(open);
+        if open != was_open && !tx.text_focused() {
+            tx.blur();
+        }
+        let selected = open.then_some(win.tab_overview.selected_index);
+        if self.overview_revealed.replace(selected) != selected
+            && let Some(tab) = win.overview_selection().and_then(|idx| win.tabs.get(idx))
+        {
+            tx.scroll_into_view_in(OVERVIEW_SCROLL_KEY, overview_card_key(&tab.meta.id));
+        }
     }
 
     fn tick_toasts(&self, now: f64, tx: &mut Tx) -> bool {
@@ -974,7 +991,7 @@ impl LiveSession {
                         win.active_tab_mut().map(|tab| {
                             let tid = tab.meta.id.clone();
                             let pid = tab.terminal.active_pane_id.clone();
-                            let cwd = tab.cwd.clone();
+                            let cwd = tab.cwd().map(str::to_string);
                             if let Some(p) = tab.terminal.panes.get_mut(&pid) {
                                 p.apply_settings(&settings, is_dark);
                             }
@@ -994,7 +1011,11 @@ impl LiveSession {
     pub(crate) fn set_first_shell(&self, shell: ShellLaunch) {
         self.initial_working_dir.replace(shell.cwd);
         self.initial_command.replace(shell.command);
-        self.window.borrow_mut().tabs[0].meta.custom_title = shell.title;
+        let tab = &mut self.window.borrow_mut().tabs[0];
+        tab.meta.custom_title = shell.title;
+        if let Some(pane) = tab.terminal.active_pane_mut() {
+            pane.hold_on_exit = shell.hold;
+        }
     }
 
     /// Opens a tab with a new shell. Without a folder of its own, it may take that of the active
@@ -1011,7 +1032,8 @@ impl LiveSession {
             let active_cwd = win
                 .active_tab()
                 .filter(|_| settings.preserve_working_dir)
-                .and_then(|t| t.cwd.clone());
+                .and_then(|t| t.cwd().map(str::to_string));
+            let cwd = shell.cwd.or(active_cwd);
             let color = settings.colored_tabs.then(|| random_tab_color(&win));
             let tid = win.add_blank_tab();
             let mut pid = String::new();
@@ -1023,9 +1045,11 @@ impl LiveSession {
                 pid.clone_from(&tab.terminal.active_pane_id);
                 if let Some(pane) = tab.terminal.panes.get_mut(&pid) {
                     pane.apply_settings(&settings, is_dark);
+                    pane.hold_on_exit = shell.hold;
+                    pane.working_dir.clone_from(&cwd);
                 }
             }
-            (tid, pid, shell.cwd.or(active_cwd))
+            (tid, pid, cwd)
         };
         self.spawn_pty_for(tab_id, pane_id, cwd, shell.command);
     }
@@ -1059,6 +1083,10 @@ impl LiveSession {
                 self.prefs.borrow_mut().open(settings, None, community);
             }
             WindowAction::TabBar(TabBarAction::NewTab) => self.open_tab(ShellLaunch::default()),
+            WindowAction::TabOverview(TabOverviewAction::NewTab) => {
+                self.open_tab(ShellLaunch::default());
+                self.window.borrow_mut().close_tab_overview();
+            }
             WindowAction::TerminalPalette(ref act) => {
                 let act = act.clone();
                 self.window.borrow_mut().apply_action(action);

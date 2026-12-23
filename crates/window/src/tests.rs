@@ -323,34 +323,31 @@ fn headless_runtime_verifies_multitab_color_dots_reorder_and_dialogs() {
 }
 
 #[test]
-fn tab_overview_mru_cache_multi_token_search_and_2d_navigation() {
-    use crate::{MAX_CACHED_TAB_THUMBNAILS, TabOverviewState, TabThumbnailCache};
+fn tab_overview_multi_token_search_and_2d_navigation() {
+    use crate::TabOverviewState;
     use boxxy_terminal::Direction;
-    use rune::Pixels;
 
-    // 1. MRU thumbnail cache caps strictly at MAX_CACHED_TAB_THUMBNAILS (6).
-    let mut cache = TabThumbnailCache::default();
-    let blank_px = Pixels::new();
-    for i in 0..9 {
-        cache.insert(format!("tab-{i}"), blank_px.clone());
-    }
-    assert_eq!(cache.len(), MAX_CACHED_TAB_THUMBNAILS);
-    assert!(cache.get("tab-8").is_some());
-    assert!(cache.get("tab-0").is_none());
+    // 1. Every word has to match something that is known of the tab.
+    let mut win = crate::demo_window_state();
+    let pane = win.tabs[2].terminal.active_pane_mut().expect("pane");
+    pane.is_claw_active = true;
+    pane.passive_badge.character_name = Some("Niko".to_string());
+    let cards = win.overview_cards();
+    let found = |query: &str| -> Vec<usize> {
+        let cards = cards.iter().enumerate();
+        cards
+            .filter(|(_, card)| card.matches(query))
+            .map(|(idx, _)| idx)
+            .collect()
+    };
+    assert_eq!(found("rune src"), [0]);
+    assert_eq!(found("rune kuro"), [0usize; 0]);
+    assert_eq!(found("NVIM"), [2]);
+    assert_eq!(found("niko editor orange"), [2]);
+    assert_eq!(cards[2].folder.as_deref(), Some("~/projects/boxxy-rune"));
+    assert_eq!(cards[0].panes, 4);
 
-    // 2. Multi-token AND search matches across title + tooltip.
-    assert!(TabOverviewState::matches_query(
-        "src · boxxy-rune",
-        "/home/demo/projects/boxxy-rune/src",
-        "rune src"
-    ));
-    assert!(!TabOverviewState::matches_query(
-        "src · boxxy-rune",
-        "/home/demo/projects/boxxy-rune/src",
-        "rune agent"
-    ));
-
-    // 3. Adaptive 1-4 columns & 2D arrow navigation.
+    // 2. Adaptive 1-4 columns & 2D arrow navigation.
     assert_eq!(TabOverviewState::grid_columns(1280.0, 6), 4);
     assert_eq!(TabOverviewState::grid_columns(900.0, 6), 3);
     assert_eq!(TabOverviewState::grid_columns(600.0, 6), 2);

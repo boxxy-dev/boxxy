@@ -127,7 +127,6 @@ where
         };
 
     let pid_drag = pane.id.clone();
-    let pid_ctx = pane.id.clone();
     let pid_hover = pane.id.clone();
     let pid_leave = pane.id.clone();
     let pid_wheel = pane.id.clone();
@@ -135,7 +134,6 @@ where
     let pid_drop_files = pane.id.clone();
     let pid_drop_text = pane.id.clone();
     let on_drag_cb = on_action.clone();
-    let on_ctx_cb = on_action.clone();
     let on_hover_cb = on_action.clone();
     let on_leave_cb = on_action.clone();
     let on_wheel_cb = on_action.clone();
@@ -164,19 +162,21 @@ where
                 },
                 tx,
             );
-        })
-        .on_secondary_press_local(move |s: &mut S, p, tx: &mut Tx| {
-            on_ctx_cb(
-                s,
-                PaneAction::SecondaryPress {
-                    pane_id: pid_ctx.clone(),
-                    x: p.x,
-                    y: p.y,
-                    window: (p.window().x, p.window().y),
-                    mods: tx.mods(),
-                },
-                tx,
-            );
+            // The menu opens on the press: Rune's own secondary press waits for the release, and
+            // never comes if the pointer moves or the window loses the focus before that.
+            if d.phase == Phase::Down && tx.button() == PointerButton::Secondary {
+                on_drag_cb(
+                    s,
+                    PaneAction::SecondaryPress {
+                        pane_id: pid_drag.clone(),
+                        x: d.x,
+                        y: d.y,
+                        window: (d.window[0], d.window[1]),
+                        mods: tx.mods(),
+                    },
+                    tx,
+                );
+            }
         })
         .on_pointer_move_local(move |s: &mut S, p, tx: &mut Tx| {
             on_hover_cb(
@@ -627,6 +627,8 @@ where
 
     if badge.lazy_error {
         stack = stack.child(lazy_error_pill(pane, key, tok, on_action));
+    } else if pane.hide_character_badge {
+        return None;
     } else {
         let dot_color = if badge.is_evicted {
             tok.card_fg.alpha(0.45)

@@ -99,7 +99,6 @@ impl AppWindowState {
                             has_splits,
                             is_maximized,
                             chromeless,
-                            Some(tx),
                         );
                     }
                 }
@@ -127,7 +126,7 @@ impl AppWindowState {
                     }
                 }
                 TabAction::Pane(PaneAction::Menu(pid, menu_act)) => {
-                    let tab_cwd = tab.cwd.clone();
+                    let tab_cwd = tab.cwd().map(str::to_string);
                     if let Some(p) = tab.terminal.panes.get_mut(&pid) {
                         p.dismiss_popovers();
                     }
@@ -271,7 +270,7 @@ impl AppWindowState {
             self.sidebar_open = !self.sidebar_open;
         }
         if open_tab_overview {
-            self.tab_overview.open = true;
+            self.open_tab_overview();
         }
     }
 

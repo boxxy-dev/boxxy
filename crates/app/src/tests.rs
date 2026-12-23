@@ -33,6 +33,7 @@ fn activation_payload_roundtrips_cli_launch_request_and_xdg_token() {
     let json = payload.to_json().expect("serialize payload");
     let decoded = ActivationPayload::from_json(&json).expect("deserialize payload");
     assert_eq!(decoded, payload);
+    assert!(crate::live_launch::ShellLaunch::from(decoded.request).hold);
     assert!(!single_instance_bus_name().is_empty());
 }
 
@@ -717,7 +718,6 @@ fn osc52_store_and_load_roundtrip_middle_click_primary_fallback_and_context_menu
     let pane_id = {
         let mut win = rt.state.live.window.borrow_mut();
         let tab = win.active_tab_mut().expect("active tab");
-        tab.cwd = Some("/tmp/opencode".to_string());
         let pid = tab.terminal.active_pane_id.clone();
         let pane = tab.terminal.panes.get_mut(&pid).expect("active pane");
         pane.working_dir = Some("/tmp/opencode".to_string());

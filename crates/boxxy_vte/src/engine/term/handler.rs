@@ -1675,6 +1675,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn reset_state(&mut self) {
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
+            self.event_proxy.send_event(Event::AltScreenChanged(false));
         }
         self.active_charset = Default::default();
         self.cursor_style = None;

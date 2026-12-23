@@ -216,7 +216,7 @@ where
             .build(kit)
             .on_press(move |s: &mut S, tx: &mut Tx| cb(s, WindowAction::RequestCloseWindow, tx)),
         };
-        r = r.child(el_btn);
+        r = r.child(el_btn.keyboard_focus_only());
     }
     r
 }

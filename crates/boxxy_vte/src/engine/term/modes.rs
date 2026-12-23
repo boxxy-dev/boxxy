@@ -282,6 +282,7 @@ impl<T: EventListener> Term<T> {
             NamedPrivateMode::SwapScreenAndSetRestoreCursor => {
                 if !self.mode.contains(TermMode::ALT_SCREEN) {
                     self.swap_alt();
+                    self.event_proxy.send_event(Event::AltScreenChanged(true));
                     self.event_proxy.send_event(Event::MouseCursorDirty);
                 }
             }
@@ -374,6 +375,7 @@ impl<T: EventListener> Term<T> {
             NamedPrivateMode::SwapScreenAndSetRestoreCursor => {
                 if self.mode.contains(TermMode::ALT_SCREEN) {
                     self.swap_alt();
+                    self.event_proxy.send_event(Event::AltScreenChanged(false));
                     self.event_proxy.send_event(Event::MouseCursorDirty);
                 }
             }

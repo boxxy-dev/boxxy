@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use boxxy_bookmarks::BookmarkEditorState;
 use boxxy_claw_protocol::characters::{CHARACTER_CACHE, CLAIMS_CACHE, is_incognito_character};
 use boxxy_claw_protocol::{PendingTaskInfo, TaskType};
 use boxxy_command_palette::CommandPaletteState;
@@ -21,7 +22,8 @@ use boxxy_terminal::{
 };
 use boxxy_viewer::MediaHost;
 use boxxy_window::{
-    BackgroundShellsAction, CloseDecision, CloseItem, CloseScope, CloseWork, WindowTab,
+    AppWindowState, BackgroundShellsAction, CloseDecision, CloseItem, CloseScope, CloseWork,
+    WindowTab, deserves_bell,
 };
 use rune::Tx;
 use tokio::sync::broadcast::error::RecvError;
@@ -109,7 +111,7 @@ pub(crate) struct CoveringHosts<'a> {
     pub(crate) palette: &'a mut CommandPaletteState,
     pub(crate) models: &'a mut GlobalModelSelectorHost,
     pub(crate) media: &'a mut MediaHost,
-    pub(crate) bookmark_editor: &'a mut Option<boxxy_bookmarks::BookmarkEditorState>,
+    pub(crate) bookmark_editor: &'a mut Option<BookmarkEditorState>,
 }
 
 impl LiveSession {
@@ -144,6 +146,14 @@ impl LiveSession {
     ) {
         match update {
             ShellUpdate::Checked { scope, work } => {
+                {
+                    let mut win = self.window.borrow_mut();
+                    if win.panes_in(&scope).is_empty() {
+                        // Its programs have ended since.
+                        win.close_guard.finish();
+                        return;
+                    }
+                }
                 let daemon_alive = work.daemon_alive;
                 let fate = self.window.borrow_mut().close_checked(scope.clone(), work);
                 match fate {
@@ -193,10 +203,11 @@ impl LiveSession {
 
     /// Closes what the user asked to close.
     fn finish_close(&self, scope: &CloseScope, fate: CloseFate, daemon_alive: bool, tx: &mut Tx) {
-        let closes_window = *scope == CloseScope::Window;
+        let scope = scope_now(&self.window.borrow(), scope);
+        let closes_window = scope == CloseScope::Window;
         let panes = {
             let mut win = self.window.borrow_mut();
-            let panes = win.close(scope);
+            let panes = win.close(&scope);
             if !closes_window {
                 win.close_guard.finish();
             }
@@ -207,6 +218,59 @@ impl LiveSession {
         } else if closes_window {
             tx.close_window();
         }
+    }
+
+    /// Closes a pane whose program has ended, without asking, and the tab or window with it if
+    /// nothing else is in there. A pane started with `--hold` stays, with its output.
+    ///
+    /// Both the agent's report and the end of the output lead here, whichever comes first. When
+    /// the agent itself stops, its shells go with it and only the output ends.
+    pub(crate) fn close_exited(
+        &self,
+        pane_id: &str,
+        bookmark_editor: &mut Option<BookmarkEditorState>,
+        tx: &mut Tx,
+    ) {
+        let (scope, hold) = {
+            let mut win = self.window.borrow_mut();
+            let Some(pane) = win.pane_mut(pane_id) else {
+                return;
+            };
+            if pane.pid.take().is_none() {
+                // Closed already, with a window that is about to go, or held.
+                return;
+            }
+            pane.foreground_process = None;
+            let hold = pane.hold_on_exit;
+            let ended = pane.running_command.take();
+            if ended.is_some_and(|command| deserves_bell(&command)) {
+                win.ring_bell(pane_id, tx.clock());
+            }
+            let scope = CloseScope::Pane {
+                tab_id: String::new(),
+                pane_id: pane_id.to_string(),
+            };
+            (scope_now(&win, &scope), hold)
+        };
+        let closes_window = scope == CloseScope::Window;
+        if hold || (closes_window && self.keeps_window_for_bookmark(bookmark_editor, tx)) {
+            self.end_claw_session(pane_id, tx);
+            return;
+        }
+        let panes = {
+            let mut win = self.window.borrow_mut();
+            let panes = win.close(&scope);
+            let question = win.close_dialog.as_ref().map(|d| d.scope.clone());
+            if question.is_some_and(|q| closes_window || win.panes_in(&q).is_empty()) {
+                win.resolve_close_dialog(CloseDecision::Cancel);
+            }
+            if closes_window {
+                win.close_guard.try_begin();
+            }
+            panes
+        };
+        self.sync_modal_toast_state(false);
+        self.settle(panes, CloseFate::Terminate, closes_window);
     }
 
     /// Closes a pane that an agent is done with, without asking. The last tab stays.
@@ -237,6 +301,10 @@ impl LiveSession {
     }
 
     fn settle(&self, panes: Vec<ClosedPane>, fate: CloseFate, closes_window: bool) {
+        if !panes.is_empty() && !closes_window {
+            // Their scrollback may have been large.
+            boxxy_sys_utils::schedule_idle_memory_trim(boxxy_sys_utils::DEFAULT_IDLE_TRIM_DELAY);
+        }
         if closes_window || !panes.is_empty() {
             self.run_shell_job(ShellJob::Settle {
                 panes,
@@ -250,7 +318,7 @@ impl LiveSession {
     pub(crate) fn open_background_shells(&self) {
         {
             let mut win = self.window.borrow_mut();
-            win.tab_overview.dismiss();
+            win.close_tab_overview();
             win.hamburger_open = false;
             // The known ones show at once, and the daemon's list follows.
             win.bg_shells_dialog.open = win.bg_shells_dialog.count() > 0;
@@ -476,6 +544,30 @@ async fn list_shells(agent: &AgentManager, updates: &Updates, open: bool) {
     match agent.list_detached_sessions_detailed().await {
         Ok(shells) => updates.shell(ShellUpdate::Listed { shells, open }),
         Err(err) => log::warn!("Failed to list background shells: {err:#}"),
+    }
+}
+
+/// What closing `scope` comes to by now: the last pane of a tab takes the tab with it, and the
+/// last tab the window.
+fn scope_now(win: &AppWindowState, scope: &CloseScope) -> CloseScope {
+    match scope {
+        CloseScope::Pane { pane_id, .. } => {
+            let mut tabs = win.tabs.iter();
+            let Some(tab) = tabs.find(|t| t.terminal.panes.contains_key(pane_id)) else {
+                return scope.clone();
+            };
+            let tab_id = tab.meta.id.clone();
+            if tab.terminal.has_splits() {
+                let pane_id = pane_id.clone();
+                CloseScope::Pane { tab_id, pane_id }
+            } else {
+                scope_now(win, &CloseScope::Tab { tab_id })
+            }
+        }
+        CloseScope::Tab { tab_id } if win.tabs.len() == 1 && win.tabs[0].meta.id == *tab_id => {
+            CloseScope::Window
+        }
+        _ => scope.clone(),
     }
 }
 

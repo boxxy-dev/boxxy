@@ -66,6 +66,7 @@ impl LiveSession {
             }
         }
         changed |= sync_store_search(&win, &mut inputs.store_search);
+        changed |= sync_tab_search(&mut win, &mut inputs.tab_search);
         changed |= sync_commit_range(&win, &mut inputs.commit_range);
         changed |= self.sync_composer_focus(&mut win, inputs);
         for pane in win
@@ -323,6 +324,21 @@ fn sync_store_search(win: &AppWindowState, field: &mut TextEdit) -> bool {
     }
     if field.text != query {
         *field = TextEdit::new(query);
+    }
+    field.focused = focused;
+    true
+}
+
+/// Keeps the field of the Tabs Overview on the search, which ends with the overview.
+fn sync_tab_search(win: &mut AppWindowState, field: &mut TextEdit) -> bool {
+    let overview = &mut win.tab_overview;
+    let focused =
+        overview.search_open && (field.focused || std::mem::take(&mut overview.focus_search));
+    if field.text == overview.search_query && field.focused == focused {
+        return false;
+    }
+    if field.text != overview.search_query {
+        *field = TextEdit::new(&overview.search_query);
     }
     field.focused = focused;
     true

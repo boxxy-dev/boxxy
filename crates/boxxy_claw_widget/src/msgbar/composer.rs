@@ -102,6 +102,8 @@ pub struct ClawInputHost {
     pub bookmark_search: TextEdit,
     /// The search of the Store's tab on show.
     pub store_search: TextEdit,
+    /// The search in the Tabs Overview.
+    pub tab_search: TextEdit,
     /// The two ends of the commit range in What's New.
     pub commit_range: [TextEdit; 2],
 }
@@ -113,6 +115,7 @@ impl Default for ClawInputHost {
             rename: TextEdit::new(""),
             bookmark_search: TextEdit::new(""),
             store_search: TextEdit::new(""),
+            tab_search: TextEdit::new(""),
             commit_range: [TextEdit::new(""), TextEdit::new("")],
         }
     }
@@ -203,6 +206,15 @@ impl<'a, S: 'static> ClawInputBinding<'a, S> {
         EditField::new(
             &self.host.store_search,
             rune::edit_access(move |s: &mut S| &mut access(s).store_search),
+        )
+    }
+
+    #[must_use]
+    pub fn tab_search_field(&self) -> EditField<'a, S> {
+        let access = self.access.clone();
+        EditField::new(
+            &self.host.tab_search,
+            rune::edit_access(move |s: &mut S| &mut access(s).tab_search),
         )
     }
 

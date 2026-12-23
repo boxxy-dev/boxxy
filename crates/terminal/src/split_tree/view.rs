@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_settings::PaneMoveHandleMode;
 use boxxy_themes::boxxy_tokens;
-use rune::{Color, Cursor, Drag, El, Phase, Pixels, SurfaceFit, Tx, el};
+use rune::{Color, Cursor, Drag, El, Phase, Pixels, SurfaceFit, Transition, Tx, el};
 use rune_kit::Kit;
 
 use crate::pane::view::{PaneRenderContext, terminal_pane_view_with_tx};
@@ -20,7 +20,7 @@ use crate::split_tree::{
 };
 
 /// How much of the text color the line between two panes has.
-const DIVIDER_ALPHA: f32 = 0.15;
+pub(super) const DIVIDER_ALPHA: f32 = 0.15;
 
 /// Actions emitted by [`tab_terminal_view`] back to the owning window.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,12 +98,13 @@ impl TabTerminalState {
         self.split_pane(&target, direction, new_pane)
     }
 
-    /// Splits `target_id` on `direction` side with `new_pane` and focuses `new_pane`.
+    /// Splits `target_id` on `direction` side with `new_pane` and focuses `new_pane`, which starts
+    /// in the same folder unless it has one.
     pub fn split_pane(
         &mut self,
         target_id: &str,
         direction: Direction,
-        new_pane: PaneState,
+        mut new_pane: PaneState,
     ) -> bool {
         if self.is_maximized {
             self.is_maximized = false;
@@ -111,6 +112,10 @@ impl TabTerminalState {
         let new_id = new_pane.id.clone();
         if !self.tree.split_pane(target_id, new_id.clone(), direction) {
             return false;
+        }
+        if new_pane.working_dir.is_none() {
+            let target = self.panes.get(target_id);
+            new_pane.working_dir = target.and_then(|p| p.working_dir.clone());
         }
         self.panes.insert(new_id.clone(), new_pane);
         self.active_pane_id = new_id;
@@ -335,6 +340,9 @@ where
 
     let mut root = el()
         .key(format!("tab-term-{}", tab.id))
+        // Two half-faded terminals let the window show through: a flash on every tab switch.
+        .transition(Transition::none())
+        .mount_whole()
         .size(w, h)
         .clip_rounded(0.0)
         .fill(if tab.see_through {

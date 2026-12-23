@@ -21,6 +21,7 @@ pub use daemon::{
     OpenGoal, OpenOutcome, OpenRequest, Outgoing, announce_settings_changed, open_session,
     release_holder, run_outbox,
 };
+pub(super) use daemon::{SnapshotReply, await_snapshot};
 pub use picker::PickerSources;
 pub(super) use profile::user_speaker;
 pub use reduce::reduce;
@@ -132,7 +133,7 @@ struct SentDraft {
 }
 
 /// Terminal lines sent along with a prompt.
-const PROMPT_SNAPSHOT_LINES: usize = 100;
+pub(super) const PROMPT_SNAPSHOT_LINES: usize = 100;
 
 /// Drafts kept for prompts that the engine never acknowledged.
 const MAX_SENT_DRAFTS: usize = 16;

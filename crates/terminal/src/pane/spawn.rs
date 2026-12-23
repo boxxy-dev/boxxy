@@ -6,11 +6,11 @@ use std::os::fd::OwnedFd;
 
 use anyhow::{Context, Result};
 use boxxy_agent::ipc::pty::SpawnOptions;
-use boxxy_claw_protocol::ClawMessage;
 use boxxy_settings::Settings;
 use boxxy_vte::engine::event::Event as VteEvent;
 use boxxy_vte::terminal::{RuneWaker, TerminalBackend};
 
+use super::workspace::status_of;
 use crate::agent_manager::{AgentManager, SubscriptionGuard};
 
 /// Result of spawning or reattaching a PTY through `boxxy-agent`.
@@ -22,7 +22,7 @@ pub struct SpawnedPty {
     pub fg_rx: async_channel::Receiver<String>,
     pub subscriptions: Vec<SubscriptionGuard>,
     pub reattached_claw_session: Option<String>,
-    /// Folder of a reattached shell, which may have changed while it was detached.
+    /// The folder that the shell is in, which may have changed while it was detached.
     pub cwd: Option<String>,
     /// The program that a reattached shell is running, if any.
     pub foreground: Option<String>,
@@ -61,6 +61,33 @@ pub fn pane_argv(command: Option<Vec<String>>, settings: &Settings, shell: Strin
     } else {
         vec![shell]
     }
+}
+
+/// What a new shell adds to the agent's environment: Boxxy's own, which may be newer than the
+/// agent's or come from the shell that started it, and what names this terminal. In a Flatpak only
+/// the latter, since the shell runs outside the sandbox.
+#[must_use]
+pub fn pane_env(is_flatpak: bool) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = Vec::new();
+    if !is_flatpak {
+        env.extend(std::env::vars_os().filter_map(|(key, value)| {
+            let (key, value) = (key.into_string().ok()?, value.into_string().ok()?);
+            // These were for the start of Boxxy itself.
+            let used = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].contains(&key.as_str());
+            (!used).then_some((key, value))
+        }));
+    }
+    // The last value of a name counts.
+    env.extend(
+        [
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+            ("TERM_PROGRAM", "Boxxy"),
+            ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+        ]
+        .map(|(key, value)| (key.to_string(), value.to_string())),
+    );
+    env
 }
 
 /// Spawns a fresh host PTY via `AgentManager` at default `80×24` dimensions and attaches a lock-free [`TerminalBackend`].
@@ -114,12 +141,12 @@ pub async fn spawn_new_pty_with_size(
     let program = argv[0].clone();
 
     let options = SpawnOptions {
-        cwd: working_dir.unwrap_or_default(),
+        cwd: working_dir.clone().unwrap_or_default(),
         argv,
-        env: Vec::new(),
+        env: pane_env(boxxy_sys_utils::is_flatpak()),
         cols: cols.max(2),
         rows: rows.max(1),
-        pane_id,
+        pane_id: pane_id.clone(),
     };
 
     let pid = agent
@@ -134,6 +161,11 @@ pub async fn spawn_new_pty_with_size(
     // The pane id given above stays the session's owner; a layout tag only groups its tab.
     let _ = agent.set_pane_id(pid, layout_tag).await;
     let _ = agent.set_foreground_tracking(pid, true).await;
+    let cwd = match working_dir.filter(|dir| !dir.is_empty()) {
+        Some(dir) => Some(dir),
+        None => shell_folder(agent, pid).await,
+    };
+    tell_folder(agent, pane_id, cwd.as_deref()).await;
 
     Ok(SpawnedPty {
         pid,
@@ -143,7 +175,7 @@ pub async fn spawn_new_pty_with_size(
         fg_rx,
         subscriptions: vec![exit_guard, fg_guard],
         reattached_claw_session: None,
-        cwd: None,
+        cwd,
         foreground: None,
     })
 }
@@ -173,16 +205,8 @@ pub async fn reattach_detached_pty(
         _ => None,
     };
 
-    let cwd = agent.get_cwd(pid).await.ok().filter(|c| !c.is_empty());
-    let _ = agent
-        .update_workspace_pane(
-            pane_id,
-            cwd.clone().unwrap_or_default(),
-            String::new(),
-            String::new(),
-            String::new(),
-        )
-        .await;
+    let cwd = shell_folder(agent, pid).await;
+    tell_folder(agent, pane_id.clone(), cwd.as_deref()).await;
 
     let (vte_tx, vte_rx) = async_channel::unbounded();
     let backend = TerminalBackend::from_fd_with_replay_and_waker(
@@ -199,6 +223,12 @@ pub async fn reattach_detached_pty(
     let _ = agent.set_foreground_tracking(pid, true).await;
     let foreground = agent.get_foreground_process(pid).await.ok();
     let foreground = foreground.filter(|p| !p.trim().is_empty());
+    if reattached_claw_session.is_none() && foreground.is_some() {
+        let (none, status) = (String::new, status_of(foreground.as_deref()));
+        let _ = agent
+            .update_workspace_pane(pane_id, none(), none(), none(), status)
+            .await;
+    }
 
     Ok(SpawnedPty {
         pid,
@@ -213,26 +243,14 @@ pub async fn reattach_detached_pty(
     })
 }
 
-/// Forwards an `OSC 133;D` command completion into the active Claw session or
-/// daemon workspace registry.
-pub async fn bridge_osc133_command_finished(
-    agent: &AgentManager,
-    pane_id: String,
-    exit_code: i32,
-    snapshot: String,
-    cwd: String,
-    claw_tx: Option<&async_channel::Sender<ClawMessage>>,
-) {
-    if let Some(tx) = claw_tx {
-        let _ = tx
-            .send(ClawMessage::CommandFinished {
-                exit_code,
-                snapshot: snapshot.clone(),
-                cwd: cwd.clone(),
-            })
-            .await;
-    }
+async fn shell_folder(agent: &AgentManager, pid: u32) -> Option<String> {
+    agent.get_cwd(pid).await.ok().filter(|dir| !dir.is_empty())
+}
+
+/// Tells the daemon where the pane is, for agents in other panes.
+async fn tell_folder(agent: &AgentManager, pane_id: String, cwd: Option<&str>) {
+    let (cwd, none) = (cwd.unwrap_or_default().to_string(), String::new);
     let _ = agent
-        .notify_pane_command_finished(pane_id, exit_code, snapshot, cwd)
+        .update_workspace_pane(pane_id, cwd, none(), none(), none())
         .await;
 }

@@ -1,6 +1,7 @@
 //! Closing panes, tabs and the window, and bringing detached shells back.
 
 use std::collections::HashSet;
+use std::io::Write as _;
 
 use boxxy_claw_protocol::{PendingTaskInfo, TaskType};
 use boxxy_settings::Settings;
@@ -9,6 +10,7 @@ use boxxy_window::{CloseItem, CloseScope, CloseWork, TabBarAction, WindowAction,
 
 use super::*;
 use crate::live_close::{CloseTargets, ShellUpdate, close_items, group_by_tab};
+use crate::live_launch::ShellLaunch;
 
 fn shell(pid: u32, tag: &str) -> DetachedSessionInfo {
     DetachedSessionInfo {
@@ -90,8 +92,31 @@ impl Harness {
         self.rt.state.live.window.borrow().tabs.len()
     }
 
+    pub(super) fn exits(&mut self, pane_id: &str) {
+        let pane_id = pane_id.to_string();
+        let _ = self
+            .rt
+            .state
+            .live
+            .tx
+            .try_send(LiveEvent::PtyExited { pane_id });
+        self.wait(0.4);
+    }
+
+    /// Puts a pane without a shell next to the first one.
+    pub(super) fn add_split(&mut self) {
+        let mut win = self.rt.state.live.window.borrow_mut();
+        let tab = win.active_tab_mut().expect("tab");
+        let pane = boxxy_terminal::PaneState::new_blank("other");
+        tab.terminal.split_active(Direction::Right, pane);
+    }
+
+    fn has_pane(&self, pane_id: &str) -> bool {
+        self.rt.state.live.window.borrow().pane(pane_id).is_some()
+    }
+
     /// Opens a second tab, which has no shell, and returns the first one's id.
-    fn add_tab(&mut self) -> String {
+    pub(super) fn add_tab(&mut self) -> String {
         let mut win = self.rt.state.live.window.borrow_mut();
         let first = win.tabs[0].meta.id.clone();
         win.add_blank_tab();
@@ -289,4 +314,195 @@ fn an_agent_with_a_task_is_listed_once() {
             item("Levi", "Active AI Agent Session"),
         ]
     );
+}
+
+#[test]
+fn a_pane_closes_when_its_program_ends() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-pane");
+    h.set_persistence(false);
+    let first = h.pane_id();
+    h.add_split();
+    h.exits(&first);
+    assert!(!h.has_pane(&first) && h.has_pane("other"));
+    assert_eq!((h.tab_count(), h.pane_id()), (1, "other".to_string()));
+    let jobs = h.take_jobs();
+    assert!(
+        matches!(
+            &jobs[..],
+            [ShellJob::Settle { panes, fate: CloseFate::Terminate, closes_window: false }]
+                if panes[0].pane_id == first && panes[0].pid.is_none()
+        ),
+        "nothing is asked, and no process is signalled: {jobs:?}"
+    );
+    h.exits(&first);
+    assert_eq!(h.take_jobs(), []);
+}
+
+#[test]
+fn the_last_pane_takes_its_tab_and_the_last_tab_the_window() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-tab");
+    let first = h.pane_id();
+    h.add_tab();
+    h.exits(&first);
+    assert_eq!(h.tab_count(), 1);
+    assert!(!h.has_pane(&first));
+    assert_eq!(h.rt.take_shell_request(), None);
+
+    let mut h = Harness::new("exit-window");
+    let only = h.pane_id();
+    h.exits(&only);
+    h.exits(&only);
+    let jobs = h.take_jobs();
+    assert!(
+        matches!(
+            jobs[..],
+            [ShellJob::Settle {
+                closes_window: true,
+                ..
+            }]
+        ),
+        "{jobs:?}"
+    );
+    h.shell_update(ShellUpdate::CloseWindow);
+    assert!(h.rt.take_shell_request().is_some());
+}
+
+#[test]
+fn a_held_pane_keeps_its_output_and_can_still_be_closed() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-hold");
+    let first = h.pane_id();
+    h.rt.state.live.set_first_shell(ShellLaunch {
+        hold: true,
+        ..ShellLaunch::default()
+    });
+    // The exit is reported before the last output has been read.
+    h.exits(&first);
+    h.pty.write_all(b"all tests passed").expect("output");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    h.wait(0.2);
+    assert_eq!(h.take_jobs(), []);
+    let snapshot = {
+        let win = h.rt.state.live.window.borrow();
+        let pane = win.pane(&first).expect("held");
+        assert_eq!(pane.pid, None);
+        pane.view.render_state.load().export_ansi_snapshot()
+    };
+    let shown = String::from_utf8_lossy(&snapshot).into_owned();
+    assert!(shown.contains("all tests passed"), "{shown}");
+
+    h.ask_to_close();
+    h.close_idle_window();
+}
+
+#[test]
+fn panes_close_with_the_agent_which_reports_no_exit() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-agent");
+    let first = h.pane_id();
+    h.add_split();
+    let ends = |h: &mut Harness, pane_id: &str| {
+        let _ = h.rt.state.live.tx.try_send(LiveEvent::Vte {
+            pane_id: pane_id.to_string(),
+            event: boxxy_vte::engine::event::Event::Exit,
+        });
+        h.wait(0.4);
+    };
+    ends(&mut h, &first);
+    assert!(!h.has_pane(&first) && h.has_pane("other"));
+    assert!(matches!(&h.take_jobs()[..], [ShellJob::Settle { .. }]));
+
+    // A held pane stays, and hears of its end only once when the agent reports it as well.
+    let mut h = Harness::new("exit-agent-hold");
+    let held = h.pane_id();
+    h.rt.state.live.set_first_shell(ShellLaunch {
+        hold: true,
+        ..ShellLaunch::default()
+    });
+    ends(&mut h, &held);
+    h.exits(&held);
+    assert!(h.has_pane(&held));
+    assert_eq!(h.take_jobs(), []);
+}
+
+#[test]
+fn a_question_about_a_pane_goes_when_its_program_ends() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-question");
+    h.set_persistence(false);
+    let first = h.pane_id();
+    h.add_split();
+    let ask = |h: &mut Harness, pane_id: &str| {
+        let tab_id = h.rt.state.live.window.borrow().tabs[0].meta.id.clone();
+        let pane_id = pane_id.to_string();
+        let scope = CloseScope::Pane { tab_id, pane_id };
+        h.rt.state.live.request_close(scope);
+    };
+    ask(&mut h, &first);
+    h.answer_check(demo_close_work());
+    assert!(h.shows("Close Pane?"));
+    h.exits(&first);
+    assert!(!h.has("close-dialog-card"));
+    h.take_jobs();
+
+    // The next request is not blocked by the one that went away. By now this is the last pane.
+    ask(&mut h, "other");
+    h.answer_check(demo_close_work());
+    h.press("close-terminate");
+    let jobs = h.take_jobs();
+    assert!(
+        matches!(
+            jobs[..],
+            [ShellJob::Settle {
+                closes_window: true,
+                ..
+            }]
+        ),
+        "{jobs:?}"
+    );
+}
+
+#[test]
+fn a_check_that_answers_after_the_exit_opens_no_question() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-check");
+    h.set_persistence(false);
+    let first = h.pane_id();
+    h.add_split();
+    let tab_id = h.rt.state.live.window.borrow().tabs[0].meta.id.clone();
+    let pane_id = first.clone();
+    h.rt.state
+        .live
+        .request_close(CloseScope::Pane { tab_id, pane_id });
+    let check = h.take_jobs();
+    h.exits(&first);
+    h.take_jobs();
+    let [ShellJob::Check { scope, .. }] = &check[..] else {
+        panic!("{check:?}");
+    };
+    h.shell_update(ShellUpdate::Checked {
+        scope: scope.clone(),
+        work: demo_close_work(),
+    });
+    assert!(!h.has("close-dialog-card"));
+    let win = h.rt.state.live.window.borrow();
+    assert!(!win.close_guard.is_active());
+}
+
+#[test]
+fn unsaved_bookmark_edits_outlast_the_last_shell() {
+    let _serial = serial();
+    let mut h = Harness::new("exit-bookmark");
+    let only = h.pane_id();
+    h.rt.update(|s, _| {
+        let mut editor = boxxy_bookmarks::BookmarkEditorState::new_blank();
+        editor.name.text = "Deploy".into();
+        s.live_bookmark_editor = Some(editor);
+    });
+    h.frame();
+    h.exits(&only);
+    assert!(h.has_pane(&only));
+    assert_eq!(h.take_jobs(), []);
 }

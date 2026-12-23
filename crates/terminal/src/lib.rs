@@ -40,8 +40,8 @@ pub use pane::close::{CloseFate, ClosedPane};
 pub use pane::view::{PaneRenderContext, terminal_pane_view, terminal_pane_view_with_tx};
 pub use pane::{
     Osc94Progress, OsdState, PaneAction, PaneAuxUi, PaneDragPayload, PaneShaderState, PaneState,
-    PaneViAsyncOp, PassiveClawBadge, TERMINAL_SCROLLBAR_HOLD_SECS, WAKE_TERMINAL_SCROLLBAR,
-    new_pane_id, open_uri_or_path_with_tx, set_shader_on_battery_cached,
+    PaneViAsyncOp, PassiveClawBadge, RunningCommand, TERMINAL_SCROLLBAR_HOLD_SECS,
+    WAKE_TERMINAL_SCROLLBAR, new_pane_id, open_uri_or_path_with_tx, set_shader_on_battery_cached,
 };
 pub use preview::{
     MediaKind, MediaPreviewState, classify_media_uri, media_preview_card, normalize_file_uri,
@@ -51,7 +51,8 @@ pub use search_bar::{SearchBarAction, SearchBarKeyEffect, SearchBarState, search
 pub use split_tree::{
     ActivePaneDrag, Direction, DividerRect, ExtractedPane, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     PaneRect, SPLIT_DIVIDER_THICKNESS, SplitNode, SplitOrientation, SplitTree, TabAction,
-    TabTerminalState, parse_layout_tag, tab_terminal_view, tab_terminal_view_with_tx,
+    TabTerminalState, parse_layout_tag, tab_preview_view, tab_terminal_view,
+    tab_terminal_view_with_tx,
 };
 
 /// Global broadcast channel — every terminal tab writes here;

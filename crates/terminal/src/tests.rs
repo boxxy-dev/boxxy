@@ -498,14 +498,7 @@ fn right_click_yields_to_tui_in_mouse_mode_and_shift_right_click_opens_app_menu(
                         }) => {
                             if let Some(p) = tab.panes.get_mut(&pane_id) {
                                 p.apply_secondary_press(
-                                    x,
-                                    y,
-                                    window,
-                                    mods,
-                                    has_splits,
-                                    is_max,
-                                    false,
-                                    Some(tx),
+                                    x, y, window, mods, has_splits, is_max, false,
                                 );
                             }
                         }
@@ -1379,4 +1372,20 @@ fn a_failed_command_stays_known_after_the_next_prompt() {
     assert_eq!(send(VteEvent::Osc133D(Some(2))), failed);
     assert_eq!(send(VteEvent::Osc133C).0, 1);
     assert_eq!(send(VteEvent::Osc133D(Some(0))).0, 2);
+}
+
+#[test]
+fn shells_are_told_which_terminal_they_run_in() {
+    use crate::pane::spawn::pane_env;
+    let last = |env: &[(String, String)], name: &str| {
+        let found = env.iter().rev().find(|(key, _)| key == name);
+        found.map(|(_, value)| value.clone())
+    };
+    for is_flatpak in [false, true] {
+        let env = pane_env(is_flatpak);
+        assert_eq!(last(&env, "TERM").as_deref(), Some("xterm-256color"));
+        assert_eq!(last(&env, "COLORTERM").as_deref(), Some("truecolor"));
+        assert_eq!(last(&env, "TERM_PROGRAM").as_deref(), Some("Boxxy"));
+        assert_eq!(last(&env, "PATH").is_some(), !is_flatpak);
+    }
 }

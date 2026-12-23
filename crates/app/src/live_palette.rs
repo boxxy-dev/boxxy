@@ -93,7 +93,7 @@ impl LiveSession {
                 if let Some(tab) = win.active_tab()
                     && let Some(pane) = tab.terminal.active_pane()
                 {
-                    let _ = pane.open_working_dir_in_files(tab.cwd.as_deref(), tx);
+                    let _ = pane.open_working_dir_in_files(tab.cwd(), tx);
                 }
             }
             PaletteRoute::ClawSidebar => {

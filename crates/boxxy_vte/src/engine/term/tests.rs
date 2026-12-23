@@ -1501,3 +1501,36 @@ fn vs16_emoji_presentation_widens_only_standard_emoji_sequences() {
     );
     assert_eq!(term.grid.cursor.point.column, Column(3));
 }
+
+#[test]
+fn full_screen_programs_are_told_in_order_with_titles() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct Heard(Rc<RefCell<Vec<String>>>);
+    impl EventListener for Heard {
+        fn send_event(&self, event: Event) {
+            if matches!(event, Event::AltScreenChanged(_) | Event::Title(_)) {
+                self.0.borrow_mut().push(format!("{event:?}"));
+            }
+        }
+    }
+
+    let heard = Heard::default();
+    let mut term = Term::new(Config::default(), &TermSize::new(7, 17), heard.clone());
+    let mut parser: crate::engine::ansi::Processor = crate::engine::ansi::Processor::new();
+    let output = b"\x1b[?1049h\x1b]0;vim\x07\x1b[?1049l\x1b[?1049l\x1b]0;shell\x07\x1b[?1049h\x1bc";
+    parser.advance(&mut term, output);
+    assert_eq!(
+        *heard.0.borrow(),
+        [
+            "AltScreenChanged(true)",
+            "Title(vim)",
+            "AltScreenChanged(false)",
+            "Title(shell)",
+            "AltScreenChanged(true)",
+            "AltScreenChanged(false)",
+        ]
+    );
+}

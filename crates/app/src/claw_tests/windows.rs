@@ -32,7 +32,8 @@ fn title(live: &LiveSession, pane_id: &str) -> Option<String> {
     let win = live.window.borrow();
     let tab = win.tabs.iter();
     let mut tab = tab.filter(|t| t.terminal.panes.contains_key(pane_id));
-    tab.next().and_then(|t: &WindowTab| t.raw_title.clone())
+    tab.next()
+        .and_then(|t: &WindowTab| t.title_input().raw_title)
 }
 
 fn title_event(pane_id: &str, title: &str) -> LiveEvent {

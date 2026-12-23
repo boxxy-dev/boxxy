@@ -135,3 +135,11 @@ fn static_gpa_icons_never_schedule_ticks_and_cache_identity() {
         assert_eq!(first.id(), second.id());
     }
 }
+
+#[test]
+fn the_bell_moves_while_it_rings_and_shows_at_rest() {
+    let bell = gpa_icon("boxxy-bell").expect("bell");
+    let body = |state, secs| bell.build_svg_body(state, secs);
+    assert!(!body("0", 0.0).is_empty());
+    assert_ne!(body("1", 0.0), body("1", 0.1));
+}

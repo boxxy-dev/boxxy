@@ -12,6 +12,6 @@ pub use sidebar_colors::{
 };
 pub use sidebar_resize::{fit_sidebar_width, sidebar_resize_handle};
 pub use tab_overview::{
-    MAX_CACHED_TAB_THUMBNAILS, TabOverviewAction, TabOverviewState, TabThumbnailCache,
-    tab_overview_view,
+    OVERVIEW_SCROLL_KEY, OverviewCard, TabOverviewAction, TabOverviewState, TabPlace,
+    header_flight, overview_card_key, tab_flight, tab_overview_view,
 };

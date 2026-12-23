@@ -13,11 +13,13 @@ pub mod media;
 pub mod notifications;
 pub mod self_updater;
 pub mod shell;
+mod shell_overview;
 mod shell_tabs;
 mod shell_terminal;
 pub mod shell_view;
 pub mod store_bridge;
 pub mod tab_bar;
+pub mod tab_bell;
 pub mod tab_menu;
 pub mod tab_title;
 pub mod toast_view;
@@ -83,6 +85,7 @@ pub use tab_bar::{
     TEAR_OFF_DISTANCE, TabBarAction, TabBarState, TabDragPayload, TabDragState, TabMeta,
     tab_bar_view,
 };
+pub use tab_bell::{TabBell, deserves_bell};
 pub use tab_menu::{TabColor, TabContextMenuState, TabMenuPlace, tab_context_menu_view};
 pub use tab_title::{
     ParsedOscTitle, ResolvedTabTitle, TabTitleInput, parse_osc_title, resolve_tab_titles,
@@ -100,8 +103,8 @@ pub use whats_new_dialog::{
 };
 pub use whats_new_view::{RangeFields, whats_new_dialog_view};
 pub use widgets::{
-    COLORS_PANE_KEY, ColorsSidebarState, MAX_CACHED_TAB_THUMBNAILS, PaletteAction, SidebarTab,
-    TabOverviewAction, TabOverviewState, TabThumbnailCache, tab_overview_view,
+    COLORS_PANE_KEY, ColorsSidebarState, OVERVIEW_SCROLL_KEY, OverviewCard, PaletteAction,
+    SidebarTab, TabOverviewAction, TabOverviewState, overview_card_key, tab_overview_view,
     window_sidebar_body_view,
 };
 pub use window_controls::{WindowButtonLayout, WindowControlButton, window_controls_row};

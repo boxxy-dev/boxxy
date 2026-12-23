@@ -94,6 +94,67 @@ fn a_right_click_outside_only_closes_it() {
 }
 
 #[test]
+fn it_opens_on_the_press_and_stays_whatever_happens_before_the_release() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-press", SIZE);
+    let interruptions: [fn(&mut Harness); 4] = [
+        |_| {},
+        |h| {
+            h.rt.window_focus(false);
+            h.frame();
+            h.rt.window_focus(true);
+        },
+        |h| h.rt.pointer_move(340.0, 330.0),
+        |h| {
+            h.rt.update(|s, _| s.live.window.borrow_mut().sidebar_open = true);
+            h.wait(0.5);
+        },
+    ];
+    for (i, interrupt) in interruptions.into_iter().enumerate() {
+        h.rt.button_down(300.0, 300.0, PointerButton::Secondary);
+        h.frame();
+        let opened = h.menu().expect("open while the button is down");
+        interrupt(&mut h);
+        h.frame();
+        h.rt.button_up(340.0, 330.0, PointerButton::Secondary);
+        h.wait(0.1);
+        assert_eq!(h.menu(), Some(opened), "interruption {i}");
+        h.key(Key::Escape, PLAIN);
+        assert!(h.menu().is_none());
+    }
+    h.assert_pty_silent();
+}
+
+#[test]
+fn a_right_click_for_a_full_screen_program_still_shows_which_pane_is_active() {
+    let _serial = serial();
+    let mut h = Harness::with_size("menu-mouse-mode", SIZE);
+    let first = h.pane_id();
+    h.rt.update(|s, _| {
+        let mut win = s.live.window.borrow_mut();
+        let tab = win.active_tab_mut().expect("tab");
+        let pane = boxxy_terminal::PaneState::new_blank("other");
+        tab.terminal.split_active(Direction::Right, pane);
+        let mut program = boxxy_vte::terminal::HeadlessTerminal::new(40, 8);
+        program.feed(b"\x1b[?1000;1006h");
+        let state = std::sync::Arc::new(program.render_state());
+        let pane = tab.terminal.panes.get_mut(&first).expect("pane");
+        pane.backend = None;
+        pane.view.render_state = std::sync::Arc::new(state.into());
+    });
+    h.wait(0.5);
+    let shade = |h: &Harness| h.rt.find(&format!("pane-{}-dim", h.pane_id())).is_some();
+    let old = h.pane_id();
+    assert_eq!(old, "other");
+    h.right_click(100.0, 300.0);
+    h.wait(0.5);
+    assert_ne!(h.pane_id(), old);
+    assert!(h.menu().is_none(), "the program gets the click");
+    assert!(!shade(&h), "the active pane is not shaded");
+    assert!(h.rt.find("pane-other-dim").is_some());
+}
+
+#[test]
 fn the_drawer_and_sidebar_offer_only_what_applies_there() {
     let _serial = serial();
     let mut h = Harness::with_size("menu-surfaces", SIZE);

@@ -122,6 +122,7 @@ pub fn background_shells_pill(
             .role("button")
             .label(label)
             .focusable(true)
+            .keyboard_focus_only()
             .center()
             .min_h(24.0)
             .px(9.0)

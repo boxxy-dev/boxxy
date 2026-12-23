@@ -5,12 +5,15 @@
 pub mod claw;
 pub mod clipboard;
 pub mod close;
+pub mod command;
 mod drag;
 pub mod shaders;
 pub mod spawn;
 pub mod vi;
 pub mod view;
+mod workspace;
 
+pub use command::RunningCommand;
 pub use shaders::{PaneShaderState, set_shader_on_battery_cached};
 pub use vi::{PaneViAsyncOp, open_uri_or_path_with_tx};
 
@@ -204,7 +207,8 @@ pub struct PaneState {
     pub working_dir: Option<String>,
     pub title: Option<String>,
     pub foreground_process: Option<String>,
-    pub is_alt_screen: bool,
+    /// The command that the shell is running, if any.
+    pub running_command: Option<RunningCommand>,
     pub hold_on_exit: bool,
     pub force_terminate_on_close: bool,
     pub is_claw_active: bool,
@@ -219,6 +223,8 @@ pub struct PaneState {
     claw_user: boxxy_claw_ui::character_style::Speaker,
     pub passive_badge: PassiveClawBadge,
     pub osd: OsdState,
+    /// Shows the character in the corner only when it has something to say.
+    pub hide_character_badge: bool,
     /// Whether the `OSC 9;4` bar shows.
     pub show_progress: bool,
     /// The largest picture a link preview shows, in logical pixels.
@@ -287,7 +293,7 @@ impl PaneState {
             working_dir: None,
             title: None,
             foreground_process: None,
-            is_alt_screen: false,
+            running_command: None,
             hold_on_exit: false,
             force_terminate_on_close: false,
             is_claw_active: false,
@@ -299,6 +305,7 @@ impl PaneState {
             claw: None,
             passive_badge: PassiveClawBadge::default(),
             osd: OsdState::default(),
+            hide_character_badge: false,
             show_progress: true,
             preview_max: (320.0, 240.0),
             aux: None,
@@ -365,7 +372,7 @@ impl PaneState {
 
     /// Applies a [`SearchBarAction`] and synchronizes the viewport search query & scrollback search.
     pub fn apply_search_action(&mut self, action: SearchBarAction) {
-        let is_alt = self.is_alt_screen;
+        let is_alt = self.is_full_screen();
         match action {
             SearchBarAction::FocusInput => {
                 self.aux_mut().search_bar.focused = true;
@@ -537,9 +544,10 @@ impl PaneState {
     }
 
     fn sync_search_query_to_view(&mut self, force_on_alt_screen: bool) {
+        let is_alt = self.is_full_screen();
         if let Some(ref aux) = self.aux {
             let sb = &aux.search_bar;
-            let eff_q = sb.effective_viewport_query(self.is_alt_screen, force_on_alt_screen);
+            let eff_q = sb.effective_viewport_query(is_alt, force_on_alt_screen);
             let has_eff_q = eff_q.is_some();
             self.view.search_query = if !sb.use_regex && !sb.whole_words {
                 eff_q
@@ -1011,7 +1019,7 @@ impl PaneState {
         }
     }
 
-    /// Handles right-click release at `(x, y)`: yields cleanly to TUI apps when `MOUSE_MODE`
+    /// Handles a right-button press at `(x, y)`: yields cleanly to TUI apps when `MOUSE_MODE`
     /// is active without `Shift`, and opens Boxxy's context menu otherwise (including on
     /// `Shift + Right-Click` inside TUIs).
     pub fn apply_secondary_press(
@@ -1023,12 +1031,8 @@ impl PaneState {
         has_splits: bool,
         is_maximized: bool,
         chromeless: bool,
-        tx: Option<&mut Tx>,
     ) {
         if self.view.app_owns_mouse(mods.shift) {
-            if let Some(t) = tx {
-                t.live_only();
-            }
             return;
         }
         let ctx = self.build_context_menu_info(x, y, has_splits, is_maximized, chromeless);
@@ -1269,6 +1273,7 @@ impl PaneState {
             backend.write_to_pty(report.as_bytes().to_vec());
         }
 
+        self.hide_character_badge = settings.hide_character_badge;
         self.overlay_prefs = boxxy_claw_widget::OverlayPrefs {
             bottom_gap: settings.overlay_bottom_gap,
             enable_tips: settings.enable_tips,
@@ -1334,6 +1339,12 @@ impl PaneState {
         );
     }
 
+    /// Catches up with what the terminal did on its own, like a reset that ends Vi mode.
+    pub fn follow_terminal(&mut self) {
+        let state = self.view.render_state.load();
+        self.reconcile_vi_on_wakeup(state.mode, state.selection_range.is_some());
+    }
+
     /// Handles a VTE engine event, returning optional upstream [`PaneOutput`] and
     /// optionally forwarding `OSC 133;D` command-completion telemetry to Claw.
     pub fn handle_vte_event(
@@ -1357,9 +1368,7 @@ impl PaneState {
                 if let Some(ref backend) = self.backend {
                     backend.clear_pending_wakeups();
                 }
-                let state = self.view.render_state.load();
-                self.is_alt_screen = state.mode.contains(TermMode::ALT_SCREEN);
-                self.reconcile_vi_on_wakeup(state.mode, state.selection_range.is_some());
+                self.follow_terminal();
                 None
             }
             VteEvent::ClipboardStore(clipboard_type, text) => {
@@ -1406,7 +1415,7 @@ impl PaneState {
                 None
             }
             VteEvent::Title(title) => {
-                self.title = Some(title.clone());
+                self.title = (!title.is_empty()).then(|| title.clone());
                 Some(PaneOutput::TitleChanged(self.id.clone(), title))
             }
             VteEvent::ResetTitle => {
@@ -1415,7 +1424,12 @@ impl PaneState {
             }
             VteEvent::CwdChanged(dir) => {
                 self.working_dir = Some(dir.clone());
+                self.report_working_dir();
                 Some(PaneOutput::DirectoryChanged(self.id.clone(), dir))
+            }
+            VteEvent::AltScreenChanged(entered) => {
+                self.follow_alt_screen(entered);
+                Some(PaneOutput::AltScreenChanged(self.id.clone(), entered))
             }
             VteEvent::Bell => Some(PaneOutput::BellRung(self.id.clone())),
             VteEvent::ProgressChanged { state, progress } => {
@@ -1436,11 +1450,13 @@ impl PaneState {
                 if self.shaders.osc133_command.0 == 1 {
                     self.shaders.osc133_command = (0, 0, self.shaders.elapsed_secs());
                 }
+                self.foreground_process = None;
                 Some(PaneOutput::Osc133A(self.id.clone()))
             }
             VteEvent::Osc133B => Some(PaneOutput::Osc133B(self.id.clone())),
             VteEvent::Osc133C => {
                 self.shaders.osc133_command = (1, 0, self.shaders.elapsed_secs());
+                self.start_command(None);
                 Some(PaneOutput::Osc133C(self.id.clone()))
             }
             VteEvent::Osc133D(exit_code) => {
@@ -1464,6 +1480,8 @@ impl PaneState {
                         });
                     }
                 }
+                self.foreground_process = None;
+                self.title = None;
                 Some(PaneOutput::Osc133D(self.id.clone(), exit_code))
             }
             VteEvent::ChildExit(status) => Some(PaneOutput::Exited(

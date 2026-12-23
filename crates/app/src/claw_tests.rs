@@ -36,6 +36,8 @@ mod self_update;
 mod sidebar;
 mod store;
 mod store_skills;
+mod tab_info;
+mod tab_overview;
 mod windows;
 mod zoom;
 

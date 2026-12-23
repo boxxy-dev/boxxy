@@ -1,3 +1,4 @@
+pub(crate) mod parent_thread;
 pub mod procfs;
 pub mod registry;
 pub mod shell_integration;
@@ -443,7 +444,10 @@ impl PtySubsystem {
             });
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
+        let spawned = parent_thread::run(move || cmd.spawn())
+            .await
+            .unwrap_or_else(|| Err(std::io::Error::other("the shell-parent thread failed")));
+        let mut child = spawned.map_err(|e| {
             log::error!("Agent spawn failed: {}", e);
             fdo::Error::Failed(format!("spawn failed: {}", e))
         })?;

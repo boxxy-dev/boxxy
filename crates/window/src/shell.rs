@@ -20,7 +20,6 @@ use crate::notifications::{ToastAction, ToastRegionState, UPDATE_KEY};
 pub use crate::shell_view::{app_window_view, app_window_view_with_tx, demo_window_state};
 use crate::store_bridge::{PendingAssetUpdateToast, WindowStoreSkillHost, WindowStoreThemeHost};
 use crate::tab_bar::{TabBarAction, TabBarState, TabMeta};
-use crate::tab_menu::TabMenuPlace;
 use crate::tab_title::{ResolvedTabTitle, TabTitleInput, resolve_tab_titles};
 use crate::update_dialog::{UpdateAction, UpdateOffer};
 use crate::whats_new_dialog::{WhatsNewAction, WhatsNewDialogState};
@@ -44,10 +43,6 @@ pub const SIDEBAR_RESIZE_HANDLE_WIDTH: f32 = 4.0;
 pub struct WindowTab {
     pub meta: TabMeta,
     pub terminal: TabTerminalState,
-    pub cwd: Option<String>,
-    pub raw_title: Option<String>,
-    pub foreground_process: Option<String>,
-    pub alternate_screen_active: bool,
     /// Non-terminal tabs (e.g. `Bookmarks` gallery) automatically reveal the HeaderBar
     /// even when `hide_headerbar` is enabled.
     pub is_non_terminal: bool,
@@ -57,32 +52,38 @@ impl WindowTab {
     #[must_use]
     pub fn new(id: impl Into<String>, pane: PaneState) -> Self {
         let id = id.into();
-        let cwd = pane.working_dir.clone();
-        let raw_title = pane.title.clone();
-        let foreground_process = pane.foreground_process.clone();
-        let alternate_screen_active = pane.is_alt_screen;
         Self {
             meta: TabMeta {
                 id: id.clone(),
                 ..TabMeta::default()
             },
             terminal: TabTerminalState::new(id, pane),
-            cwd,
-            raw_title,
-            foreground_process,
-            alternate_screen_active,
             is_non_terminal: false,
         }
     }
 
+    /// The folder of the active pane.
+    #[must_use]
+    pub fn cwd(&self) -> Option<&str> {
+        self.terminal.active_pane()?.working_dir.as_deref()
+    }
+
+    /// A tab is called after its active pane.
     #[must_use]
     pub fn title_input(&self) -> TabTitleInput {
+        let custom_title = self.meta.custom_title.clone();
+        let Some(pane) = self.terminal.active_pane() else {
+            return TabTitleInput {
+                custom_title,
+                ..TabTitleInput::default()
+            };
+        };
         TabTitleInput {
-            custom_title: self.meta.custom_title.clone(),
-            cwd: self.cwd.clone(),
-            raw_title: self.raw_title.clone(),
-            foreground_process: self.foreground_process.clone(),
-            alternate_screen_active: self.alternate_screen_active,
+            custom_title,
+            cwd: pane.working_dir.clone(),
+            raw_title: pane.title.clone(),
+            foreground_process: pane.foreground_process.clone(),
+            alternate_screen_active: pane.is_full_screen(),
         }
     }
 }
@@ -388,9 +389,6 @@ impl AppWindowState {
     pub fn select_tab(&mut self, idx: usize) -> bool {
         if idx < self.tabs.len() {
             self.active_tab_idx = idx;
-            if let Some(tab) = self.tabs.get_mut(idx) {
-                tab.meta.bell_ringing = false;
-            }
             self.sync_pane_lifecycle();
             true
         } else {
@@ -425,39 +423,31 @@ impl AppWindowState {
         let win_visible = self.window_visible;
         let overview_open = self.tab_overview.open;
         let active_tab_idx = self.active_tab_idx;
-
-        for (tab_idx, tab) in self.tabs.iter_mut().enumerate() {
-            let tab_vis =
-                win_visible && !overview_open && tab_idx == active_tab_idx && !tab.is_non_terminal;
-            let active_pid = tab.terminal.active_pane_id.clone();
-            let is_max = tab.terminal.is_maximized;
-            for (pid, pane) in &mut tab.terminal.panes {
-                pane.window_focused.set(win_focused);
-                let is_active_pane = tab_vis && *pid == active_pid;
-                if !is_active_pane || !has_keyboard {
-                    pane.set_effective_focus(false);
-                }
-                let pane_vis = tab_vis && (!is_max || *pid == active_pid);
-                if !pane_vis {
-                    pane.set_visible(false);
-                }
-            }
+        if let Some(tab) = self.tabs.get_mut(active_tab_idx) {
+            tab.meta.bell = None;
         }
 
-        if win_visible
-            && !overview_open
-            && let Some(tab) = self.tabs.get_mut(active_tab_idx)
-            && !tab.is_non_terminal
-        {
-            let active_pid = tab.terminal.active_pane_id.clone();
-            let is_max = tab.terminal.is_maximized;
-            for (pid, pane) in &mut tab.terminal.panes {
-                let pane_vis = !is_max || *pid == active_pid;
-                if pane_vis {
-                    pane.set_visible(true);
-                }
-                if *pid == active_pid && has_keyboard {
-                    pane.set_effective_focus(true);
+        // The overview shows every tab, but none of them gets the keys.
+        let is_shown = |idx: usize, tab: &WindowTab| {
+            win_visible && (overview_open || idx == active_tab_idx) && !tab.is_non_terminal
+        };
+        // All panes that lose something hear of it before any pane gains it.
+        for gains in [false, true] {
+            for (idx, tab) in self.tabs.iter_mut().enumerate() {
+                let shown = is_shown(idx, tab);
+                let has_keys = shown && has_keyboard && !overview_open && idx == active_tab_idx;
+                let is_maximized = tab.terminal.is_maximized;
+                let active_id = &tab.terminal.active_pane_id;
+                for (pane_id, pane) in &mut tab.terminal.panes {
+                    pane.window_focused.set(win_focused);
+                    let visible = shown && (!is_maximized || pane_id == active_id);
+                    if visible == gains {
+                        pane.set_visible(visible);
+                    }
+                    let focus = has_keys && pane_id == active_id;
+                    if focus == gains {
+                        pane.set_effective_focus(focus);
+                    }
                 }
             }
         }
@@ -580,52 +570,12 @@ impl AppWindowState {
             }
             WindowAction::ToggleTabOverview => {
                 if self.tab_overview.open {
-                    self.tab_overview.dismiss();
+                    self.close_tab_overview();
                 } else {
-                    let active_id = self
-                        .active_tab()
-                        .map(|t| t.meta.id.clone())
-                        .unwrap_or_default();
-                    self.tab_overview
-                        .open_anchored(self.active_tab_idx, active_id);
+                    self.open_tab_overview();
                 }
             }
-            WindowAction::TabOverview(ov) => match ov {
-                TabOverviewAction::SelectTab(idx) => {
-                    self.select_tab(idx);
-                    self.tab_overview.dismiss();
-                }
-                TabOverviewAction::CloseTab(tab_id) => {
-                    self.request_close(CloseScope::Tab { tab_id });
-                }
-                TabOverviewAction::NewTab => {
-                    self.add_blank_tab();
-                    self.tab_overview.dismiss();
-                }
-                TabOverviewAction::ToggleSearch => {
-                    self.tab_overview.search_open = !self.tab_overview.search_open;
-                    if !self.tab_overview.search_open {
-                        self.tab_overview.search_query.clear();
-                    }
-                }
-                TabOverviewAction::SetSearchQuery(q) => {
-                    self.tab_overview.search_open = true;
-                    self.tab_overview.search_query = q;
-                    self.tab_overview.selected_index = 0;
-                }
-                TabOverviewAction::LaunchBookmark(_) | TabOverviewAction::Dismiss => {
-                    self.tab_overview.dismiss();
-                }
-                TabOverviewAction::OpenTabMenu(tab_id) => {
-                    self.tab_bar
-                        .context_menu
-                        .open(tab_id, TabMenuPlace::Overview);
-                }
-                TabOverviewAction::OpenBackgroundShells => {
-                    self.tab_overview.dismiss();
-                    self.bg_shells_dialog.open = true;
-                }
-            },
+            WindowAction::TabOverview(action) => self.apply_overview_action(action),
             WindowAction::ToggleHamburger => {
                 self.hamburger_open = !self.hamburger_open;
             }

@@ -104,7 +104,6 @@ impl PaneState {
 
     /// Tells the agent that a shell command ended, which it may be waiting for.
     pub fn report_command_finished(&mut self, exit_code: i32) {
-        self.foreground_process = None;
         if self.is_claw_active {
             let out = Outgoing::CommandFinished {
                 exit_code,
@@ -112,6 +111,8 @@ impl PaneState {
                 snapshot: self.request_snapshot(PROMPT_SNAPSHOT_LINES, 0),
             };
             self.send_claw(out);
+        } else {
+            self.report_finished_to_workspace(exit_code);
         }
     }
 
@@ -122,6 +123,8 @@ impl PaneState {
             self.send_claw(Outgoing::Message(ClawMessage::ForegroundProcessChanged {
                 process_name,
             }));
+        } else {
+            self.report_status();
         }
     }
 

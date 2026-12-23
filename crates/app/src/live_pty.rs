@@ -125,7 +125,7 @@ impl LiveSession {
                 new_pane.apply_settings(&settings, is_dark);
                 tab.terminal
                     .split_pane(pane_id, dir, new_pane)
-                    .then(|| (tab.meta.id.clone(), next_id, tab.cwd.clone()))
+                    .then(|| (tab.meta.id.clone(), next_id, tab.cwd().map(str::to_string)))
             });
             win.sync_pane_lifecycle();
             res

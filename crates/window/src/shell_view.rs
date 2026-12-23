@@ -6,7 +6,7 @@ use boxxy_bookmarks::{bookmark_delete_view, bookmark_menu_view, bookmarks_sideba
 use boxxy_claw_ui::{SidebarAction, past_session_menu_view};
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
-use boxxy_terminal::{Direction, PaneState, tab_terminal_view_with_tx};
+use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
 use boxxy_themes::{boxxy_tokens, type_scale};
 use rune::{Color, Edge, El, Spring, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -21,14 +21,15 @@ use crate::shell::{AppWindowState, CONTENT_MIN_WIDTH, HEADERBAR_HEIGHT, WindowAc
 use crate::shell_tabs::tab_drop_target;
 use crate::store_bridge::store_modal_overlay_view;
 use crate::tab_bar::{TabBarAction, TabMeta, tab_bar_view};
+use crate::tab_bell::TabBell;
 use crate::tab_menu::{TabColor, tab_context_menu_view};
 use crate::tab_title::ResolvedTabTitle;
 use crate::toast_view::{asset_updates_toast_view, toast_region_view};
 use crate::update_dialog::update_dialog_view;
 use crate::whats_new_view::{RangeFields, whats_new_dialog_view};
 use crate::widgets::{
-    SidebarTab, TabOverviewAction, fit_sidebar_width, sidebar_resize_handle, tab_overview_view,
-    window_sidebar_body_view,
+    SidebarTab, TabOverviewAction, TabPlace, fit_sidebar_width, header_flight,
+    sidebar_resize_handle, tab_flight, tab_overview_view, window_sidebar_body_view,
 };
 use crate::window_controls::{WindowButtonLayout, window_controls_row};
 
@@ -132,6 +133,7 @@ where
         "Toggle Sidebar",
     )
     .build(kit)
+    .keyboard_focus_only()
     .on_press(move |s: &mut S| on_sidebar(s, WindowAction::ToggleSidebar));
 
     // The menu's title field starts with the title the tab has.
@@ -173,6 +175,7 @@ where
     )
     .selected(win.tab_overview.open)
     .build(kit)
+    .keyboard_focus_only()
     .on_press(move |s: &mut S| on_overview(s, WindowAction::ToggleTabOverview));
 
     let mut right_controls = row().key("hdr-right-controls").gap(6.0).items_center();
@@ -211,6 +214,11 @@ where
         ));
     }
 
+    let header_bg = if win.glass_tint.is_some() {
+        Color::TRANSPARENT
+    } else {
+        tok.headerbar_bg
+    };
     let mut headerbar = row()
         .key("boxxy-headerbar")
         .w_full()
@@ -218,11 +226,6 @@ where
         .px(8.0)
         .gap(6.0)
         .items_center()
-        .fill(if win.glass_tint.is_some() {
-            Color::TRANSPARENT
-        } else {
-            tok.headerbar_bg
-        })
         .window_drag();
 
     if !win.window_buttons.leading.is_empty() {
@@ -251,7 +254,12 @@ where
     let mut body_row = row().key("window-body").w_full().grow(1.0).min_h(0.0);
 
     let keyboard_elsewhere = win.keyboard_elsewhere;
-    if let Some(active_tab) = win.tabs.get_mut(win.active_tab_idx) {
+    // In the overview, the tab is in its card instead.
+    if let Some(active_tab) = win
+        .tabs
+        .get_mut(win.active_tab_idx)
+        .filter(|_| !win.tab_overview.open)
+    {
         active_tab
             .terminal
             .background_image
@@ -273,21 +281,29 @@ where
             claw_inputs,
             move |s: &mut S, act, tx: &mut Tx| on_term(s, WindowAction::Terminal(act), tx),
         );
-        body_row = body_row.child(
-            el().key("window-terminal-stage")
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .child(term_el),
-        );
+        let stage = el()
+            .key("window-terminal-stage")
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .child(term_el);
+        body_row = body_row.child(tab_flight(stage, &active_tab.meta.id, TabPlace::Window));
     }
 
     let mut content_col = col().key("window-content").w(content_w).h_full().min_h(0.0);
 
-    if show_header {
-        content_col = content_col
+    // Like the tab below it, the header bar is in the card while the overview is open.
+    if show_header
+        && !win.tab_overview.open
+        && let Some(tab) = win.active_tab()
+    {
+        let header = col()
+            .key("window-header")
+            .w_full()
+            .fill(header_bg)
             .child(headerbar)
             .child(el().w_full().h(tok.border_width).fill(tok.ink_border));
+        content_col = content_col.child(header_flight(header, &tab.meta.id, TabPlace::Window));
     }
     content_col = content_col.child(body_row);
 
@@ -375,15 +391,26 @@ where
 
     if win.tab_overview.open {
         let on_ov = on_action.clone();
+        let cards = win.overview_cards();
+        let search = claw_inputs.map(ClawInputBinding::tab_search_field);
+        let (tabs, background) = (&mut win.tabs, &win.background_image);
         if let Some(ov_el) = tab_overview_view(
             &win.tab_overview,
             &tab_pairs,
+            &cards,
             win.active_tab_idx,
             win.is_dev_mode,
             &win.bg_shells_dialog,
             w,
             h,
+            body_h / content_w,
+            search.as_ref(),
             kit,
+            |idx, width| {
+                let tab = &mut tabs[idx].terminal;
+                tab.background_image.clone_from(background);
+                tab_preview_view(tab, (content_w, body_h), width, scale, kit)
+            },
             move |s: &mut S, act| {
                 if let TabOverviewAction::OpenTabMenu(tab_id) = &act {
                     fill_title(s, tab_id);
@@ -615,32 +642,38 @@ pub fn demo_window_state() -> AppWindowState {
             custom_title: None,
             color: Some(TabColor::Green),
             indicator: TabIndicatorKind::Claw,
-            bell_ringing: false,
+            bell: None,
             pinned: false,
         },
         terminal: boxxy_terminal::demo_split_tree_tab(false, None),
-        cwd: Some("/home/demo/projects/boxxy-rune/src".to_string()),
-        raw_title: None,
-        foreground_process: None,
-        alternate_screen_active: false,
         is_non_terminal: false,
     };
     tab1.terminal.active_pane_id = "pane-1".to_string();
+    if let Some(pane) = tab1.terminal.active_pane_mut() {
+        pane.working_dir = Some("/home/demo/projects/boxxy-rune/src".to_string());
+    }
+    let pane_in = |id: &str, dir: Option<&str>| {
+        let mut pane = PaneState::new_blank(id);
+        pane.working_dir = dir.map(str::to_string);
+        pane
+    };
 
-    let mut tab2 = WindowTab::new("tab-2", PaneState::new_blank("pane-t2"));
-    tab2.cwd = Some("/home/demo/projects/boxxy-agent/src".to_string());
+    let mut tab2 = WindowTab::new(
+        "tab-2",
+        pane_in("pane-t2", Some("/home/demo/projects/boxxy-agent/src")),
+    );
     tab2.meta.color = Some(TabColor::Blue);
-    tab2.meta.bell_ringing = true;
 
-    let mut tab3 = WindowTab::new("tab-3", PaneState::new_blank("pane-t3"));
-    tab3.cwd = Some("/home/demo/projects/boxxy-rune".to_string());
-    tab3.foreground_process = Some("nvim".to_string());
+    let mut editor = pane_in("pane-t3", Some("/home/demo/projects/boxxy-rune"));
+    editor.foreground_process = Some("nvim".to_string());
+    let mut tab3 = WindowTab::new("tab-3", editor);
     tab3.meta.color = Some(TabColor::Orange);
     tab3.meta.indicator = TabIndicatorKind::Timer;
 
-    let mut tab4 = WindowTab::new("tab-4", PaneState::new_blank("pane-t4"));
-    tab4.raw_title = Some("prod@api-01: /var/log/nginx".to_string());
-    tab4.foreground_process = Some("ssh".to_string());
+    let mut remote = pane_in("pane-t4", None);
+    remote.title = Some("prod@api-01: /var/log/nginx".to_string());
+    remote.foreground_process = Some("ssh".to_string());
+    let tab4 = WindowTab::new("tab-4", remote);
 
     let mut win = AppWindowState::new("win-main", tab1);
     win.home_dir_override = Some("/home/demo".to_string());
@@ -666,6 +699,7 @@ pub fn demo_window_state() -> AppWindowState {
     win.add_tab(tab3);
     win.add_tab(tab4);
     win.select_tab(0);
+    win.tabs[1].meta.bell = Some(TabBell::default());
     win
 }
 

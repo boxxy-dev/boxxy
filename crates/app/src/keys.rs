@@ -18,7 +18,9 @@ use boxxy_vte::engine::term::ClipboardType;
 use boxxy_vte::view::{
     TerminalKeyInput, resolve_latin_fallback_char, rune_key_to_vi_keycode, rune_mods_to_keybindings,
 };
-use boxxy_window::{COLORS_PANE_KEY, CloseScope, SidebarTab, TabBarAction, WindowAction};
+use boxxy_window::{
+    COLORS_PANE_KEY, CloseScope, SidebarTab, TabBarAction, TabOverviewAction, WindowAction,
+};
 use rune::{Ime, Key, KeyEvent, Mods, Tx};
 
 use crate::BootstrapState;
@@ -156,8 +158,7 @@ impl LiveSession {
                     return true;
                 }
                 if win.tab_overview.open {
-                    win.tab_overview.dismiss();
-                    win.sync_pane_lifecycle();
+                    win.escape_tab_overview();
                     return true;
                 }
                 // The sidebar's search and palettes take it, also beside an open drawer.
@@ -301,7 +302,9 @@ impl LiveSession {
         ev: &KeyEvent,
         tx: &mut Tx,
     ) -> bool {
-        if self.type_into_unfocused_ask(claw_inputs, ev, tx) {
+        if self.type_into_unfocused_ask(claw_inputs, ev, tx)
+            || self.type_into_tab_overview(palette, model_host, claw_inputs, ev, tx)
+        {
             return true;
         }
         if self.is_keyboard_elsewhere(palette, model_host, tx) {
@@ -333,6 +336,53 @@ impl LiveSession {
             self.reset_cursor_blink(tx);
         }
         handled
+    }
+
+    /// Keys in the Tabs Overview that no control took: the arrows and Enter pick a tab, and typing
+    /// starts a search.
+    fn type_into_tab_overview(
+        &self,
+        palette: &CommandPaletteState,
+        model_host: &GlobalModelSelectorHost,
+        claw_inputs: &mut ClawInputHost,
+        ev: &KeyEvent,
+        tx: &Tx,
+    ) -> bool {
+        let covered = palette.open
+            || model_host.is_open()
+            || self.media_open.get()
+            || self.prefs.borrow().is_open()
+            || tx.text_focused();
+        let mut win = self.window.borrow_mut();
+        if covered || !win.tab_overview.open || win.has_open_dialog() || win.is_context_menu_open()
+        {
+            return false;
+        }
+        if ev.mods.ctrl && matches!(&ev.key, Key::Text(t) if ["f", "l"].contains(&t.as_str())) {
+            win.tab_overview.open_search();
+            return true;
+        }
+        if ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+            return false;
+        }
+        let width = self.last_viewport.borrow().0;
+        let step = |direction| TabOverviewAction::Move(direction, width);
+        let action = match &ev.key {
+            Key::Left => step(Direction::Left),
+            Key::Right => step(Direction::Right),
+            Key::Up => step(Direction::Up),
+            Key::Down => step(Direction::Down),
+            Key::Enter => TabOverviewAction::SelectCurrent,
+            Key::Text(typed) if !typed.trim().is_empty() || win.tab_overview.search_open => {
+                let field = &mut claw_inputs.tab_search;
+                field.insert(typed);
+                win.tab_overview.open_search();
+                TabOverviewAction::SetSearchQuery(field.text.to_string())
+            }
+            _ => return false,
+        };
+        win.apply_action(WindowAction::TabOverview(action));
+        true
     }
 
     /// Capture-phase key-release handler (`App::on_key_up_capture`): forwards key releases
@@ -533,7 +583,7 @@ impl LiveSession {
                 let win = self.window.borrow();
                 if let Some(tab) = win.active_tab()
                     && let Some(pane) = tab.terminal.active_pane()
-                    && !pane.is_alt_screen
+                    && !pane.is_full_screen()
                     && let Some(ref backend) = pane.backend
                 {
                     backend.scroll_to_prompt(VteDirection::Left);
@@ -543,7 +593,7 @@ impl LiveSession {
                 let win = self.window.borrow();
                 if let Some(tab) = win.active_tab()
                     && let Some(pane) = tab.terminal.active_pane()
-                    && !pane.is_alt_screen
+                    && !pane.is_full_screen()
                     && let Some(ref backend) = pane.backend
                 {
                     backend.scroll_to_prompt(VteDirection::Right);

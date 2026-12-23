@@ -161,7 +161,6 @@ impl AppWindowState {
         if self.active_tab_idx > idx || self.active_tab_idx >= self.tabs.len() {
             self.active_tab_idx = self.active_tab_idx.saturating_sub(1);
         }
-        self.tab_overview.thumbnails.remove(tab_id);
         if self.tab_bar.is_dragging(tab_id) {
             self.tab_bar.drag = None;
         }

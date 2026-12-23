@@ -25,7 +25,7 @@ The `boxxy-agent` binary itself also accepts subcommands (all supporting `--dev`
 
 - `boxxy-agent` / `boxxy-agent start`: claims the session-bus name and runs the daemon loop.
 - `boxxy-agent stop`: talks to a running daemon over D-Bus, flushes telemetry, and requests a clean exit.
-- `boxxy-agent restart`: tells a running daemon to `exec()` its own binary in-place (stripping `--background` and ` (deleted)`), picking up a newer version on disk without changing PID or sending `SIGHUP` to child shells.
+- `boxxy-agent restart`: tells a running daemon to `exec()` its own binary in-place (stripping `--background` and ` (deleted)`), picking up a newer version on disk without changing PID or sending `SIGHUP` to child shells. For that, shells are started and the `exec()` is made on the one thread of `pty/parent_thread.rs`.
 - `boxxy-agent list-sessions`: prints every detached PTY session the daemon is hosting (`PID`, idle seconds, foreground process, input-wait state via `/proc/<fg_pid>/wchan`, CWD, and pane UUID).
 - `boxxy-agent status`: prints daemon version, config directory, power source (AC/Battery), Dream Cycle state, active Claw pane count, and detached PTY count.
 - `--background`: daemonizes (double-fork + setsid) before starting the runtime. Called by the UI-side `agent_deployer` when it needs a host-detached process.

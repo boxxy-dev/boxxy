@@ -256,8 +256,8 @@ where
                 .on_edit(rune::edit_access(move |s: &mut S| access(s)))
                 .on_submit(save),
         );
-    if let Some(cwd) = &tab.cwd {
-        shell = shell.help(cwd.clone());
+    if let Some(cwd) = tab.cwd() {
+        shell = shell.help(cwd.to_string());
     }
     if !field.edit.text.is_empty() || tab.meta.custom_title.is_some() {
         let (access, on_clear, id) = (field.access.clone(), on_action.clone(), tab.meta.id.clone());

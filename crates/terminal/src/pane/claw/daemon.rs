@@ -84,7 +84,10 @@ pub enum Outgoing {
     },
 }
 
-async fn await_snapshot(text: Option<oneshot::Receiver<String>>) -> Option<String> {
+/// The text that the terminal thread was asked for.
+pub(in crate::pane) type SnapshotReply = oneshot::Receiver<String>;
+
+pub(in crate::pane) async fn await_snapshot(text: Option<SnapshotReply>) -> Option<String> {
     tokio::time::timeout(SNAPSHOT_TIMEOUT, text?)
         .await
         .ok()?
