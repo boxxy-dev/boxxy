@@ -12,7 +12,7 @@ use boxxy_claw_widget::{
 };
 use uuid::Uuid;
 
-use super::{ClawEffect, OpenGoal, PaneState, PickerSources};
+use super::{ClawEffect, Companion, OpenGoal, PaneState, PickerSources};
 
 impl PaneState {
     /// Runs a command. One that cannot do anything now only clears the composer.
@@ -122,6 +122,23 @@ impl PaneState {
         }
         let open = self.begin_resume(id, character_id);
         self.claw_mut().drawer_awaits_resume = !self.is_claw_drawer_visible();
+        self.reveal_claw_drawer();
+        self.sync_claw_badge();
+        vec![open]
+    }
+
+    /// Goes on with a conversation from outside the terminal, in a pane without one.
+    pub fn take_over_claw_session(&mut self, companion: Companion) -> Vec<ClawEffect> {
+        self.open_in_drawer(OpenGoal::TakeOver(companion))
+    }
+
+    /// Starts a conversation with a character picked outside the terminal, in a pane without one.
+    pub fn start_claw_with(&mut self, character_id: String) -> Vec<ClawEffect> {
+        self.open_in_drawer(OpenGoal::Start { character_id })
+    }
+
+    fn open_in_drawer(&mut self, goal: OpenGoal) -> Vec<ClawEffect> {
+        let open = self.begin_open(goal, false);
         self.reveal_claw_drawer();
         self.sync_claw_badge();
         vec![open]

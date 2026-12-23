@@ -540,7 +540,10 @@ impl LiveSession {
                 let agent = try_get_agent().await?;
                 let character = match &request.goal {
                     OpenGoal::Resume { session_id, .. } => session_character(session_id).await,
-                    OpenGoal::Start { .. } | OpenGoal::Incognito => None,
+                    OpenGoal::TakeOver(companion) if companion.character_id.is_empty() => {
+                        session_character(&companion.session_id).await
+                    }
+                    OpenGoal::Start { .. } | OpenGoal::Incognito | OpenGoal::TakeOver(_) => None,
                 };
                 let outcome = open_session(agent, request, character, event_tx).await?;
                 anyhow::Ok((agent, outcome))

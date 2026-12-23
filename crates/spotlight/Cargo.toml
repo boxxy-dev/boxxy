@@ -1,0 +1,37 @@
+[package]
+name = "boxxy-spotlight"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Character Spotlight: a small chat window that opens over the desktop, on Rune."
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+boxxy-agent = { path = "../boxxy_agent" }
+boxxy-claw-protocol.workspace = true
+boxxy-claw-ui.workspace = true
+boxxy-core-widgets.workspace = true
+boxxy-gpa.workspace = true
+boxxy-settings.workspace = true
+boxxy-sys-utils.workspace = true
+boxxy-themes.workspace = true
+boxxy-viewer.workspace = true
+futures-util.workspace = true
+log.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+boxxy-assets.workspace = true
+
+[[example]]
+name = "scenes"
+
+[lints]
+workspace = true

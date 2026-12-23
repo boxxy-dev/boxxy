@@ -25,6 +25,7 @@ members = [
     "crates/boxxy_store",
     "crates/cli",
     "crates/scenario_runner",
+    "crates/spotlight",
     "crates/boxxy_vte",
     "crates/shaders",
     "crates/terminal",
@@ -89,6 +90,7 @@ boxxy-models = { path = "crates/models" }
 boxxy-preferences = { path = "crates/preferences" }
 boxxy-settings = { path = "crates/settings" }
 boxxy-shaders = { path = "crates/shaders" }
+boxxy-spotlight = { path = "crates/spotlight" }
 boxxy-store = { path = "crates/boxxy_store" }
 boxxy-sys-utils = { path = "crates/sys_utils" }
 boxxy-telemetry = { path = "crates/telemetry" }

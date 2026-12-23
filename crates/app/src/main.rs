@@ -18,6 +18,7 @@ mod live_bookmarks;
 mod live_characters;
 mod live_claw;
 mod live_close;
+mod live_converse;
 mod live_launch;
 mod live_media;
 mod live_news;
@@ -53,6 +54,7 @@ use boxxy_shaders::{
     BoxxyExtUbo, BoxxyShaderCompositor, GlobalsUbo, PaneShaderSlot, ShaderMode,
     load_and_compile_shader,
 };
+use boxxy_spotlight::{SpotlightAction, SpotlightRequest};
 use boxxy_themes::{
     BoxxyChrome, BoxxyTokens,
     app_theme::{AppThemeColors, AppThemeDefinition},
@@ -1792,6 +1794,27 @@ fn is_metadata_only_invocation() -> bool {
         .any(|arg| matches!(arg.as_str(), "--list-scenes" | "--list-stories"))
 }
 
+/// Spotlight is a process of its own and needs nothing of the terminal's startup.
+fn run_spotlight(
+    dev: boxxy_sys_utils::CliDevOverrides,
+    args: boxxy_cli::SpotlightArgs,
+) -> std::process::ExitCode {
+    let debug_context = dev.debug_context;
+    boxxy_sys_utils::configure_dev_options(dev);
+    logging::init(debug_context);
+    boxxy_sys_utils::set_max_runtime_workers(2);
+    let action = if args.hide {
+        SpotlightAction::Hide
+    } else if args.background {
+        SpotlightAction::Start
+    } else {
+        SpotlightAction::Toggle
+    };
+    boxxy_spotlight::run(SpotlightRequest::from_env(action, args.character), || {
+        Box::pin(agent_deployer::ensure_agent_running())
+    })
+}
+
 fn main() -> std::process::ExitCode {
     // 1. Single-threaded allocator tuning before any threads spawn.
     boxxy_sys_utils::tune_allocator();
@@ -1801,6 +1824,7 @@ fn main() -> std::process::ExitCode {
         match boxxy_cli::dispatch_from_env() {
             boxxy_cli::ParseOutcome::Exit(code) => return code,
             boxxy_cli::ParseOutcome::Launch(req) => Some(req),
+            boxxy_cli::ParseOutcome::Spotlight(dev, args) => return run_spotlight(dev, args),
         }
     } else {
         None

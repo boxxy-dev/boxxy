@@ -14,6 +14,8 @@ use std::sync::LazyLock;
 
 pub const STABLE_APP_ID: &str = "dev.boxxy.BoxxyTerminal";
 pub const DEVEL_APP_ID: &str = "dev.boxxy.BoxxyTerminal.Devel";
+pub const STABLE_SPOTLIGHT_APP_ID: &str = "dev.boxxy.BoxxyTerminal.Spotlight";
+pub const DEVEL_SPOTLIGHT_APP_ID: &str = "dev.boxxy.BoxxyTerminal.Devel.Spotlight";
 pub const STABLE_AGENT_BUS_NAME: &str = "dev.boxxy.BoxxyAgent";
 pub const DEVEL_AGENT_BUS_NAME: &str = "dev.boxxy.BoxxyAgent.Devel";
 
@@ -183,6 +185,16 @@ pub fn app_id() -> &'static str {
         None => STABLE_APP_ID,
         Some("dev") => DEVEL_APP_ID,
         Some(slug) => format_namespaced_id(DEVEL_APP_ID, slug),
+    }
+}
+
+/// Returns the application ID and D-Bus name of the Spotlight process.
+#[must_use]
+pub fn spotlight_app_id() -> &'static str {
+    match instance_id().as_deref() {
+        None => STABLE_SPOTLIGHT_APP_ID,
+        Some("dev") => DEVEL_SPOTLIGHT_APP_ID,
+        Some(slug) => format_namespaced_id(DEVEL_SPOTLIGHT_APP_ID, slug),
     }
 }
 

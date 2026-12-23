@@ -48,6 +48,10 @@ pub const PUBLIC_PLUS_ACTIONS: &[(&str, &str)] = &[
         "Inspect or control the host-side boxxy-agent D-Bus daemon",
     ),
     (
+        "+spotlight",
+        "Open or hide Character Spotlight over the desktop",
+    ),
+    (
         "+completions",
         "Generate shell completion scripts (bash, zsh, fish, nushell)",
     ),

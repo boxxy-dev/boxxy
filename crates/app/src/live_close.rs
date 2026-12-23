@@ -16,7 +16,7 @@ use boxxy_model_selection::GlobalModelSelectorHost;
 use boxxy_settings::Settings;
 use boxxy_terminal::pane::spawn::reattach_detached_pty;
 use boxxy_terminal::{
-    AgentManager, CloseFate, ClosedPane, DetachedSessionInfo, Direction, PaneState,
+    AgentManager, CloseFate, ClosedPane, Companion, DetachedSessionInfo, Direction, PaneState,
     TERMINAL_EVENT_BUS, TerminalEventKind, new_pane_id, parse_layout_tag, run_outbox,
     try_get_agent,
 };
@@ -30,6 +30,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::live::{LiveEvent, LiveSession};
 use crate::live_claw::{ClawUpdate, Updates};
+use crate::live_converse::{Converse, pending_conversations};
 use crate::live_pty::pty_waker;
 use crate::windows;
 
@@ -104,6 +105,13 @@ pub(crate) enum ShellUpdate {
         cwd: String,
     },
     ReattachAll(Vec<DetachedSessionInfo>),
+    /// Something outside the window asked for a conversation.
+    Converse {
+        with: Converse,
+        cwd: String,
+        /// The app was started for it, so its empty first tab will do.
+        at_start: bool,
+    },
 }
 
 /// The surfaces that would cover the question about closing.
@@ -180,6 +188,15 @@ impl LiveSession {
                 }
             }
             ShellUpdate::ReattachAll(shells) => self.reattach_shells(shells),
+            ShellUpdate::Converse {
+                with,
+                cwd,
+                at_start,
+            } => {
+                if windows::is_first(self) {
+                    self.converse(with, cwd, at_start, tx);
+                }
+            }
         }
     }
 
@@ -428,6 +445,13 @@ impl LiveSession {
                     for (pid, cwd) in agent.take_pending_restores().await.unwrap_or_default() {
                         updates.shell(ShellUpdate::Restore { pid, cwd });
                     }
+                    for (with, cwd) in pending_conversations(agent).await {
+                        updates.shell(ShellUpdate::Converse {
+                            with,
+                            cwd,
+                            at_start: true,
+                        });
+                    }
                     for notif in agent.take_pending_notifications().await.unwrap_or_default() {
                         updates.send(LiveEvent::DaemonNotification(Box::new(notif)));
                     }
@@ -456,6 +480,29 @@ impl LiveSession {
                     }
                     TerminalEventKind::RestoreDetached(pid, cwd) => {
                         updates.shell(ShellUpdate::Restore { pid, cwd });
+                    }
+                    TerminalEventKind::SpawnCharacter(character_id, cwd) => {
+                        updates.shell(ShellUpdate::Converse {
+                            with: Converse::Character(character_id),
+                            cwd,
+                            at_start: false,
+                        });
+                    }
+                    TerminalEventKind::ContinueCharacterSession {
+                        holder_id,
+                        session_id,
+                        character_id,
+                        cwd,
+                    } => {
+                        updates.shell(ShellUpdate::Converse {
+                            with: Converse::Companion(Companion {
+                                holder_id,
+                                session_id,
+                                character_id,
+                            }),
+                            cwd,
+                            at_start: false,
+                        });
                     }
                     TerminalEventKind::DaemonNotification(notif) => {
                         updates.send(LiveEvent::DaemonNotification(notif));

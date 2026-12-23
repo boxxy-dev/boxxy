@@ -95,6 +95,24 @@ pub enum ParseOutcome {
     Exit(ExitCode),
     /// Proceed to launch / forward the GUI terminal request.
     Launch(LaunchRequest),
+    /// Open or hide Character Spotlight, which runs in its own process.
+    Spotlight(CliDevOverrides, SpotlightArgs),
+}
+
+/// Options of `+spotlight`.
+#[derive(Args, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpotlightArgs {
+    /// Character to open, by id or folder name.
+    #[arg(value_name = "CHARACTER")]
+    pub character: Option<String>,
+
+    /// Hide Spotlight if it is open.
+    #[arg(long, conflicts_with_all = ["character", "background"])]
+    pub hide: bool,
+
+    /// Start Spotlight hidden, so that it opens faster later.
+    #[arg(long, conflicts_with = "character")]
+    pub background: bool,
 }
 
 /// Shared development & instance-isolation flags accepted across launch mode and all `+actions`.
@@ -216,6 +234,9 @@ pub enum ActionSubcommand {
     /// Inspect or control the host-side boxxy-agent D-Bus daemon.
     #[command(name = "+agent")]
     Agent(AgentArgs),
+    /// Open or hide Character Spotlight over the desktop.
+    #[command(name = "+spotlight")]
+    Spotlight(SpotlightArgs),
     /// Generate shell completion scripts (bash, zsh, fish, nushell).
     #[command(name = "+completions")]
     Completions(CompletionsArgs),
@@ -229,6 +250,7 @@ const KNOWN_HEADLESS_ACTIONS: &[&str] = &[
     "list-keybinds",
     "shader",
     "agent",
+    "spotlight",
     "completions",
 ];
 
@@ -548,6 +570,10 @@ fn dispatch_headless_action(
         }
     };
 
+    if let ActionSubcommand::Spotlight(args) = parsed.action {
+        return ParseOutcome::Spotlight(parsed.dev.into(), args);
+    }
+
     let ctx = ActionContext::new(bin_name.to_string(), parsed.dev.into());
     let res = match &parsed.action {
         ActionSubcommand::Version(args) => crate::actions::version::run(&ctx, args),
@@ -557,6 +583,7 @@ fn dispatch_headless_action(
         ActionSubcommand::Shader(args) => crate::actions::shader::run(&ctx, args),
         ActionSubcommand::Agent(args) => crate::actions::agent::run(&ctx, args),
         ActionSubcommand::Completions(args) => crate::actions::completions::run(&ctx, args),
+        ActionSubcommand::Spotlight(_) => unreachable!("returned above"),
     };
 
     ParseOutcome::Exit(finish_action(res, style))

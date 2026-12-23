@@ -27,6 +27,7 @@ mod closing;
 mod commands;
 mod composer;
 mod context_menu;
+mod converse;
 mod long_history;
 mod media;
 mod news;

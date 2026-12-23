@@ -824,6 +824,7 @@ dependencies = [
  "boxxy-preferences",
  "boxxy-settings",
  "boxxy-shaders",
+ "boxxy-spotlight",
  "boxxy-store",
  "boxxy-sys-utils",
  "boxxy-telemetry",
@@ -1259,6 +1260,31 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "boxxy-spotlight"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "boxxy-agent",
+ "boxxy-assets",
+ "boxxy-claw-protocol",
+ "boxxy-claw-ui",
+ "boxxy-core-widgets",
+ "boxxy-gpa",
+ "boxxy-settings",
+ "boxxy-sys-utils",
+ "boxxy-themes",
+ "boxxy-viewer",
+ "futures-util",
+ "log",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]

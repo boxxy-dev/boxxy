@@ -43,6 +43,7 @@ boxxy-models.workspace = true
 boxxy-preferences.workspace = true
 boxxy-settings.workspace = true
 boxxy-shaders.workspace = true
+boxxy-spotlight.workspace = true
 boxxy-store.workspace = true
 boxxy-sys-utils.workspace = true
 boxxy-telemetry.workspace = true

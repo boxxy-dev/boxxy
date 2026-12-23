@@ -29,6 +29,16 @@ pub enum OpenGoal {
         /// Who continues it. `None` leaves it with the character it was with.
         character_id: Option<String>,
     },
+    /// Takes over a conversation held outside the terminal, with a turn that still runs.
+    TakeOver(Companion),
+}
+
+/// A conversation of Boxxy Spotlight or the GNOME extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Companion {
+    pub holder_id: String,
+    pub session_id: String,
+    pub character_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,7 +223,25 @@ pub async fn open_session(
         ..
     } = request;
 
+    let goal = match goal {
+        OpenGoal::TakeOver(companion) => {
+            let adopted = agent
+                .reattach_holder_with_sender(companion.holder_id, pane_id.clone(), event_tx.clone())
+                .await?;
+            if let Some((session_id, guard)) = adopted {
+                return Ok(OpenOutcome::Ready { session_id, guard });
+            }
+            // It has ended there, so what was saved of it goes on.
+            OpenGoal::Resume {
+                session_id: companion.session_id,
+                current: None,
+                character_id: Some(companion.character_id).filter(|id| !id.is_empty()),
+            }
+        }
+        goal => goal,
+    };
     let (character_id, resume) = match goal {
+        OpenGoal::TakeOver(_) => unreachable!("replaced above"),
         OpenGoal::Start { character_id } => (character_id, None),
         OpenGoal::Incognito => (INCOGNITO_CHARACTER_ID.to_string(), None),
         OpenGoal::Resume {

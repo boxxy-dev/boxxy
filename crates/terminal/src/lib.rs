@@ -33,8 +33,9 @@ pub use events::{
     PaneInit, PaneOutput, TerminalEvent, TerminalEventKind, TerminalInit, TerminalProposal,
 };
 pub use pane::claw::{
-    ClawEffect, ClawPaneState, ClawPrompt, ClawSession, OpenGoal, OpenOutcome, OpenRequest,
-    Outgoing, PickerSources, announce_settings_changed, open_session, reduce, run_outbox,
+    ClawEffect, ClawPaneState, ClawPrompt, ClawSession, Companion, OpenGoal, OpenOutcome,
+    OpenRequest, Outgoing, PickerSources, announce_settings_changed, open_session, reduce,
+    run_outbox,
 };
 pub use pane::close::{CloseFate, ClosedPane};
 pub use pane::view::{PaneRenderContext, terminal_pane_view, terminal_pane_view_with_tx};

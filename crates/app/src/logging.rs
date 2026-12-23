@@ -11,7 +11,8 @@ static LOG_INIT: Once = Once::new();
 pub(crate) fn init(debug_context: bool) {
     LOG_INIT.call_once(|| {
         let mut builder = env_logger::Builder::from_env(
-            env_logger::Env::default().default_filter_or("warn,boxxy_app=info,boxxy_window=info"),
+            env_logger::Env::default()
+                .default_filter_or("warn,boxxy_app=info,boxxy_window=info,boxxy_spotlight=info"),
         );
         if debug_context || boxxy_sys_utils::env::debug_context() {
             builder.filter_module("boxxy_app", log::LevelFilter::Debug);

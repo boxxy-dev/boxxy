@@ -6,8 +6,8 @@ pub mod output;
 pub mod parser;
 
 pub use parser::{
-    DevFlags, LaunchRequest, LaunchTarget, ParseOutcome, detect_bin_name, parse_and_dispatch,
-    parse_remote_launch,
+    DevFlags, LaunchRequest, LaunchTarget, ParseOutcome, SpotlightArgs, detect_bin_name,
+    parse_and_dispatch, parse_remote_launch,
 };
 
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ mod tests {
     fn parse_launch(args: &[&str], cwd: &Path) -> LaunchRequest {
         match parse_and_dispatch(args, Some(cwd)) {
             ParseOutcome::Launch(req) => req,
-            ParseOutcome::Exit(code) => panic!("expected Launch, got Exit({code:?}) for {args:?}"),
+            other => panic!("expected Launch, got {other:?} for {args:?}"),
         }
     }
 
@@ -150,12 +150,12 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         match parse_and_dispatch(["boxxy-terminal", "-e"], Some(tmp.path())) {
             ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::from(2)),
-            ParseOutcome::Launch(_) => panic!("empty -e must fail"),
+            _ => panic!("empty -e must fail"),
         }
 
         match parse_and_dispatch(["boxxy-terminal", "+nonexistent"], Some(tmp.path())) {
             ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::from(2)),
-            ParseOutcome::Launch(_) => panic!("unknown +action must fail"),
+            _ => panic!("unknown +action must fail"),
         }
     }
 
@@ -174,7 +174,7 @@ mod tests {
         ] {
             match parse_and_dispatch(argv, Some(tmp.path())) {
                 ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::SUCCESS),
-                ParseOutcome::Launch(_) => panic!("expected Exit(0) for {argv:?}"),
+                _ => panic!("expected Exit(0) for {argv:?}"),
             }
         }
     }
@@ -333,7 +333,7 @@ mod tests {
         // 4. `cargo dev-app +version` (`--dev` before `+action`) dispatches headlessly
         match parse_and_dispatch(["boxxy-terminal", "--dev", "+version"], Some(tmp.path())) {
             ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::SUCCESS),
-            ParseOutcome::Launch(_) => panic!("expected +version to exit headlessly"),
+            _ => panic!("expected +version to exit headlessly"),
         }
     }
 
@@ -357,7 +357,22 @@ mod tests {
             Some(tmp.path()),
         ) {
             ParseOutcome::Exit(code) => assert_eq!(code, ExitCode::SUCCESS),
-            ParseOutcome::Launch(_) => panic!("expected +shader lint to exit"),
+            _ => panic!("expected +shader lint to exit"),
         }
+    }
+
+    #[test]
+    fn spotlight_action_reads_its_options() {
+        let parse = |args: &[&str]| match parse_and_dispatch(args, None) {
+            ParseOutcome::Spotlight(dev, args) => (dev, args),
+            other => panic!("expected Spotlight, got {other:?} for {args:?}"),
+        };
+        let (dev, args) = parse(&["boxxy-terminal", "+spotlight"]);
+        assert!(!dev.dev);
+        assert_eq!(args, SpotlightArgs::default());
+        let (dev, args) = parse(&["boxxy-terminal", "+spotlight", "alpha", "--dev"]);
+        assert!(dev.dev);
+        assert_eq!(args.character.as_deref(), Some("alpha"));
+        assert!(parse(&["boxxy-terminal", "+spotlight", "--hide"]).1.hide);
     }
 }

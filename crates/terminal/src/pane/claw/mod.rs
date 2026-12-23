@@ -18,8 +18,8 @@ mod vibe_trust;
 mod tests;
 
 pub use daemon::{
-    OpenGoal, OpenOutcome, OpenRequest, Outgoing, announce_settings_changed, open_session,
-    release_holder, run_outbox,
+    Companion, OpenGoal, OpenOutcome, OpenRequest, Outgoing, announce_settings_changed,
+    open_session, release_holder, run_outbox,
 };
 pub(super) use daemon::{SnapshotReply, await_snapshot};
 pub use picker::PickerSources;

@@ -19,7 +19,7 @@ Manages the multi-pane terminal environment on Rune: recursive binary `SplitTree
   - `claw/`: The pane's Claw conversation. Nothing here does I/O on the UI thread; functions change `PaneState` and return `ClawEffect`s, which `boxxy-app` runs after releasing the window.
     - `session.rs`: `ClawSession` (`None → Claiming → Active → Evicted`), submit, failure and daemon loss. Prompts sent while claiming are held in order; unanswered ones return to the composer. Each open has an `attempt` number, and events from any other attempt are ignored.
     - `reduce.rs`: `reduce(pane, event)`. The match is exhaustive on purpose: never add a `_ =>` arm.
-    - `slash.rs`: What each `/` command does (an exhaustive match), `command_context`, `refresh_completions`, and `resume_claw_session` for conversations picked in the sidebar.
+    - `slash.rs`: What each `/` command does (an exhaustive match), `command_context`, `refresh_completions`, `resume_claw_session` for conversations picked in the sidebar, and `take_over_claw_session` / `start_claw_with` for those asked for outside the terminal.
     - `btw.rs`: Side questions (`/btw`): opening the session they need, sending, cancelling, and failing them when the session is lost. They never touch the turn, the queue or the timeline.
     - `vibe_trust.rs`: Turns Vibe Mode on, asking first in a folder that is not trusted.
     - `actions.rs`: Drawer buttons, proposal replies, and conversation row actions.

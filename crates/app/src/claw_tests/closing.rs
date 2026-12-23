@@ -88,7 +88,7 @@ impl Harness {
         self.rt.state.live.window.borrow_mut().pty_persistence = on;
     }
 
-    fn tab_count(&self) -> usize {
+    pub(super) fn tab_count(&self) -> usize {
         self.rt.state.live.window.borrow().tabs.len()
     }
 

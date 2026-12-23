@@ -10,6 +10,7 @@ Designed to stay **100% free of GTK / Libadwaita / GResource initialization** so
 - **`parser.rs`**:
   - Splits greedy command tails (`-e <cmd> [args...]`, `--command=<cmd>`, and `-- <cmd> [args...]`) before flag parsing so flags belonging to child programs (such as `nvim -u NONE +42` or `tool --help`) never collide with `boxxy-terminal` options.
   - Detects Ghostty-style `+action` tokens at the first positional slot. `+new-window` and `+new-tab` map cleanly into `LaunchRequest`, while headless `+actions` (`+version`, `+doctor`, `+env`, `+agent`, `+completions`, `+help`) run immediately and return `ParseOutcome::Exit(ExitCode)`.
+  - Returns `+spotlight` as `ParseOutcome::Spotlight`, which the app runs as a process of its own.
   - Encodes validated `LaunchRequest` payloads via `LaunchRequest::to_gapplication_args` (`-- __boxxy_launch_v1__:<json>`) for `gio::Application::run_with_args`, preventing GLib's internal `GOptionContext` from hijacking child `--help`/`--version` flags while preserving native single-instance D-Bus forwarding, `--gapplication-replace`, and Wayland `XDG_ACTIVATION_TOKEN` focus handoff.
   - Renders tiered help: concise everyday summary on `-h` and full reference (including isolated `--dev` flags and environment pointers) on `--help`.
 - **`output.rs`**: TTY- and `NO_COLOR`-aware `TermStyle` helper plus `OutputFormat` (`Human` vs `--json`).
