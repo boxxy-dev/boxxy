@@ -1,10 +1,19 @@
-# Command Palette Crate (`boxxy-command-palette`)
+# boxxy-command-palette Agents & Architecture
 
-## Role
-Provides `CommandPaletteComponent`, a searchable `Ctrl+Shift+P` (and right-click context menu) command launcher over application actions (including shader toggles & reload), the 13 top-level Preferences categories, and dynamic user script bookmarks.
+## Responsibilities
+Searchable `Ctrl+Shift+P` Command Palette overlay on Rune. Provides the 65 built-in commands: 43 of the 54 `ShortcutId` actions with their live chords (all but the palette itself and the ten tab-number actions, as in GTK), commands without a shortcut such as `Open in Files` and the shader switches, all 13 Preferences category deep-links (`pref.*`), dynamic script bookmarks (`bookmark.*`), `Welcome Screen`, `What's New`, `Boxxy News`, and `Check for Asset Updates`, backed by a tiered lexical + `frizbee` SIMD fuzzy scorer and virtualized `El::virtual_rows` rendering.
 
-## Architecture
-- **`src/lib.rs`**: Public API surface (`CommandPaletteComponent`, `CommandItem`, `CommandKind`, `PREFERENCES_CATEGORIES`, `PreferencesCategorySpec`, `OPEN_PREFERENCES_PAGE_ACTION`).
-- **`src/catalog.rs`**: Static command definitions sourced directly from `boxxy-keybindings` triggers (including `Tab Overview` and `Toggle Header Bar` for chromeless mode, preventing shortcut drift), meta/diagnostic actions (`Welcome Screen`, `What's New`, `Boxxy News` via `win.boxxy-news`, `Check for Asset Updates` via `win.asset-updates`, `GTK Inspector`), plus `PREFERENCES_CATEGORIES` covering all 13 main Preferences sections (`Terminal`, `Themes`, `Shaders`, `APIs & Subscriptions`, `Characters`, `Desktop Integrations`, `MCP`, `Skills`, `Claw UI & Sounds`, `Toolbox & Permissions`, `Shortcuts`, `Advanced`, `About` via `win.open-preferences-page`), using unified monospace namespace subtitles (`win.*`, `app.*`, `pref.*`, `bookmark.*`).
-- **`src/search.rs`**: Pre-indexed search normalization (`IndexedEntry`) and single-pass tiered relevance scoring (namespace ID prefix/exact -> exact title -> title prefix -> title word-boundary prefixes -> title substring -> multi-token title/subtitle/keyword/action match -> `frizbee` SIMD Smith-Waterman fuzzy fallback for acronyms and typos).
-- **`src/component.rs`** & **`resources/ui/command_palette.ui`**: Declarative `GtkPopover` UI with weak-reference signal handlers (zero `Popover`/`Rc` reference cycles), incremental `set_dynamic_commands` updates that preserve static rows, $O(1)$ pointer-keyed row-to-entry lookup across sorted visual order, focus-preserving static document bounds scroll math (`Up`/`Down`/`Page_Up`/`Page_Down`), and synchronous `GAction` activation (preserving GDK Wayland input serials for clipboard commands).
+## Module Layout
+- **`src/catalog.rs`**: Pure-Rust `CommandItem`, `CommandKind`, `PreferencesCategorySpec`, `PREFERENCES_CATEGORIES` (all 13 categories), and `builtin_commands()`.
+- **`src/search.rs`**: `IndexedEntry`, `normalize_for_search`, `score_entries` (6-tier lexical scorer + `frizbee` 0-typo / 1-typo fuzzy rescue), and `ranked_visible_indices`.
+- **`src/palette.rs`**: `CommandPaletteState`, `CommandPaletteAction`, `CommandActivation`, and `command_palette_view`: a modal whose search field (`TextInput` bound to `query_edit`) keeps the focus, moves the selection with `Up`/`Down`/`PageUp`/`PageDown` and runs it with `Enter`. The host runs the returned `CommandActivation`.
+- **`src/tests.rs`**: Unit and headless Rune `Runtime` tests verifying catalog integrity, tiered/fuzzy search ranking, dynamic bookmarks, and scripted `Ctrl+Shift+P` filtering + activation.
+
+## Rune Invariants
+- Zero GTK/Libadwaita/GVariant dependencies; action parameters are plain `Option<String>`.
+- Virtualized rows (`El::virtual_rows` + `.virtual_rows_version(...)`) sit inside a bounded `.min_h(0.0)` flex column so long bookmark catalogs never stall Frame 1 or scroll.
+- Rows are keyed by `CommandItem::row_key`, never by index, so a press cannot run a command that moved into its slot.
+- Sizes follow the measured GTK popover: a 478 px card 68 px from the top, 56 px rows and a 260–460 px list that shrinks with the window. Shortcuts are stored as `Chord`s and drawn as one keycap per `Chord::key_labels` entry; never split a label on `+`.
+- `set_dynamic_commands` keeps the selected command selected while the palette is open.
+- Zero disk/network I/O inside `view`.
+- Text uses `boxxy_themes::type_scale` styles matched to the GTK label's CSS class, not hardcoded sizes.

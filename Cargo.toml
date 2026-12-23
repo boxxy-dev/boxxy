@@ -1,44 +1,47 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
-    "crates/ai_core",
     "crates/app",
-    "crates/command_palette",
-    "crates/keybindings",
-    "crates/preferences",
-    "crates/terminal",
-    "crates/themes",
-    "crates/window",
-    "crates/model_selection",
-    "crates/boxxy_vte",
-    "crates/boxxy_agent",
-    "crates/boxxy_claw",
-    "crates/boxxy_claw_protocol",
-    "crates/boxxy_claw_ui",
-    "crates/boxxy_claw_widget",
-    "crates/db",
-    "crates/boxxy_bookmarks",
-    "crates/core_widgets",
-    "crates/core_toolbox",
-    "crates/viewer",
-    "crates/telemetry",
-    "crates/boxxy_mcp",
-    "crates/scenario_runner",
     "crates/sys_utils",
     "crates/boxxy_assets",
-    "crates/cli",
+    "crates/keybindings",
+    "crates/db",
+    "crates/telemetry",
     "crates/broadcast",
-    "crates/shaders",
-    "crates/boxxy_store",
+    "crates/themes",
+    "crates/gpa",
+    "crates/core_widgets",
+    "crates/preferences",
+    "crates/settings",
+    "crates/model_selection",
+    "crates/models",
+    "crates/ai_core",
+    "crates/boxxy_mcp",
+    "crates/boxxy_claw_protocol",
+    "crates/core_toolbox",
+    "crates/boxxy_claw",
+    "crates/boxxy_agent",
     "crates/asset_updater",
-    ]
+    "crates/boxxy_store",
+    "crates/cli",
+    "crates/scenario_runner",
+    "crates/boxxy_vte",
+    "crates/shaders",
+    "crates/terminal",
+    "crates/window",
+    "crates/viewer",
+    "crates/boxxy_claw_widget",
+    "crates/boxxy_claw_ui",
+    "crates/command_palette",
+    "crates/boxxy_bookmarks",
+]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.98"
 authors = ["Mii <miifrommera@gmail.com>"]
-description = "Stupid Linux Terminal"
+description = "A self-improving Linux terminal powered by AI characters"
 license = "MIT"
 
 [workspace.lints.rust]
@@ -58,109 +61,132 @@ type_complexity = "warn"
 nursery = "warn"
 
 [workspace.dependencies]
-anyhow = "1.0.105"
-async-trait = "0.1"
-boxxy-model-selection = { path = "crates/model_selection" }
+# Rune UI framework (pinned dev revision: ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46)
+rune = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46", features = ["native-file-dialog"] }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46", default-features = false, features = ["code-editor", "extra-widgets", "menu"] }
+rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46" }
+rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46" }
+rune-register = { git = "https://github.com/anomalyco/rune", rev = "ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46" }
+
+# Workspace crates
+boxxy-asset-updater = { path = "crates/asset_updater" }
+boxxy-assets = { path = "crates/boxxy_assets" }
+boxxy-bookmarks = { path = "crates/boxxy_bookmarks" }
+boxxy-broadcast = { path = "crates/broadcast" }
+boxxy-cli = { path = "crates/cli" }
+boxxy-claw-protocol = { path = "crates/boxxy_claw_protocol" }
+boxxy-claw-ui = { path = "crates/boxxy_claw_ui" }
+boxxy-claw-widget = { path = "crates/boxxy_claw_widget" }
+boxxy-command-palette = { path = "crates/command_palette" }
+boxxy-core-widgets = { path = "crates/core_widgets" }
+boxxy-db = { path = "crates/db" }
+boxxy-gpa = { path = "crates/gpa" }
 boxxy-keybindings = { path = "crates/keybindings" }
+boxxy-mcp = { path = "crates/boxxy_mcp", default-features = false }
+boxxy-model-selection = { path = "crates/model_selection" }
+boxxy-models = { path = "crates/models" }
+boxxy-preferences = { path = "crates/preferences" }
+boxxy-settings = { path = "crates/settings" }
+boxxy-shaders = { path = "crates/shaders" }
+boxxy-store = { path = "crates/boxxy_store" }
+boxxy-sys-utils = { path = "crates/sys_utils" }
+boxxy-telemetry = { path = "crates/telemetry" }
 boxxy-terminal = { path = "crates/terminal" }
 boxxy-themes = { path = "crates/themes" }
+boxxy-viewer = { path = "crates/viewer" }
+boxxy-vte = { path = "crates/boxxy_vte" }
 boxxy-window = { path = "crates/window" }
-boxxy-core-widgets = { path = "crates/core_widgets" }
-directories = "6.0.0"
-gio = { version = "0.22", features = ["v2_76"] }
-glib = "0.22"
-pango = "0.22"
-glib-build-tools = "0.22"
-gtk4 = { version = "0.11", features = ["v4_22"] }
-libadwaita = { version = "0.9", features = ["v1_9"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
-sourceview5 = "0.11"
-chrono = { version = "0.4", features = ["serde"] }
+
+# Shared dependencies
+anyhow = "1.0.105"
+arboard = "3.7.0"
+arc-swap = "1.9.5"
 async-channel = "2.5.0"
-tokio = { version = "1.54.2", features = ["full"] }
-futures-channel = "0.3.34"
-futures-util = "0.3.34"
-log = { version = "0.4.35", features = ["std", "serde", "release_max_level_info"] }
-env_logger = "0.11.13"
-rig = { version = "0.47.2", default-features = false, features = ["reqwest", "agent", "rustls"] }
-nix = { version = "0.32.0", features = ["process", "term", "fs", "signal", "user"] }
-zbus = { version = "6.6.0", default-features = false, features = ["tokio", "proxy", "service", "tracing"] }
-libc = "0.2"
-ashpd = { version = "0.14.3", features = ["open_uri"] }
-gstreamer = "0.25.4"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
-regex = "1.13.2"
-parking_lot = "0.13.0"
+async-trait = "0.1"
 base64 = "0.23.1"
 bitflags = "2.13.2"
-home = "0.5.12"
-regex-automata = "0.4.19"
-unicode-width = "0.2.3"
-arc-swap = "1.9.5"
-cursor-icon = "1.2"
-memchr = "2.8"
-miniz_oxide = "0.9.1"
-rustix-openpty = "0.2.0"
-rustix = "1.1.6"
-signal-hook = "0.4.6"
-self_update = { version = "1.4.0", default-features = false, features = ["archive-tar", "compression-tar-gz", "reqwest", "rustls", "github", "checksums", "async"] }
-tempfile = "3.27.0"
-tar = "0.4.47"
-flate2 = "1.1.11"
-sha2 = "0.11"
-sqlx = { version = "0.9.1", features = ["sqlite", "runtime-tokio", "macros", "chrono"] }
-serde_yml = "0.0.13"
-thiserror = "2.0"
-notify = { version = "9.0.0", features = ["tokio"] }
-notify-debouncer-mini = { version = "0.8.0", features = ["tokio"] }
-uuid = { version = "1.29.3", features = ["v4", "fast-rng"] }
-rand = "0.10.5"
-toml = "1.2.3"
-boxxy-bookmarks = { path = "crates/boxxy_bookmarks" }
-sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "component", "gpu"] }
-arboard = "3.7.0"
-pulldown-cmark = "0.13.6"
-syntect = "5.3.0"
-similar = { version = "3.3.0", features = ["inline", "unicode"] }
-boxxy-viewer = { path = "crates/viewer" }
-boxxy-telemetry = { path = "crates/telemetry" }
-boxxy-sys-utils = { path = "crates/sys_utils" }
-boxxy-mcp = { path = "crates/boxxy_mcp", default-features = false }
-rmcp = { version = "3.15.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-child-process", "transport-async-rw", "which-command"] }
-serial_test = "4.0.1"
-frizbee = "0.13.0"
-ignore = "0.4.35"
-walkdir = "3.1.1"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"
-boxxy-cli = { path = "crates/cli" }
-boxxy-broadcast = { path = "crates/broadcast" }
-boxxy-shaders = { path = "crates/shaders", default-features = false }
-boxxy-store = { path = "crates/boxxy_store" }
-boxxy-asset-updater = { path = "crates/asset_updater" }
-naga = { version = "31.0.1", default-features = false, features = ["glsl-in", "glsl-out"] }
-glow = { version = "0.18.0", default-features = false }
-bytemuck = { version = "1.25.2", features = ["derive"] }
+cursor-icon = "1.2"
+directories = "6.0.0"
+env_logger = "0.11.13"
+flate2 = "1.1.11"
+frizbee = "0.13.0"
+futures-util = "0.3.34"
+ignore = "0.4.35"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+libc = "0.2"
+log = { version = "0.4.35", features = ["std", "serde", "release_max_level_info"] }
+memchr = "2.8"
+miniz_oxide = "0.9.1"
+naga = { version = "31.0.1", default-features = false, features = ["glsl-in", "wgsl-out"] }
+nix = { version = "0.32.0", features = ["process", "term", "fs", "signal", "user"] }
+notify = { version = "9.0.0", features = ["tokio"] }
+notify-debouncer-mini = { version = "0.8.0", features = ["tokio"] }
+parking_lot = "0.13.0"
+pulldown-cmark = "0.13.6"
+rand = "0.10.5"
+regex = "1.13.2"
+regex-automata = "0.4.19"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream"] }
+rig = { version = "0.47.2", default-features = false, features = ["reqwest", "agent", "rustls"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-child-process", "transport-async-rw", "which-command"] }
+rustix = "1.1.6"
+rustix-openpty = "0.2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
+serde_yml = "0.0.13"
+serial_test = "4.0.1"
+sha2 = "0.11"
+shlex = "2.0.1"
+signal-hook = "0.4.6"
+similar = { version = "3.3.0", features = ["inline", "unicode"] }
+sqlx = { version = "0.9.1", features = ["sqlite", "runtime-tokio", "macros", "chrono"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "component", "gpu"] }
+tar = "0.4.47"
+tempfile = "3.27.0"
+thiserror = "2.0"
+tokio = { version = "1.54.2", features = ["full"] }
+toml = "1.2.3"
+unicode-width = "0.2.3"
+uuid = { version = "1.29.3", features = ["v4", "fast-rng"] }
+walkdir = "3.1.1"
+zbus = { version = "6.6.0", default-features = false, features = ["tokio", "proxy", "service", "tracing"] }
 
-# Optimize pure-Rust image codecs and shader compiler in dev/test builds so 4K/8K JPEG/PNG/WebP
-# decoding and GLSL AST transpilation run at near-release speed during `--dev` sessions.
-[profile.dev.package.naga]
-opt-level = 2
+# Keep dev/test binaries small and fast to link: line tables only for workspace
+# crates (preserves file:line panic backtraces) and no DWARF for third-party deps.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Optimize pure-Rust image codecs in dev/test builds so 4K/8K JPEG/PNG/WebP
+# decoding runs at near-release speed during `--dev` sessions.
 [profile.dev.package.image]
 opt-level = 2
+debug = false
 [profile.dev.package.zune-jpeg]
 opt-level = 2
+debug = false
 [profile.dev.package.zune-core]
 opt-level = 2
-[profile.dev.package.zune-inflate]
-opt-level = 2
+debug = false
 [profile.dev.package.png]
 opt-level = 2
+debug = false
 [profile.dev.package.image-webp]
 opt-level = 2
+debug = false
 [profile.dev.package.fdeflate]
 opt-level = 2
+debug = false
 [profile.dev.package.miniz_oxide]
 opt-level = 2
+debug = false
+[profile.dev.package.naga]
+opt-level = 2
+debug = false

@@ -113,10 +113,7 @@ mod tests {
             updated_at: None,
         };
 
-        store
-            .sync_skills(&[skill1.clone(), skill2])
-            .await
-            .unwrap();
+        store.sync_skills(&[skill1.clone(), skill2]).await.unwrap();
 
         assert_eq!(store.search_skills("", 10).await.unwrap().len(), 0);
 
@@ -136,10 +133,12 @@ mod tests {
         assert_eq!(desc_hits[0].name, "PythonExpert");
 
         // Syncing identical skill data must be a write no-op
-        sqlx::query("UPDATE skills SET updated_at = '2025-01-01 00:00:00' WHERE name = 'RustExpert'")
-            .execute(db.pool())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE skills SET updated_at = '2025-01-01 00:00:00' WHERE name = 'RustExpert'",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
         store
             .sync_skills(std::slice::from_ref(&skill1))
             .await

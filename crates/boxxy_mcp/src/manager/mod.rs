@@ -17,11 +17,11 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell, RwLock};
 
 pub use self::breaker::CircuitBreakerOpenError;
 use self::breaker::{CircuitBreakerState, PERMANENT_CONFIG_COOLDOWN, TRANSIENT_COOLDOWN};
-pub use self::cache_store::{
-    MAX_PERSISTED_DISCOVERY_AGE_MS, McpCatalogStore, PersistedToolList, server_config_fingerprint,
-};
 use self::cache_store::{
     HydratedPayload, compute_config_fingerprint, current_epoch_ms, validate_and_parse_persisted,
+};
+pub use self::cache_store::{
+    MAX_PERSISTED_DISCOVERY_AGE_MS, McpCatalogStore, PersistedToolList, server_config_fingerprint,
 };
 use crate::catalog::{McpCatalogPlan, ServerCatalogEntry, assemble_catalog_plan};
 use crate::client::error::{
@@ -1442,7 +1442,13 @@ impl McpClientManager {
             .read()
             .await
             .values()
-            .map(|c| (c.name.clone(), c.timeout_ms.max(MIN_TIMEOUT_MS), c.always_inline))
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    c.timeout_ms.max(MIN_TIMEOUT_MS),
+                    c.always_inline,
+                )
+            })
             .collect();
 
         if server_configs.is_empty() {

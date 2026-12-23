@@ -16,10 +16,10 @@ boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
 boxxy-db = { path = "../db" }
 boxxy-keybindings.workspace = true
 boxxy-mcp.workspace = true
-boxxy-preferences = { path = "../preferences" }
-boxxy-shaders.workspace = true
+boxxy-settings.workspace = true
+boxxy-shaders = { path = "../shaders", default-features = false }
 boxxy-sys-utils.workspace = true
-boxxy-themes = { path = "../themes", default-features = false }
+boxxy-themes = { path = "../themes" }
 clap.workspace = true
 clap_complete.workspace = true
 log.workspace = true

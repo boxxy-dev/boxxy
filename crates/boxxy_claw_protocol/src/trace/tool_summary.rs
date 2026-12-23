@@ -295,9 +295,7 @@ fn extract_readable_result_summary(
             clip_preview(unquoted),
         ),
         "generate_image" => summarize_generate_image_result(unquoted, parsed),
-        "prepare_character_assets" => {
-            summarize_prepare_character_assets_result(unquoted, parsed)
-        }
+        "prepare_character_assets" => summarize_prepare_character_assets_result(unquoted, parsed),
         other => (other.replace('_', " "), clip_preview(unquoted)),
     }
 }
@@ -361,14 +359,8 @@ pub fn tool_result_to_trace_item(tool_name: &str, result_json: &str) -> Option<T
         | "list_directory"
         | "read_scrollback_page"
         | "read_pane_buffer" => TraceCategory::Read,
-        "glob_search"
-        | "grep_search"
-        | "search_mcp_tools"
-        | "web_search"
-        | "native_web_search"
-        | "http_fetch" => {
-            TraceCategory::Search
-        }
+        "glob_search" | "grep_search" | "search_mcp_tools" | "web_search" | "native_web_search"
+        | "http_fetch" => TraceCategory::Search,
         _ => TraceCategory::Other,
     };
 
@@ -451,7 +443,8 @@ mod tests {
             }
         );
 
-        let err_json = r#"{"success":false,"error":"Reference images are not supported by this provider"}"#;
+        let err_json =
+            r#"{"success":false,"error":"Reference images are not supported by this provider"}"#;
         let err_item = tool_result_to_trace_item("generate_image", err_json).unwrap();
         assert_eq!(
             err_item,
@@ -464,7 +457,8 @@ mod tests {
             }
         );
 
-        let char_ok = r#"{"success":true,"slug":"sora-dev","character_dir":"/tmp/synthetic/sora-dev"}"#;
+        let char_ok =
+            r#"{"success":true,"slug":"sora-dev","character_dir":"/tmp/synthetic/sora-dev"}"#;
         let char_item = tool_result_to_trace_item("prepare_character_assets", char_ok).unwrap();
         assert_eq!(
             char_item,

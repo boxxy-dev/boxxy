@@ -1,13 +1,17 @@
-use super::colors::{AppThemeDefinition, builtin_app_themes};
-use super::manifest::{
-    CUSTOM_THEME_OVERRIDES_FILE, RawThemeColorsToml, ThemeDirDiagnostic, is_reserved_theme_slug,
-    load_theme_package_dir, validate_theme_package_dir,
+//! `<config_dir>/themes` discovery, `(mtime, size)` zero-I/O metadata cache, legacy v1 `.toml`
+//! loader, and safe symlink-aware removal.
+
+use super::colors::{AppThemeDefinition, ThemeStatusColors, builtin_app_themes};
+pub use super::diagnostics::diagnose_themes_dir;
+use super::schema::{
+    CUSTOM_THEME_OVERRIDES_FILE, RawThemeColorsToml, is_reserved_theme_slug, load_theme_package_dir,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Deserialize, Serialize)]
 struct CommunityThemeToml {
@@ -27,7 +31,7 @@ struct CommunityMetaToml {
 const SEEDED_README: &str = r##"# Boxxy Community App Themes (v2)
 
 Install curated themes directly from **Boxxy Store** (`Preferences → Themes → Browse Store…`), or drop your own **Themes v2** package folders into this directory!
-Boxxy themes strictly define hex color tokens (`#RRGGBB`) so they never break layout, padding, or geometry.
+Boxxy resolves theme packages directly into semantic Rune GPU design tokens (`BoxxyTokens` + `rune_kit::Kit`) with strict opaque `#RRGGBB` hex validation, so themes never require CSS and can never break layout, padding, or widget geometry.
 
 ## Package Structure (`<slug>/`)
 
@@ -38,14 +42,14 @@ my-theme/
 └── custom.toml       # Optional local color/name overrides (preserved across Boxxy Store updates!)
 ```
 
-Legacy v1 single-file `<slug>.toml` themes remain supported (`schema_version = 1`), though migrating to a v2 `<slug>/` folder enables Boxxy Store metadata, palette pairing, and non-destructive `custom.toml` overrides.
+Legacy v1 single-file `<slug>.toml` themes remain supported (`schema_version = 1`), though migrating to a v2 `<slug>/` folder enables Boxxy Store metadata, palette pairing, and non-destructive `custom.toml` overrides. Run `boxxy-terminal +doctor` anytime to validate packages in this folder.
 
 ## Theme Color Roles
 
 Every Boxxy theme defines a 3-color identity triad alongside surface and ink tokens:
-- `accent` *(Required)*: Primary interaction — selected tabs, selected sidebar rows, checked switches, primary action buttons, and shadowed hover surfaces.
-- `secondary` *(Required)*: Supporting identity — category tag pills, status pills, the Claw `Okay` button, and `@file` input tags.
-- `highlight` *(Required)*: Attention & discovery — `FRESH UPDATE` badges, Vibe Mode badge, live active interval laps, search matches, and `:character` mention tags.
+- `accent` *(Required)*: Primary interaction — selected tabs, selected sidebar rows, checked switches/checkboxes, primary action buttons, focus rings, and vibrant tactile hover surfaces (`mix_srgb(card_bg, accent, 0.82)`).
+- `secondary` *(Required)*: Supporting identity — category/version tag pills, status pills, the Claw `Okay` button, and `@file` input pills.
+- `highlight` *(Required)*: Attention & discovery — `FRESH UPDATE` badges, Vibe Mode badge, live active interval laps, search matches, and `:character` mention pills.
 
 ## Minimal `manifest.toml`
 
@@ -61,6 +65,7 @@ tags = ["pastel", "pink", "light"]
 
 [pairing]
 recommended_palette = "Catppuccin Latte" # optional built-in terminal ANSI palette hint
+partner_theme = "cotton-night"           # optional: the same theme in the other mode, for Follow System
 ```
 
 ## Minimal `THEME.toml`
@@ -81,12 +86,19 @@ highlight = "#ffe066"
 # Optional surfaces, foregrounds & ink (derived automatically via WCAG fallback chain if omitted)
 sidebar_bg   = "#fce8ef"
 card_bg      = "#ffffff"
+headerbar_bg = "#fce8ef"
 popover_bg   = "#fce8ef"
 accent_fg    = "#1e1b24"
 secondary_fg = "#1e1b24"
 highlight_fg = "#1e1b24"
 ink_border   = "#1e1b24"
 shadow       = "#1e1b24"
+
+# Optional: errors, warnings and successes (Boxxy's own colors if omitted)
+[status]
+danger  = "#e01b24"
+warning = "#e5a50a"
+success = "#2ec27e"
 ```
 "##;
 
@@ -134,10 +146,21 @@ type CachedCommunityThemes = Option<(CommunityDirStamp, Vec<AppThemeDefinition>)
 static COMMUNITY_CACHE: std::sync::LazyLock<parking_lot::Mutex<CachedCommunityThemes>> =
     std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
 
+static COMMUNITY_THEME_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonically increasing revision counter bumped whenever the community theme cache is
+/// invalidated or refreshed from disk. Used by the Rune `Kit` cache for O(1) lookups with zero
+/// disk I/O inside `view`.
+#[must_use]
+pub fn community_theme_revision() -> u64 {
+    COMMUNITY_THEME_REVISION.load(Ordering::Acquire)
+}
+
 /// Clears the cached community themes list so subsequent [`discover_community_themes`] or
 /// [`resolve_app_theme`] calls re-read disk immediately (used after Boxxy Store install/update/remove).
 pub fn invalidate_community_theme_cache() {
     *COMMUNITY_CACHE.lock() = None;
+    COMMUNITY_THEME_REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
 fn stat_file_meta(path: &Path) -> (Option<std::time::SystemTime>, u64) {
@@ -203,6 +226,7 @@ pub fn discover_community_themes() -> Vec<AppThemeDefinition> {
     }
     let parsed = discover_community_themes_in(&dir);
     *COMMUNITY_CACHE.lock() = Some((stamp, parsed.clone()));
+    COMMUNITY_THEME_REVISION.fetch_add(1, Ordering::AcqRel);
     parsed
 }
 
@@ -331,163 +355,11 @@ pub fn parse_community_theme_toml(slug: &str, content: &str) -> Option<AppThemeD
         license: None,
         homepage: None,
         recommended_palette: None,
+        partner_theme: None,
         tags,
         colors,
+        status: ThemeStatusColors::default(),
     })
-}
-
-/// Inspects every Themes v2 folder and legacy v1 `.toml` file in `themes_dir` for `boxxy-terminal +doctor`.
-///
-/// Validates syntax, schemas, hex tokens, duplicate UUIDs, reserved slug collisions, and emits
-/// actionable warnings for legacy v1 `.toml` themes and shadowed v1 files.
-#[must_use]
-#[allow(clippy::too_many_lines)]
-pub fn diagnose_themes_dir(themes_dir: &Path) -> Vec<ThemeDirDiagnostic> {
-    let Ok(entries) = fs::read_dir(themes_dir) else {
-        return Vec::new();
-    };
-
-    let mut v2_dirs = Vec::new();
-    let mut v1_files = Vec::new();
-
-    for entry in entries.filter_map(Result::ok) {
-        let name_os = entry.file_name();
-        let name_lossy = name_os.to_string_lossy();
-        if name_lossy.starts_with('.') || name_lossy.eq_ignore_ascii_case("README.md") {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if sym_meta.file_type().is_symlink() || sym_meta.file_type().is_dir() {
-            v2_dirs.push(path);
-        } else if sym_meta.file_type().is_file()
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
-        {
-            v1_files.push(path);
-        }
-    }
-
-    v2_dirs.sort();
-    v1_files.sort();
-
-    let mut diagnostics = Vec::new();
-    let mut valid_v2_slugs = HashSet::new();
-    let mut seen_uuids: HashMap<String, String> = HashMap::new();
-
-    for dir_path in v2_dirs {
-        let mut diag = validate_theme_package_dir(&dir_path);
-        if diag.error.is_none() {
-            if let Some(ref uuid_str) = diag.uuid {
-                if let Some(prev_slug) = seen_uuids.get(uuid_str) {
-                    diag.error = Some(format!(
-                        "{}/THEME.toml: duplicate id '{uuid_str}' (already used by '{prev_slug}')",
-                        diag.slug
-                    ));
-                } else {
-                    seen_uuids.insert(uuid_str.clone(), diag.slug.clone());
-                    valid_v2_slugs.insert(diag.slug.clone());
-                }
-            } else {
-                valid_v2_slugs.insert(diag.slug.clone());
-            }
-        }
-        diagnostics.push(diag);
-    }
-
-    for file_path in v1_files {
-        let raw_stem = file_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unknown");
-        let slug = raw_stem.trim().to_lowercase().replace(' ', "-");
-        let file_name = file_path
-            .file_name()
-            .map_or_else(|| format!("{slug}.toml"), |n| n.to_string_lossy().into_owned());
-
-        if is_reserved_theme_slug(&slug) {
-            diagnostics.push(ThemeDirDiagnostic {
-                slug,
-                uuid: None,
-                schema_version: 1,
-                is_legacy_v1: true,
-                warnings: Vec::new(),
-                error: Some(format!(
-                    "{}: slug is reserved by a built-in Boxxy Terminal theme",
-                    file_path.display()
-                )),
-            });
-            continue;
-        }
-
-        let content = match fs::read_to_string(&file_path) {
-            Ok(c) => c,
-            Err(e) => {
-                diagnostics.push(ThemeDirDiagnostic {
-                    slug,
-                    uuid: None,
-                    schema_version: 1,
-                    is_legacy_v1: true,
-                    warnings: Vec::new(),
-                    error: Some(format!("{}: read error ({e})", file_path.display())),
-                });
-                continue;
-            }
-        };
-
-        if let Err(toml_err) = toml::from_str::<toml::Value>(&content) {
-            diagnostics.push(ThemeDirDiagnostic {
-                slug,
-                uuid: None,
-                schema_version: 1,
-                is_legacy_v1: true,
-                warnings: Vec::new(),
-                error: Some(format!("{}: TOML syntax error ({toml_err})", file_path.display())),
-            });
-            continue;
-        }
-
-        if parse_community_theme_toml(&slug, &content).is_none() {
-            diagnostics.push(ThemeDirDiagnostic {
-                slug,
-                uuid: None,
-                schema_version: 1,
-                is_legacy_v1: true,
-                warnings: Vec::new(),
-                error: Some(format!(
-                    "{}: missing required hex color fields or invalid #RRGGBB values",
-                    file_path.display()
-                )),
-            });
-            continue;
-        }
-
-        let warning = if valid_v2_slugs.contains(&slug) {
-            format!(
-                "{file_name}: legacy v1 theme is shadowed by Themes v2 folder '{slug}/' and ignored (remove '{file_name}' to clean up)"
-            )
-        } else {
-            format!(
-                "{file_name}: legacy v1 single-file theme (still supported; migrate to '{slug}/manifest.toml' + '{slug}/THEME.toml' or install from Boxxy Store for auto-updates)"
-            )
-        };
-
-        diagnostics.push(ThemeDirDiagnostic {
-            slug,
-            uuid: None,
-            schema_version: 1,
-            is_legacy_v1: true,
-            warnings: vec![warning],
-            error: None,
-        });
-    }
-
-    diagnostics.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.is_legacy_v1.cmp(&b.is_legacy_v1)));
-    diagnostics
 }
 
 /// Resolves a theme by ID across built-in themes and community themes, falling back to `boxxy-dark`.
@@ -601,53 +473,4 @@ pub fn remove_community_theme_in(themes_dir: &Path, slug: &str) -> Result<(), St
     }
     invalidate_community_theme_cache();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remove_community_theme_handles_v2_dirs_legacy_toml_reserved_and_symlinks() {
-        let tmp = tempfile::tempdir().unwrap();
-        let themes_dir = tmp.path().join("themes");
-        fs::create_dir_all(&themes_dir).unwrap();
-
-        // Reject unsafe and reserved slugs
-        assert!(remove_community_theme_in(&themes_dir, "").is_err());
-        assert!(remove_community_theme_in(&themes_dir, ".hidden").is_err());
-        assert!(remove_community_theme_in(&themes_dir, "../escape").is_err());
-        assert!(remove_community_theme_in(&themes_dir, "boxxy-dark").is_err());
-        assert!(remove_community_theme_in(&themes_dir, "boxxy-light").is_err());
-
-        // Missing slug is a no-op
-        remove_community_theme_in(&themes_dir, "nonexistent-theme").unwrap();
-
-        // V2 theme directory
-        let v2_dir = themes_dir.join("synth-dusk");
-        fs::create_dir_all(&v2_dir).unwrap();
-        fs::write(v2_dir.join("THEME.toml"), "[colors]\n").unwrap();
-        remove_community_theme_in(&themes_dir, "synth-dusk").unwrap();
-        assert!(!v2_dir.exists());
-
-        // Legacy v1 flat .toml file
-        let v1_file = themes_dir.join("pastel-mint.toml");
-        fs::write(&v1_file, "[colors]\n").unwrap();
-        remove_community_theme_in(&themes_dir, "pastel-mint").unwrap();
-        assert!(!v1_file.exists());
-
-        // Symlinked theme directory is unlinked without deleting target contents
-        #[cfg(unix)]
-        {
-            let external_dir = tmp.path().join("external-theme");
-            fs::create_dir_all(&external_dir).unwrap();
-            fs::write(external_dir.join("THEME.toml"), "[colors]\n").unwrap();
-            let linked = themes_dir.join("linked-theme");
-            std::os::unix::fs::symlink(&external_dir, &linked).unwrap();
-
-            remove_community_theme_in(&themes_dir, "linked-theme").unwrap();
-            assert!(!linked.exists());
-            assert!(external_dir.join("THEME.toml").is_file());
-        }
-    }
 }

@@ -6,8 +6,8 @@
 
 use boxxy_claw_protocol::character_loader::load_characters;
 use boxxy_claw_protocol::characters::{CharacterClaim, CharacterInfo, update_caches};
-use boxxy_model_selection::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
-use boxxy_preferences::Settings;
+use boxxy_models::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use boxxy_sys_utils::CliDevOverrides;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -153,7 +153,7 @@ pub fn configure_mock_llm_endpoint(endpoint_name: &str, base_url: &str) {
         s.web_search_on_by_default = false;
         s.user_profile.display_name.clear();
         s.mcp_servers.clear();
-        s.max_roundtable_turns = boxxy_preferences::Settings::default().max_roundtable_turns;
-        s.disabled_skills = boxxy_preferences::Settings::default().disabled_skills;
+        s.max_roundtable_turns = boxxy_settings::Settings::default().max_roundtable_turns;
+        s.disabled_skills = boxxy_settings::Settings::default().disabled_skills;
     });
 }

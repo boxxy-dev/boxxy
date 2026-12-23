@@ -1,5 +1,17 @@
-pub mod floating_sidebar;
-pub mod frosted_glass;
-pub mod notification;
-pub mod tab_bar;
+//! Step 18 window chrome widgets: Ptyxis-style `BoxxyTabOverview`, Rune `FrostedGlass`
+//! backdrop, and `SidebarTab` / 889-palette `Colors` sidebar browser.
+
+#![forbid(unsafe_code)]
+
+pub mod sidebar_colors;
+pub mod sidebar_resize;
 pub mod tab_overview;
+
+pub use sidebar_colors::{
+    COLORS_PANE_KEY, ColorsSidebarState, PaletteAction, SidebarTab, window_sidebar_body_view,
+};
+pub use sidebar_resize::{fit_sidebar_width, sidebar_resize_handle};
+pub use tab_overview::{
+    MAX_CACHED_TAB_THUMBNAILS, TabOverviewAction, TabOverviewState, TabThumbnailCache,
+    tab_overview_view,
+};

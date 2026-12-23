@@ -227,7 +227,11 @@ async fn ten_tab_pty_and_registry_spawn_close_loop_leaves_zero_leaked_entries_or
             "PtyRegistry must not leak closed pane {pane_id}"
         );
         assert!(
-            ws.agent_state.pty_registry.process_state(pid).await.is_none(),
+            ws.agent_state
+                .pty_registry
+                .process_state(pid)
+                .await
+                .is_none(),
             "PtyRegistry must not retain removed pid {pid}"
         );
     }

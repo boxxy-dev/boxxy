@@ -197,7 +197,14 @@ pub(crate) async fn sync_markdown_to_db_at(
                             }
                             Some(existing) if existing.content != val => {
                                 let _ = store
-                                    .add_memory(key, path_opt, &val, Some("candidate"), false, false)
+                                    .add_memory(
+                                        key,
+                                        path_opt,
+                                        &val,
+                                        Some("candidate"),
+                                        false,
+                                        false,
+                                    )
                                     .await;
                             }
                             Some(_) => {}

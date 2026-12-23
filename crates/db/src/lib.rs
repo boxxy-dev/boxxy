@@ -367,7 +367,10 @@ mod tests {
             .unwrap();
         assert_eq!(journal_mode.0.to_ascii_lowercase(), "wal");
 
-        db.store().insert_msgbar_history("ls -la", "[]").await.unwrap();
+        db.store()
+            .insert_msgbar_history("ls -la", "[]")
+            .await
+            .unwrap();
         let history = db.store().get_recent_msgbar_history(10).await.unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].text, "ls -la");

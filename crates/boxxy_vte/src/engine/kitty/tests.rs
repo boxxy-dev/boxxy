@@ -19,7 +19,6 @@ fn test_image_reaping() {
             image_number: None,
             unique_id: id as u64,
             data,
-            texture: None,
             is_anonymous: true,
             transient: false,
             last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
@@ -59,7 +58,6 @@ fn test_image_reaping() {
             image_number: None,
             unique_id: id as u64,
             data,
-            texture: None,
             is_anonymous: true,
             transient: false,
             last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
@@ -112,7 +110,6 @@ fn test_lru_and_transient_eviction_priority() {
                 image_number: None,
                 unique_id: id as u64,
                 data,
-                texture: None,
                 is_anonymous: false,
                 transient: false,
                 last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
@@ -156,7 +153,6 @@ fn test_image_bytes_eviction() {
                 image_number: None,
                 unique_id: id as u64,
                 data,
-                texture: None,
                 is_anonymous: false,
                 transient: false,
                 last_used: AtomicU64::new(NEXT_LRU_SEQ.fetch_add(1, Ordering::Relaxed)),
@@ -204,9 +200,8 @@ fn test_source_crop_subcell_offset_and_selective_placement_delete() {
         (1, 1, 4u32, 10u32, 20u32, 0u32, 0u32),
     ];
     for (line, col, pid, sx, sy, sw, sh) in slices {
-        let cmd = format!(
-            "Gq=2,a=p,i=500,p={pid},x={sx},y={sy},w={sw},h={sh},X=1,Y=2,c=1,r=1,z=-1,C=1;"
-        );
+        let cmd =
+            format!("Gq=2,a=p,i=500,p={pid},x={sx},y={sy},w={sw},h={sh},X=1,Y=2,c=1,r=1,z=-1,C=1;");
         kg.handle_command(cmd.as_bytes(), Point::new(Line(line), Column(col)));
     }
 
@@ -362,18 +357,13 @@ fn test_kitty_050_feature_queries_preserve_in_flight_chunks() {
     );
 
     // - `e=f` (animation frames) is unsupported -> `e` is omitted from reply
-    let (fq_anim, _) = kg.handle_command(
-        b"Ga=q,i=33,e=f,r=1,X=1;",
-        Point::new(Line(0), Column(0)),
-    );
+    let (fq_anim, _) = kg.handle_command(b"Ga=q,i=33,e=f,r=1,X=1;", Point::new(Line(0), Column(0)));
     assert_eq!(fq_anim.as_deref(), Some("\x1b_Gi=33;OK\x1b\\"));
 
     // - `e=d` is supported (`e=d` echoed), echoes `d=R`, and omits unsupported `d=f`
-    let (fq_del, _) =
-        kg.handle_command(b"Ga=q,i=34,e=d,d=R;", Point::new(Line(0), Column(0)));
+    let (fq_del, _) = kg.handle_command(b"Ga=q,i=34,e=d,d=R;", Point::new(Line(0), Column(0)));
     assert_eq!(fq_del.as_deref(), Some("\x1b_Gi=34,e=d,d=R;OK\x1b\\"));
-    let (fq_del_anim, _) =
-        kg.handle_command(b"Ga=q,i=35,e=d,d=f;", Point::new(Line(0), Column(0)));
+    let (fq_del_anim, _) = kg.handle_command(b"Ga=q,i=35,e=d,d=f;", Point::new(Line(0), Column(0)));
     assert_eq!(fq_del_anim.as_deref(), Some("\x1b_Gi=35,e=d;OK\x1b\\"));
 
     // Finish the second chunk of `i=55` and verify it was completely undisturbed
@@ -430,8 +420,7 @@ fn test_file_slice_and_safe_tempfile_unlink_policy() {
     //    and `O=`/`S=` slice must read exact sub-range.
     let regular_file = dir.path().join("synthetic_pixels.bin");
     std::fs::write(&regular_file, [99u8, 88, 10, 20, 30, 77]).expect("write");
-    let reg_b64 =
-        base64::engine::general_purpose::STANDARD.encode(regular_file.to_str().unwrap());
+    let reg_b64 = base64::engine::general_purpose::STANDARD.encode(regular_file.to_str().unwrap());
     let (resp, _) = kg.handle_command(
         format!("Ga=t,i=301,t=t,f=24,s=1,v=1,O=2,S=3;{reg_b64}").as_bytes(),
         Point::new(Line(0), Column(0)),

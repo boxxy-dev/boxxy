@@ -202,7 +202,8 @@ impl AssetUpdateStateStore {
     /// Clears any recorded dismissal for `key` (called after an asset is updated or uninstalled).
     pub async fn clear_dismissed(&self, key: &AssetKey) {
         let sk = key.storage_key();
-        let prepared = self.mutate_and_prepare_flush(|st| st.dismissed_revisions.remove(&sk).is_some());
+        let prepared =
+            self.mutate_and_prepare_flush(|st| st.dismissed_revisions.remove(&sk).is_some());
         self.flush_async(prepared).await;
     }
 

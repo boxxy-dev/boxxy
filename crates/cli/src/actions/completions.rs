@@ -23,7 +23,10 @@ pub struct CompletionsArgs {
 }
 
 pub const PUBLIC_PLUS_ACTIONS: &[(&str, &str)] = &[
-    ("+version", "Print Boxxy Terminal version and build information"),
+    (
+        "+version",
+        "Print Boxxy Terminal version and build information",
+    ),
     (
         "+doctor",
         "Validate config, themes, characters, MCP servers, and daemon health",
@@ -50,7 +53,10 @@ pub const PUBLIC_PLUS_ACTIONS: &[(&str, &str)] = &[
     ),
     ("+new-window", "Open a new Boxxy Terminal window"),
     ("+new-tab", "Open a new tab in the active Boxxy window"),
-    ("+help", "Show help for Boxxy Terminal or a specific +action"),
+    (
+        "+help",
+        "Show help for Boxxy Terminal or a specific +action",
+    ),
 ];
 
 pub fn run(ctx: &ActionContext, args: &CompletionsArgs) -> Result<ExitCode> {

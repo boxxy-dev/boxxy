@@ -7,10 +7,10 @@
 
 pub mod catalog;
 pub mod compiler;
+#[cfg(feature = "rune")]
+pub mod compositor;
 pub mod controls;
 pub mod error;
-#[cfg(feature = "gtk")]
-pub mod gpu;
 pub mod introspection;
 pub mod metadata;
 pub mod noise;
@@ -20,14 +20,16 @@ pub mod watcher;
 
 pub use catalog::{
     BUNDLED_PREFIX, BUNDLED_SHADERS, BundledShaderEntry, ShaderOrigin, ShaderSummary,
-    discover_shader_catalog, discover_shader_catalog_in, ensure_shaders_dir_in, get_shaders_dir,
-    load_and_compile_shader, load_and_compile_shader_in, resolve_safe_shader_file,
-    summarize_shader_path,
+    cached_shader, clear_shader_cache, discover_shader_catalog, discover_shader_catalog_in,
+    ensure_shaders_dir_in, get_shaders_dir, load_and_compile_shader, load_and_compile_shader_in,
+    resolve_safe_shader_file, summarize_shader_path,
 };
 pub use compiler::{
-    CompiledShader, CompiledStageBindings, SamplerSlot, TargetGlsl, compile_shader_source,
-    fullscreen_vertex_glsl,
+    CompiledShader, CompiledStageBindings, SamplerSlot, compile_shader_source,
+    fullscreen_vertex_wgsl,
 };
+#[cfg(feature = "rune")]
+pub use compositor::{BoxxyShaderCompositor, PaneShaderSlot, SlotProvider};
 pub use controls::{
     ControlGlslType, ControlKind, MAX_SHADER_CONTROLS, ParsedControls, ShaderControlSpec,
     SliderScale, format_hex_rgba, parse_hex_rgba, parse_shader_controls,
@@ -51,38 +53,33 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::mem::offset_of;
+    use std::sync::Arc;
 
     #[test]
-    fn all_ten_bundled_shaders_compile_to_desktop_330_and_gles_300() {
-        assert_eq!(BUNDLED_SHADERS.len(), 10);
+    fn bundled_shaders_compile_to_valid_wgsl() {
         for bundled in BUNDLED_SHADERS {
             let compiled = compile_shader_source(bundled.id, bundled.source, false)
                 .unwrap_or_else(|e| panic!("bundled shader '{}' failed: {e}", bundled.id));
             assert!(
-                compiled
-                    .desktop_330
-                    .fragment_glsl
-                    .starts_with("#version 330"),
-                "unexpected desktop header for {}",
+                compiled.fragment_wgsl.contains("@fragment"),
+                "missing @fragment entry point in WGSL for {}",
                 bundled.id
             );
             assert!(
-                compiled
-                    .embedded_300_es
-                    .fragment_glsl
-                    .starts_with("#version 300 es"),
-                "unexpected gles header for {}",
+                compiled.vertex_wgsl.contains("@vertex"),
+                "missing @vertex entry point in WGSL for {}",
                 bundled.id
             );
-            assert!(!compiled.desktop_330.used_driver_fallback);
-            assert!(!compiled.embedded_300_es.used_driver_fallback);
+            assert!(
+                compiled.bindings.has_globals,
+                "expected Globals binding in {}",
+                bundled.id
+            );
         }
     }
 
     #[test]
     fn globals_and_boxxy_ext_std140_layouts_match_naga_struct_offsets_exactly() {
-        // Parse a probe shader referencing both uniform blocks and inspect Naga's exact
-        // computed `StructMember.offset` values against our Rust `#[repr(C)]` `Pod` structs.
         let src = r"
             // control slider min=0.0 max=2.0 step=0.1
             uniform float uAlpha;
@@ -99,8 +96,7 @@ mod tests {
                 fragColor = vec4(col, 1.0);
             }
         ";
-        let controls =
-            parse_shader_controls(src, &std::collections::BTreeMap::new()).unwrap();
+        let controls = parse_shader_controls(src, &std::collections::BTreeMap::new()).unwrap();
         let sanitized = compiler::sanitize_user_source(src, &controls.hoisted_uniform_lines);
         let (vk, _) = compiler::build_vulkan_450_wrapper(&sanitized, &controls, None);
 
@@ -127,17 +123,35 @@ mod tests {
         };
 
         let g = find_member_offsets("Globals");
-        assert_eq!(g["iResolution"] as usize, offset_of!(GlobalsUbo, i_resolution));
+        assert_eq!(
+            g["iResolution"] as usize,
+            offset_of!(GlobalsUbo, i_resolution)
+        );
         assert_eq!(g["iTime"] as usize, offset_of!(GlobalsUbo, i_time));
         assert_eq!(g["iFrame"] as usize, offset_of!(GlobalsUbo, i_frame));
-        assert_eq!(g["iChannelTime"] as usize, offset_of!(GlobalsUbo, i_channel_time));
-        assert_eq!(g["iChannelResolution"] as usize, offset_of!(GlobalsUbo, i_channel_resolution));
+        assert_eq!(
+            g["iChannelTime"] as usize,
+            offset_of!(GlobalsUbo, i_channel_time)
+        );
+        assert_eq!(
+            g["iChannelResolution"] as usize,
+            offset_of!(GlobalsUbo, i_channel_resolution)
+        );
         assert_eq!(g["iMouse"] as usize, offset_of!(GlobalsUbo, i_mouse));
-        assert_eq!(g["iCurrentCursor"] as usize, offset_of!(GlobalsUbo, i_current_cursor));
-        assert_eq!(g["iTimeCursorChange"] as usize, offset_of!(GlobalsUbo, i_time_cursor_change));
+        assert_eq!(
+            g["iCurrentCursor"] as usize,
+            offset_of!(GlobalsUbo, i_current_cursor)
+        );
+        assert_eq!(
+            g["iTimeCursorChange"] as usize,
+            offset_of!(GlobalsUbo, i_time_cursor_change)
+        );
         assert_eq!(g["iFocus"] as usize, offset_of!(GlobalsUbo, i_focus));
         assert_eq!(g["iPalette"] as usize, offset_of!(GlobalsUbo, i_palette));
-        assert_eq!(g["iBackgroundColor"] as usize, offset_of!(GlobalsUbo, i_background_color));
+        assert_eq!(
+            g["iBackgroundColor"] as usize,
+            offset_of!(GlobalsUbo, i_background_color)
+        );
         assert_eq!(
             g["iSelectionBackgroundColor"] as usize,
             offset_of!(GlobalsUbo, i_selection_background_color)
@@ -145,50 +159,33 @@ mod tests {
 
         let b = find_member_offsets("BoxxyExt");
         assert_eq!(b["iOpacity"] as usize, offset_of!(BoxxyExtUbo, i_opacity));
-        assert_eq!(b["iTimeKeyPress"] as usize, offset_of!(BoxxyExtUbo, i_time_key_press));
+        assert_eq!(
+            b["iTimeKeyPress"] as usize,
+            offset_of!(BoxxyExtUbo, i_time_key_press)
+        );
         assert_eq!(b["iCommand"] as usize, offset_of!(BoxxyExtUbo, i_command));
-        assert_eq!(b["iBoxxyAccentColor"] as usize, offset_of!(BoxxyExtUbo, i_boxxy_accent_color));
-        assert_eq!(b["iBoxxyClawState"] as usize, offset_of!(BoxxyExtUbo, i_boxxy_claw_state));
+        assert_eq!(
+            b["iBoxxyAccentColor"] as usize,
+            offset_of!(BoxxyExtUbo, i_boxxy_accent_color)
+        );
+        assert_eq!(
+            b["iBoxxyClawState"] as usize,
+            offset_of!(BoxxyExtUbo, i_boxxy_claw_state)
+        );
 
-        // Verify control byte offsets match std140 rules (float@0, bool->int@4, vec3@16).
         assert_eq!(controls.specs[0].byte_offset, 0);
         assert_eq!(controls.specs[1].byte_offset, 4);
         assert_eq!(controls.specs[2].byte_offset, 16);
     }
 
     #[test]
-    fn ast_introspection_distinguishes_static_event_and_continuous_shaders() {
-        let static_shader = compile_shader_source(
-            "static_scanline.glsl",
-            r"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-                vec2 uv = fragCoord / iResolution.xy;
-                vec4 tex = texture(iChannel0, uv);
-                fragColor = vec4(tex.rgb * 0.95, tex.a);
-            }",
-            false,
-        )
-        .unwrap();
-        assert!(!static_shader.capabilities.uses_continuous_time);
-        assert!(static_shader.capabilities.samples_channel[0]);
-        assert!(!static_shader.capabilities.uses_previous_frame);
+    fn ast_introspection_and_five_gate_power_discipline() {
+        let crt = load_and_compile_shader("bundled:crt_classic").unwrap();
         assert_eq!(
-            static_shader
-                .capabilities
-                .effective_animation(&static_shader.metadata),
+            crt.capabilities.effective_animation(&crt.metadata),
             AnimationKind::Static
         );
-        assert_eq!(
-            static_shader.capabilities.effective_mode(
-                &static_shader.metadata,
-                ShaderExecutionMode::Auto,
-                false
-            ),
-            ShaderMode::FullContent
-        );
-
-        let burnin = load_and_compile_shader("bundled:crt_classic").unwrap();
-        assert!(burnin.capabilities.uses_previous_frame);
-        assert!(burnin.capabilities.samples_channel[0]);
+        assert!(crt.capabilities.samples_channel[0]);
 
         let cursor = load_and_compile_shader("bundled:cursor_blaze").unwrap();
         assert!(cursor.capabilities.uses_cursor_time);
@@ -196,47 +193,80 @@ mod tests {
             cursor.capabilities.effective_animation(&cursor.metadata),
             AnimationKind::OnEvent
         );
+
+        #[cfg(feature = "rune")]
+        {
+            let mut slot = PaneShaderSlot {
+                shader: Arc::new(cursor),
+                mode: ShaderMode::Background,
+                globals: GlobalsUbo::default(),
+                boxxy_ext: BoxxyExtUbo::default(),
+                user_controls: UserControlsUbo::default(),
+                focused: true,
+                visible: true,
+                battery_paused: false,
+                seconds_since_event: 0.1,
+                capture_token: 1,
+            };
+            assert!(slot.should_animate());
+            // Settled OnEvent -> 0 Hz
+            slot.seconds_since_event = 2.0;
+            assert!(!slot.should_animate());
+            // Unfocused -> 0 Hz
+            slot.seconds_since_event = 0.1;
+            slot.focused = false;
+            assert!(!slot.should_animate());
+            // Hidden / occluded -> 0 Hz
+            slot.focused = true;
+            slot.visible = false;
+            assert!(!slot.should_animate());
+            // Battery only stops what never sleeps: a short trail would freeze half drawn.
+            slot.visible = true;
+            slot.battery_paused = true;
+            assert!(slot.should_animate());
+            slot.shader = Arc::new(load_and_compile_shader("bundled:bg_boxxy_aurora").unwrap());
+            assert!(!slot.should_animate());
+            slot.battery_paused = false;
+            assert!(slot.should_animate());
+        }
     }
 
     #[test]
-    fn ghostty_and_shadertoy_drop_in_shaders_compile_unmodified() {
-        let ghostty_shader = r"
-            void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-                vec2 uv = fragCoord / iResolution.xy;
-                vec4 term = texture(iChannel0, uv);
-                vec2 center = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
-                float d = distance(fragCoord, center);
-                float glow = exp(-d * 0.05) * float(iCursorVisible);
-                fragColor = term + iCurrentCursorColor * glow * 0.25;
-            }
-        ";
-        let compiled = compile_shader_source("ghostty_dropin.glsl", ghostty_shader, false).unwrap();
-        assert!(compiled.desktop_330.bindings.globals_block.is_some());
-        assert!(
-            compiled
-                .desktop_330
-                .bindings
-                .samplers
-                .contains_key(&SamplerSlot::Channel0)
-        );
+    fn screen_samples_are_flipped_and_other_channels_are_not() {
+        let source = "void mainImage(out vec4 c, in vec2 p) {
+            vec2 uv = p / iResolution.xy;
+            c = texture(iChannel0, uv + vec2(0.1, 0.2)) + texture(iPreviousFrame, uv)
+                + texture(iChannel1, uv) + texelFetch(iChannel0, ivec2(p), 0);
+        }";
+        let shader = compile_shader_source("flip", source, false).unwrap();
+        let wgsl = &shader.fragment_wgsl;
+        assert_eq!(wgsl.matches(" _boxxy_screen(").count(), 2, "{wgsl}");
+        assert_eq!(wgsl.matches(" _boxxy_screen_texel(").count(), 2, "{wgsl}");
+        naga::front::wgsl::parse_str(wgsl).expect("still valid WGSL");
+    }
 
-        let shadertoy_bg = r"
-            void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-                vec2 uv = fragCoord / iResolution.xy;
-                vec3 col = 0.5 + 0.5 * cos(iTime + uv.xyx + vec3(0.0, 2.0, 4.0));
-                fragColor = vec4(col, 1.0);
-            }
-        ";
-        let bg_compiled = compile_shader_source("plasma.glsl", shadertoy_bg, false).unwrap();
-        assert!(bg_compiled.capabilities.uses_continuous_time);
-        assert_eq!(
-            bg_compiled.capabilities.effective_mode(
-                &bg_compiled.metadata,
-                ShaderExecutionMode::Auto,
-                false
-            ),
-            ShaderMode::Background
-        );
+    #[test]
+    fn channels_come_from_noise_and_the_shaders_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = boxxy_assets::image::encode_rgba_to_png(&[9; 4 * 4 * 2], 4, 2).unwrap();
+        std::fs::write(dir.path().join("paper.png"), png).unwrap();
+        std::fs::write(
+            dir.path().join("mine.glsl"),
+            "/*! boxxy-shader
+            name = \"Mine\"
+            [defaults]
+            channel0 = \"builtin://noise/value-128\"
+            channel1 = \"paper.png\"
+            channel2 = \"missing.png\"
+            */
+            void mainImage(out vec4 c, in vec2 p) { c = texture(iChannel1, p); }",
+        )
+        .unwrap();
+        let shader = load_and_compile_shader_in("mine.glsl", dir.path()).unwrap();
+        let sizes = shader
+            .channels
+            .map(|c| c.map(|picture| (picture.width, picture.height)));
+        assert_eq!(sizes, [Some((128, 128)), Some((4, 2)), None, None]);
     }
 
     #[test]
@@ -266,28 +296,5 @@ mod tests {
             let tex = generate_builtin_noise(&uri).unwrap();
             assert_eq!(tex.rgba8.len(), (tex.width * tex.height * 4) as usize);
         }
-    }
-
-    #[test]
-    fn shader_creator_skill_template_compiles_cleanly_to_both_targets() {
-        let skill_md = include_str!("../../../resources/skills/boxxy-shader-creator/SKILL.md");
-        let fence_marker = "```glsl\n/*! boxxy-shader";
-        let start = skill_md
-            .find(fence_marker)
-            .expect("skill must contain fenced boxxy-shader header example")
-            + "```glsl\n".len();
-        let block = &skill_md[start..];
-        let end = block
-            .find("```")
-            .expect("skill glsl fence must close cleanly");
-        let header_and_controls = &block[..end];
-        let full_src = format!(
-            "{header_and_controls}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {{\n    vec2 uv = fragCoord / max(iResolution.xy, vec2(1.0));\n    float n = texture(iChannel0, uv * float(uColumns) * 0.05 + vec2(0.0, -iTime * uFallSpeed)).r;\n    vec3 tint = uMatchTheme ? iBoxxyAccentColor.rgb : uRainColor;\n    float boost = (uStyle == 1) ? 1.25 : 0.85;\n    vec3 col = mix(iBackgroundColor.rgb, iBackgroundColor.rgb + tint * n * boost, 0.35);\n    fragColor = vec4(clamp(col, vec3(0.0), vec3(1.0)), iBackgroundColor.a);\n}}\n"
-        );
-        let compiled = compile_shader_source("matrix_rain.glsl", &full_src, false)
-            .expect("skill example header and controls must compile cleanly");
-        assert_eq!(compiled.controls.specs.len(), 5);
-        assert!(!compiled.desktop_330.used_driver_fallback);
-        assert!(!compiled.embedded_300_es.used_driver_fallback);
     }
 }

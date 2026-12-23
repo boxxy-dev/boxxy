@@ -94,7 +94,11 @@ impl Tool for ReadScrollbackTool {
         };
 
         if let Err(e) = self.tx_ui.send(req).await {
-            self.state.lock().await.pending_scrollbacks.remove(&request_id);
+            self.state
+                .lock()
+                .await
+                .pending_scrollbacks
+                .remove(&request_id);
             return Err(std::io::Error::other(format!(
                 "Failed to send scrollback request: {e}"
             )));
@@ -110,7 +114,11 @@ impl Tool for ReadScrollbackTool {
                 "Failed to receive scrollback: {e}"
             ))),
             Err(_) => {
-                self.state.lock().await.pending_scrollbacks.remove(&request_id);
+                self.state
+                    .lock()
+                    .await
+                    .pending_scrollbacks
+                    .remove(&request_id);
                 let out = ReadScrollbackOutput {
                     text: "Timed out waiting for terminal scrollback.".to_string(),
                 };

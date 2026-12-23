@@ -1,6 +1,6 @@
 //! Catalog specification lookup, context/input limits, and 3-tier token cost accounting.
 
-use boxxy_model_selection::{
+use boxxy_models::{
     CustomModelConfig, ModelProvider, OpenAiCompatibleEndpoint, catalog_get_spec,
     resolve_any_catalog_spec,
 };
@@ -356,8 +356,7 @@ pub fn enrich_usage_with_endpoints_cost(
         let needs_extended_pricing = usage
             .input_tokens
             .is_some_and(|in_tok| matching_context_tier(spec, in_tok).is_some())
-            || (spec.details.cost.reasoning.is_some()
-                && usage.reasoning_tokens.unwrap_or(0) > 0);
+            || (spec.details.cost.reasoning.is_some() && usage.reasoning_tokens.unwrap_or(0) > 0);
         if needs_extended_pricing {
             let is_rig_base_prefill = usage.cost.is_some()
                 && spec.pricing.as_ref().and_then(|base| base.cost(&usage)) == usage.cost;
@@ -477,7 +476,7 @@ pub fn extract_response_context_tokens(res: &rig::agent::PromptResponse) -> u64 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::{AnthropicModel, OpenAiApiRoute, OpenAiModel};
+    use boxxy_models::{AnthropicModel, OpenAiApiRoute, OpenAiModel};
 
     #[test]
     fn ignores_nan_or_negative_custom_rates_and_sanitizes_wire_cost() {
@@ -631,7 +630,7 @@ mod tests {
 
         // 5. Authoritative $0.00 wire cost on OpenRouter `:free` route is preserved, not overwritten.
         let or_prov = Some(ModelProvider::OpenRouter(
-            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
+            boxxy_models::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
         ));
         let mut free_wire = Usage::new().input_tokens(50_000).output_tokens(5_000);
         free_wire.cost = Some(Cost::from_total(0.0));

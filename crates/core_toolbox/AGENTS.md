@@ -21,7 +21,7 @@ The crate is organized into focused domain submodules re-exported from `src/lib.
 - **`utils.rs`**: Cached `~` home expansion, `CurDir`-normalized `resolve_path` / `resolve_dir_path` (preserving `..` for downstream symlink guards), and zero-allocation case-insensitive string helpers.
 
 ## Approval Protocol
-Sensitive tools (`file_write`, `replace_in_file`, `file_delete`, `kill_process`, `run_background_command`, `get_clipboard`, `set_clipboard`) require user consent via `ApprovalHandler`:
+Sensitive tools (`file_write`, `replace_in_file`, `file_delete`, `kill_process`, `run_background_command`, `get_clipboard`, `set_clipboard`) require user consent via `ApprovalHandler`. All tools here are always available to agents, without per-tool settings. `sys_shell_exec` lives in `boxxy-claw` and has its own rules (`engine/tools/sys_shell.rs`):
 - When the user types a new instruction while a proposal is pending, `ApprovalOutcome::Interrupted(msg)` returns a `[USER_INTERRUPTION]` payload so the active LLM turn pivots immediately.
 - Explicit rejection returns `[USER_EXPLICIT_REJECT]`, allowing `ClawSession` to abort cleanly with zero wasted tokens.
 - Snapshots and updated file content hashes (`record_file_snapshot_before_write`) are committed strictly after `write_file` succeeds on disk so failed writes never poison `/undo` or stale-file state.

@@ -20,10 +20,10 @@ pub(crate) mod test_support;
 
 pub use config_dir::{get_config_dir, get_stable_config_dir};
 pub use dev_mode::{
-    CliDevOverrides, DEVEL_AGENT_BUS_NAME, DEVEL_GTK_APP_ID, STABLE_AGENT_BUS_NAME,
-    STABLE_GTK_APP_ID, agent_bus_name, configure_dev_options, dev_header_tag, gtk_app_id,
-    instance_id, is_dev_instance, is_ephemeral_mode, prepare_dev_environment,
-    sanitize_instance_slug, seed_config_tree_from, should_sync_settings,
+    CliDevOverrides, DEVEL_AGENT_BUS_NAME, DEVEL_APP_ID, STABLE_AGENT_BUS_NAME, STABLE_APP_ID,
+    agent_bus_name, app_id, configure_dev_options, dev_header_tag, instance_id, is_dev_instance,
+    is_ephemeral_mode, prepare_dev_environment, sanitize_instance_slug, seed_config_tree_from,
+    should_sync_settings,
 };
 pub use memory::{
     DEFAULT_IDLE_TRIM_DELAY, release_free_memory, schedule_idle_memory_trim, tune_allocator,

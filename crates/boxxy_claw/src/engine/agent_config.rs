@@ -1,19 +1,14 @@
-use boxxy_model_selection::ModelProvider;
+use boxxy_models::ModelProvider;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AgentConfig {
     pub model: Option<ModelProvider>,
-    pub file_tools_enabled: bool,
     pub character_creator_enabled: bool,
-    pub system_tools_enabled: bool,
-    pub dangerous_tools_enabled: bool,
-    pub web_tools_enabled: bool,
-    pub clipboard_tools_enabled: bool,
     pub web_search_master_enabled: bool,
     pub web_search_local_enabled: bool,
     pub use_native_search: bool,
     pub mcp_servers: Vec<boxxy_mcp::config::McpServerConfig>,
-    pub openai_compatible_endpoints: Vec<boxxy_model_selection::OpenAiCompatibleEndpoint>,
+    pub openai_compatible_endpoints: Vec<boxxy_models::OpenAiCompatibleEndpoint>,
     /// Peer characters `(display_name, slug, provider_name)` in the active catalog whose
     /// resolved `ModelProvider` is ready and supports native image generation.
     pub image_capable_peers: Vec<(String, String, String)>,
@@ -28,7 +23,7 @@ pub struct AgentConfig {
 /// `exclude_character_id` and `/incognito`) whose resolved model is `Ready` and supports image generation.
 #[must_use]
 pub fn find_image_capable_characters_in_catalog(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     exclude_character_id: &str,
     catalog: &[boxxy_claw_protocol::characters::CharacterInfo],
 ) -> Vec<(String, String, String)> {
@@ -43,13 +38,14 @@ pub fn find_image_capable_characters_in_catalog(
         .filter_map(|c| {
             let resolved = settings.resolve_character_model(&c.config.id);
             match settings.resolve_model_state(&resolved) {
-                boxxy_preferences::config::ModelConfigState::Ready(mp)
-                    if mp.supports_image_generation() =>
-                {
-                    let display =
-                        crate::engine::session::roundtable::speaker_from_info(c, "", "")
-                            .display_name;
-                    Some((display, c.config.name.clone(), mp.provider_name().to_string()))
+                boxxy_settings::ModelConfigState::Ready(mp) if mp.supports_image_generation() => {
+                    let display = crate::engine::session::roundtable::speaker_from_info(c, "", "")
+                        .display_name;
+                    Some((
+                        display,
+                        c.config.name.clone(),
+                        mp.provider_name().to_string(),
+                    ))
                 }
                 _ => None,
             }
@@ -60,7 +56,7 @@ pub fn find_image_capable_characters_in_catalog(
 /// Returns `(display_name, slug, provider_name)` for all image-capable peer characters in the active catalog.
 #[must_use]
 pub fn find_image_capable_characters(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     exclude_character_id: &str,
 ) -> Vec<(String, String, String)> {
     let catalog = crate::engine::session::roundtable::get_active_catalog();
@@ -70,7 +66,7 @@ pub fn find_image_capable_characters(
 impl AgentConfig {
     #[must_use]
     pub fn from_env(
-        settings: &boxxy_preferences::Settings,
+        settings: &boxxy_settings::Settings,
         web_search_local_enabled: bool,
         preamble: String,
     ) -> Self {
@@ -79,7 +75,7 @@ impl AgentConfig {
 
     #[must_use]
     pub fn from_env_for_character(
-        settings: &boxxy_preferences::Settings,
+        settings: &boxxy_settings::Settings,
         character_id: Option<&str>,
         web_search_local_enabled: bool,
         preamble: String,
@@ -100,21 +96,15 @@ impl AgentConfig {
             find_image_capable_characters(settings, character_id.unwrap_or_default())
         };
 
-        let character_creator_enabled = settings.enable_file_tools
-            && !boxxy_claw_protocol::skill_loader::is_skill_disabled(
-                &settings.disabled_skills,
-                boxxy_preferences::config::BOXXY_CHARACTER_CREATOR_SLUG,
-                "Boxxy Character Creator",
-            );
+        let character_creator_enabled = !boxxy_claw_protocol::skill_loader::is_skill_disabled(
+            &settings.disabled_skills,
+            boxxy_settings::BOXXY_CHARACTER_CREATOR_SLUG,
+            "Boxxy Character Creator",
+        );
 
         Self {
             model: resolved_model,
-            file_tools_enabled: settings.enable_file_tools,
             character_creator_enabled,
-            system_tools_enabled: settings.enable_system_tools,
-            dangerous_tools_enabled: settings.enable_dangerous_tools,
-            web_tools_enabled: settings.enable_web_tools,
-            clipboard_tools_enabled: settings.enable_clipboard_tools,
             web_search_master_enabled: settings.enable_web_search,
             web_search_local_enabled,
             use_native_search: settings.use_native_search,
@@ -134,8 +124,10 @@ impl AgentConfig {
 
     #[must_use]
     pub fn model_label(&self) -> String {
-        self.model
-            .as_ref().map_or_else(|| "default".into(), boxxy_model_selection::ModelProvider::format_label)
+        self.model.as_ref().map_or_else(
+            || "default".into(),
+            boxxy_models::ModelProvider::format_label,
+        )
     }
 }
 
@@ -143,7 +135,7 @@ impl AgentConfig {
 /// based on the current settings and pane-local web search toggle.
 #[must_use]
 pub fn resolve_active_search_label_for_model(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     model: &Option<ModelProvider>,
     web_search_local_enabled: bool,
 ) -> &'static str {
@@ -154,7 +146,7 @@ pub fn resolve_active_search_label_for_model(
     if settings.use_native_search
         && model
             .as_ref()
-            .is_some_and(boxxy_model_selection::ModelProvider::supports_native_search)
+            .is_some_and(boxxy_models::ModelProvider::supports_native_search)
     {
         return "Native";
     }
@@ -174,7 +166,7 @@ pub fn resolve_active_search_label_for_model(
 /// based on the global default model and pane-local web search toggle.
 #[must_use]
 pub fn resolve_active_search_label(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     web_search_local_enabled: bool,
 ) -> &'static str {
     resolve_active_search_label_for_model(settings, &settings.claw_model, web_search_local_enabled)
@@ -183,18 +175,20 @@ pub fn resolve_active_search_label(
 /// Formats the session status line displaying active character Claw model, system Dreams model, and Search engine.
 #[must_use]
 pub fn format_session_models_banner_for_character(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     character_id: &str,
     web_search_local_enabled: bool,
 ) -> String {
     let effective_claw = settings.resolve_character_model(character_id);
     let effective_memory = settings.effective_memory_model();
-    let claw_label = effective_claw
-        .as_ref()
-        .map_or_else(|| "Default".to_string(), boxxy_model_selection::ModelProvider::format_label);
-    let memory_label = effective_memory
-        .as_ref()
-        .map_or_else(|| "Default".to_string(), boxxy_model_selection::ModelProvider::format_label);
+    let claw_label = effective_claw.as_ref().map_or_else(
+        || "Default".to_string(),
+        boxxy_models::ModelProvider::format_label,
+    );
+    let memory_label = effective_memory.as_ref().map_or_else(
+        || "Default".to_string(),
+        boxxy_models::ModelProvider::format_label,
+    );
     let search_label =
         resolve_active_search_label_for_model(settings, &effective_claw, web_search_local_enabled);
     format!("Claw: {claw_label} ● Dreams: {memory_label} ● Search: {search_label}")
@@ -203,7 +197,7 @@ pub fn format_session_models_banner_for_character(
 /// Formats the session status line displaying global Claw model, Dreams model, and Search engine.
 #[must_use]
 pub fn format_session_models_banner(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     web_search_local_enabled: bool,
 ) -> String {
     format_session_models_banner_for_character(settings, "", web_search_local_enabled)
@@ -214,7 +208,7 @@ pub fn format_session_models_banner(
 /// model overrides and guest roundtable speakers always see keys for every configured provider.
 #[must_use]
 pub fn merge_session_credentials<S: std::hash::BuildHasher>(
-    settings: &boxxy_preferences::Settings,
+    settings: &boxxy_settings::Settings,
     ipc_keys: &std::collections::HashMap<String, String, S>,
     ipc_ollama_url: &str,
 ) -> boxxy_ai_core::AiCredentials {
@@ -237,11 +231,11 @@ pub fn merge_session_credentials<S: std::hash::BuildHasher>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::{GeminiModel, ModelProvider, ThinkingLevel};
+    use boxxy_models::{GeminiModel, ModelProvider, ThinkingLevel};
 
     #[test]
     fn test_resolve_active_search_label_and_banner() {
-        let mut settings = boxxy_preferences::Settings::default();
+        let mut settings = boxxy_settings::Settings::default();
         settings.claw_model = Some(ModelProvider::Gemini(
             GeminiModel::Flash3_8,
             Some(ThinkingLevel::Low),
@@ -306,7 +300,7 @@ mod tests {
     #[test]
     fn find_image_capable_characters_filters_ready_keys_and_excludes_self() {
         use boxxy_claw_protocol::characters::{CharacterConfig, CharacterInfo};
-        use boxxy_model_selection::{AnthropicModel, OpenAiModel};
+        use boxxy_models::{AnthropicModel, OpenAiModel};
 
         let catalog = vec![
             CharacterInfo::new(
@@ -347,7 +341,7 @@ mod tests {
             ),
         ];
 
-        let mut settings = boxxy_preferences::Settings::default();
+        let mut settings = boxxy_settings::Settings::default();
         settings.claw_model = Some(ModelProvider::Anthropic(
             AnthropicModel::ClaudeSonnet5,
             None,
@@ -385,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn character_creator_tool_flag_tracks_default_off_skill_toggle_and_file_tools() {
-        let default_settings = boxxy_preferences::Settings::default();
+    fn character_creator_tool_flag_tracks_default_off_skill_toggle() {
+        let default_settings = boxxy_settings::Settings::default();
         let cfg_default =
             AgentConfig::from_env_for_character(&default_settings, None, false, String::new());
         assert!(
@@ -394,28 +388,18 @@ mod tests {
             "boxxy-character-creator must be off by default"
         );
 
-        let enabled_settings = boxxy_preferences::Settings {
+        let enabled_settings = boxxy_settings::Settings {
             disabled_skills: vec!["boxxy-theme-creator".to_string()],
-            enable_file_tools: true,
-            ..boxxy_preferences::Settings::default()
+            ..boxxy_settings::Settings::default()
         };
         let cfg_enabled =
             AgentConfig::from_env_for_character(&enabled_settings, None, false, String::new());
         assert!(cfg_enabled.character_creator_enabled);
-
-        let no_file_tools = boxxy_preferences::Settings {
-            disabled_skills: Vec::new(),
-            enable_file_tools: false,
-            ..boxxy_preferences::Settings::default()
-        };
-        let cfg_no_files =
-            AgentConfig::from_env_for_character(&no_file_tools, None, false, String::new());
-        assert!(!cfg_no_files.character_creator_enabled);
     }
 
     #[test]
     fn merge_session_credentials_preserves_settings_keys_across_providers_and_skips_blanks() {
-        let mut settings = boxxy_preferences::Settings::default();
+        let mut settings = boxxy_settings::Settings::default();
         settings
             .api_keys
             .insert("Gemini".to_string(), "gem-from-settings".to_string());

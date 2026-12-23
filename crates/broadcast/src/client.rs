@@ -64,7 +64,8 @@ struct RawFeedItem {
     id: String,
     slug: String,
     title: String,
-    summary: String,
+    /// Not shown anywhere, and on its way out of the service.
+    summary: Option<String>,
     body_md: String,
     #[serde(default)]
     category: String,
@@ -185,7 +186,11 @@ fn sanitize_item(raw: &RawFeedItem) -> Option<BroadcastArticleUpsert> {
     };
 
     let title = sanitize_single_line(&raw.title, MAX_TITLE_CHARS)?;
-    let summary = sanitize_single_line(&raw.summary, MAX_SUMMARY_CHARS)?;
+    let summary = raw
+        .summary
+        .as_deref()
+        .and_then(|summary| sanitize_single_line(summary, MAX_SUMMARY_CHARS))
+        .unwrap_or_default();
 
     let body_trimmed = raw.body_md.trim();
     if body_trimmed.is_empty() || body_trimmed.len() > MAX_BODY_BYTES {
@@ -370,6 +375,26 @@ mod tests {
             parsed.withdrawn_ids,
             vec!["22222222-2222-4222-8222-222222222222".to_string()]
         );
+    }
+
+    #[test]
+    fn keeps_articles_without_a_summary() {
+        for summary in ["", r#""summary": null,"#, r#""summary": "  ","#] {
+            let payload = format!(
+                r#"{{"schema_version": 1, "server_time": "2026-11-26T15:00:00Z", "items": [{{
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "slug": "no-summary",
+                    "title": "No Summary",
+                    {summary}
+                    "body_md": "Body",
+                    "status": "published",
+                    "published_at": "2026-11-26T14:00:00Z"
+                }}]}}"#
+            );
+            let feed = parse_and_validate_feed_bytes(payload.as_bytes()).expect("valid feed");
+            assert_eq!(feed.items.len(), 1, "{summary:?}");
+            assert_eq!(feed.items[0].summary, "");
+        }
     }
 
     #[test]

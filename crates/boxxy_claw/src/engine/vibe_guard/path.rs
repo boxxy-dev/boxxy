@@ -1,5 +1,5 @@
 use boxxy_core_toolbox::utils::resolve_path;
-use boxxy_preferences::config::{normalize_vibe_dir_path, validate_vibe_trusted_dir};
+use boxxy_settings::{normalize_vibe_dir_path, validate_vibe_trusted_dir};
 use std::path::Path;
 
 const BLOCKED_FILENAMES: &[&str] = &[

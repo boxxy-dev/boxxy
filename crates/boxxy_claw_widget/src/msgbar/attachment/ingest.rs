@@ -1,406 +1,261 @@
-use super::tokens::{MAX_ATTACHMENT_FILE_BYTES, MAX_ATTACHMENTS_PER_MESSAGE};
-use gtk4 as gtk;
-use gtk4::gio;
-use gtk4::glib;
-use gtk4::prelude::*;
+//! Reads picked, dropped and pasted files into attachments. [`IngestRequest::run`] blocks, so it
+//! belongs on a worker thread.
+
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-/// Header window inspected for NUL bytes to reject binary files (PDFs, archives, media).
+use super::{
+    AttachmentContent, MAX_ATTACHMENTS_PER_MESSAGE, MAX_SINGLE_ATTACHMENT_BYTES,
+    MAX_TEXT_SNIPPET_BYTES, detect_image_mime, truncate_text,
+};
+
+/// How much of a file is searched for NUL bytes, which text does not have.
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
-/// Chunk size used when streaming portal / GVFS files without a local host path.
-const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+
+const UNSUPPORTED_EXTENSIONS: &[&str] = &[
+    "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "jxl", "pdf", "doc", "docx", "xls",
+    "xlsx", "ppt", "pptx", "zip", "tar", "gz", "xz", "zst", "7z", "rar", "mp3", "wav", "ogg",
+    "flac", "mp4", "mkv", "webm", "mov",
+];
+
+/// Extensions the file picker offers besides images.
+pub const TEXT_EXTENSIONS: &[&str] = &[
+    "rs", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "go", "c", "h", "cpp", "hpp", "cc", "java",
+    "kt", "swift", "zig", "nix", "lua", "rb", "php", "cs", "sh", "bash", "zsh", "fish", "nu",
+    "toml", "yaml", "yml", "json", "jsonc", "jsonl", "md", "txt", "log", "csv", "tsv", "sql",
+    "html", "css", "scss", "xml", "ui", "conf", "cfg", "ini", "env", "lock",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum FileReadReject {
-    Directory,
+pub enum IngestSource {
+    Picker,
+    /// Dropped, or copied in a file manager.
+    Drop,
+    /// The paths come from pasted text, which is pasted as it was if a file is missing.
+    PastedText(String),
+}
+
+/// Files to read for one composer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IngestRequest {
+    pub id: u64,
+    pub source: IngestSource,
+    pub paths: Vec<PathBuf>,
+    /// Dropped files below this folder become `@path` mentions. `None` in Incognito.
+    pub mention_root: Option<PathBuf>,
+}
+
+/// What reading the files of an [`IngestRequest`] produced, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IngestBatch {
+    pub id: u64,
+    pub items: Vec<IngestItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IngestItem {
+    Attach {
+        label: String,
+        content: AttachmentContent,
+    },
+    /// `@path` tokens to insert as text.
+    Mentions(String),
+    Paste(String),
+    /// Something the user should know. The files it is about were not attached.
+    Rejected(String),
+    Notice(String),
+}
+
+enum ReadError {
+    Folder,
     Empty,
-    TooLarge { limit_bytes: usize },
-    IoError,
+    TooLarge,
+    Missing,
+    Io,
 }
 
-pub(super) fn build_attachment_file_filters() -> gio::ListStore {
-    let supported = gtk::FileFilter::new();
-    supported.set_name(Some("Photos, Text & Code (PNG, JPEG, WebP, GIF, Text)"));
-    for mime in [
-        "image/png",
-        "image/jpeg",
-        "image/webp",
-        "image/gif",
-        "text/*",
-        "application/json",
-        "application/ld+json",
-        "application/toml",
-        "application/yaml",
-        "application/x-yaml",
-        "application/xml",
-        "application/javascript",
-        "application/typescript",
-        "application/x-sh",
-        "application/x-shellscript",
-        "application/sql",
-    ] {
-        supported.add_mime_type(mime);
+impl IngestRequest {
+    #[must_use]
+    pub fn run(self) -> IngestBatch {
+        let items = match self.source {
+            IngestSource::PastedText(raw) => read_pasted_images(&self.paths, raw),
+            IngestSource::Picker => read_files(self.paths),
+            IngestSource::Drop => {
+                let (mentions, files) = split_mentions(self.paths, self.mention_root.as_deref());
+                let mut items = Vec::new();
+                if !mentions.is_empty() {
+                    items.push(IngestItem::Mentions(mentions.join(" ")));
+                }
+                items.extend(read_files(files));
+                items
+            }
+        };
+        IngestBatch { id: self.id, items }
     }
-    for pat in [
-        "*.png",
-        "*.jpg",
-        "*.jpeg",
-        "*.webp",
-        "*.gif",
-        "*.rs",
-        "*.py",
-        "*.js",
-        "*.mjs",
-        "*.cjs",
-        "*.ts",
-        "*.tsx",
-        "*.jsx",
-        "*.go",
-        "*.c",
-        "*.h",
-        "*.cpp",
-        "*.hpp",
-        "*.cc",
-        "*.java",
-        "*.kt",
-        "*.swift",
-        "*.zig",
-        "*.nix",
-        "*.lua",
-        "*.rb",
-        "*.php",
-        "*.cs",
-        "*.sh",
-        "*.bash",
-        "*.zsh",
-        "*.fish",
-        "*.nu",
-        "*.toml",
-        "*.yaml",
-        "*.yml",
-        "*.json",
-        "*.jsonc",
-        "*.jsonl",
-        "*.md",
-        "*.txt",
-        "*.log",
-        "*.csv",
-        "*.tsv",
-        "*.sql",
-        "*.html",
-        "*.css",
-        "*.scss",
-        "*.xml",
-        "*.ui",
-        "*.conf",
-        "*.cfg",
-        "*.ini",
-        "*.env",
-        "*.lock",
-        "Makefile*",
-        "Dockerfile*",
-        "Containerfile*",
-        "Justfile*",
-    ] {
-        supported.add_pattern(pat);
-    }
-
-    let images_only = gtk::FileFilter::new();
-    images_only.set_name(Some("Images (PNG, JPEG, WebP, GIF)"));
-    images_only.add_mime_type("image/png");
-    images_only.add_mime_type("image/jpeg");
-    images_only.add_mime_type("image/webp");
-    images_only.add_mime_type("image/gif");
-
-    let all_files = gtk::FileFilter::new();
-    all_files.set_name(Some("All Files"));
-    all_files.add_pattern("*");
-
-    let store = gio::ListStore::new::<gtk::FileFilter>();
-    store.append(&supported);
-    store.append(&images_only);
-    store.append(&all_files);
-    store
 }
 
-pub(super) fn is_supported_image_path(path: &Path) -> bool {
+/// Splits off what a mention describes better than a copy: folders, and files the agent can read
+/// itself. A path with spaces cannot be mentioned.
+fn split_mentions(paths: Vec<PathBuf>, root: Option<&Path>) -> (Vec<String>, Vec<PathBuf>) {
+    let Some(root) = root else {
+        return (Vec::new(), paths);
+    };
+    let mut mentions = Vec::new();
+    let mut files = Vec::new();
+    for path in paths {
+        let inside = path
+            .strip_prefix(root)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty());
+        let shown = inside.unwrap_or(&path).to_string_lossy().into_owned();
+        if !is_image_path(&path)
+            && !shown.contains(char::is_whitespace)
+            && (inside.is_some() || path.is_dir())
+        {
+            mentions.push(format!("@{shown}"));
+        } else {
+            files.push(path);
+        }
+    }
+    (mentions, files)
+}
+
+fn read_files(mut paths: Vec<PathBuf>) -> Vec<IngestItem> {
+    let mut items = Vec::new();
+    if paths.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+        paths.truncate(MAX_ATTACHMENTS_PER_MESSAGE);
+        items.push(IngestItem::Rejected(format!(
+            "Only the first {MAX_ATTACHMENTS_PER_MESSAGE} files were attached (limit per message)."
+        )));
+    }
+    for path in paths {
+        read_file(&path, &mut items);
+    }
+    items
+}
+
+fn read_file(path: &Path, items: &mut Vec<IngestItem>) {
+    let label = display_name(path, "File");
+    let bytes = match read_bounded(path, MAX_SINGLE_ATTACHMENT_BYTES) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            items.push(IngestItem::Rejected(match err {
+                ReadError::Folder => format!(
+                    "'{label}' is a folder — use @folder in the message box to reference directories."
+                ),
+                ReadError::Empty => format!("'{label}' is empty and cannot be attached."),
+                ReadError::TooLarge => too_large(&label),
+                ReadError::Missing | ReadError::Io => format!("Failed to read '{label}'."),
+            }));
+            return;
+        }
+    };
+    if detect_image_mime(&bytes).is_some() {
+        items.push(IngestItem::Attach {
+            label,
+            content: AttachmentContent::Image(bytes.into()),
+        });
+        return;
+    }
+    let is_binary = bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0);
+    if is_binary || has_extension(path, UNSUPPORTED_EXTENSIONS) {
+        items.push(IngestItem::Rejected(format!(
+            "Unsupported file '{label}' — attach PNG, JPEG, WebP, or GIF images, or UTF-8 text and code files."
+        )));
+        return;
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if truncate_text(
+        &mut text,
+        MAX_TEXT_SNIPPET_BYTES,
+        "\n… [truncated to 512 KB]",
+    ) {
+        items.push(IngestItem::Notice(format!(
+            "Attached '{label}' (large text file truncated to 512 KB)."
+        )));
+    }
+    items.push(IngestItem::Attach {
+        label,
+        content: AttachmentContent::File(text.into()),
+    });
+}
+
+fn read_pasted_images(paths: &[PathBuf], raw: String) -> Vec<IngestItem> {
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        let label = display_name(path, "Image");
+        let bytes = match read_bounded(path, MAX_SINGLE_ATTACHMENT_BYTES) {
+            Ok(bytes) => bytes,
+            Err(ReadError::TooLarge) => return vec![IngestItem::Rejected(too_large(&label))],
+            Err(_) => return vec![IngestItem::Paste(raw)],
+        };
+        if detect_image_mime(&bytes).is_none() {
+            return vec![IngestItem::Rejected(format!(
+                "'{label}' is not a valid PNG, JPEG, WebP, or GIF image."
+            ))];
+        }
+        items.push(IngestItem::Attach {
+            label,
+            content: AttachmentContent::Image(bytes.into()),
+        });
+    }
+    items
+}
+
+pub(super) fn too_large(label: &str) -> String {
+    format!("'{label}' exceeds the 10 MB attachment size limit.")
+}
+
+fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>, ReadError> {
+    let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ReadError::Missing,
+        _ => ReadError::Io,
+    })?;
+    if meta.is_dir() {
+        return Err(ReadError::Folder);
+    }
+    // Opening a pipe or device could block forever.
+    if !meta.is_file() {
+        return Err(ReadError::Io);
+    }
+    if meta.len() > max as u64 {
+        return Err(ReadError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    std::fs::File::open(path)
+        .and_then(|file| file.take(max as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| ReadError::Io)?;
+    match bytes.len() {
+        0 => Err(ReadError::Empty),
+        n if n > max => Err(ReadError::TooLarge),
+        _ => Ok(bytes),
+    }
+}
+
+fn display_name(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("png")
-                || ext.eq_ignore_ascii_case("jpg")
-                || ext.eq_ignore_ascii_case("jpeg")
-                || ext.eq_ignore_ascii_case("webp")
-                || ext.eq_ignore_ascii_case("gif")
-        })
+        .is_some_and(|ext| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
 }
 
-pub(super) fn has_unsupported_image_or_media_extension(filename: &str) -> bool {
-    Path::new(filename)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "bmp"
-                    | "ico"
-                    | "tif"
-                    | "tiff"
-                    | "avif"
-                    | "heic"
-                    | "heif"
-                    | "jxl"
-                    | "pdf"
-                    | "doc"
-                    | "docx"
-                    | "xls"
-                    | "xlsx"
-                    | "ppt"
-                    | "pptx"
-                    | "zip"
-                    | "tar"
-                    | "gz"
-                    | "xz"
-                    | "zst"
-                    | "7z"
-                    | "rar"
-                    | "mp3"
-                    | "wav"
-                    | "ogg"
-                    | "flac"
-                    | "mp4"
-                    | "mkv"
-                    | "webm"
-                    | "mov"
-            )
-        })
+fn is_image_path(path: &Path) -> bool {
+    has_extension(path, IMAGE_EXTENSIONS)
 }
 
-pub(super) fn has_supported_image_magic(bytes: &[u8]) -> bool {
-    // PNG (`89 50 4E 47 0D 0A 1A 0A`), JPEG (`FF D8 FF`), RIFF/WebP (`RIFF....WEBP`),
-    // or GIF (`GIF87a` / `GIF89a`).
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
-        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
-        || bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
-}
-
-pub(super) fn is_probably_binary(bytes: &[u8]) -> bool {
-    let check_len = bytes.len().min(BINARY_PROBE_BYTES);
-    bytes[..check_len].contains(&0)
-}
-
-pub(super) const fn format_limit_mb(bytes: usize) -> &'static str {
-    if bytes == 10 * 1024 * 1024 {
-        "10 MB"
-    } else if bytes == 20 * 1024 * 1024 {
-        "20 MB"
-    } else {
-        "size"
-    }
-}
-
-pub(super) fn file_display_label_from_path(path: &Path, fallback: &str) -> String {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(fallback)
-        .to_string()
-}
-
-#[allow(clippy::future_not_send)]
-pub(super) async fn resolve_gio_file_display_name(file: &gio::File) -> String {
-    if let Some(path) = file.path() {
-        return file_display_label_from_path(&path, "File");
-    }
-    if let Ok(info) = file
-        .query_info_future(
-            gio::FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME,
-            gio::FileQueryInfoFlags::NONE,
-            glib::Priority::DEFAULT,
-        )
-        .await
-    {
-        let name = info.display_name();
-        if !name.trim().is_empty() {
-            return name.to_string();
-        }
-    }
-    file.basename().as_deref().map_or_else(
-        || "File".to_string(),
-        |p| file_display_label_from_path(p, "File"),
-    )
-}
-
-pub(super) fn read_local_file_bounded(
-    path: &Path,
-    max_bytes: usize,
-) -> Result<Vec<u8>, FileReadReject> {
-    let meta = std::fs::metadata(path).map_err(|_| FileReadReject::IoError)?;
-    if meta.is_dir() {
-        return Err(FileReadReject::Directory);
-    }
-    if !meta.is_file() {
-        return Err(FileReadReject::IoError);
-    }
-    let reported_len = meta.len();
-    if reported_len == 0 {
-        return Err(FileReadReject::Empty);
-    }
-    if reported_len > max_bytes as u64 {
-        return Err(FileReadReject::TooLarge {
-            limit_bytes: max_bytes,
-        });
-    }
-
-    let file = std::fs::File::open(path).map_err(|_| FileReadReject::IoError)?;
-    let cap = usize::try_from(reported_len).unwrap_or(0).min(max_bytes);
-    let mut buf = Vec::with_capacity(cap);
-    file.take(max_bytes as u64 + 1)
-        .read_to_end(&mut buf)
-        .map_err(|_| FileReadReject::IoError)?;
-
-    if buf.is_empty() {
-        return Err(FileReadReject::Empty);
-    }
-    if buf.len() > max_bytes {
-        return Err(FileReadReject::TooLarge {
-            limit_bytes: max_bytes,
-        });
-    }
-    Ok(buf)
-}
-
-#[allow(clippy::future_not_send)]
-pub(super) async fn read_gio_file_bounded(
-    file: &gio::File,
-    max_bytes: usize,
-) -> Result<Vec<u8>, FileReadReject> {
-    if let Some(path) = file.path() {
-        return boxxy_sys_utils::runtime()
-            .spawn_blocking(move || read_local_file_bounded(&path, max_bytes))
-            .await
-            .map_err(|_| FileReadReject::IoError)?;
-    }
-
-    // Fallback for Flatpak portal / GVFS streams without a direct host filesystem path.
-    let mut cap_hint = STREAM_CHUNK_BYTES;
-    if let Ok(info) = file
-        .query_info_future(
-            "standard::type,standard::size",
-            gio::FileQueryInfoFlags::NONE,
-            glib::Priority::DEFAULT,
-        )
-        .await
-    {
-        if info.file_type() == gio::FileType::Directory {
-            return Err(FileReadReject::Directory);
-        }
-        let size = info.size();
-        if size > 0 {
-            let size_u64 = u64::try_from(size).unwrap_or(0);
-            if size_u64 > max_bytes as u64 {
-                return Err(FileReadReject::TooLarge {
-                    limit_bytes: max_bytes,
-                });
-            }
-            cap_hint = usize::try_from(size_u64)
-                .unwrap_or(STREAM_CHUNK_BYTES)
-                .min(max_bytes);
-        }
-    }
-
-    let stream = file
-        .read_future(glib::Priority::DEFAULT)
-        .await
-        .map_err(|_| FileReadReject::IoError)?;
-
-    let mut out = Vec::with_capacity(cap_hint);
-    loop {
-        let remaining = (max_bytes + 1).saturating_sub(out.len());
-        let to_read = remaining.clamp(1, STREAM_CHUNK_BYTES);
-        let chunk = stream
-            .read_bytes_future(to_read, glib::Priority::DEFAULT)
-            .await
-            .map_err(|_| FileReadReject::IoError)?;
-        if chunk.is_empty() {
-            break;
-        }
-        out.extend_from_slice(&chunk);
-        if out.len() > max_bytes {
-            return Err(FileReadReject::TooLarge {
-                limit_bytes: max_bytes,
-            });
-        }
-    }
-
-    if out.is_empty() {
-        return Err(FileReadReject::Empty);
-    }
-    Ok(out)
-}
-
-fn normalize_single_pasted_path(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim().trim_matches(['\'', '"']);
-    if trimmed.is_empty()
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-    {
-        return None;
-    }
-
-    let decoded = trimmed.strip_prefix("file://").map_or_else(
-        || {
-            if trimmed.contains('\\') {
-                // Undo POSIX shell backslash escapes (`my\ photo.png` -> `my photo.png`).
-                let mut unescaped = String::with_capacity(trimmed.len());
-                let mut chars = trimmed.chars();
-                while let Some(ch) = chars.next() {
-                    if ch == '\\'
-                        && let Some(next) = chars.next()
-                    {
-                        unescaped.push(next);
-                    } else {
-                        unescaped.push(ch);
-                    }
-                }
-                unescaped
-            } else {
-                trimmed.to_string()
-            }
-        },
-        |stripped| {
-            let host_stripped = if stripped.starts_with("localhost/") {
-                // Keep leading `/` for Unix absolute paths (`file://localhost/tmp/a.png` -> `/tmp/a.png`).
-                &stripped["localhost".len()..]
-            } else {
-                stripped
-            };
-            glib::Uri::unescape_string(host_stripped, None)
-                .map_or_else(|| host_stripped.to_string(), |g| g.to_string())
-        },
-    );
-
-    let path = PathBuf::from(decoded);
-    is_supported_image_path(&path).then_some(path)
-}
-
-/// Pure, zero-I/O check returning candidate local image `PathBuf`s when `text` is one or more
-/// newline-separated file paths or `file://` URIs (ignoring `http(s)://` URLs and capping at
-/// `MAX_ATTACHMENTS_PER_MESSAGE`). Actual `stat` + `read` runs off the UI thread.
-pub(super) fn parse_candidate_image_paths(text: &str) -> Option<Vec<PathBuf>> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    if !trimmed.contains('\n') {
-        return normalize_single_pasted_path(trimmed).map(|p| vec![p]);
-    }
-
-    let lines: Vec<&str> = trimmed
+/// The image files that pasted text names, when it is nothing but paths or `file://` URIs, one
+/// per line. Does not look at the disk.
+#[must_use]
+pub fn pasted_image_paths(text: &str) -> Option<Vec<PathBuf>> {
+    let lines: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -408,132 +263,48 @@ pub(super) fn parse_candidate_image_paths(text: &str) -> Option<Vec<PathBuf>> {
     if lines.is_empty() || lines.len() > MAX_ATTACHMENTS_PER_MESSAGE {
         return None;
     }
+    lines.into_iter().map(pasted_image_path).collect()
+}
 
-    let mut out = Vec::with_capacity(lines.len());
-    for line in lines {
-        out.push(normalize_single_pasted_path(line)?);
+fn pasted_image_path(line: &str) -> Option<PathBuf> {
+    let line = line.trim_matches(['\'', '"']);
+    let path = match line.strip_prefix("file://") {
+        Some(rest) => percent_decode(rest.strip_prefix("localhost").unwrap_or(rest)),
+        None => unescape_shell(line),
+    };
+    let path = PathBuf::from(path);
+    (path.is_absolute() && is_image_path(&path)).then_some(path)
+}
+
+/// Undoes backslash escapes, as in `my\ photo.png`.
+fn unescape_shell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' {
+            chars.next().unwrap_or(c)
+        } else {
+            c
+        });
     }
-    Some(out)
+    out
 }
 
-/// Reads and base64-encodes a pasted local image path on the Tokio runtime.
-/// Returns `Ok((b64, raw_len))` on success, `Err(None)` when the path does not exist
-/// (so the caller falls back to pasting raw text), or `Err(Some(reason))` when the file
-/// exists on disk but exceeds limits or fails magic validation.
-pub(super) async fn read_and_encode_local_image(
-    path: PathBuf,
-) -> Result<(String, usize), Option<String>> {
-    let label = file_display_label_from_path(&path, "Image");
-    boxxy_sys_utils::runtime()
-        .spawn_blocking(move || {
-            if !path.exists() {
-                return Err(None);
-            }
-            let bytes = match read_local_file_bounded(&path, MAX_ATTACHMENT_FILE_BYTES) {
-                Ok(b) => b,
-                Err(FileReadReject::TooLarge { limit_bytes }) => {
-                    return Err(Some(format!(
-                        "'{label}' exceeds the {} attachment size limit.",
-                        format_limit_mb(limit_bytes)
-                    )));
-                }
-                Err(_) => return Err(None),
-            };
-            if !has_supported_image_magic(&bytes) {
-                return Err(Some(format!(
-                    "'{label}' is not a valid PNG, JPEG, WebP, or GIF image."
-                )));
-            }
-            let raw_len = bytes.len();
-            Ok((glib::base64_encode(&bytes).to_string(), raw_len))
-        })
-        .await
-        .map_err(|_| None)?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tokens::fence_for_content;
-    use super::*;
-
-    #[test]
-    fn recognizes_png_jpeg_webp_and_gif_extensions_and_magic() {
-        for ext in ["png", "PNG", "jpg", "jpeg", "webp", "gif", "GIF"] {
-            let p = PathBuf::from(format!("sample.{ext}"));
-            assert!(is_supported_image_path(&p), "expected {ext} to be supported");
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (hex(i + 1), hex(i + 2))
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
-        assert!(!is_supported_image_path(Path::new("archive.zip")));
-        assert!(!is_supported_image_path(Path::new("document.pdf")));
-
-        assert!(has_supported_image_magic(b"\x89PNG\r\n\x1a\nrest"));
-        assert!(has_supported_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]));
-        assert!(has_supported_image_magic(b"RIFF\x24\x00\x00\x00WEBPVP8 "));
-        assert!(has_supported_image_magic(b"GIF89a\x01\x00\x01\x00"));
-        assert!(has_supported_image_magic(b"GIF87a\x01\x00\x01\x00"));
-        assert!(!has_supported_image_magic(b"%PDF-1.7\n"));
-        assert!(!has_supported_image_magic(b"fn main() {}\n"));
     }
-
-    #[test]
-    fn parses_file_uris_shell_escapes_and_multi_line_image_paths_while_rejecting_web_urls() {
-        assert_eq!(
-            parse_candidate_image_paths("https://example.com/banner.png"),
-            None
-        );
-        assert_eq!(
-            parse_candidate_image_paths("file:///tmp/diagram%20v2.png"),
-            Some(vec![PathBuf::from("/tmp/diagram v2.png")])
-        );
-        assert_eq!(
-            parse_candidate_image_paths("/tmp/my\\ screenshot.jpg"),
-            Some(vec![PathBuf::from("/tmp/my screenshot.jpg")])
-        );
-        assert_eq!(
-            parse_candidate_image_paths("/tmp/first.png\n/tmp/second.webp\n"),
-            Some(vec![
-                PathBuf::from("/tmp/first.png"),
-                PathBuf::from("/tmp/second.webp")
-            ])
-        );
-    }
-
-    #[test]
-    fn bounded_reader_enforces_size_empty_and_directory_guards() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        assert_eq!(
-            read_local_file_bounded(dir.path(), 1024),
-            Err(FileReadReject::Directory)
-        );
-
-        let empty_path = dir.path().join("empty.txt");
-        std::fs::write(&empty_path, b"").expect("write empty");
-        assert_eq!(
-            read_local_file_bounded(&empty_path, 1024),
-            Err(FileReadReject::Empty)
-        );
-
-        let big_path = dir.path().join("oversized.txt");
-        std::fs::write(&big_path, vec![b'x'; 2048]).expect("write big");
-        assert_eq!(
-            read_local_file_bounded(&big_path, 1024),
-            Err(FileReadReject::TooLarge { limit_bytes: 1024 })
-        );
-
-        let ok_path = dir.path().join("module.rs");
-        std::fs::write(&ok_path, b"pub fn run() {}\n").expect("write ok");
-        assert_eq!(
-            read_local_file_bounded(&ok_path, 1024).expect("ok"),
-            b"pub fn run() {}\n"
-        );
-    }
-
-    #[test]
-    fn binary_detection_and_backtick_fences_behave_safely() {
-        assert!(is_probably_binary(b"\x7fELF\x02\x01\x01\x00"));
-        assert!(!is_probably_binary("fn hello() { /* 🦀 */ }\n".as_bytes()));
-
-        assert_eq!(fence_for_content("plain code"), "```");
-        assert_eq!(fence_for_content("```rust\nlet x = 1;\n```"), "````");
-        assert_eq!(fence_for_content("````markdown\nnested\n````"), "`````");
-    }
+    String::from_utf8_lossy(&out).into_owned()
 }

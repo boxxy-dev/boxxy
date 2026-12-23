@@ -12,10 +12,8 @@ use crate::credentials::AiCredentials;
 use crate::reasoning::{
     recommended_max_tokens_for_reasoning, resolve_model_reasoning_with_endpoints,
 };
-pub use boxxy_model_selection::{fetch_llamacpp_models, fetch_openai_compatible_models};
-use boxxy_model_selection::{
-    ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint, ThinkingLevel,
-};
+use boxxy_models::{ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint, ThinkingLevel};
+pub use boxxy_models::{fetch_llamacpp_models, fetch_openai_compatible_models};
 use rig::completion::Reasoning;
 
 /// Type-erased completion model or live signed-in credential handler (`SignedInModel`).
@@ -413,7 +411,14 @@ pub fn build_provider_model_with_options(
             let id = cfg.model.trim();
             let key = creds.resolve_api_key("OpenRouter");
             let model = rig::providers::openrouter::new(key.as_ref()).chat(id);
-            finish_provider_model(model.into(), "OpenRouter", id, provider, cfg.thinking, creds)
+            finish_provider_model(
+                model.into(),
+                "OpenRouter",
+                id,
+                provider,
+                cfg.thinking,
+                creds,
+            )
         }
         ModelProvider::DeepSeek(m) => {
             let id = m.api_name().trim();

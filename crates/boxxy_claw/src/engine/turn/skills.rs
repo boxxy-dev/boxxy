@@ -154,13 +154,25 @@ mod tests {
 
     #[test]
     fn trigger_phrase_respects_word_boundaries_and_plurals() {
-        assert!(contains_trigger_phrase("inspect oci-manifest layers", "oci"));
-        assert!(contains_trigger_phrase("pack reproducible tarballs", "tarball"));
+        assert!(contains_trigger_phrase(
+            "inspect oci-manifest layers",
+            "oci"
+        ));
+        assert!(contains_trigger_phrase(
+            "pack reproducible tarballs",
+            "tarball"
+        ));
         assert!(contains_trigger_phrase("fix css patches now", "patch"));
-        assert!(contains_trigger_phrase("please report bugs upstream", "report bug"));
+        assert!(contains_trigger_phrase(
+            "please report bugs upstream",
+            "report bug"
+        ));
 
         // Substring collisions inside unrelated words must never trigger skills
-        assert!(!contains_trigger_phrase("check social velocity metrics", "oci"));
+        assert!(!contains_trigger_phrase(
+            "check social velocity metrics",
+            "oci"
+        ));
         assert!(!contains_trigger_phrase("start the target server", "tar"));
         assert!(!contains_trigger_phrase("verify digital signature", "git"));
     }

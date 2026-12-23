@@ -68,7 +68,10 @@ async fn home_pane_controls_companion_terminal_lifecycle_end_to_end() {
         .find_by_id_or_alias("pane-2")
         .expect("companion pane-2 recorded");
     assert_eq!(comp.keystrokes, vec!["q\n".to_string()]);
-    assert!(comp.closed, "companion pane-2 must be closed by close_agent");
+    assert!(
+        comp.closed,
+        "companion pane-2 must be closed by close_agent"
+    );
 
     home.shutdown().await;
     ws.teardown().await;
@@ -180,8 +183,9 @@ async fn vibe_mode_auto_approves_trusted_paths_and_blocks_outside_or_blacklisted
     // Verify `secrets/token.txt` was blocked and never leaked into the LLM request messages!
     let reqs = ws.llm.main_requests();
     assert!(
-        reqs.iter()
-            .all(|r| !r.flattened_message_text().contains("TOP_SECRET_SYNTHETIC_VALUE")),
+        reqs.iter().all(|r| !r
+            .flattened_message_text()
+            .contains("TOP_SECRET_SYNTHETIC_VALUE")),
         "BLACKLIST.md must prevent secrets/token.txt contents from ever reaching the model"
     );
 

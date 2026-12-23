@@ -277,7 +277,10 @@ mod tests {
 
         let fp_v1 = compute_config_fingerprint(&cfg, Some(&stamp_v1));
         let fp_v2 = compute_config_fingerprint(&cfg, Some(&stamp_v2));
-        assert_ne!(fp_v1, fp_v2, "binary upgrade on disk must rotate fingerprint");
+        assert_ne!(
+            fp_v1, fp_v2,
+            "binary upgrade on disk must rotate fingerprint"
+        );
         assert!(!fp_v1.contains("tok_synthetic_1"));
     }
 
@@ -391,9 +394,10 @@ mod tests {
             config_fingerprint: &str,
             entry: PersistedToolList,
         ) {
-            self.rows
-                .lock()
-                .insert(server_name.to_string(), (config_fingerprint.to_string(), entry));
+            self.rows.lock().insert(
+                server_name.to_string(),
+                (config_fingerprint.to_string(), entry),
+            );
         }
 
         async fn invalidate(&self, server_name: &str) {
@@ -738,7 +742,10 @@ mod tests {
 
         mgr.drop_in_memory_sessions().await;
         require_auth.store(true, Ordering::SeqCst);
-        let hydrated_once = mgr.get_tools("dyn_srv").await.expect("optimistic cold hydration");
+        let hydrated_once = mgr
+            .get_tools("dyn_srv")
+            .await
+            .expect("optimistic cold hydration");
         assert_eq!(hydrated_once.len(), 1);
         for _ in 0..40 {
             if !store.contains("dyn_srv") && !mgr.tool_cache.read().await.contains_key("dyn_srv") {

@@ -19,7 +19,7 @@ use boxxy_claw_protocol::characters::{
     CharacterClaim, HolderKind, INCOGNITO_CHARACTER_ID, INCOGNITO_DISPLAY_NAME,
 };
 use boxxy_db::Db;
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::TempDir;

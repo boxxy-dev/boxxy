@@ -59,7 +59,7 @@ pub fn run(ctx: &ActionContext, args: &EnvArgs) -> Result<ExitCode> {
     // Include custom `api_key_env` names configured on user OpenAI-compatible endpoints.
     let settings_path = boxxy_sys_utils::get_config_dir().join("settings.json");
     if let Ok(raw_json) = std::fs::read_to_string(&settings_path)
-        && let Ok(settings) = serde_json::from_str::<boxxy_preferences::Settings>(&raw_json)
+        && let Ok(settings) = serde_json::from_str::<boxxy_settings::Settings>(&raw_json)
     {
         for ep in &settings.openai_compatible_endpoints {
             if let Some(var_name) = ep
@@ -113,7 +113,8 @@ pub fn run(ctx: &ActionContext, args: &EnvArgs) -> Result<ExitCode> {
 
                     println!(
                         "  {}{}  {}",
-                        ctx.style.bold(&format!("{}={}", item.name, item.value_hint)),
+                        ctx.style
+                            .bold(&format!("{}={}", item.name, item.value_hint)),
                         flag_note,
                         status
                     );

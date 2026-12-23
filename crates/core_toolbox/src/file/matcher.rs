@@ -83,7 +83,11 @@ fn find_line_occurrences(
     };
     let expected: Vec<&str> = search_trimmed
         .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l).trim_end_matches([' ', '\t']))
+        .map(|l| {
+            l.strip_suffix('\r')
+                .unwrap_or(l)
+                .trim_end_matches([' ', '\t'])
+        })
         .collect();
     if expected.is_empty() {
         return Vec::new();
@@ -149,7 +153,10 @@ fn find_line_occurrences(
         } else {
             last.content_end
         };
-        if matches.last().is_none_or(|&(_, prev_end)| start >= prev_end) {
+        if matches
+            .last()
+            .is_none_or(|&(_, prev_end)| start >= prev_end)
+        {
             matches.push((start, end));
         }
     }

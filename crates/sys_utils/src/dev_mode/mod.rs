@@ -1,5 +1,5 @@
 //! Side-by-side isolated development instances (`--dev`, `--instance`, `--ephemeral`)
-//! and D-Bus / `GApplication` namespace routing.
+//! and D-Bus / application ID namespace routing.
 
 mod seed;
 
@@ -12,8 +12,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-pub const STABLE_GTK_APP_ID: &str = "dev.boxxy.BoxxyTerminal";
-pub const DEVEL_GTK_APP_ID: &str = "dev.boxxy.BoxxyTerminal.Devel";
+pub const STABLE_APP_ID: &str = "dev.boxxy.BoxxyTerminal";
+pub const DEVEL_APP_ID: &str = "dev.boxxy.BoxxyTerminal.Devel";
 pub const STABLE_AGENT_BUS_NAME: &str = "dev.boxxy.BoxxyAgent";
 pub const DEVEL_AGENT_BUS_NAME: &str = "dev.boxxy.BoxxyAgent.Devel";
 
@@ -172,17 +172,17 @@ pub fn agent_bus_name() -> &'static str {
     }
 }
 
-/// Returns the GTK `GApplication` ID for `boxxy-app`.
+/// Returns the D-Bus / desktop application ID for `boxxy-app`.
 ///
 /// - Stable: `"dev.boxxy.BoxxyTerminal"`
 /// - `--dev` / `BOXXY_DEV=1`: `"dev.boxxy.BoxxyTerminal.Devel"`
 /// - Named instance (`BOXXY_INSTANCE=foo-1`): `"dev.boxxy.BoxxyTerminal.Devel.i_foo_1"`
 #[must_use]
-pub fn gtk_app_id() -> &'static str {
+pub fn app_id() -> &'static str {
     match instance_id().as_deref() {
-        None => STABLE_GTK_APP_ID,
-        Some("dev") => DEVEL_GTK_APP_ID,
-        Some(slug) => format_namespaced_id(DEVEL_GTK_APP_ID, slug),
+        None => STABLE_APP_ID,
+        Some("dev") => DEVEL_APP_ID,
+        Some(slug) => format_namespaced_id(DEVEL_APP_ID, slug),
     }
 }
 
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(instance_id(), None);
         assert!(!is_dev_instance());
         assert_eq!(agent_bus_name(), STABLE_AGENT_BUS_NAME);
-        assert_eq!(gtk_app_id(), STABLE_GTK_APP_ID);
+        assert_eq!(app_id(), STABLE_APP_ID);
         assert_eq!(dev_header_tag(), None);
 
         // Standard BOXXY_DEV=1
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(instance_id().as_deref(), Some("dev"));
         assert!(is_dev_instance());
         assert_eq!(agent_bus_name(), DEVEL_AGENT_BUS_NAME);
-        assert_eq!(gtk_app_id(), DEVEL_GTK_APP_ID);
+        assert_eq!(app_id(), DEVEL_APP_ID);
         assert_eq!(dev_header_tag().as_deref(), Some("dev"));
         assert!(
             get_config_dir()
@@ -260,10 +260,7 @@ mod tests {
             agent_bus_name(),
             "dev.boxxy.BoxxyAgent.Devel.i_83_fix_branch"
         );
-        assert_eq!(
-            gtk_app_id(),
-            "dev.boxxy.BoxxyTerminal.Devel.i_83_fix_branch"
-        );
+        assert_eq!(app_id(), "dev.boxxy.BoxxyTerminal.Devel.i_83_fix_branch");
         assert_eq!(dev_header_tag().as_deref(), Some("[dev:83-fix-branch]"));
 
         // Ephemeral flag

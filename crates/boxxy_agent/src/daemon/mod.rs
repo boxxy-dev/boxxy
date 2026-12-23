@@ -7,9 +7,7 @@ pub mod priority;
 pub mod singleton;
 
 use anyhow::Result;
-use boxxy_claw_protocol::{
-    DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget,
-};
+use boxxy_claw_protocol::{DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget};
 use log::info;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -101,18 +99,23 @@ impl DaemonCore {
         });
 
         // Start D-Bus services and claim the bus name atomically after ObjectServer is ready.
-        let (conn, session_manager) =
-            match crate::ipc::start_services_with_options(core.clone(), client_tx.clone(), !no_singleton).await {
-                Ok(pair) => pair,
-                Err(zbus::Error::NameTaken) => {
-                    info!(
-                        "Another boxxy-agent claimed {} concurrently — standing down",
-                        boxxy_sys_utils::agent_bus_name()
-                    );
-                    return Ok(());
-                }
-                Err(e) => return Err(e.into()),
-            };
+        let (conn, session_manager) = match crate::ipc::start_services_with_options(
+            core.clone(),
+            client_tx.clone(),
+            !no_singleton,
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(zbus::Error::NameTaken) => {
+                info!(
+                    "Another boxxy-agent claimed {} concurrently — standing down",
+                    boxxy_sys_utils::agent_bus_name()
+                );
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
         info!("D-Bus services registered");
 
         // Spawn the client owner tracker. This handles automatic cleanup of
@@ -150,9 +153,8 @@ impl DaemonCore {
             boxxy_claw::engine::summarization::set_dreams_model_health_reporter(Some(Arc::new(
                 move |event| match event {
                     boxxy_claw::engine::summarization::DreamsModelHealthEvent::Healthy => {
-                        notifs_for_dreams.clear_fault(
-                            boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY,
-                        );
+                        notifs_for_dreams
+                            .clear_fault(boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY);
                     }
                     boxxy_claw::engine::summarization::DreamsModelHealthEvent::Failed {
                         summary,
@@ -214,7 +216,7 @@ impl DaemonCore {
                 if conn_for_mcp.is_closed() {
                     break;
                 }
-                let settings = boxxy_preferences::Settings::load();
+                let settings = boxxy_settings::Settings::load();
                 let has_enabled = settings.mcp_servers.iter().any(|s| s.enabled);
                 if has_enabled && (!ghost_for_mcp.is_ghost() || last_statuses.is_none()) {
                     let statuses =

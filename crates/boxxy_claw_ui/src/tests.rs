@@ -1,0 +1,498 @@
+use std::rc::Rc;
+
+use super::*;
+use crate::character_style::Speaker;
+use crate::timeline::format_exchange_for_copy;
+use crate::trace::group::{
+    TraceGroup, exploration_label, format_duration_ms, group_trace_steps, thoughts_label,
+    thoughts_markdown,
+};
+use boxxy_claw_protocol::{PersistentClawRow, TraceCategory, TurnTraceItem};
+use boxxy_themes::build_boxxy_kit;
+use chrono::Utc;
+use rune::{Env, Runtime};
+
+fn mii() -> Speaker {
+    Speaker {
+        name: "Mii".into(),
+        ..Speaker::default()
+    }
+}
+
+fn answer(content: &str, trace: Vec<TurnTraceItem>) -> PersistentClawRow {
+    PersistentClawRow::Diagnosis {
+        pane_id: "p1".into(),
+        agent_name: Some("Niko Una".into()),
+        character_id: None,
+        content: content.into(),
+        trace,
+        usage: None,
+    }
+}
+
+fn prompt(content: &str) -> PersistentClawRow {
+    PersistentClawRow::User {
+        pane_id: "p1".into(),
+        content: content.into(),
+        images: Vec::new(),
+        text_attachments: Vec::new(),
+    }
+}
+
+fn system(content: &str) -> PersistentClawRow {
+    PersistentClawRow::SystemMessage {
+        pane_id: "p1".into(),
+        content: content.into(),
+    }
+}
+
+fn thought(summary: Option<&str>, content: &str, duration_ms: Option<u64>) -> TurnTraceItem {
+    TurnTraceItem::Thought {
+        summary: summary.map(Into::into),
+        content: content.into(),
+        duration_ms,
+    }
+}
+
+fn tool(category: TraceCategory, label: &str) -> TurnTraceItem {
+    TurnTraceItem::Tool {
+        tool_name: "tool".into(),
+        category,
+        label: label.into(),
+        preview: Some("output".into()),
+        failed: false,
+    }
+}
+
+type Shared = Rc<ConversationTimelineState>;
+
+fn show(timeline: ConversationTimelineState) -> Runtime<Shared> {
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(
+        Rc::new(timeline),
+        |s: &Shared, cx| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
+            let list = virtual_conversation_view(
+                "t",
+                s,
+                720.0,
+                1.0,
+                &kit,
+                |s: &mut Shared, action, tx| {
+                    if let Some(TimelineEffect::Copy(text)) = Rc::make_mut(s).apply_action(action) {
+                        tx.copy(text);
+                    }
+                },
+            );
+            rune::col().w_full().h_full().child(list)
+        },
+        (720.0, 520.0),
+        env,
+    );
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<Shared>) {
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn click(rt: &mut Runtime<Shared>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// The top of an element in the window.
+fn top(rt: &Runtime<Shared>, key: &str) -> f32 {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no {key}"))
+        .rect[1]
+}
+
+fn built_rows(rt: &Runtime<Shared>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|e| {
+            e.key.as_deref().is_some_and(|k| {
+                k.strip_prefix("claw-row-")
+                    .is_some_and(|n| n.parse::<u64>().is_ok())
+            })
+        })
+        .count()
+}
+
+#[test]
+fn long_conversations_build_only_what_shows() {
+    for count in [500, 5_000] {
+        let mut timeline = ConversationTimelineState::new(mii());
+        for i in 0..count {
+            timeline.push_row(answer(
+                &format!("Turn #{i}: checked **workspace**."),
+                vec![],
+            ));
+        }
+        let last = timeline.full_rows[count - 1].id.key();
+        let rt = show(timeline);
+        let built = built_rows(&rt);
+        assert!((5..60).contains(&built), "{built} of {count} rows built");
+        assert!(rt.find(&last).is_some(), "opens at the end");
+    }
+}
+
+#[test]
+fn opening_a_trace_keeps_its_header_in_place() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    for i in 0..30 {
+        timeline.push_row(answer(
+            &format!("Turn #{i}"),
+            (0..8)
+                .flat_map(|n| {
+                    [
+                        tool(TraceCategory::Command, &format!("$ {n}")),
+                        thought(None, "Hm.", None),
+                    ]
+                })
+                .collect(),
+        ));
+    }
+    let ids: Vec<RowId> = timeline.full_rows.iter().map(|r| r.id).collect();
+    let mut rt = show(timeline);
+    // At the end, then in the middle, then at the start.
+    for (row, scroll) in [(29, 0.0), (20, 700.0), (0, 9_000.0)] {
+        rt.wheel(360.0, 260.0, scroll);
+        settle(&mut rt);
+        let header = format!("{}-trace", ids[row].key());
+        if rt.find(&header).is_none() {
+            let shown: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+            panic!("{header} not among {shown:?}");
+        }
+        for _ in 0..2 {
+            let before = top(&rt, &header);
+            click(&mut rt, &header);
+            let after = top(&rt, &header);
+            assert!(
+                (before - after).abs() < 1.0,
+                "row {row}: {before} -> {after}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selection_spans_rows() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.push_row(prompt("First prompt"));
+    timeline.push_row(answer("Middle answer", vec![]));
+    timeline.push_row(prompt("Last prompt"));
+    let mut rt = show(timeline);
+    let rect = |text: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("no {text}"))
+            .rect
+    };
+    let (from, to) = (rect("First prompt"), rect("Last prompt"));
+    rt.pointer_down(from[0] + 1.0, from[1] + from[3] * 0.5);
+    rt.pointer_move(to[0] + 40.0, to[1] + to[3] * 0.5);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(to[0] + to[2] - 1.0, to[1] + to[3] * 0.5);
+    rt.pointer_up(to[0] + to[2] - 1.0, to[1] + to[3] * 0.5);
+    settle(&mut rt);
+    let selected = rt.selected_text().expect("selection");
+    for part in ["First prompt", "Middle answer", "Last"] {
+        assert!(selected.contains(part), "{part} not in {selected:?}");
+    }
+}
+
+#[test]
+fn streaming_does_not_move_a_reader_who_scrolled_up() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    for i in 0..40 {
+        timeline.push_row(answer(&format!("Turn #{i}"), vec![]));
+    }
+    timeline.ensure_live_turn("Niko", "");
+    let mut rt = show(timeline);
+    assert!(rt.find("claw-jump-latest").is_none());
+
+    rt.wheel(360.0, 260.0, 900.0);
+    settle(&mut rt);
+    let anchor = rt
+        .elements()
+        .into_iter()
+        .filter(|e| (100.0..400.0).contains(&e.rect[1]))
+        .find_map(|e| e.key.filter(|k| k.starts_with("claw-row-")))
+        .expect("a row");
+    let before = top(&rt, &anchor);
+    for n in 1..30 {
+        rt.update(|s, _| {
+            let live = Rc::make_mut(s).ensure_live_turn("Niko", "");
+            live.streamed_prose = "More text.\n\n".repeat(n);
+        });
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!((top(&rt, &anchor) - before).abs() < 1.0);
+
+    click(&mut rt, "claw-jump-latest");
+    settle(&mut rt);
+    assert!(rt.find("claw-jump-latest").is_none());
+    let live = rt.state.live_turn.row.key();
+    assert!(rt.find(&live).is_some());
+}
+
+#[test]
+fn copying_pairs_the_prompt_with_its_answer() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    for row in [
+        prompt("Explain the parser module."),
+        system("Claw: Model A"),
+        answer("The parser converts source tokens into an AST.", vec![]),
+        prompt("What about errors?"),
+        answer("Errors are collected into a diagnostic list.", vec![]),
+        system("🎙️ **Debate started** • Niko Una & Levi Kujo — async vs threads"),
+        answer("Async tasks multiplex I/O cleanly.", vec![]),
+        PersistentClawRow::Suggested {
+            pane_id: "p1".into(),
+            agent_name: Some("levi-kujo".into()),
+            character_id: None,
+            diagnosis: "Try it:".into(),
+            command: "cargo bench".into(),
+            trace: vec![],
+            usage: None,
+        },
+    ] {
+        timeline.push_row(row);
+    }
+    let copy = |i: usize| format_exchange_for_copy(&timeline, timeline.full_rows[i].id);
+    let first = "Mii:\nExplain the parser module.\n\nNiko Una:\nThe parser converts source tokens into an AST.";
+    let second =
+        "Mii:\nWhat about errors?\n\nNiko Una:\nErrors are collected into a diagnostic list.";
+    assert_eq!(copy(0), first);
+    assert_eq!(copy(2), first);
+    assert_eq!(copy(3), second);
+    assert_eq!(copy(4), second);
+    assert_eq!(
+        copy(7),
+        "Niko Una:\nAsync tasks multiplex I/O cleanly.\n\nLevi Kujo:\nTry it:\n\n```bash\ncargo bench\n```"
+    );
+}
+
+#[test]
+fn the_copy_button_shows_a_tick_for_a_while() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.push_row(prompt("Hello"));
+    let row = timeline.full_rows[0].id;
+    let effect = timeline.apply_action(TimelineAction::Copy(row));
+    assert_eq!(effect, Some(TimelineEffect::Copy("Mii:\nHello".into())));
+    assert!(timeline.needs_tick(10.0));
+    assert!(!timeline.tick(10.0, false));
+    assert_eq!(timeline.next_due(), Some(11.5));
+    assert!(timeline.tick(11.5, false));
+    assert_eq!(timeline.next_due(), None);
+}
+
+#[test]
+fn a_turn_keeps_its_row_and_what_was_opened_when_it_finishes() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.ensure_live_turn("Niko", "");
+    timeline.push_live_trace(tool(TraceCategory::Command, "$ ls"));
+    let row = timeline.live_turn.row;
+    timeline.apply_action(TimelineAction::Toggle(row, Disclosure::Trace));
+    timeline.push_live_trace(tool(TraceCategory::Command, "$ pwd"));
+    timeline.finish_turn(
+        "p1",
+        crate::live_turn::FinishedTurn {
+            agent_name: "Niko".into(),
+            diagnosis: "Done, and here is a longer answer.".into(),
+            typewriter: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(timeline.full_rows[0].id, row);
+    assert_eq!(timeline.full_rows[0].data.trace().len(), 2);
+    assert!(timeline.is_open(row, Disclosure::Trace));
+
+    // The typewriter runs until the text is complete, or not at all under Reduce Motion.
+    let mut reduced = timeline.clone();
+    assert!(reduced.tick(1.0, true));
+    assert_eq!(reduced.next_due(), None);
+    let mut now = 1.0;
+    let mut ticks = 0;
+    while let Some(due) = timeline.next_due() {
+        now = f64::max(now, due);
+        timeline.tick(now, false);
+        ticks += 1;
+        assert!(ticks < 100);
+    }
+    assert!(ticks > 10);
+}
+
+#[test]
+fn steps_are_grouped_as_in_gtk() {
+    let diff = boxxy_claw_protocol::FileDiff::compute("a.rs", Some("a\n"), "b\n");
+    let items = [
+        thought(None, "  ", None),
+        thought(Some("Plan"), "Look first", Some(900)),
+        thought(Some("Next"), "Then edit", Some(700)),
+        TurnTraceItem::Skill { name: "s".into() },
+        tool(TraceCategory::Read, "a.rs"),
+        tool(TraceCategory::Search, "b"),
+        tool(TraceCategory::Read, "c.rs"),
+        tool(TraceCategory::Command, "$ ls"),
+        tool(TraceCategory::Read, "d.rs"),
+        TurnTraceItem::Edit {
+            diff,
+            auto_approved: true,
+        },
+    ];
+    assert_eq!(
+        group_trace_steps(&items),
+        [
+            TraceGroup::Thoughts { at: 1, len: 2 },
+            TraceGroup::Exploration { at: 4, len: 3 },
+            TraceGroup::Tool { at: 7 },
+            TraceGroup::Tool { at: 8 },
+            TraceGroup::Edit { at: 9 },
+        ]
+    );
+    assert_eq!(
+        thoughts_label(&items[1..]),
+        "Thought: Next · 2 steps · 1.6s"
+    );
+    assert_eq!(
+        thoughts_markdown(&items[1..]),
+        "**Plan**\n\nLook first\n\n---\n\n**Next**\n\nThen edit"
+    );
+    assert_eq!(
+        exploration_label(&items[4..7]),
+        "Explored: 2 reads, 1 search"
+    );
+    assert_eq!(format_duration_ms(250), "250ms");
+    assert_eq!(format_duration_ms(61_400), "1m 1s");
+}
+
+#[test]
+fn thoughts_build_their_text_only_when_opened() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.push_row(answer(
+        "Done",
+        vec![thought(None, "Secret plan", Some(120))],
+    ));
+    let row = timeline.full_rows[0].id.key();
+    let mut rt = show(timeline);
+    let shows = |rt: &Runtime<Shared>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains(text)))
+    };
+    assert!(shows(&rt, "1 thought"));
+    click(&mut rt, &format!("{row}-trace"));
+    assert!(shows(&rt, "Thought · 120ms"));
+    assert!(!shows(&rt, "Secret plan"));
+    click(&mut rt, &format!("{row}-step-0"));
+    assert!(shows(&rt, "Secret plan"));
+}
+
+#[test]
+fn temporary_clear_preserves_full_history() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.push_row(PersistentClawRow::SystemMessage {
+        pane_id: "p1".into(),
+        content: "Welcome".into(),
+    });
+    assert_eq!(timeline.settled().len(), 1);
+    timeline.temporary_clear();
+    assert_eq!(timeline.settled().len(), 0);
+    assert_eq!(timeline.full_rows.len(), 1);
+    timeline.restore_cleared();
+    assert_eq!(timeline.settled().len(), 1);
+}
+
+#[test]
+fn claw_sidebar_renders_three_rows_with_multi_round_interval_card() {
+    let now = Utc::now();
+    let sidebar = demo_sidebar_state(now);
+    let interval_id = sidebar.tasks[0].id;
+
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(
+        sidebar,
+        |s: &ClawSidebarState, cx| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
+            let ts = Utc::now();
+            claw_sidebar_view(s, ts, &kit, move |st: &mut ClawSidebarState, act, _| {
+                st.apply_action(act, ts);
+            })
+        },
+        (290.0, 760.0),
+        env,
+    );
+    rt.frame(0.0);
+
+    assert!(rt.find("claw-sidebar-hero").is_some());
+    assert!(rt.find("tasks-section").is_some());
+    assert!(rt.find(&format!("interval-card-{interval_id}")).is_some());
+    assert!(rt.find("claw-sidebar-footer").is_some());
+    assert!(rt.find("sb-context-panel").is_some());
+
+    // Pause multi-round interval card via UI click
+    let (px, py) = rt
+        .find(&format!("iv-pause-{interval_id}"))
+        .expect("pause button");
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.tasks[0].is_paused());
+}
+
+#[test]
+fn live_turn_settles_with_content_and_is_pruned_without() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    let thought = |content| thought(None, content, None);
+
+    let live = timeline.ensure_live_turn("Niko", "niko-una");
+    live.active_status = Some("Preparing edit…".into());
+    timeline.push_live_trace(thought("  "));
+    timeline.settle_live_turn("p1");
+    assert!(!timeline.live_turn.active);
+    assert!(timeline.full_rows.is_empty());
+
+    timeline.ensure_live_turn("Niko", "niko-una");
+    timeline.push_live_trace(thought("Check the parser"));
+    timeline.settle_live_turn("p1");
+    assert_eq!(timeline.full_rows.len(), 1);
+    assert_eq!(timeline.full_rows[0].data.trace().len(), 1);
+    assert_eq!(timeline.live_turn, LiveTurnState::default());
+}
+
+#[test]
+fn user_message_replaces_the_queued_prompt_it_came_from() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    let item = |text: &str| boxxy_claw_protocol::QueuedPromptSummary {
+        id: uuid::Uuid::new_v4(),
+        display_text: text.into(),
+        images: Vec::new(),
+        text_attachments: Vec::new(),
+    };
+    timeline.set_queue(&[item("one"), item("two")], true);
+    assert_eq!(timeline.queued_prompts[1].status, QueuedRowStatus::Paused);
+    let queued = timeline.queued_prompts[0].row;
+    timeline.push_user_row("p1", "one".into(), Vec::new(), Vec::new());
+    assert_eq!(timeline.full_rows[0].id, queued);
+    assert_eq!(timeline.queued_prompts.len(), 1);
+    assert_eq!(timeline.queued_prompts[0].text, "two");
+    assert_eq!(timeline.full_rows.len(), 1);
+}

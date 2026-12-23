@@ -103,7 +103,9 @@ impl Tool for SpawnAgentTool {
             )));
         }
 
-        let out = if let Ok(Ok((pane_id, alias))) = tokio::time::timeout(std::time::Duration::from_secs(3), reply_rx).await {
+        let out = if let Ok(Ok((pane_id, alias))) =
+            tokio::time::timeout(std::time::Duration::from_secs(3), reply_rx).await
+        {
             let workspace = global_workspace().await;
             let resolved_alias = if alias.is_empty() {
                 workspace
@@ -309,7 +311,11 @@ impl Tool for ReadPaneTool {
                     }
                 }
                 _ => {
-                    self.state.lock().await.pending_scrollbacks.remove(&request_id);
+                    self.state
+                        .lock()
+                        .await
+                        .pending_scrollbacks
+                        .remove(&request_id);
                     match workspace.get_pane_snapshot(pane_id).await {
                         Some(content) => ReadPaneOutput { content },
                         None => ReadPaneOutput {
@@ -564,11 +570,7 @@ impl Tool for RestoreBackgroundShellTool {
         self.approval.begin_tool(Self::NAME).await;
         let query = args.target.trim().to_lowercase();
 
-        let shells = self
-            .env
-            .list_detached_shells()
-            .await
-            .unwrap_or_default();
+        let shells = self.env.list_detached_shells().await.unwrap_or_default();
 
         if shells.is_empty() {
             let out = RestoreBackgroundShellOutput {
@@ -590,10 +592,7 @@ impl Tool for RestoreBackgroundShellTool {
 
         if matched.is_empty() {
             let out = RestoreBackgroundShellOutput {
-                message: format!(
-                    "No detached background shell matched '{}'.",
-                    args.target
-                ),
+                message: format!("No detached background shell matched '{}'.", args.target),
             };
             self.approval.finish_tool(Self::NAME, &out).await;
             return Ok(out);

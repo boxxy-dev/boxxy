@@ -182,13 +182,13 @@ impl AgentInterface {
 
     async fn notify_settings_invalidated(&self, #[zbus(connection)] conn: &zbus::Connection) {
         log::debug!("Settings invalidated signal received from UI. Reloading cache.");
-        boxxy_preferences::Settings::reload();
+        boxxy_settings::Settings::reload();
         self.core.registry.notify_settings_changed().await;
         self.core
             .notifications
             .clear_fault(boxxy_claw::engine::summarization::DREAM_CONFIG_FAULT_KEY);
         boxxy_claw::registry::skills::reload_if_initialized().await;
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         if !settings.enable_telemetry {
             tokio::spawn(async {
                 boxxy_telemetry::disable_and_purge().await;
@@ -479,10 +479,7 @@ impl AgentInterface {
             .await;
 
         workspace
-            .publish_event(boxxy_claw_protocol::ClawEvent::ProcessExited {
-                pane_id,
-                exit_code,
-            })
+            .publish_event(boxxy_claw_protocol::ClawEvent::ProcessExited { pane_id, exit_code })
             .await;
     }
 
@@ -507,10 +504,8 @@ impl AgentInterface {
         self.session_manager.lock().await.shutdown_all();
         boxxy_telemetry::flush_journal().await;
 
-        let reload_spec = prepare_reload_exec_args(
-            std::env::current_exe().ok(),
-            std::env::args_os(),
-        );
+        let reload_spec =
+            prepare_reload_exec_args(std::env::current_exe().ok(), std::env::args_os());
 
         // Wait until zbus has dispatched the `RequestReload` reply (`zbus` 6.4+),
         // then synchronously release our bus name and flush the socket before `execvp`
@@ -839,7 +834,11 @@ impl AgentInterface {
         serde_json::to_string(&res).unwrap_or_default()
     }
 
-    async fn park_companion_holder(&self, #[zbus(connection)] conn: &zbus::Connection, holder_id: &str) {
+    async fn park_companion_holder(
+        &self,
+        #[zbus(connection)] conn: &zbus::Connection,
+        holder_id: &str,
+    ) {
         let trimmed = holder_id.trim();
         if trimmed.is_empty() {
             return;
@@ -987,16 +986,12 @@ impl AgentInterface {
                 pending.push(entry);
             }
         } else {
-            let _ = Self::continue_session_requested(
-                &emitter, entry.0, entry.1, entry.2, entry.3,
-            )
-            .await;
+            let _ = Self::continue_session_requested(&emitter, entry.0, entry.1, entry.2, entry.3)
+                .await;
         }
     }
 
-    async fn take_pending_session_continuations(
-        &self,
-    ) -> Vec<(String, String, String, String)> {
+    async fn take_pending_session_continuations(&self) -> Vec<(String, String, String, String)> {
         let mut pending = self.core.state.pending_session_continuations.write().await;
         std::mem::take(&mut *pending)
     }
@@ -1101,7 +1096,7 @@ impl AgentInterface {
                 .pty_registry
                 .set_persistence(target_pid, false)
                 .await;
-            let _ = crate::pty::registry::kill_process_group_safe(target_pid, libc::SIGTERM);
+            crate::pty::registry::terminate_shell(target_pid);
         }
         emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
     }
@@ -1228,7 +1223,12 @@ impl AgentInterface {
                 .pane_has_activity(&comp_holder_id);
             if has_activity
                 && let Some(adopted) = self
-                    .do_reattach_holder(conn, &comp_holder_id, holder_id.clone(), owner_bus_name.clone())
+                    .do_reattach_holder(
+                        conn,
+                        &comp_holder_id,
+                        holder_id.clone(),
+                        owner_bus_name.clone(),
+                    )
                     .await
             {
                 log::info!(
@@ -1246,8 +1246,8 @@ impl AgentInterface {
                 comp_holder_id,
                 character_id
             );
-            let _ = teardown_holder(&self.session_manager, &self.core.registry, &comp_holder_id)
-                .await;
+            let _ =
+                teardown_holder(&self.session_manager, &self.core.registry, &comp_holder_id).await;
             emit_pending_tasks_changed(conn, &self.core.state.pty_registry).await;
         }
 
@@ -1382,13 +1382,16 @@ impl AgentInterface {
                                     ..
                                 } => {
                                     if live_status_for_events.read().is_some() {
-                                        if let Some(status) =
-                                            active_status.as_deref().filter(|s| !s.trim().is_empty())
+                                        if let Some(status) = active_status
+                                            .as_deref()
+                                            .filter(|s| !s.trim().is_empty())
                                         {
                                             *live_status_for_events.write() =
                                                 Some(status.trim().to_string());
                                         } else if let Some(
-                                            boxxy_claw_protocol::TurnTraceItem::Tool { label, .. },
+                                            boxxy_claw_protocol::TurnTraceItem::Tool {
+                                                label, ..
+                                            },
                                         ) = item
                                         {
                                             *live_status_for_events.write() =
@@ -1402,7 +1405,10 @@ impl AgentInterface {
                                         *guard = Some("Replying…".to_string());
                                     }
                                 }
-                                ClawEngineEvent::ProposeFileWrite { auto_approve: false, .. }
+                                ClawEngineEvent::ProposeFileWrite {
+                                    auto_approve: false,
+                                    ..
+                                }
                                 | ClawEngineEvent::ProposeFileDelete { .. }
                                 | ClawEngineEvent::ProposeKillProcess { .. }
                                 | ClawEngineEvent::ProposeBackgroundCommand { .. }

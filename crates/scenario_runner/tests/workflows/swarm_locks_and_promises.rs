@@ -50,7 +50,9 @@ async fn swarm_lock_contention_delegation_and_output_subscription_workflow() {
         ),
         // Consumed by Worker (`pane-2`) while Leader awaits `delegate_task`:
         MockStep::tool_call("acquire_lock", &json!({ "resource": "src/shared.rs" })),
-        MockStep::text("Worker report: `src/shared.rs` is locked by leader; read-only audit passed."),
+        MockStep::text(
+            "Worker report: `src/shared.rs` is locked by leader; read-only audit passed.",
+        ),
         // Consumed by Leader once `delegate_task` resolves:
         MockStep::tool_call("release_lock", &json!({ "resource": "src/shared.rs" })),
         MockStep::tool_call(
@@ -61,13 +63,17 @@ async fn swarm_lock_contention_delegation_and_output_subscription_workflow() {
                 "regex": "BENCH_DONE_[0-9]+"
             }),
         ),
-        MockStep::text("Lock released; subscribed to `pane-2` benchmark completion and suspending."),
+        MockStep::text(
+            "Lock released; subscribed to `pane-2` benchmark completion and suspending.",
+        ),
         // Consumed by Leader when woken automatically by `EventFilter::OutputMatch`:
         MockStep::text("Benchmark completed on `pane-2` (`BENCH_DONE_42`)!"),
     ]);
 
     leader
-        .send_query("Coordinate `src/shared.rs` refactor with `pane-2` and watch for its benchmark.")
+        .send_query(
+            "Coordinate `src/shared.rs` refactor with `pane-2` and watch for its benchmark.",
+        )
         .await
         .expect("send leader query");
 
@@ -93,7 +99,9 @@ async fn swarm_lock_contention_delegation_and_output_subscription_workflow() {
     // Verify `GLOBAL RADAR` discovered `pane-2` AND Worker observed real `LOCKED by agent` contention!
     let reqs_before_wake = ws.llm.main_requests();
     assert!(
-        reqs_before_wake[0].conversation_text().contains("GLOBAL RADAR")
+        reqs_before_wake[0]
+            .conversation_text()
+            .contains("GLOBAL RADAR")
             && reqs_before_wake[0].conversation_text().contains("pane-2"),
         "Leader's Turn 1 context must include peer `pane-2` in GLOBAL RADAR"
     );

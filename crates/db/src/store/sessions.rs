@@ -707,8 +707,20 @@ mod tests {
         ] {
             store
                 .upsert_session_state(
-                    id, name, char_id, name, title, "[]", "[]", name, "workspace", "model",
-                    false, tokens, tokens, 0.0,
+                    id,
+                    name,
+                    char_id,
+                    name,
+                    title,
+                    "[]",
+                    "[]",
+                    name,
+                    "workspace",
+                    "model",
+                    false,
+                    tokens,
+                    tokens,
+                    0.0,
                 )
                 .await
                 .unwrap();
@@ -731,7 +743,14 @@ mod tests {
         assert_eq!(full_s1.pending_tasks_json.as_deref(), Some("[]"));
 
         store.set_session_pinned("sess_pin_1", false).await.unwrap();
-        assert!(!store.get_session("sess_pin_1").await.unwrap().unwrap().pinned);
+        assert!(
+            !store
+                .get_session("sess_pin_1")
+                .await
+                .unwrap()
+                .unwrap()
+                .pinned
+        );
 
         store.delete_session("sess_pin_1").await.unwrap();
         assert!(store.get_session("sess_pin_1").await.unwrap().is_none());
@@ -750,7 +769,13 @@ mod tests {
             .update_session_usage_totals("sess_nonexistent", 500, 0.02)
             .await
             .unwrap();
-        assert!(store.get_session("sess_nonexistent").await.unwrap().is_none());
+        assert!(
+            store
+                .get_session("sess_nonexistent")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         store
             .update_session_usage_totals("sess_pin_2", 350, 0.04)
@@ -773,20 +798,23 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(store.get_session("sess_nonexistent").await.unwrap().is_none());
+        assert!(
+            store
+                .get_session("sess_nonexistent")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         store
-            .update_session_history_and_usage(
-                "sess_pin_2",
-                "[{\"role\":\"user\"}]",
-                900,
-                450,
-                0.09,
-            )
+            .update_session_history_and_usage("sess_pin_2", "[{\"role\":\"user\"}]", 900, 450, 0.09)
             .await
             .unwrap();
         let s2_hist = store.get_session("sess_pin_2").await.unwrap().unwrap();
-        assert_eq!(s2_hist.history_json.as_deref(), Some("[{\"role\":\"user\"}]"));
+        assert_eq!(
+            s2_hist.history_json.as_deref(),
+            Some("[{\"role\":\"user\"}]")
+        );
         assert_eq!(s2_hist.total_tokens, 900);
         assert_eq!(s2_hist.context_tokens, 450);
         assert!((s2_hist.total_cost_usd - 0.09).abs() < 1e-9);

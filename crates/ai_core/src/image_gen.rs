@@ -6,7 +6,7 @@
 
 use crate::credentials::AiCredentials;
 use base64::Engine as _;
-use boxxy_model_selection::{ModelProvider, catalog_get_spec, resolve_any_catalog_spec};
+use boxxy_models::{ModelProvider, catalog_get_spec, resolve_any_catalog_spec};
 use rig::catalog::ModelSpec;
 use rig::completion::{Cost, Usage};
 use rig::image_generation::ImageGenerationRequestBuilder;
@@ -214,7 +214,9 @@ fn decode_data_url_or_base64(raw: &str) -> Result<Vec<u8>, String> {
     let trimmed = raw.trim();
     let payload = if let Some(rest) = trimmed.strip_prefix("data:") {
         let Some((_, b64)) = rest.split_once(";base64,") else {
-            return Err("OpenRouter returned a non-base64 data URI for the generated image.".to_owned());
+            return Err(
+                "OpenRouter returned a non-base64 data URI for the generated image.".to_owned(),
+            );
         };
         b64.trim()
     } else {
@@ -223,7 +225,10 @@ fn decode_data_url_or_base64(raw: &str) -> Result<Vec<u8>, String> {
 
     // Strip any embedded whitespace/newlines some gateways insert into base64 payloads.
     if payload.bytes().any(|b| b.is_ascii_whitespace()) {
-        let compact: String = payload.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let compact: String = payload
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
         base64::engine::general_purpose::STANDARD
             .decode(compact)
             .map_err(|e| format!("Failed to decode base64 image payload: {e}"))
@@ -375,7 +380,11 @@ async fn generate_openrouter_image(
 
     if let Some(err_msg) = reply
         .get("error")
-        .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
+        .and_then(|e| {
+            e.get("message")
+                .and_then(Value::as_str)
+                .or_else(|| e.as_str())
+        })
         .filter(|s| !s.trim().is_empty())
     {
         return Err(format!("OpenRouter image generation error: {err_msg}"));
@@ -611,7 +620,7 @@ pub async fn generate_image_with_base_url(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::{
+    use boxxy_models::{
         AnthropicModel, ChatGptModel, GeminiModel, MiniMaxModel, OpenAiModel, XaiModel,
     };
     use std::collections::HashMap;
@@ -687,7 +696,10 @@ mod tests {
 
     #[test]
     fn aspect_ratio_parsing_and_provider_dimensions() {
-        assert_eq!(ImageAspectRatio::from_str_lenient(None), ImageAspectRatio::Square);
+        assert_eq!(
+            ImageAspectRatio::from_str_lenient(None),
+            ImageAspectRatio::Square
+        );
         assert_eq!(
             ImageAspectRatio::from_str_lenient(Some("16:9")),
             ImageAspectRatio::Landscape
@@ -860,7 +872,9 @@ mod tests {
         assert_eq!(out.bytes, png);
         assert_eq!(out.media_type, ImageMediaType::PNG);
         assert_eq!(out.model_used, "gemini-3.1-flash-image");
-        let usage = out.usage.expect("Gemini usageMetadata should populate Usage");
+        let usage = out
+            .usage
+            .expect("Gemini usageMetadata should populate Usage");
         assert_eq!(usage.input_tokens, Some(120));
         assert_eq!(usage.output_tokens, Some(1290));
         assert_eq!(usage.total_tokens, Some(1410));
@@ -876,7 +890,7 @@ mod tests {
         let mut keys = HashMap::new();
         keys.insert("OpenRouter".to_owned(), "or-synthetic-key".to_owned());
         let creds = AiCredentials::new(keys, String::new());
-        let provider = ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
+        let provider = ModelProvider::OpenRouter(boxxy_models::OpenRouterConfig::new(
             "anthropic/claude-sonnet-5-5",
         ));
 

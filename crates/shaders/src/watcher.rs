@@ -35,15 +35,13 @@ fn is_relevant_shader_event_path(shaders_dir: &Path, path: &Path) -> bool {
             return false;
         }
     }
-    path.extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("glsl")
-                || ext.eq_ignore_ascii_case("png")
-                || ext.eq_ignore_ascii_case("jpg")
-                || ext.eq_ignore_ascii_case("jpeg")
-                || ext.eq_ignore_ascii_case("webp")
-        })
+    path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("glsl")
+            || ext.eq_ignore_ascii_case("png")
+            || ext.eq_ignore_ascii_case("jpg")
+            || ext.eq_ignore_ascii_case("jpeg")
+            || ext.eq_ignore_ascii_case("webp")
+    })
 }
 
 /// Spawns a 150 ms debounced watcher over `shaders_dir`, emitting settled batches of
@@ -59,8 +57,7 @@ pub fn spawn_shader_watcher(
     let config = Config::default()
         .with_timeout(SHADER_DEBOUNCE_TIMEOUT)
         .with_notify_config(
-            notify_debouncer_mini::notify::Config::default()
-                .with_event_kinds(EventKindMask::CORE),
+            notify_debouncer_mini::notify::Config::default().with_event_kinds(EventKindMask::CORE),
         );
 
     let mut debouncer = new_debouncer_opt(config, move |res: DebounceEventResult| {

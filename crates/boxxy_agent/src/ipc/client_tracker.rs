@@ -74,7 +74,9 @@ pub async fn spawn_owner_tracker(
     let proxy = zbus::fdo::DBusProxy::new(conn).await?;
     // Filter `arg2=''` (`new_owner == ""`) at the D-Bus broker level via MatchRule so the
     // daemon is only woken when a bus name is released/disconnected, not on every new connect.
-    let mut stream = proxy.receive_name_owner_changed_with_args(&[(2, "")]).await?;
+    let mut stream = proxy
+        .receive_name_owner_changed_with_args(&[(2, "")])
+        .await?;
     let conn_clone = conn.clone();
 
     tokio::spawn(async move {
@@ -92,9 +94,7 @@ pub async fn spawn_owner_tracker(
 
             let bus_name = args.name.as_str();
 
-            if let Some(new_count) =
-                unregister_client_and_sync_count(bus_name, &client_count_tx)
-            {
+            if let Some(new_count) = unregister_client_and_sync_count(bus_name, &client_count_tx) {
                 log::info!(
                     "Client {} disconnected. Total clients: {}",
                     bus_name,
@@ -137,11 +137,21 @@ pub async fn spawn_owner_tracker(
             // Preserve claims whose panes were detached into the background or have
             // pending AI reminders/tasks so their ClawSession actors keep running.
             let snapshot = registry.snapshot().await;
-            for claim in snapshot.claims.iter().filter(|c| c.owner_bus_name == bus_name) {
-                let has_tasks = workspace.get_pane_pending_task_count(&claim.holder_id).await > 0;
+            for claim in snapshot
+                .claims
+                .iter()
+                .filter(|c| c.owner_bus_name == bus_name)
+            {
+                let has_tasks = workspace
+                    .get_pane_pending_task_count(&claim.holder_id)
+                    .await
+                    > 0;
                 let has_companion_chat = claim.holder_kind
                     == boxxy_claw_protocol::characters::HolderKind::Companion
-                    && session_manager.lock().await.pane_has_activity(&claim.holder_id);
+                    && session_manager
+                        .lock()
+                        .await
+                        .pane_has_activity(&claim.holder_id);
                 if detached_pane_ids.contains(&claim.holder_id) || has_tasks || has_companion_chat {
                     log::info!(
                         "Preserving detached ClawSession for pane {} on client {} disconnect",

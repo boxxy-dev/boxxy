@@ -1,6 +1,4 @@
-use crate::engine::{
-    ClawEngineEvent, ClawMessage, persist_visual_event, session::SessionState,
-};
+use crate::engine::{ClawEngineEvent, ClawMessage, persist_visual_event, session::SessionState};
 use boxxy_db::Db;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -35,7 +33,7 @@ pub(super) async fn run_whats_new_turn(
     tx_ui: async_channel::Sender<ClawEngineEvent>,
     tx_self: async_channel::Sender<ClawMessage>,
 ) {
-    let settings = boxxy_preferences::Settings::load();
+    let settings = boxxy_settings::Settings::load();
 
     let mut preamble = String::from(
         "You are an AI companion integrated directly into **Boxxy-Terminal**. \
@@ -100,11 +98,8 @@ pub(super) async fn run_whats_new_turn(
 
     let ipc_keys = api_keys.read().await.clone();
     let ipc_ollama = ollama_url.read().await.clone();
-    let creds = crate::engine::agent_config::merge_session_credentials(
-        &settings,
-        &ipc_keys,
-        &ipc_ollama,
-    );
+    let creds =
+        crate::engine::agent_config::merge_session_credentials(&settings, &ipc_keys, &ipc_ollama);
 
     let effective_model = settings.resolve_character_model(&character_id);
     let agent = boxxy_ai_core::create_agent_with_config(
@@ -180,10 +175,7 @@ pub(super) async fn run_whats_new_turn(
             }
 
             let display_response = history::strip_speaker_tag(&response)
-                .replace(
-                    crate::engine::session::roundtable::YIELD_TO_USER_MARKER,
-                    "",
-                )
+                .replace(crate::engine::session::roundtable::YIELD_TO_USER_MARKER, "")
                 .trim()
                 .to_string();
 

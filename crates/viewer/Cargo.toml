@@ -5,23 +5,26 @@ edition.workspace = true
 authors.workspace = true
 
 [dependencies]
-gtk4.workspace = true
-libadwaita.workspace = true
-glib.workspace = true
-pango.workspace = true
+boxxy-assets.workspace = true
+boxxy-gpa.workspace = true
+boxxy-sys-utils.workspace = true
+boxxy-themes.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+pulldown-cmark.workspace = true
+reqwest.workspace = true
+rune.workspace = true
+rune-highlights.workspace = true
+rune-kit.workspace = true
+rune-mermaid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-pulldown-cmark.workspace = true
-syntect.workspace = true
-async-channel.workspace = true
-log.workspace = true
-reqwest.workspace = true
-tokio.workspace = true
-image.workspace = true
 sha2.workspace = true
-parking_lot.workspace = true
-boxxy-sys-utils = { path = "../sys_utils" }
-boxxy-assets = { path = "../boxxy_assets" }
+tokio.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -10,6 +10,7 @@ use crate::engine::ansi::{CharsetIndex, StandardCharset};
 use crate::engine::index::{Column, Line, Point};
 use crate::engine::term::cell::{Flags, ResetDiscriminant};
 
+mod prompt;
 pub mod resize;
 mod row;
 mod storage;
@@ -70,7 +71,7 @@ impl IndexMut<CharsetIndex> for Charsets {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Scroll {
     Delta(i32),
     PageUp,

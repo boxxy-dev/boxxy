@@ -156,7 +156,11 @@ fn classify_skill_event(skills_dir: &Path, res: &notify::Result<Event>) -> Skill
 
             if event.paths.iter().any(|p| p == skills_dir) {
                 SkillWatchAction::Reload { ensure_watch: true }
-            } else if event.paths.iter().any(|p| is_relevant_skill_path(skills_dir, p)) {
+            } else if event
+                .paths
+                .iter()
+                .any(|p| is_relevant_skill_path(skills_dir, p))
+            {
                 SkillWatchAction::Reload {
                     ensure_watch: false,
                 }
@@ -166,7 +170,10 @@ fn classify_skill_event(skills_dir: &Path, res: &notify::Result<Event>) -> Skill
         }
         Err(err) => match &err.kind {
             ErrorKind::PathNotFound => {
-                debug!("SkillRegistry watched path missing ({:?}): {err}", err.paths);
+                debug!(
+                    "SkillRegistry watched path missing ({:?}): {err}",
+                    err.paths
+                );
                 SkillWatchAction::Reload { ensure_watch: true }
             }
             ErrorKind::MaxFilesWatch => {
@@ -317,7 +324,7 @@ impl SkillRegistry {
                                 {
                                     ensure_skills_watch(&mut guard, &dir_for_step);
                                 }
-                                boxxy_preferences::Settings::reload();
+                                boxxy_settings::Settings::reload();
                                 Self::load_skills_from_disk()
                             })
                             .await
@@ -438,7 +445,7 @@ impl SkillRegistry {
 
     fn load_skills_from_disk() -> Vec<Skill> {
         let skills_dir = boxxy_claw_protocol::skill_loader::get_skills_dir();
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         Self::load_enabled_skills_from_dir(&skills_dir, &settings.disabled_skills)
     }
 

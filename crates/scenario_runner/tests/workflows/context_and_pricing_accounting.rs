@@ -8,10 +8,8 @@
 
 use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent, ClawMessage, SessionUsage};
 use boxxy_db::store::Store;
-use boxxy_model_selection::{
-    CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint,
-};
-use boxxy_preferences::Settings;
+use boxxy_models::{CustomModelConfig, ModelProvider, OpenAiApiRoute, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use scenario_runner::{MockLlmServer, MockStep, TestWorkspace};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -117,7 +115,10 @@ async fn per_call_tiered_pricing_btw_isolation_salvage_and_headless_rollup_workf
         );
     });
 
-    let mut pane = ws.spawn_pane("pane-pricing-1", 0).await.expect("spawn pane");
+    let mut pane = ws
+        .spawn_pane("pane-pricing-1", 0)
+        .await
+        .expect("spawn pane");
     let init_win = pane
         .wait_for_next(TIMEOUT, |ev| match ev {
             ClawEngineEvent::Identity { context_window, .. } => Some(*context_window),
@@ -193,7 +194,12 @@ async fn per_call_tiered_pricing_btw_isolation_salvage_and_headless_rollup_workf
                 context_tokens,
                 context_window,
                 total_cost_usd,
-            } => Some((*total_tokens, *context_tokens, *context_window, *total_cost_usd)),
+            } => Some((
+                *total_tokens,
+                *context_tokens,
+                *context_window,
+                *total_cost_usd,
+            )),
             _ => None,
         })
         .await
@@ -413,15 +419,10 @@ async fn per_call_tiered_pricing_btw_isolation_salvage_and_headless_rollup_workf
     // Summon a Phantom Swarm headless worker (`ws.llm`: `mock-claw-model` @ $2/M in, $4/M out):
     // Worker spends 10,000 in ($0.02) + 1,000 out ($0.004) = 11,000 tokens / $0.024, which MUST
     // roll up into the parent session's `total_tokens` and `total_cost_usd`!
-    let pre_swarm = store
-        .get_session(pane.session_id())
-        .await
-        .unwrap()
-        .unwrap();
+    let pre_swarm = store.get_session(pane.session_id()).await.unwrap().unwrap();
 
-    ws.llm.push_step(
-        MockStep::text("Worker verified arithmetic bounds.").with_usage(10_000, 1_000),
-    );
+    ws.llm
+        .push_step(MockStep::text("Worker verified arithmetic bounds.").with_usage(10_000, 1_000));
     terra_llm.push_steps([
         MockStep::tool_call(
             "summon_headless_worker",
@@ -449,11 +450,7 @@ async fn per_call_tiered_pricing_btw_isolation_salvage_and_headless_rollup_workf
         .expect("final headless rollup diagnosis");
     assert!(final_diag.contains("Headless bounds check finished"));
 
-    let post_swarm = store
-        .get_session(pane.session_id())
-        .await
-        .unwrap()
-        .unwrap();
+    let post_swarm = store.get_session(pane.session_id()).await.unwrap().unwrap();
     // Parent spent (4000+200) + (4500+200) + (5000+300) = 14,200 tokens ($0.0135 + $0.0035 = $0.0170)
     // Worker spent (10000+1000) = 11,000 tokens ($0.020 + $0.004 = $0.0240)
     // Combined delta = +25,200 tokens and +$0.0410!
@@ -539,11 +536,7 @@ async fn compaction_immediately_syncs_scaled_context_tokens_to_ui_events() {
         .expect("ex 3 UsageUpdated");
 
     let store = Store::new(ws.db.pool());
-    let db_sess = store
-        .get_session(pane.session_id())
-        .await
-        .unwrap()
-        .unwrap();
+    let db_sess = store.get_session(pane.session_id()).await.unwrap().unwrap();
 
     assert!(
         diag_ctx > 0 && diag_ctx <= 9_600,
@@ -560,9 +553,12 @@ async fn compaction_immediately_syncs_scaled_context_tokens_to_ui_events() {
 #[serial(boxxy_e2e)]
 async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    ws.write_file("src/module.rs", "pub fn compute_answer() -> u32 {\n    42\n}\n")
-        .await
-        .expect("write synthetic module");
+    ws.write_file(
+        "src/module.rs",
+        "pub fn compute_answer() -> u32 {\n    42\n}\n",
+    )
+    .await
+    .expect("write synthetic module");
 
     // Configure bare host:port URL (omitting `/v1`) to verify end-to-end `/v1` normalization
     let bare_host_url = ws
@@ -574,7 +570,9 @@ async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() 
 
     Settings::update(|s| {
         s.llama_cpp_base_url.clone_from(&bare_host_url);
-        s.claw_model = Some(ModelProvider::LlamaCpp("local-router-model.gguf".to_string()));
+        s.claw_model = Some(ModelProvider::LlamaCpp(
+            "local-router-model.gguf".to_string(),
+        ));
         s.api_keys.remove("llama.cpp");
     });
 
@@ -595,7 +593,10 @@ async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() 
         .await
         .expect("send turn 1");
 
-    let (diag1_text, diag1_trace) = pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 1 diagnosis");
+    let (diag1_text, diag1_trace) = pane
+        .wait_for_diagnosis(TIMEOUT)
+        .await
+        .expect("turn 1 diagnosis");
     assert!(diag1_text.contains("42"));
     assert!(!diag1_trace.is_empty());
     let (total_tokens_1, total_cost_1) = pane
@@ -627,8 +628,10 @@ async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() 
 
     // Turn 2 (with optional API key configured): hot-swaps and sends `Authorization: Bearer <key>`
     Settings::update(|s| {
-        s.api_keys
-            .insert("llama.cpp".to_string(), "llama-router-secret-token".to_string());
+        s.api_keys.insert(
+            "llama.cpp".to_string(),
+            "llama-router-secret-token".to_string(),
+        );
     });
     pane.advance_cursor_to_end();
     pane.send(ClawMessage::SettingsInvalidated)
@@ -640,7 +643,10 @@ async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() 
     pane.send_query("Confirm follow-up.")
         .await
         .expect("send turn 2");
-    let (diag2_text, _) = pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 2 diagnosis");
+    let (diag2_text, _) = pane
+        .wait_for_diagnosis(TIMEOUT)
+        .await
+        .expect("turn 2 diagnosis");
     assert!(diag2_text.contains("Authenticated router turn ok."));
 
     let reqs_all = ws.llm.main_requests();
@@ -651,11 +657,7 @@ async fn e2e_llamacpp_turn_with_tool_calls_zero_cost_and_optional_bearer_auth() 
     );
 
     let store = Store::new(ws.db.pool());
-    let db_sess = store
-        .get_session(pane.session_id())
-        .await
-        .unwrap()
-        .unwrap();
+    let db_sess = store.get_session(pane.session_id()).await.unwrap().unwrap();
     assert!(db_sess.total_cost_usd.abs() < 1e-12);
 
     pane.shutdown().await;

@@ -1,5 +1,5 @@
 //! Lightweight YAML frontmatter scanner, Skills v2 `manifest.toml` validator, and skill
-//! discovery shared across `boxxy-preferences`, `boxxy-claw`, `boxxy-store`, and `boxxy-cli`.
+//! discovery shared across `boxxy-settings`, `boxxy-claw`, `boxxy-store`, and `boxxy-cli`.
 
 mod manifest;
 
@@ -7,11 +7,11 @@ pub use manifest::{
     ALLOWED_SKILL_PACKAGE_FILES, MAX_SKILL_DESCRIPTION_CHARS, MAX_SKILL_LICENSE_BYTES,
     MAX_SKILL_MANIFEST_BYTES, MAX_SKILL_MD_BYTES, MAX_SKILL_NAME_CHARS,
     MAX_SKILL_PACKAGE_DESCRIPTION_CHARS, MAX_SKILL_SLUG_LEN, MAX_SKILL_TAGS,
-    MAX_SKILL_TRIGGER_CHARS, MAX_SKILL_TRIGGERS, MIN_SKILL_BODY_NON_WS_CHARS,
-    RESERVED_SKILL_SLUGS, SKILL_SCHEMA_VERSION_V2, SkillDirDiagnostic, SkillManifest,
-    SkillPackageMeta, SkillSource, VALID_SKILL_CATEGORIES, ValidatedSkillPackage,
-    diagnose_skills_dir, is_kebab_case_token, is_reserved_skill_slug, is_valid_strict_semver,
-    parse_skill_uuid_v4, skill_category_display_name, validate_skill_package_dir,
+    MAX_SKILL_TRIGGER_CHARS, MAX_SKILL_TRIGGERS, MIN_SKILL_BODY_NON_WS_CHARS, RESERVED_SKILL_SLUGS,
+    SKILL_SCHEMA_VERSION_V2, SkillDirDiagnostic, SkillManifest, SkillPackageMeta, SkillSource,
+    VALID_SKILL_CATEGORIES, ValidatedSkillPackage, diagnose_skills_dir, is_kebab_case_token,
+    is_reserved_skill_slug, is_valid_strict_semver, parse_skill_uuid_v4,
+    skill_category_display_name, validate_skill_package_dir,
 };
 
 use crate::str_utils::cmp_case_insensitive;
@@ -508,11 +508,7 @@ mod tests {
 
         // 1. Skills v2 Store package
         let store_dir = skills_dir.join("git-commit-coach");
-        write_valid_v2_skill(
-            &store_dir,
-            "550e8400-e29b-41d4-a716-446655440000",
-            "1.2.0",
-        );
+        write_valid_v2_skill(&store_dir, "550e8400-e29b-41d4-a716-446655440000", "1.2.0");
         std::fs::write(store_dir.join(".store-receipt.json"), "{}").unwrap();
 
         // 2. Bundled reserved skill
@@ -580,11 +576,7 @@ mod tests {
     fn validate_skill_package_dir_enforces_v2_schema_allowlist_and_4kib_boundary() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg_dir = tmp.path().join("git-commit-coach");
-        write_valid_v2_skill(
-            &pkg_dir,
-            "550e8400-e29b-41d4-a716-446655440000",
-            "1.0.0",
-        );
+        write_valid_v2_skill(&pkg_dir, "550e8400-e29b-41d4-a716-446655440000", "1.0.0");
         std::fs::write(pkg_dir.join("LICENSE"), "MIT License\n").unwrap();
         std::fs::write(pkg_dir.join(".store-receipt.json"), "{}").unwrap();
 
@@ -640,19 +632,30 @@ mod tests {
         let diags = diagnose_skills_dir(skills_dir);
         assert_eq!(diags.len(), 4);
 
-        let alpha = diags.iter().find(|d| d.slug == "alpha-skill" && !d.is_flat_file).unwrap();
+        let alpha = diags
+            .iter()
+            .find(|d| d.slug == "alpha-skill" && !d.is_flat_file)
+            .unwrap();
         assert!(alpha.error.is_none());
         assert_eq!(alpha.schema_version, 2);
 
         let beta = diags.iter().find(|d| d.slug == "beta-skill").unwrap();
-        assert!(beta.error.as_deref().unwrap().contains("duplicate [package].id"));
+        assert!(
+            beta.error
+                .as_deref()
+                .unwrap()
+                .contains("duplicate [package].id")
+        );
 
         let bundled_diag = diags.iter().find(|d| d.slug == "boxxy-self-dev").unwrap();
         assert!(bundled_diag.error.is_none());
         assert_eq!(bundled_diag.warnings, Vec::<String>::new());
         assert_eq!(bundled_diag.source, SkillSource::Bundled);
 
-        let shadowed = diags.iter().find(|d| d.slug == "alpha-skill" && d.is_flat_file).unwrap();
+        let shadowed = diags
+            .iter()
+            .find(|d| d.slug == "alpha-skill" && d.is_flat_file)
+            .unwrap();
         assert!(shadowed.error.is_none());
         assert!(shadowed.warnings[0].contains("shadowed by folder skill"));
     }
@@ -714,7 +717,11 @@ mod tests {
         // 1. Folder skill `<slug>/SKILL.md`
         let folder_skill = skills_dir.join("sample-folder-skill");
         std::fs::create_dir_all(&folder_skill).unwrap();
-        std::fs::write(folder_skill.join("SKILL.md"), "---\nname: Sample\n---\nBody\n").unwrap();
+        std::fs::write(
+            folder_skill.join("SKILL.md"),
+            "---\nname: Sample\n---\nBody\n",
+        )
+        .unwrap();
         remove_skill_in(skills_dir, "sample-folder-skill").unwrap();
         assert!(!folder_skill.exists());
 

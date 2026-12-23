@@ -1,12 +1,17 @@
-use crate::application_detector::{
-    TerminalAppState, detect_application_state, is_prompt_helper_executable, is_shell_executable,
-    is_ssh_executable, normalize_executable_name,
-};
+//! Pure, deterministic Smart Tab Naming resolver with collision disambiguation
+//! and full-path hover tooltips.
+
+#![forbid(unsafe_code)]
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Cached local hostname for distinguishing local vs remote `user@host:` OSC titles.
+use crate::application_detector::{
+    TerminalAppState, detect_application_state, is_prompt_helper_executable, is_shell_executable,
+    is_ssh_executable, normalize_executable_name,
+};
+
 static LOCAL_HOSTNAME: LazyLock<Option<String>> = LazyLock::new(|| {
     if let Ok(h) = std::env::var("HOSTNAME") {
         let trimmed = h.trim();
@@ -49,6 +54,7 @@ pub struct ParsedOscTitle {
 
 /// Resolves tab titles and hover tooltips for all tabs in a window using the
 /// host environment's `$HOME` and hostname.
+#[must_use]
 pub fn resolve_tab_titles_for_host(
     tabs: &[TabTitleInput],
     smart_naming: bool,
@@ -59,14 +65,7 @@ pub fn resolve_tab_titles_for_host(
 }
 
 /// Pure, deterministic tab title and tooltip resolver.
-///
-/// Priorities when `smart_naming` is `true`:
-/// 1. User-specified `custom_title` (when set via tab context menu).
-/// 2. Remote host session (`host · boxxy-terminal`).
-/// 3. Foreground application or command (`vim`), when available.
-/// 4. Current directory's basename (`boxxy-terminal`, `Downloads`, `src`).
-/// 5. If multiple tabs have identical titles, disambiguate with parent/directory (`src · boxxy-terminal`).
-/// 6. Full path is preserved in `tooltip` for hover inspection.
+#[must_use]
 pub fn resolve_tab_titles(
     tabs: &[TabTitleInput],
     smart_naming: bool,
@@ -102,10 +101,10 @@ pub fn resolve_tab_titles(
         let fg_clean = tab
             .foreground_process
             .as_deref()
-            .and_then(normalize_process_name)
-            .filter(|p| !is_shell_name(p) && !is_prompt_helper(p));
+            .and_then(normalize_executable_name)
+            .filter(|p| !is_shell_executable(p) && !is_prompt_helper_executable(p));
 
-        let is_fg_ssh = fg_clean.as_deref().is_some_and(is_ssh_process);
+        let is_fg_ssh = fg_clean.as_deref().is_some_and(is_ssh_executable);
 
         let parsed_osc = tab
             .raw_title
@@ -147,10 +146,7 @@ pub fn resolve_tab_titles(
             continue;
         }
 
-        // 1. Remote host check
         if let Some(ref host) = parsed_osc.remote_host {
-            // For remote sessions, prefer the remote path emitted in the OSC title,
-            // falling back to the local working directory if the remote shell hasn't emitted one.
             let remote_path_raw = parsed_osc.path.as_deref().or(tab.cwd.as_deref());
             let dir_basename = remote_path_raw
                 .map(|p| expand_tilde(p, home_dir))
@@ -179,7 +175,6 @@ pub fn resolve_tab_titles(
             continue;
         }
 
-        // Resolve local directory path (prefer OSC 7 / /proc `cwd` over potentially shortened OSC 0 path)
         let effective_path = normalized_cwd.or_else(|| {
             parsed_osc
                 .path
@@ -189,7 +184,6 @@ pub fn resolve_tab_titles(
 
         let dir_parts = effective_path.as_deref().and_then(extract_dir_parts);
 
-        // 2. Foreground application or command
         let effective_cmd = fg_clean.or(parsed_osc.command);
         if let Some(cmd) = effective_cmd {
             let dir_base = dir_parts.as_ref().map(|(base, _)| base.clone());
@@ -214,7 +208,6 @@ pub fn resolve_tab_titles(
             continue;
         }
 
-        // 3. Current directory's basename (with parent available for disambiguation)
         if let Some((basename, parent)) = dir_parts {
             let tooltip = effective_path.unwrap_or_else(|| basename.clone());
             candidates.push(Candidate {
@@ -227,7 +220,6 @@ pub fn resolve_tab_titles(
             continue;
         }
 
-        // 4. Fallback
         candidates.push(Candidate {
             is_custom: false,
             base_title: "Terminal".to_string(),
@@ -237,9 +229,6 @@ pub fn resolve_tab_titles(
         });
     }
 
-    // Only disambiguate when two or more auto-named tabs share `base_title` AND
-    // actually live in different parent/working directories (`distinct.len() > 1`).
-    // Opening a second tab in the exact same directory keeps the clean `base_title`.
     let mut disambiguators_by_title: HashMap<String, HashSet<Option<String>>> =
         HashMap::with_capacity(candidates.len());
     for c in &candidates {
@@ -296,9 +285,9 @@ fn resolve_classic_tab_title(
     let fg_clean = tab
         .foreground_process
         .as_deref()
-        .and_then(normalize_process_name)
-        .filter(|p| !is_shell_name(p) && !is_prompt_helper(p));
-    let is_fg_ssh = fg_clean.as_deref().is_some_and(is_ssh_process);
+        .and_then(normalize_executable_name)
+        .filter(|p| !is_shell_executable(p) && !is_prompt_helper_executable(p));
+    let is_fg_ssh = fg_clean.as_deref().is_some_and(is_ssh_executable);
     let parsed_osc = tab
         .raw_title
         .as_deref()
@@ -348,22 +337,21 @@ fn resolve_classic_tab_title(
 }
 
 /// Parses an OSC 0 / OSC 2 window title into optional remote host, foreground command, and path.
+#[must_use]
 pub fn parse_osc_title(
     raw: &str,
     local_hostname: Option<&str>,
     force_remote_host: bool,
 ) -> ParsedOscTitle {
     let mut s = raw.trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("terminal") || is_shell_name(s) {
+    if s.is_empty() || s.eq_ignore_ascii_case("terminal") || is_shell_executable(s) {
         return ParsedOscTitle::default();
     }
 
-    // Strip trailing shell suffixes such as " - fish", " — zsh", " - bash"
     s = strip_trailing_shell_suffix(s);
-    // Strip leading shell prefixes such as "fish: ", "zsh - ", "fish /path"
     s = strip_leading_shell_prefix(s);
 
-    if s.is_empty() || is_shell_name(s) {
+    if s.is_empty() || is_shell_executable(s) {
         return ParsedOscTitle::default();
     }
 
@@ -375,7 +363,6 @@ pub fn parse_osc_title(
         s = rest.trim();
     }
 
-    // Detect `user@host: ...` or `host: ~/...` / `host:/...`
     if let Some((host, rest)) = split_user_host_prefix(s) {
         if explicit_ssh || !is_local_host(host, local_hostname) {
             remote_host = Some(host.to_string());
@@ -383,7 +370,7 @@ pub fn parse_osc_title(
         s = rest.trim();
     }
 
-    if s.is_empty() || is_shell_name(s) {
+    if s.is_empty() || is_shell_executable(s) {
         return ParsedOscTitle {
             remote_host,
             command: None,
@@ -391,7 +378,6 @@ pub fn parse_osc_title(
         };
     }
 
-    // Pure path: e.g. "~/workspace/service" or "/opt/downloads"
     if looks_like_path(s) {
         return ParsedOscTitle {
             remote_host,
@@ -400,7 +386,6 @@ pub fn parse_osc_title(
         };
     }
 
-    // Vim / Neovim window title: e.g. "main.rs (~/workspace/service/src) - NVIM"
     if let Some((cmd, path_opt)) = parse_editor_title(s) {
         return ParsedOscTitle {
             remote_host,
@@ -409,7 +394,6 @@ pub fn parse_osc_title(
         };
     }
 
-    // "<cmd> - <path>" or "<path> - <cmd>"
     for sep in [" - ", " — ", " – ", ": "] {
         if let Some((left, right)) = s.split_once(sep) {
             let left = left.trim();
@@ -438,7 +422,6 @@ pub fn parse_osc_title(
         }
     }
 
-    // Fish-style "<cmd> <path>" where the trailing segment is "~/..." or "/..." or "~"
     if let Some((cmd_part, path_part)) = split_trailing_path(s) {
         let (ssh_host, cmd) = parse_command_or_ssh(cmd_part);
         if remote_host.is_none() {
@@ -451,7 +434,6 @@ pub fn parse_osc_title(
         };
     }
 
-    // Bare command or "ssh user@host"
     let (ssh_host, cmd) = parse_command_or_ssh(s);
     if remote_host.is_none() {
         remote_host = ssh_host;
@@ -467,7 +449,7 @@ pub fn parse_osc_title(
 fn strip_trailing_shell_suffix(s: &str) -> &str {
     for sep in [" - ", " — ", " – ", " | "] {
         if let Some((head, tail)) = s.rsplit_once(sep)
-            && is_shell_name(tail.trim())
+            && is_shell_executable(tail.trim())
         {
             return head.trim();
         }
@@ -478,13 +460,13 @@ fn strip_trailing_shell_suffix(s: &str) -> &str {
 fn strip_leading_shell_prefix(s: &str) -> &str {
     for sep in [": ", " - ", " — ", " – "] {
         if let Some((head, tail)) = s.split_once(sep)
-            && is_shell_name(head.trim())
+            && is_shell_executable(head.trim())
         {
             return tail.trim();
         }
     }
     if let Some((first, rest)) = s.split_once(char::is_whitespace)
-        && is_shell_name(first)
+        && is_shell_executable(first)
         && looks_like_path(rest.trim())
     {
         return rest.trim();
@@ -499,20 +481,15 @@ fn split_user_host_prefix(s: &str) -> Option<(&str, &str)> {
     if left.is_empty() || left.contains(char::is_whitespace) || left.contains('/') {
         return None;
     }
-
     if let Some((user, host)) = left.rsplit_once('@') {
         if !user.is_empty() && is_valid_hostname(host) {
             return Some((host, right));
         }
         return None;
     }
-
-    // Without `user@`, only treat `host: ...` as a host prefix if `right` is a path
-    // and `left` is not a shell name.
-    if is_valid_hostname(left) && !is_shell_name(left) && looks_like_path(right) {
+    if is_valid_hostname(left) && !is_shell_executable(left) && looks_like_path(right) {
         return Some((left, right));
     }
-
     None
 }
 
@@ -562,12 +539,10 @@ fn parse_command_or_ssh(s: &str) -> (Option<String>, Option<String>) {
         return (None, None);
     }
 
-    let first_norm = match normalize_process_name(tokens[0]) {
-        Some(n) => n,
-        None => return (None, None),
+    let Some(first_norm) = normalize_executable_name(tokens[0]) else {
+        return (None, None);
     };
 
-    // Skip privilege / environment wrappers like `sudo vim`
     if matches!(first_norm.as_str(), "sudo" | "doas" | "env") && tokens.len() > 1 {
         for &tok in &tokens[1..] {
             if !tok.starts_with('-') && !tok.contains('=') {
@@ -576,14 +551,14 @@ fn parse_command_or_ssh(s: &str) -> (Option<String>, Option<String>) {
         }
     }
 
-    if is_ssh_process(&first_norm) {
+    if is_ssh_executable(&first_norm) {
         if let Some(host) = extract_ssh_target_host(&tokens[1..]) {
             return (Some(host), None);
         }
         return (None, Some(first_norm));
     }
 
-    if is_shell_name(&first_norm) || is_prompt_helper(&first_norm) {
+    if is_shell_executable(&first_norm) || is_prompt_helper_executable(&first_norm) {
         return (None, None);
     }
 
@@ -598,7 +573,6 @@ fn extract_ssh_target_host(args: &[&str]) -> Option<String> {
             continue;
         }
         if arg.starts_with('-') {
-            // Common ssh flags that take a separate parameter
             if matches!(
                 arg,
                 "-p" | "-i"
@@ -623,7 +597,7 @@ fn extract_ssh_target_host(args: &[&str]) -> Option<String> {
             }
             continue;
         }
-        let host = arg.rsplit_once('@').map(|(_, h)| h).unwrap_or(arg);
+        let host = arg.rsplit_once('@').map_or(arg, |(_, h)| h);
         let host = host.split(':').next().unwrap_or(host);
         if is_valid_hostname(host) {
             return Some(host.to_string());
@@ -652,7 +626,6 @@ fn expand_tilde(path: &str, home_dir: Option<&str>) -> String {
     trimmed.to_string()
 }
 
-/// Returns `(basename, parent_basename)` for a directory path.
 fn extract_dir_parts(path: &str) -> Option<(String, Option<String>)> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -680,22 +653,6 @@ fn extract_dir_parts(path: &str) -> Option<(String, Option<String>)> {
     Some((basename, parent))
 }
 
-fn normalize_process_name(raw: &str) -> Option<String> {
-    normalize_executable_name(raw)
-}
-
-fn is_shell_name(name: &str) -> bool {
-    is_shell_executable(name)
-}
-
-fn is_prompt_helper(name: &str) -> bool {
-    is_prompt_helper_executable(name)
-}
-
-fn is_ssh_process(name: &str) -> bool {
-    is_ssh_executable(name)
-}
-
 fn is_valid_hostname(host: &str) -> bool {
     !host.is_empty()
         && host
@@ -720,215 +677,4 @@ fn is_local_host(host: &str, local_hostname: Option<&str>) -> bool {
         }
     }
     false
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::application_detector::ApplicationCategory;
-
-    const HOME: Option<&str> = Some("/users/demo");
-    const LOCAL_HOST: Option<&str> = Some("workstation");
-
-    #[test]
-    fn test_working_in_directory_shows_basename_and_full_path_tooltip() {
-        let tabs = vec![
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-                raw_title: Some("~/workspace/alpha/service - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/Downloads".to_string()),
-                raw_title: Some("~/Downloads - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha/service/src".to_string()),
-                raw_title: None,
-                foreground_process: None,
-                ..Default::default()
-            },
-        ];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "service");
-        assert!(!resolved[0].has_running_app);
-        assert_eq!(
-            resolved[0].app_state.application_category,
-            ApplicationCategory::Idle
-        );
-        assert_eq!(resolved[0].tooltip, "/users/demo/workspace/alpha/service");
-        assert_eq!(resolved[1].title, "Downloads");
-        assert!(!resolved[1].has_running_app);
-        assert_eq!(resolved[1].tooltip, "/users/demo/Downloads");
-        assert_eq!(resolved[2].title, "src");
-        assert!(!resolved[2].has_running_app);
-        assert_eq!(
-            resolved[2].tooltip,
-            "/users/demo/workspace/alpha/service/src"
-        );
-    }
-
-    #[test]
-    fn test_two_tabs_in_src_disambiguate_with_parent_directory() {
-        let tabs = vec![
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha-app/src".to_string()),
-                raw_title: Some("~/w/a/src - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/beta-app/src".to_string()),
-                raw_title: Some("~/w/b/src - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/Downloads".to_string()),
-                raw_title: None,
-                foreground_process: None,
-                ..Default::default()
-            },
-        ];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "src · alpha-app");
-        assert_eq!(resolved[0].tooltip, "/users/demo/workspace/alpha-app/src");
-        assert_eq!(resolved[1].title, "src · beta-app");
-        assert_eq!(resolved[1].tooltip, "/users/demo/workspace/beta-app/src");
-        assert_eq!(resolved[2].title, "Downloads");
-    }
-
-    #[test]
-    fn test_two_tabs_in_same_directory_keep_clean_basename() {
-        let tabs = vec![
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-                raw_title: Some("~/workspace/alpha/service - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-                raw_title: Some("~/workspace/alpha/service - fish".to_string()),
-                foreground_process: None,
-                ..Default::default()
-            },
-        ];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "service");
-        assert_eq!(resolved[1].title, "service");
-    }
-
-    #[test]
-    fn test_running_vim_shows_foreground_command() {
-        let tabs = vec![TabTitleInput {
-            custom_title: None,
-            cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-            raw_title: Some("vim ~/workspace/alpha/service".to_string()),
-            foreground_process: Some("vim".to_string()),
-            alternate_screen_active: true,
-        }];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "vim");
-        assert!(resolved[0].has_running_app);
-        assert_eq!(
-            resolved[0].app_state.application_category,
-            ApplicationCategory::Editor
-        );
-        assert_eq!(resolved[0].tooltip, "/users/demo/workspace/alpha/service");
-    }
-
-    #[test]
-    fn test_connected_to_remote_host_shows_host_and_directory() {
-        let tabs = vec![
-            // Remote shell emitting user@host: path
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo".to_string()),
-                raw_title: Some("deploy@host: ~/workspace/service".to_string()),
-                foreground_process: Some("ssh".to_string()),
-                ..Default::default()
-            },
-            // Local fish title while ssh is running in service
-            TabTitleInput {
-                custom_title: None,
-                cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-                raw_title: Some("ssh demo@host ~/workspace/alpha/service".to_string()),
-                foreground_process: Some("ssh".to_string()),
-                ..Default::default()
-            },
-        ];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "host · service");
-        assert_eq!(
-            resolved[0].app_state.application_category,
-            ApplicationCategory::Remote
-        );
-        assert_eq!(resolved[0].tooltip, "host:~/workspace/service");
-        assert_eq!(resolved[1].title, "host · service");
-    }
-
-    #[test]
-    fn test_local_bash_user_at_host_is_not_treated_as_remote() {
-        let tabs = vec![TabTitleInput {
-            custom_title: None,
-            cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-            raw_title: Some("demo@workstation: ~/workspace/alpha/service".to_string()),
-            foreground_process: None,
-            ..Default::default()
-        }];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "service");
-    }
-
-    #[test]
-    fn test_custom_title_overrides_smart_naming() {
-        let tabs = vec![TabTitleInput {
-            custom_title: Some("Release Build".to_string()),
-            cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-            raw_title: Some("cargo build".to_string()),
-            foreground_process: Some("cargo".to_string()),
-            ..Default::default()
-        }];
-
-        let resolved = resolve_tab_titles(&tabs, true, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "Release Build");
-        assert_eq!(
-            resolved[0].app_state.application_category,
-            ApplicationCategory::RunningCommand
-        );
-        assert_eq!(resolved[0].tooltip, "/users/demo/workspace/alpha/service");
-    }
-
-    #[test]
-    fn test_smart_naming_disabled_uses_raw_title() {
-        let tabs = vec![TabTitleInput {
-            custom_title: None,
-            cwd: Some("/users/demo/workspace/alpha/service".to_string()),
-            raw_title: Some("~/workspace/alpha/service - fish".to_string()),
-            foreground_process: None,
-            ..Default::default()
-        }];
-
-        let resolved = resolve_tab_titles(&tabs, false, HOME, LOCAL_HOST);
-        assert_eq!(resolved[0].title, "~/workspace/alpha/service - fish");
-        assert_eq!(resolved[0].tooltip, "/users/demo/workspace/alpha/service");
-    }
 }

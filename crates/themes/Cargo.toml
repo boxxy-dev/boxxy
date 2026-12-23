@@ -2,35 +2,18 @@
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Boxxy neo-brutalist theme engine (Boxxy Dark/Light, Themes v2, legacy TOML) and 889 compiled terminal ANSI palettes."
 license.workspace = true
 name = "boxxy-themes"
 
-[features]
-default = ["ui"]
-ui = [
-    "dep:gtk4",
-    "dep:libadwaita",
-    "dep:sourceview5",
-    "dep:pango",
-    "dep:gio",
-    "dep:glib",
-]
-
 [dependencies]
 boxxy-sys-utils.workspace = true
-uuid.workspace = true
 parking_lot.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
 serde = { workspace = true, features = ["derive"] }
 toml.workspace = true
-
-# Optional GTK4 / Libadwaita / SourceView UI layer
-pango = { workspace = true, optional = true }
-gtk4 = { workspace = true, optional = true }
-gio = { workspace = true, optional = true }
-libadwaita = { workspace = true, optional = true }
-sourceview5 = { workspace = true, optional = true }
-glib = { workspace = true, optional = true }
+uuid.workspace = true
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }

@@ -75,8 +75,7 @@ pub fn has_any_non_reserved_installed_skill_in(skills_dir: &Path) -> bool {
         let path = entry.path();
         if entry.file_type().is_ok_and(|ft| ft.is_dir())
             && path.join("SKILL.md").is_file()
-            && (path.join("manifest.toml").is_file()
-                || path.join(STORE_RECEIPT_FILENAME).is_file())
+            && (path.join("manifest.toml").is_file() || path.join(STORE_RECEIPT_FILENAME).is_file())
         {
             return true;
         }
@@ -135,7 +134,10 @@ fn classify_single_installed_skill(
     local: &InstalledSkillEntry,
 ) -> LocalInstallState {
     let inv = &local.inventory;
-    if inv.package_sha256.eq_ignore_ascii_case(&item.package_sha256) {
+    if inv
+        .package_sha256
+        .eq_ignore_ascii_case(&item.package_sha256)
+    {
         return LocalInstallState::Installed {
             local_slug: local.slug.clone(),
             version: local.version.clone(),
@@ -196,7 +198,10 @@ fn diff_skill_changed_aspects(
     }
 
     for name in all_names {
-        let same = match (baseline_files.get(name), item.download.file_sha256.get(name)) {
+        let same = match (
+            baseline_files.get(name),
+            item.download.file_sha256.get(name),
+        ) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => false,
         };

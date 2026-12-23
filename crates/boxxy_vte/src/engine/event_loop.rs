@@ -77,6 +77,7 @@ pub enum Msg {
     ClearScrollback,
     ResetState,
     SetVisible(bool),
+    SetOsc52(crate::engine::term::Osc52),
     CopySelection(ClipboardType),
     CopyLastCommandOutput(ClipboardType),
     Search(String, Direction, bool, bool),
@@ -361,6 +362,9 @@ where
                                         needs_render = true;
                                     }
                                 }
+                            },
+                            Ok(Msg::SetOsc52(policy)) => {
+                                self.terminal.set_osc52(policy);
                             },
                             Ok(Msg::CopySelection(clipboard_type)) => {
                                 if let Some(text) = self

@@ -12,7 +12,7 @@ workspace = true
 [features]
 default = ["runtime"]
 # Enables the live MCP client manager, transports (`rmcp`), and Rig tool bridge.
-# Config-only consumers (`boxxy-preferences`, `boxxy-cli`) disable default features
+# Config-only consumers (`boxxy-settings`, `boxxy-cli`) disable default features
 # so UI/CLI crates compile without pulling in `rmcp` or `rig`.
 runtime = [
     "dep:anyhow",

@@ -1,14 +1,15 @@
-//! Pure-Rust Vi/Copy Mode key state machine for `TerminalWidget`.
+//! Pure-Rust Vi/Copy Mode key state machine for `TerminalView`.
 //!
-//! Translates GDK key events into high-level `ViCommand`s without touching GTK
-//! widgets directly, keeping the entire modal grammar deterministic and
-//! thoroughly unit-testable.
+//! Translates `boxxy_keybindings::{KeyCode, Modifiers}` key events into
+//! high-level `ViCommand`s without touching UI widgets directly, keeping the
+//! entire modal grammar deterministic and thoroughly unit-testable.
+
+use boxxy_keybindings::{KeyCode, Modifiers};
 
 use crate::engine::index::Direction;
 use crate::engine::selection::SelectionType;
 use crate::engine::vi_actions::{ViAction, ViViewportAlign};
 use crate::engine::vi_mode::ViMotion;
-use gtk4::gdk;
 
 /// Active visual selection flavor while in Vi mode.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -91,7 +92,10 @@ enum PendingOp {
     Y,
     LeftBracket,
     RightBracket,
-    FindChar { forward: bool, till: bool },
+    FindChar {
+        forward: bool,
+        till: bool,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -101,7 +105,7 @@ struct LastFind {
     till: bool,
 }
 
-/// Stateful modal key interpreter for a single `TerminalWidget`.
+/// Stateful modal key interpreter for a single `TerminalView`.
 #[derive(Debug, Default)]
 pub struct ViController {
     active: bool,
@@ -124,18 +128,18 @@ impl ViController {
     }
 
     #[must_use]
-    pub fn is_active(&self) -> bool {
+    pub const fn is_active(&self) -> bool {
         self.active
     }
 
     #[must_use]
-    pub fn is_visual(&self) -> bool {
+    pub const fn is_visual(&self) -> bool {
         self.active && self.visual.is_some()
     }
 
     /// Returns `true` when the next keypress is a literal target character for `f`/`F`/`t`/`T`.
     #[must_use]
-    pub fn is_awaiting_find_char(&self) -> bool {
+    pub const fn is_awaiting_find_char(&self) -> bool {
         matches!(self.pending, PendingOp::FindChar { .. })
     }
 
@@ -212,17 +216,20 @@ impl ViController {
     }
 
     /// Process a single key press while Vi mode is active.
-    pub fn handle_key(&mut self, key: gdk::Key, modifier: gdk::ModifierType) -> ViCommand {
+    ///
+    /// For character keys, `KeyCode::Char(c)` should carry the resolved
+    /// (shift-applied) Unicode character (e.g., `'G'`, `'V'`, `'?'`, `'{'`).
+    pub fn handle_key(&mut self, key: KeyCode, modifier: Modifiers) -> ViCommand {
         if !self.active {
             return ViCommand::None;
         }
 
-        let ctrl = modifier.contains(gdk::ModifierType::CONTROL_MASK);
-        let alt = modifier.contains(gdk::ModifierType::ALT_MASK);
-        let super_key = modifier.contains(gdk::ModifierType::SUPER_MASK);
+        let ctrl = modifier.contains(Modifiers::CTRL);
+        let alt = modifier.contains(Modifiers::ALT);
+        let super_key = modifier.contains(Modifiers::SUPER);
 
         // Escape always unwinds one layer: pending -> visual -> exit Vi mode.
-        if key == gdk::Key::Escape && !ctrl && !alt && !super_key {
+        if key == KeyCode::Escape && !ctrl && !alt && !super_key {
             if self.pending != PendingOp::None || self.count.is_some() {
                 self.clear_pending();
                 return ViCommand::None;
@@ -248,7 +255,12 @@ impl ViController {
             PendingOp::FindChar { forward, till } => {
                 self.pending = PendingOp::None;
                 let count = self.take_count();
-                if let Some(ch) = key.to_unicode().filter(|c| !c.is_control()) {
+                let target_char = match key {
+                    KeyCode::Char(c) if !c.is_control() => Some(c),
+                    KeyCode::Space => Some(' '),
+                    _ => None,
+                };
+                if let Some(ch) = target_char {
                     self.last_find = Some(LastFind { ch, forward, till });
                     return ViCommand::Engine(ViAction::FindChar {
                         ch,
@@ -264,17 +276,17 @@ impl ViController {
                 let explicit_count = self.count.take();
                 let count = explicit_count.unwrap_or(1) as usize;
                 return match key {
-                    gdk::Key::g => match explicit_count {
+                    KeyCode::Char('g') => match explicit_count {
                         Some(line) => ViCommand::Engine(ViAction::GotoLine(line as usize)),
                         None => ViCommand::Engine(ViAction::GotoTop),
                     },
-                    gdk::Key::e => {
+                    KeyCode::Char('e') => {
                         ViCommand::Engine(ViAction::Motion(ViMotion::SemanticLeftEnd, count))
                     }
-                    gdk::Key::E => {
+                    KeyCode::Char('E') => {
                         ViCommand::Engine(ViAction::Motion(ViMotion::WordLeftEnd, count))
                     }
-                    gdk::Key::x => ViCommand::OpenLink,
+                    KeyCode::Char('x') => ViCommand::OpenLink,
                     _ => ViCommand::None,
                 };
             }
@@ -282,16 +294,22 @@ impl ViController {
                 self.pending = PendingOp::None;
                 self.count = None;
                 return match key {
-                    gdk::Key::z => ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Center)),
-                    gdk::Key::t => ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Top)),
-                    gdk::Key::b => ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Bottom)),
+                    KeyCode::Char('z') => {
+                        ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Center))
+                    }
+                    KeyCode::Char('t') => {
+                        ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Top))
+                    }
+                    KeyCode::Char('b') => {
+                        ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Bottom))
+                    }
                     _ => ViCommand::None,
                 };
             }
             PendingOp::Y => {
                 self.pending = PendingOp::None;
                 self.count = None;
-                if key == gdk::Key::y {
+                if key == KeyCode::Char('y') {
                     self.active = false;
                     self.visual = None;
                     return ViCommand::Engine(ViAction::YankLine);
@@ -301,7 +319,7 @@ impl ViController {
             PendingOp::LeftBracket => {
                 self.pending = PendingOp::None;
                 let count = self.take_count();
-                if key == gdk::Key::bracketleft {
+                if key == KeyCode::Char('[') {
                     return ViCommand::Engine(ViAction::JumpPrompt(Direction::Left, count));
                 }
                 return ViCommand::None;
@@ -309,7 +327,7 @@ impl ViController {
             PendingOp::RightBracket => {
                 self.pending = PendingOp::None;
                 let count = self.take_count();
-                if key == gdk::Key::bracketright {
+                if key == KeyCode::Char(']') {
                     return ViCommand::Engine(ViAction::JumpPrompt(Direction::Right, count));
                 }
                 return ViCommand::None;
@@ -318,7 +336,8 @@ impl ViController {
         }
 
         // Numeric count prefix (`1`..`9`, or `0` once a count is already in progress).
-        if let Some(digit) = key.to_unicode().and_then(|c| c.to_digit(10))
+        if let KeyCode::Char(c) = key
+            && let Some(digit) = c.to_digit(10)
             && (digit > 0 || self.count.is_some())
         {
             let next = self
@@ -333,108 +352,108 @@ impl ViController {
 
         match key {
             // ── Exit ─────────────────────────────────────────────────────────
-            gdk::Key::q | gdk::Key::i => ViCommand::Engine(self.exit()),
+            KeyCode::Char('q' | 'i') => ViCommand::Engine(self.exit()),
 
             // ── Basic directional motions ────────────────────────────────────
-            gdk::Key::h | gdk::Key::Left | gdk::Key::KP_Left | gdk::Key::BackSpace => {
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::KpLeft | KeyCode::BackSpace => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::Left, n))
             }
-            gdk::Key::j | gdk::Key::Down | gdk::Key::KP_Down => {
+            KeyCode::Char('j') | KeyCode::Down | KeyCode::KpDown => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::Down, n))
             }
-            gdk::Key::k | gdk::Key::Up | gdk::Key::KP_Up => {
+            KeyCode::Char('k') | KeyCode::Up | KeyCode::KpUp => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::Up, n))
             }
-            gdk::Key::l | gdk::Key::Right | gdk::Key::KP_Right | gdk::Key::space => {
+            KeyCode::Char('l' | ' ') | KeyCode::Right | KeyCode::KpRight | KeyCode::Space => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::Right, n))
             }
 
             // ── Line & viewport motions ──────────────────────────────────────
-            gdk::Key::_0 | gdk::Key::Home | gdk::Key::KP_Home => {
+            KeyCode::Char('0') | KeyCode::Home | KeyCode::KpHome => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::First, 1))
             }
-            gdk::Key::asciicircum | gdk::Key::underscore => {
+            KeyCode::Char('^' | '_') => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::FirstOccupied, 1))
             }
-            gdk::Key::dollar | gdk::Key::End | gdk::Key::KP_End => {
+            KeyCode::Char('$') | KeyCode::End | KeyCode::KpEnd => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::Last, 1))
             }
-            gdk::Key::H => {
+            KeyCode::Char('H') => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::High, 1))
             }
-            gdk::Key::M => {
+            KeyCode::Char('M') => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::Middle, 1))
             }
-            gdk::Key::L => {
+            KeyCode::Char('L') => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::Low, 1))
             }
 
             // ── Word & semantic motions ──────────────────────────────────────
-            gdk::Key::w => {
+            KeyCode::Char('w') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::SemanticRight, n))
             }
-            gdk::Key::b => {
+            KeyCode::Char('b') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::SemanticLeft, n))
             }
-            gdk::Key::e => {
+            KeyCode::Char('e') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::SemanticRightEnd, n))
             }
-            gdk::Key::W => {
+            KeyCode::Char('W') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::WordRight, n))
             }
-            gdk::Key::B => {
+            KeyCode::Char('B') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::WordLeft, n))
             }
-            gdk::Key::E => {
+            KeyCode::Char('E') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::WordRightEnd, n))
             }
 
             // ── Bracket & paragraph motions ──────────────────────────────────
-            gdk::Key::percent => {
+            KeyCode::Char('%') => {
                 self.count = None;
                 ViCommand::Engine(ViAction::Motion(ViMotion::Bracket, 1))
             }
-            gdk::Key::braceleft => {
+            KeyCode::Char('{') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::ParagraphUp, n))
             }
-            gdk::Key::braceright => {
+            KeyCode::Char('}') => {
                 let n = self.take_count();
                 ViCommand::Engine(ViAction::Motion(ViMotion::ParagraphDown, n))
             }
 
             // ── Top / Bottom / Page ──────────────────────────────────────────
-            gdk::Key::G => {
+            KeyCode::Char('G') => {
                 if let Some(line) = self.count.take() {
                     ViCommand::Engine(ViAction::GotoLine(line as usize))
                 } else {
                     ViCommand::Engine(ViAction::GotoBottom)
                 }
             }
-            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => {
+            KeyCode::PageUp | KeyCode::KpPageUp => {
                 let n = self.take_count() as i32;
                 ViCommand::Engine(ViAction::ScrollPage {
                     numerator: n,
                     denominator: 1,
                 })
             }
-            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => {
+            KeyCode::PageDown | KeyCode::KpPageDown => {
                 let n = self.take_count() as i32;
                 ViCommand::Engine(ViAction::ScrollPage {
                     numerator: -n,
@@ -443,53 +462,53 @@ impl ViController {
             }
 
             // ── Multi-key prefixes ───────────────────────────────────────────
-            gdk::Key::g => {
+            KeyCode::Char('g') => {
                 self.pending = PendingOp::G;
                 ViCommand::None
             }
-            gdk::Key::z => {
+            KeyCode::Char('z') => {
                 self.pending = PendingOp::Z;
                 ViCommand::None
             }
-            gdk::Key::bracketleft => {
+            KeyCode::Char('[') => {
                 self.pending = PendingOp::LeftBracket;
                 ViCommand::None
             }
-            gdk::Key::bracketright => {
+            KeyCode::Char(']') => {
                 self.pending = PendingOp::RightBracket;
                 ViCommand::None
             }
 
             // ── Inline character find (f/F/t/T + ;/,) ────────────────────────
-            gdk::Key::f => {
+            KeyCode::Char('f') => {
                 self.pending = PendingOp::FindChar {
                     forward: true,
                     till: false,
                 };
                 ViCommand::None
             }
-            gdk::Key::F => {
+            KeyCode::Char('F') => {
                 self.pending = PendingOp::FindChar {
                     forward: false,
                     till: false,
                 };
                 ViCommand::None
             }
-            gdk::Key::t => {
+            KeyCode::Char('t') => {
                 self.pending = PendingOp::FindChar {
                     forward: true,
                     till: true,
                 };
                 ViCommand::None
             }
-            gdk::Key::T => {
+            KeyCode::Char('T') => {
                 self.pending = PendingOp::FindChar {
                     forward: false,
                     till: true,
                 };
                 ViCommand::None
             }
-            gdk::Key::semicolon => {
+            KeyCode::Char(';') => {
                 let n = self.take_count();
                 if let Some(last) = self.last_find {
                     ViCommand::Engine(ViAction::FindChar {
@@ -502,7 +521,7 @@ impl ViController {
                     ViCommand::None
                 }
             }
-            gdk::Key::comma => {
+            KeyCode::Char(',') => {
                 let n = self.take_count();
                 if let Some(last) = self.last_find {
                     ViCommand::Engine(ViAction::FindChar {
@@ -517,15 +536,15 @@ impl ViController {
             }
 
             // ── Visual selection & yank ──────────────────────────────────────
-            gdk::Key::v => {
+            KeyCode::Char('v') => {
                 self.count = None;
                 self.toggle_visual(ViVisualKind::Char)
             }
-            gdk::Key::V => {
+            KeyCode::Char('V') => {
                 self.count = None;
                 self.toggle_visual(ViVisualKind::Line)
             }
-            gdk::Key::o | gdk::Key::O => {
+            KeyCode::Char('o' | 'O') => {
                 self.count = None;
                 if self.visual.is_some() {
                     ViCommand::Engine(ViAction::SwapSelectionAnchor)
@@ -533,7 +552,7 @@ impl ViController {
                     ViCommand::None
                 }
             }
-            gdk::Key::y => {
+            KeyCode::Char('y') => {
                 self.count = None;
                 if self.visual.is_some() {
                     self.active = false;
@@ -544,7 +563,7 @@ impl ViController {
                     ViCommand::None
                 }
             }
-            gdk::Key::Y => {
+            KeyCode::Char('Y') => {
                 self.count = None;
                 self.active = false;
                 self.visual = None;
@@ -552,45 +571,45 @@ impl ViController {
             }
 
             // ── Search (/ ? n N * #) ─────────────────────────────────────────
-            gdk::Key::slash => {
+            KeyCode::Char('/') => {
                 self.count = None;
                 self.last_search_forward = true;
                 ViCommand::StartSearch { forward: true }
             }
-            gdk::Key::question => {
+            KeyCode::Char('?') => {
                 self.count = None;
                 self.last_search_forward = false;
                 ViCommand::StartSearch { forward: false }
             }
-            gdk::Key::n => {
+            KeyCode::Char('n') => {
                 self.count = None;
                 ViCommand::SearchNext {
                     forward: self.last_search_forward,
                 }
             }
-            gdk::Key::N => {
+            KeyCode::Char('N') => {
                 self.count = None;
                 ViCommand::SearchNext {
                     forward: !self.last_search_forward,
                 }
             }
-            gdk::Key::asterisk => {
+            KeyCode::Char('*') => {
                 self.count = None;
                 self.last_search_forward = true;
                 ViCommand::SearchWord { forward: true }
             }
-            gdk::Key::numbersign => {
+            KeyCode::Char('#') => {
                 self.count = None;
                 self.last_search_forward = false;
                 ViCommand::SearchWord { forward: false }
             }
 
             // ── Open link & Boxxy Ask-Claw ───────────────────────────────────
-            gdk::Key::Return | gdk::Key::KP_Enter => {
+            KeyCode::Return | KeyCode::KpEnter => {
                 self.count = None;
                 ViCommand::OpenLink
             }
-            gdk::Key::a => {
+            KeyCode::Char('a') => {
                 self.count = None;
                 ViCommand::AskClaw
             }
@@ -602,15 +621,14 @@ impl ViController {
         }
     }
 
-    fn handle_ctrl_key(&mut self, key: gdk::Key) -> ViCommand {
-        let lower = key.to_lower();
-        match lower {
-            gdk::Key::c => ViCommand::Engine(self.exit()),
-            gdk::Key::v => {
+    fn handle_ctrl_key(&mut self, key: KeyCode) -> ViCommand {
+        match key.to_lower() {
+            KeyCode::Char('c') => ViCommand::Engine(self.exit()),
+            KeyCode::Char('v') => {
                 self.clear_pending();
                 self.toggle_visual(ViVisualKind::Block)
             }
-            gdk::Key::d => {
+            KeyCode::Char('d') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::ScrollPage {
@@ -618,7 +636,7 @@ impl ViController {
                     denominator: 2,
                 })
             }
-            gdk::Key::u => {
+            KeyCode::Char('u') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::ScrollPage {
@@ -626,7 +644,7 @@ impl ViController {
                     denominator: 2,
                 })
             }
-            gdk::Key::f => {
+            KeyCode::Char('f') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::ScrollPage {
@@ -634,7 +652,7 @@ impl ViController {
                     denominator: 1,
                 })
             }
-            gdk::Key::b => {
+            KeyCode::Char('b') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::ScrollPage {
@@ -642,12 +660,12 @@ impl ViController {
                     denominator: 1,
                 })
             }
-            gdk::Key::e => {
+            KeyCode::Char('e') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::Scroll(-n))
             }
-            gdk::Key::y => {
+            KeyCode::Char('y') => {
                 let n = self.take_count() as i32;
                 self.pending = PendingOp::None;
                 ViCommand::Engine(ViAction::Scroll(n))
@@ -670,8 +688,8 @@ impl ViController {
 mod tests {
     use super::*;
 
-    const NONE: gdk::ModifierType = gdk::ModifierType::empty();
-    const CTRL: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK;
+    const NONE: Modifiers = Modifiers::empty();
+    const CTRL: Modifiers = Modifiers::CTRL;
 
     #[test]
     fn count_prefix_and_basic_motions() {
@@ -679,19 +697,19 @@ mod tests {
         assert_eq!(vc.toggle(), ViAction::Toggle);
         assert!(vc.is_active());
 
-        assert_eq!(vc.handle_key(gdk::Key::_1, NONE), ViCommand::None);
-        assert_eq!(vc.handle_key(gdk::Key::_2, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('1'), NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('2'), NONE), ViCommand::None);
         assert_eq!(vc.status().display_label(), "VI NORMAL · 12");
 
         assert_eq!(
-            vc.handle_key(gdk::Key::j, NONE),
+            vc.handle_key(KeyCode::Char('j'), NONE),
             ViCommand::Engine(ViAction::Motion(ViMotion::Down, 12))
         );
         assert_eq!(vc.status().display_label(), "VI NORMAL");
 
         // Bare 0 moves to start of line, not count 0.
         assert_eq!(
-            vc.handle_key(gdk::Key::_0, NONE),
+            vc.handle_key(KeyCode::Char('0'), NONE),
             ViCommand::Engine(ViAction::Motion(ViMotion::First, 1))
         );
     }
@@ -703,24 +721,24 @@ mod tests {
 
         // Enter visual mode
         assert_eq!(
-            vc.handle_key(gdk::Key::v, NONE),
+            vc.handle_key(KeyCode::Char('v'), NONE),
             ViCommand::Engine(ViAction::ToggleSelection(SelectionType::Simple))
         );
         assert!(vc.is_visual());
         assert_eq!(vc.status().display_label(), "VI VISUAL");
 
         // Start a prefix inside visual mode
-        assert_eq!(vc.handle_key(gdk::Key::g, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('g'), NONE), ViCommand::None);
         assert_eq!(vc.status().display_label(), "VI VISUAL · g");
 
         // First Esc cancels pending prefix
-        assert_eq!(vc.handle_key(gdk::Key::Escape, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Escape, NONE), ViCommand::None);
         assert!(vc.is_visual());
         assert_eq!(vc.status().display_label(), "VI VISUAL");
 
         // Second Esc clears visual selection, stays in Vi Normal
         assert_eq!(
-            vc.handle_key(gdk::Key::Escape, NONE),
+            vc.handle_key(KeyCode::Escape, NONE),
             ViCommand::Engine(ViAction::ClearSelection)
         );
         assert!(vc.is_active());
@@ -728,7 +746,7 @@ mod tests {
 
         // Third Esc exits Vi mode
         assert_eq!(
-            vc.handle_key(gdk::Key::Escape, NONE),
+            vc.handle_key(KeyCode::Escape, NONE),
             ViCommand::Engine(ViAction::Exit)
         );
         assert!(!vc.is_active());
@@ -740,43 +758,43 @@ mod tests {
         vc.toggle();
 
         // gg -> GotoTop, 5gg -> GotoLine(5)
-        assert_eq!(vc.handle_key(gdk::Key::g, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('g'), NONE), ViCommand::None);
         assert_eq!(
-            vc.handle_key(gdk::Key::g, NONE),
+            vc.handle_key(KeyCode::Char('g'), NONE),
             ViCommand::Engine(ViAction::GotoTop)
         );
-        vc.handle_key(gdk::Key::_5, NONE);
-        vc.handle_key(gdk::Key::g, NONE);
+        vc.handle_key(KeyCode::Char('5'), NONE);
+        vc.handle_key(KeyCode::Char('g'), NONE);
         assert_eq!(
-            vc.handle_key(gdk::Key::g, NONE),
+            vc.handle_key(KeyCode::Char('g'), NONE),
             ViCommand::Engine(ViAction::GotoLine(5))
         );
 
         // zz -> AlignViewport(Center)
-        assert_eq!(vc.handle_key(gdk::Key::z, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('z'), NONE), ViCommand::None);
         assert_eq!(
-            vc.handle_key(gdk::Key::z, NONE),
+            vc.handle_key(KeyCode::Char('z'), NONE),
             ViCommand::Engine(ViAction::AlignViewport(ViViewportAlign::Center))
         );
 
         // [[ -> JumpPrompt(Left, 1), 3]] -> JumpPrompt(Right, 3)
-        assert_eq!(vc.handle_key(gdk::Key::bracketleft, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('['), NONE), ViCommand::None);
         assert_eq!(
-            vc.handle_key(gdk::Key::bracketleft, NONE),
+            vc.handle_key(KeyCode::Char('['), NONE),
             ViCommand::Engine(ViAction::JumpPrompt(Direction::Left, 1))
         );
-        vc.handle_key(gdk::Key::_3, NONE);
-        vc.handle_key(gdk::Key::bracketright, NONE);
+        vc.handle_key(KeyCode::Char('3'), NONE);
+        vc.handle_key(KeyCode::Char(']'), NONE);
         assert_eq!(
-            vc.handle_key(gdk::Key::bracketright, NONE),
+            vc.handle_key(KeyCode::Char(']'), NONE),
             ViCommand::Engine(ViAction::JumpPrompt(Direction::Right, 3))
         );
 
         // 2fa -> FindChar('a', forward=true, till=false, count=2)
-        vc.handle_key(gdk::Key::_2, NONE);
-        vc.handle_key(gdk::Key::f, NONE);
+        vc.handle_key(KeyCode::Char('2'), NONE);
+        vc.handle_key(KeyCode::Char('f'), NONE);
         assert_eq!(
-            vc.handle_key(gdk::Key::a, NONE),
+            vc.handle_key(KeyCode::Char('a'), NONE),
             ViCommand::Engine(ViAction::FindChar {
                 ch: 'a',
                 forward: true,
@@ -787,7 +805,7 @@ mod tests {
 
         // ; repeats forward, , repeats backward
         assert_eq!(
-            vc.handle_key(gdk::Key::semicolon, NONE),
+            vc.handle_key(KeyCode::Char(';'), NONE),
             ViCommand::Engine(ViAction::FindChar {
                 ch: 'a',
                 forward: true,
@@ -796,7 +814,7 @@ mod tests {
             })
         );
         assert_eq!(
-            vc.handle_key(gdk::Key::comma, NONE),
+            vc.handle_key(KeyCode::Char(','), NONE),
             ViCommand::Engine(ViAction::FindChar {
                 ch: 'a',
                 forward: false,
@@ -812,13 +830,13 @@ mod tests {
         vc.toggle();
 
         assert_eq!(
-            vc.handle_key(gdk::Key::v, CTRL),
+            vc.handle_key(KeyCode::Char('v'), CTRL),
             ViCommand::Engine(ViAction::ToggleSelection(SelectionType::Block))
         );
         assert_eq!(vc.status().display_label(), "VI BLOCK");
 
         assert_eq!(
-            vc.handle_key(gdk::Key::y, NONE),
+            vc.handle_key(KeyCode::Char('y'), NONE),
             ViCommand::Engine(ViAction::Yank { exit_after: true })
         );
         assert!(!vc.is_active());
@@ -829,9 +847,9 @@ mod tests {
         let mut vc = ViController::new();
         vc.toggle();
 
-        assert_eq!(vc.handle_key(gdk::Key::y, NONE), ViCommand::None);
+        assert_eq!(vc.handle_key(KeyCode::Char('y'), NONE), ViCommand::None);
         assert_eq!(
-            vc.handle_key(gdk::Key::y, NONE),
+            vc.handle_key(KeyCode::Char('y'), NONE),
             ViCommand::Engine(ViAction::YankLine)
         );
         assert!(!vc.is_active());

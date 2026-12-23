@@ -440,9 +440,7 @@ impl<T: EventListener> Term<T> {
                     style.blinking.into()
                 }
                 NamedPrivateMode::ShowCursor => self.mode.contains(TermMode::SHOW_CURSOR).into(),
-                NamedPrivateMode::BackarrowKey => {
-                    self.mode.contains(TermMode::BACKARROW_BS).into()
-                }
+                NamedPrivateMode::BackarrowKey => self.mode.contains(TermMode::BACKARROW_BS).into(),
                 NamedPrivateMode::ReportMouseClicks => {
                     self.mode.contains(TermMode::MOUSE_REPORT_CLICK).into()
                 }
@@ -469,9 +467,7 @@ impl<T: EventListener> Term<T> {
                 NamedPrivateMode::BracketedPaste => {
                     self.mode.contains(TermMode::BRACKETED_PASTE).into()
                 }
-                NamedPrivateMode::SyncUpdate => {
-                    self.mode.contains(TermMode::SYNC_UPDATE).into()
-                }
+                NamedPrivateMode::SyncUpdate => self.mode.contains(TermMode::SYNC_UPDATE).into(),
                 NamedPrivateMode::ColumnMode => ModeState::NotSupported,
                 NamedPrivateMode::GraphemeClustering => {
                     self.mode.contains(TermMode::GRAPHEME_CLUSTERING).into()

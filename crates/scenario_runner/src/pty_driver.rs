@@ -68,7 +68,10 @@ impl PtyShellSession {
 
         let mut argv = vec!["/bin/bash".to_string()];
         let mut env_vars = vec![
-            ("HOME".to_string(), synthetic_home.to_string_lossy().into_owned()),
+            (
+                "HOME".to_string(),
+                synthetic_home.to_string_lossy().into_owned(),
+            ),
             ("TERM".to_string(), "xterm-256color".to_string()),
             (
                 "PATH".to_string(),
@@ -358,11 +361,13 @@ fn spawn_ui_reader(
             let Ok(mut guard) = async_fd.readable().await else {
                 break;
             };
-            let result = guard.try_io(|inner| loop {
-                match nix::unistd::read(inner.get_ref(), &mut buf) {
-                    Ok(n) => return Ok(n),
-                    Err(Errno::EINTR) => {}
-                    Err(err) => return Err(std::io::Error::from(err)),
+            let result = guard.try_io(|inner| {
+                loop {
+                    match nix::unistd::read(inner.get_ref(), &mut buf) {
+                        Ok(n) => return Ok(n),
+                        Err(Errno::EINTR) => {}
+                        Err(err) => return Err(std::io::Error::from(err)),
+                    }
                 }
             });
 

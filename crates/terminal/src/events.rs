@@ -1,3 +1,9 @@
+//! Shared terminal and pane event types routed between panes, tabs, and windows.
+
+#![forbid(unsafe_code)]
+
+use crate::split_tree::Direction;
+
 #[derive(Debug, Clone)]
 pub struct TerminalInit {
     pub id: String,
@@ -14,16 +20,16 @@ pub struct TerminalEvent {
     pub kind: TerminalEventKind,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalProposal {
     None,
     Command(String),
-    Bookmark(String, String, Vec<String>), // filename, script, placeholders
-    FileWrite(String, String),             // The path and content of the file
-    FileDelete(String),                    // path
-    KillProcess(u32, String),              // pid, name
+    Bookmark(String, String, Vec<String>),
+    FileWrite(String, String),
+    FileDelete(String),
+    KillProcess(u32, String),
     GetClipboard,
-    SetClipboard(String), // text
+    SetClipboard(String),
 }
 
 #[derive(Debug, Clone)]
@@ -45,7 +51,7 @@ pub enum TerminalEventKind {
     Notification(String),
     DaemonNotification(Box<boxxy_claw_protocol::DaemonNotification>),
     RestoreDetached(u32, String),
-    DetachedSessionsChanged(Vec<crate::DetachedSessionInfo>),
+    DetachedSessionsChanged(Vec<boxxy_agent::ipc::pty::DetachedSessionInfo>),
     SpawnCharacter(String, String),
     ContinueCharacterSession {
         holder_id: String,
@@ -57,7 +63,7 @@ pub enum TerminalEventKind {
     MovePaneToSplit {
         source_pane_id: String,
         target_pane_id: String,
-        direction: crate::Direction,
+        direction: Direction,
     },
     ZoomIn,
     ZoomOut,
@@ -90,14 +96,14 @@ pub enum PaneOutput {
     FocusClawSidebar(String),
     OpenModelSelection(String, Option<String>),
     RequestFocus(String),
-    ForegroundProcessChanged(String, String), // id, process_name
-    AltScreenChanged(String, bool),           // id, is_alt_screen
-    Notification(String, String),             // id, message
-    ClawStateChanged(String, bool, bool),     // id, is_active, is_proactive
+    ForegroundProcessChanged(String, String),
+    AltScreenChanged(String, bool),
+    Notification(String, String),
+    ClawStateChanged(String, bool, bool),
     MovePaneToSplit {
         source_pane_id: String,
         target_pane_id: String,
-        direction: crate::Direction,
+        direction: Direction,
     },
     ZoomIn,
     ZoomOut,

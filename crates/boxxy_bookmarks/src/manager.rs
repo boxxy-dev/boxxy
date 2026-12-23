@@ -1,9 +1,13 @@
-use crate::{Bookmark, ScriptLanguage};
-use parking_lot::RwLock;
+//! Persistent `bookmarks.json` + per-script file store with in-memory script cache
+//! and `BOOKMARKS_EVENT_BUS` notifications.
+
+use crate::{Bookmark, BookmarkEntry, ScriptLanguage};
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use tokio::sync::broadcast;
 pub use tokio::sync::broadcast::error::RecvError as BroadcastRecvError;
@@ -23,6 +27,9 @@ pub static BOOKMARKS_EVENT_BUS: LazyLock<broadcast::Sender<BookmarkEvent>> = Laz
     tx
 });
 
+/// Held for a whole change, so that two changes at once cannot undo each other.
+static CHANGING: Mutex<()> = Mutex::new(());
+
 static BOOKMARKS_CACHE: OnceLock<RwLock<BookmarksData>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -30,9 +37,42 @@ struct BookmarksData {
     pub bookmarks: Vec<Bookmark>,
     pub order: Vec<Uuid>,
     /// In-memory cache of filename -> script contents to avoid synchronous disk
-    /// reads on the GTK main thread during ListView scrolling and sidebar binds.
+    /// reads on the UI thread during virtualized scrolling and sidebar rendering.
     #[serde(skip)]
     pub scripts: HashMap<String, String>,
+}
+
+impl BookmarksData {
+    fn index_of(&self, id: Uuid) -> io::Result<usize> {
+        let found = self.bookmarks.iter().position(|b| b.id == id);
+        found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "This bookmark is gone"))
+    }
+}
+
+/// Writes next to `path` and swaps the file in, so a failed write leaves the old one whole.
+fn replace_file(path: &Path, content: &str) -> io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".tmp");
+    let partial = PathBuf::from(partial);
+    fs::write(&partial, content)
+        .and_then(|()| fs::rename(&partial, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&partial);
+        })
+}
+
+/// The extension of a script's name, with its dot.
+fn script_extension(name: &str) -> Option<&str> {
+    let ext = &name[name.rfind(['.', ','])?..];
+    matches!(&ext[1..], "sh" | "py" | "js" | "rb").then_some(ext)
+}
+
+/// `name` with the extension of its old file, unless it brings its own.
+pub(crate) fn keep_extension(name: &str, old_filename: &str) -> String {
+    match (script_extension(name), script_extension(old_filename)) {
+        (None, Some(kept)) => format!("{}{kept}", name.trim()),
+        _ => name.to_string(),
+    }
 }
 
 pub struct BookmarksManager;
@@ -64,6 +104,27 @@ impl BookmarksManager {
         Some(runs_dir)
     }
 
+    /// Saves a filled-in script as a new executable file and returns its path. Blocks on the disk.
+    pub fn write_run(filename: &str, script: &str) -> io::Result<PathBuf> {
+        let dir = Self::get_runs_dir().ok_or(io::ErrorKind::NotFound)?;
+        let name = Path::new(filename)
+            .file_name()
+            .map_or_else(|| "script".into(), |n| n.to_string_lossy());
+        let (stem, ext) = match name.rfind('.') {
+            Some(dot) => name.split_at(dot),
+            None => (&*name, ""),
+        };
+        let id = Uuid::new_v4().simple().to_string();
+        let path = dir.join(format!("{stem}-{}{ext}", &id[..6]));
+        fs::write(&path, script)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(path)
+    }
+
     pub fn clean_runs_dir() {
         if let Some(runs_dir) = Self::get_runs_dir() {
             let _ = fs::remove_dir_all(&runs_dir);
@@ -80,12 +141,10 @@ impl BookmarksManager {
             data = d;
         }
 
-        // Sync order with bookmarks if needed
         if data.order.len() != data.bookmarks.len() {
             data.order = data.bookmarks.iter().map(|b| b.id).collect();
         }
 
-        // Migration & In-Memory Cache Hydration
         let mut migrated = false;
         let existing_bookmarks = data.bookmarks.clone();
         for bm in &mut data.bookmarks {
@@ -127,6 +186,12 @@ impl BookmarksManager {
         let _ = BOOKMARKS_CACHE.get_or_init(|| RwLock::new(Self::load_from_disk()));
     }
 
+    /// Reads everything from the disk again and tells the listeners. Blocks on the disk.
+    pub fn reload() {
+        *Self::cache().write() = Self::load_from_disk();
+        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Reloaded);
+    }
+
     fn cache() -> &'static RwLock<BookmarksData> {
         BOOKMARKS_CACHE.get_or_init(|| RwLock::new(Self::load_from_disk()))
     }
@@ -135,14 +200,28 @@ impl BookmarksManager {
         Self::cache().read().clone()
     }
 
-    fn save_data(data: &BookmarksData) {
-        *Self::cache().write() = data.clone();
+    /// Writes the index, then shows the change to readers. A failed write changes nothing.
+    fn save_data(data: BookmarksData) -> io::Result<()> {
+        let path = Self::get_index_path().ok_or(io::ErrorKind::NotFound)?;
+        replace_file(&path, &serde_json::to_string_pretty(&data)?)?;
+        *Self::cache().write() = data;
+        Ok(())
+    }
 
-        if let Some(path) = Self::get_index_path()
-            && let Ok(content) = serde_json::to_string_pretty(data)
-        {
-            let _ = fs::write(path, content);
-        }
+    fn script_path(filename: &str) -> io::Result<PathBuf> {
+        Self::get_script_path(filename).ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    /// Every bookmark in order with its script. Reads scripts that are not cached from the disk.
+    #[must_use]
+    pub fn entries() -> Vec<BookmarkEntry> {
+        Self::list()
+            .into_iter()
+            .map(|bookmark| {
+                let script = Self::get_script(&bookmark.filename);
+                BookmarkEntry::from_bookmark(bookmark, script)
+            })
+            .collect()
     }
 
     #[must_use]
@@ -170,91 +249,136 @@ impl BookmarksManager {
         Self::cache().read().bookmarks.len()
     }
 
-    pub fn add(name: String, script: String) -> Bookmark {
+    pub fn add(name: String, script: String) -> io::Result<Bookmark> {
+        let _changing = CHANGING.lock();
         let mut data = Self::get_data();
         let filename = Self::generate_unique_filename_in(&data.bookmarks, &name, &script, None);
-
-        if let Some(path) = Self::get_script_path(&filename) {
-            let _ = fs::write(path, &script);
-        }
+        let path = Self::script_path(&filename)?;
+        replace_file(&path, &script)?;
 
         data.scripts.insert(filename.clone(), script.clone());
-
         let mut bookmark = Bookmark::new(name, String::new(), filename);
         data.bookmarks.push(bookmark.clone());
         data.order.push(bookmark.id);
-
-        Self::save_data(&data);
+        if let Err(err) = Self::save_data(data) {
+            let _ = fs::remove_file(path);
+            return Err(err);
+        }
 
         bookmark.script = script;
         let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Added(bookmark.clone()));
-        bookmark
+        Ok(bookmark)
     }
 
-    pub fn update(id: Uuid, name: String, script: String) -> Option<Bookmark> {
+    /// Replaces the name and the script. A new name also renames the script file.
+    pub fn update(id: Uuid, name: String, script: String) -> io::Result<Bookmark> {
+        let _changing = CHANGING.lock();
         let mut data = Self::get_data();
-        let existing_bookmarks = data.bookmarks.clone();
+        let idx = data.index_of(id)?;
+        let old = data.bookmarks[idx].clone();
+        let filename = if old.name == name && !old.filename.is_empty() {
+            old.filename.clone()
+        } else {
+            let named = keep_extension(&name, &old.filename);
+            Self::generate_unique_filename_in(&data.bookmarks, &named, &script, Some(id))
+        };
+        let path = Self::script_path(&filename)?;
+        replace_file(&path, &script)?;
 
-        if let Some(bm) = data.bookmarks.iter_mut().find(|b| b.id == id) {
-            let name_changed = bm.name != name;
-            let old_filename = bm.filename.clone();
-
-            if name_changed {
-                let new_filename = Self::generate_unique_filename_in(
-                    &existing_bookmarks,
-                    &name,
-                    &script,
-                    Some(id),
-                );
-                if new_filename != old_filename {
-                    if let (Some(old_path), Some(new_path)) = (
-                        Self::get_script_path(&old_filename),
-                        Self::get_script_path(&new_filename),
-                    ) {
-                        let _ = fs::rename(old_path, new_path);
-                    }
-                    data.scripts.remove(&old_filename);
-                    bm.filename = new_filename;
-                }
-            }
-
-            bm.name = name;
-
-            if let Some(path) = Self::get_script_path(&bm.filename) {
-                let _ = fs::write(path, &script);
-            }
-            data.scripts.insert(bm.filename.clone(), script.clone());
-
-            let mut updated = bm.clone();
-            Self::save_data(&data);
-
-            updated.script = script;
-            let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Updated(updated.clone()));
-            return Some(updated);
+        let moved = filename != old.filename;
+        let old_script = data.scripts.remove(&old.filename);
+        data.scripts.insert(filename.clone(), script.clone());
+        data.bookmarks[idx].name = name;
+        data.bookmarks[idx].filename = filename;
+        let mut updated = data.bookmarks[idx].clone();
+        if let Err(err) = Self::save_data(data) {
+            let _ = match old_script {
+                Some(script) if !moved => replace_file(&path, &script),
+                _ => fs::remove_file(path),
+            };
+            return Err(err);
         }
-        None
+        if moved && !old.filename.is_empty() {
+            let _ = fs::remove_file(Self::script_path(&old.filename)?);
+        }
+
+        updated.script = script;
+        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Updated(updated.clone()));
+        Ok(updated)
     }
 
-    pub fn delete(id: Uuid) {
+    /// Changes the name and the script's filename, which keeps its extension. A missing script
+    /// stays missing under its old filename, so that putting the file back still works.
+    pub fn rename(id: Uuid, name: String) -> io::Result<()> {
+        let script = {
+            let data = Self::cache().read();
+            data.bookmarks[data.index_of(id)?].filename.clone()
+        };
+        let script = Self::get_script(&script);
+
+        let _changing = CHANGING.lock();
         let mut data = Self::get_data();
-        if let Some(idx) = data.bookmarks.iter().position(|b| b.id == id) {
-            let filename = data.bookmarks[idx].filename.clone();
-            if let Some(path) = Self::get_script_path(&filename) {
-                let _ = fs::remove_file(path);
+        let idx = data.index_of(id)?;
+        let old = data.bookmarks[idx].filename.clone();
+        let mut moved = None;
+        if let Some(script) = script {
+            let named = keep_extension(&name, &old);
+            let filename =
+                Self::generate_unique_filename_in(&data.bookmarks, &named, &script, Some(id));
+            if filename != old {
+                let paths = (Self::script_path(&old)?, Self::script_path(&filename)?);
+                fs::rename(&paths.0, &paths.1)?;
+                moved = Some(paths);
+                data.scripts.remove(&old);
+                data.scripts.insert(filename.clone(), script);
+                data.bookmarks[idx].filename = filename;
             }
-            data.scripts.remove(&filename);
-            data.bookmarks.remove(idx);
-            data.order.retain(|u| u != &id);
-            Self::save_data(&data);
-            let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Removed(id));
+        }
+        data.bookmarks[idx].name = name;
+        let renamed = data.bookmarks[idx].clone();
+        if let Err(err) = Self::save_data(data) {
+            if let Some((old, new)) = moved {
+                let _ = fs::rename(new, old);
+            }
+            return Err(err);
+        }
+        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Updated(renamed));
+        Ok(())
+    }
+
+    /// Removes the bookmark, then its script file.
+    pub fn delete(id: Uuid) -> io::Result<()> {
+        let _changing = CHANGING.lock();
+        let mut data = Self::get_data();
+        let idx = data.index_of(id)?;
+        let filename = data.bookmarks.remove(idx).filename;
+        data.scripts.remove(&filename);
+        data.order.retain(|u| u != &id);
+        Self::save_data(data)?;
+        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Removed(id));
+        if filename.is_empty() {
+            return Ok(());
+        }
+        match fs::remove_file(Self::script_path(&filename)?) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
         }
     }
 
-    pub fn reorder(new_order: Vec<Uuid>) {
+    /// Saves a new order. Bookmarks it does not name go to the end.
+    pub fn reorder(mut order: Vec<Uuid>) -> io::Result<()> {
+        let _changing = CHANGING.lock();
         let mut data = Self::get_data();
-        data.order.clone_from(&new_order);
-        Self::save_data(&data);
-        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Reordered(new_order));
+        order.retain(|id| data.index_of(*id).is_ok());
+        for bookmark in &data.bookmarks {
+            if !order.contains(&bookmark.id) {
+                order.push(bookmark.id);
+            }
+        }
+        data.order.clone_from(&order);
+        Self::save_data(data)?;
+        let _ = BOOKMARKS_EVENT_BUS.send(BookmarkEvent::Reordered(order));
+        Ok(())
     }
 
     #[must_use]
@@ -287,13 +411,12 @@ impl BookmarksManager {
         None
     }
 
-    fn generate_unique_filename_in(
+    pub(crate) fn generate_unique_filename_in(
         existing: &[Bookmark],
         name: &str,
         script: &str,
         current_id: Option<Uuid>,
     ) -> String {
-        // Normalize common comma-for-dot typos at the end of a script name (e.g. `test,py` -> `test.py`)
         let normalized_name = {
             let trimmed = name.trim();
             if let Some(prefix) = trimmed.strip_suffix(",py") {
@@ -347,33 +470,5 @@ impl BookmarksManager {
         }
 
         filename
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generates_clean_unique_filenames() {
-        let existing = vec![Bookmark::new(
-            "deploy".to_string(),
-            String::new(),
-            "deploy.sh".to_string(),
-        )];
-
-        // Duplicate name gets incremented suffix
-        let next = BookmarksManager::generate_unique_filename_in(
-            &existing,
-            "deploy",
-            "#!/bin/bash\necho hi",
-            None,
-        );
-        assert_eq!(next, "deploy_2.sh");
-
-        // Comma typo `test,py` normalizes to `test.py`
-        let py_name =
-            BookmarksManager::generate_unique_filename_in(&existing, "test,py", "print(1)", None);
-        assert_eq!(py_name, "test.py");
     }
 }

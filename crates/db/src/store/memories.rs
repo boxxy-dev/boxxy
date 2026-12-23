@@ -308,7 +308,9 @@ impl Store<'_> {
         push_scope_filter(&mut builder, "m.project_path", scope);
         builder.push(" ORDER BY ");
         push_scope_rank(&mut builder, "m.project_path", scope);
-        builder.push(", bm25(memories_fts, 5.0, 1.0, 0.5), m.access_count DESC, m.updated_at DESC LIMIT ");
+        builder.push(
+            ", bm25(memories_fts, 5.0, 1.0, 0.5), m.access_count DESC, m.updated_at DESC LIMIT ",
+        );
         builder.push_bind(limit);
 
         let records: Vec<Memory> = builder
@@ -450,7 +452,14 @@ mod tests {
         let store = Store::new(db.pool());
 
         store
-            .add_memory("test_fact", Some("global"), "The sky is blue.", Some("general"), true, false)
+            .add_memory(
+                "test_fact",
+                Some("global"),
+                "The sky is blue.",
+                Some("general"),
+                true,
+                false,
+            )
             .await
             .unwrap();
 
@@ -467,11 +476,25 @@ mod tests {
 
         // Upsert updates existing row without duplicating
         store
-            .add_memory("upsert_fact", Some("proj_alpha"), "Initial", None, false, false)
+            .add_memory(
+                "upsert_fact",
+                Some("proj_alpha"),
+                "Initial",
+                None,
+                false,
+                false,
+            )
             .await
             .unwrap();
         store
-            .add_memory("upsert_fact", Some("proj_alpha"), "Updated", Some("new_cat"), true, true)
+            .add_memory(
+                "upsert_fact",
+                Some("proj_alpha"),
+                "Updated",
+                Some("new_cat"),
+                true,
+                true,
+            )
             .await
             .unwrap();
         let updated = store
@@ -485,7 +508,14 @@ mod tests {
 
         // Scope query returns only matching project + global
         store
-            .add_memory("other_proj_fact", Some("proj_beta"), "Isolated", None, true, false)
+            .add_memory(
+                "other_proj_fact",
+                Some("proj_beta"),
+                "Isolated",
+                None,
+                true,
+                false,
+            )
             .await
             .unwrap();
         let alpha_scope = store
@@ -495,13 +525,20 @@ mod tests {
         assert_eq!(alpha_scope.len(), 2);
 
         // FTS search excludes unverified and pinned rows, and handles blank queries safely
-        assert_eq!(store.search_memories("   ", None, 10).await.unwrap().len(), 0);
+        assert_eq!(
+            store.search_memories("   ", None, 10).await.unwrap().len(),
+            0
+        );
         let hits = store.search_memories("blue", None, 10).await.unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].key, "test_fact");
 
         // Verify access_count was incremented without corrupting FTS5
-        let after_hit = store.get_memory_by_key("test_fact", None).await.unwrap().unwrap();
+        let after_hit = store
+            .get_memory_by_key("test_fact", None)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(after_hit.access_count, 1);
         sqlx::raw_sql("INSERT INTO memories_fts(memories_fts) VALUES ('integrity-check')")
             .execute(db.pool())
@@ -509,7 +546,13 @@ mod tests {
             .unwrap();
 
         store.delete_memory("test_fact", None).await.unwrap();
-        assert!(store.get_memory_by_key("test_fact", None).await.unwrap().is_none());
+        assert!(
+            store
+                .get_memory_by_key("test_fact", None)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -567,7 +610,12 @@ mod tests {
             .add_memory("pinned_rule", None, "keep", Some("dreamed"), true, true)
             .await
             .unwrap();
-        assert!(!store.demote_memory_by_key("pinned_rule", None).await.unwrap());
+        assert!(
+            !store
+                .demote_memory_by_key("pinned_rule", None)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -591,7 +639,14 @@ mod tests {
             .await
             .unwrap();
         store
-            .add_memory("package_manager", None, "pacman", Some("system"), true, false)
+            .add_memory(
+                "package_manager",
+                None,
+                "pacman",
+                Some("system"),
+                true,
+                false,
+            )
             .await
             .unwrap();
         store
@@ -606,10 +661,20 @@ mod tests {
         assert_eq!(bootstrap.len(), 3);
 
         store
-            .add_memory("build_target_key", None, "x86_64-unknown-linux-gnu", Some("dreamed"), true, false)
+            .add_memory(
+                "build_target_key",
+                None,
+                "x86_64-unknown-linux-gnu",
+                Some("dreamed"),
+                true,
+                false,
+            )
             .await
             .unwrap();
-        let key_hits = store.search_memories("\"build_target\"*", None, 10).await.unwrap();
+        let key_hits = store
+            .search_memories("\"build_target\"*", None, 10)
+            .await
+            .unwrap();
         assert!(key_hits.iter().any(|m| m.key == "build_target_key"));
     }
 
@@ -643,7 +708,14 @@ mod tests {
         .unwrap();
 
         store
-            .add_memory("pinned_cand", None, "keep me", Some("candidate"), false, true)
+            .add_memory(
+                "pinned_cand",
+                None,
+                "keep me",
+                Some("candidate"),
+                false,
+                true,
+            )
             .await
             .unwrap();
         sqlx::query(
@@ -656,8 +728,20 @@ mod tests {
         let stats = store.run_memory_hygiene().await.unwrap();
         assert_eq!(stats.deleted_interactions, 1);
         assert_eq!(stats.deleted_quarantine_noise, 1);
-        assert!(store.get_memory_by_key("quarantine_noise", None).await.unwrap().is_none());
-        assert!(store.get_memory_by_key("pinned_cand", None).await.unwrap().is_some());
+        assert!(
+            store
+                .get_memory_by_key("quarantine_noise", None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .get_memory_by_key("pinned_cand", None)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -666,7 +750,14 @@ mod tests {
         let store = db.store();
 
         store
-            .add_memory("global_tool", None, "Uses ripgrep everywhere", Some("preference"), true, false)
+            .add_memory(
+                "global_tool",
+                None,
+                "Uses ripgrep everywhere",
+                Some("preference"),
+                true,
+                false,
+            )
             .await
             .unwrap();
         store
@@ -730,10 +821,16 @@ mod tests {
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].key, "alpha_pin");
 
-        let boot = store.get_bootstrap_memories(&["os_type"], sub_scope).await.unwrap();
+        let boot = store
+            .get_bootstrap_memories(&["os_type"], sub_scope)
+            .await
+            .unwrap();
         assert!(boot.iter().any(|m| m.key == "global_tool"));
 
-        let verified_hits = store.search_memories("linker", sub_scope, 10).await.unwrap();
+        let verified_hits = store
+            .search_memories("linker", sub_scope, 10)
+            .await
+            .unwrap();
         assert_eq!(verified_hits.len(), 1);
         assert_eq!(verified_hits[0].key, "alpha_fact");
 

@@ -233,7 +233,11 @@ mod tests {
         let char_dir = tmp.path().join("alpha-mentor");
         fs::create_dir_all(&char_dir).expect("mkdir");
 
-        fs::write(char_dir.join("CHARACTER.toml"), b"display_name = \"Alpha\"\n").unwrap();
+        fs::write(
+            char_dir.join("CHARACTER.toml"),
+            b"display_name = \"Alpha\"\n",
+        )
+        .unwrap();
         fs::write(char_dir.join("manifest.toml"), b"schema_version = 2\n").unwrap();
         fs::write(char_dir.join("AVATAR.png"), b"png-bytes").unwrap();
         fs::write(char_dir.join("portrait.webp"), b"webp-bytes").unwrap();

@@ -152,22 +152,18 @@ impl<T> Storage<T> {
     ///
     /// Exploits the known size of Row<T> to produce a slightly more efficient
     /// swap than going through slice::swap.
-    ///
-    /// The default implementation from swap generates 8 movups and 4 movaps
-    /// instructions. This implementation achieves the swap in only 8 movups
-    /// instructions.
     pub(super) fn swap(&mut self, a: Line, b: Line) {
-        debug_assert_eq!(mem::size_of::<Row<T>>(), mem::size_of::<usize>() * 4);
+        debug_assert_eq!(mem::size_of::<Row<T>>(), mem::size_of::<usize>() * 5);
 
         let a = self.compute_index(a);
         let b = self.compute_index(b);
 
         unsafe {
-            // SAFETY: The debug_assert above confirms Row<T> is exactly 4 usizes wide.
+            // SAFETY: The debug_assert above confirms Row<T> is exactly 5 usizes wide.
             // Cast to a qword array to opt out of copy restrictions and avoid
             // drop hazards. Byte arrays prevent LLVM vectorization here.
-            let a_ptr = self.inner.as_mut_ptr().add(a) as *mut MaybeUninit<[usize; 4]>;
-            let b_ptr = self.inner.as_mut_ptr().add(b) as *mut MaybeUninit<[usize; 4]>;
+            let a_ptr = self.inner.as_mut_ptr().add(a) as *mut MaybeUninit<[usize; 5]>;
+            let b_ptr = self.inner.as_mut_ptr().add(b) as *mut MaybeUninit<[usize; 5]>;
 
             std::ptr::swap(a_ptr, b_ptr);
         }

@@ -11,7 +11,6 @@ workspace = true
 [dependencies]
 arc-swap.workspace = true
 boxxy-db = { path = "../db" }
-boxxy-preferences = { path = "../preferences" }
 boxxy-sys-utils.workspace = true
 log.workspace = true
 parking_lot.workspace = true
@@ -23,5 +22,4 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-boxxy-model-selection.workspace = true
 serial_test.workspace = true

@@ -1,7 +1,9 @@
+//! Terminal application category classification (11 categories) mapped directly to
+//! pure-Rust `boxxy-gpa` animated vector icon names.
+
+#![forbid(unsafe_code)]
+
 /// Terminal application category classification.
-///
-/// Decoupled from GTK and tab UI so application classification rules can be
-/// tested and extended independently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ApplicationCategory {
     #[default]
@@ -30,31 +32,32 @@ pub enum ApplicationCategory {
 
 impl ApplicationCategory {
     /// Returns `true` when any foreground application or command is active.
-    pub fn is_active(self) -> bool {
+    #[must_use]
+    pub const fn is_active(self) -> bool {
         !matches!(self, Self::Idle)
     }
 
-    /// Returns the GResource path of the animated `.gpa` icon for this category.
-    pub fn gpa_resource_path(self) -> Option<&'static str> {
+    /// Returns the pure-Rust `boxxy-gpa` icon name for this category.
+    #[must_use]
+    pub const fn gpa_icon_name(self) -> Option<&'static str> {
         match self {
             Self::Idle => None,
-            Self::Editor => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-pencil.gpa"),
-            Self::AiAgent => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-ai-slop.gpa"),
-            Self::FileManager => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-folder-silhouette.gpa"),
-            Self::Git => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-git.gpa"),
-            Self::Pager => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-text-left.gpa"),
-            Self::Monitor => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-monitor.gpa"),
-            Self::RunningCommand => {
-                Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-celestial-loader.gpa")
-            }
-            Self::Multiplexer => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-zoom-fit.gpa"),
-            Self::Remote => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-folder-remote.gpa"),
-            Self::GenericTui => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-3d-box.gpa"),
+            Self::Editor => Some("boxxy-pencil"),
+            Self::AiAgent => Some("boxxy-ai-slop"),
+            Self::FileManager => Some("boxxy-folder-silhouette"),
+            Self::Git => Some("boxxy-git"),
+            Self::Pager => Some("boxxy-text-left"),
+            Self::Monitor => Some("boxxy-monitor"),
+            Self::RunningCommand => Some("boxxy-celestial-loader"),
+            Self::Multiplexer => Some("boxxy-zoom-fit"),
+            Self::Remote => Some("boxxy-folder-remote"),
+            Self::GenericTui => Some("boxxy-3d-box"),
         }
     }
 
     /// Human-readable category label for tab hover tooltips.
-    pub fn label(self) -> Option<&'static str> {
+    #[must_use]
+    pub const fn label(self) -> Option<&'static str> {
         match self {
             Self::Idle => None,
             Self::Editor => Some("Text editor"),
@@ -78,46 +81,39 @@ pub struct TerminalAppState {
     pub alternate_screen_active: bool,
 }
 
-/// GResource path of the animated `.gpa` bell notification icon (`state 0` = resting, `state 1` = ringing).
-pub const BELL_GPA_RESOURCE_PATH: &str = "/dev/boxxy/BoxxyTerminal/icons/boxxy-bell.gpa";
+/// Pure-Rust `boxxy-gpa` bell notification icon name (`state 0` = resting, `state 1` = ringing).
+pub const BELL_GPA_ICON: &str = "boxxy-bell";
 
 /// Claw / timer session indicator states on `BoxxyTab`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TabIndicatorKind {
     #[default]
     None,
-    /// Pending reminder or scheduled task (`icons/boxxy-clock.gpa`)
+    /// Pending reminder or scheduled task (`boxxy-clock`)
     Timer,
-    /// Active Claw session (`icons/boxxy-boxxyclaw.gpa`)
+    /// Active Claw session (`boxxy-boxxyclaw`)
     Claw,
 }
 
 impl TabIndicatorKind {
-    pub fn is_active(self) -> bool {
+    #[must_use]
+    pub const fn is_active(self) -> bool {
         !matches!(self, Self::None)
     }
 
-    pub fn gpa_resource_path(self) -> Option<&'static str> {
+    #[must_use]
+    pub const fn gpa_icon_name(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::Timer => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-clock.gpa"),
-            Self::Claw => Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-boxxyclaw.gpa"),
-        }
-    }
-
-    pub fn fallback_icon_name(self) -> &'static str {
-        match self {
-            Self::None | Self::Claw => "boxxy-boxxyclaw-symbolic",
-            Self::Timer => "boxxy-timer-symbolic",
+            Self::Timer => Some("boxxy-clock"),
+            Self::Claw => Some("boxxy-boxxyclaw"),
         }
     }
 }
 
 /// Classifies the current terminal application state from the foreground process
 /// name, remote host detection, and VT alternate-screen mode (`?1049h` / `?1049l`).
-///
-/// Note: OSC window titles are intentionally NOT used as proof of application
-/// identity here, as exited applications may leave stale titles behind.
+#[must_use]
 pub fn detect_application_state(
     foreground_process: Option<&str>,
     remote_host: Option<&str>,
@@ -152,6 +148,7 @@ pub fn detect_application_state(
 }
 
 /// Matches a normalized executable basename against the known application registry.
+#[must_use]
 pub fn classify_executable(name: &str, alternate_screen_active: bool) -> ApplicationCategory {
     match name.to_ascii_lowercase().as_str() {
         "vim" | "vi" | "nvim" | "vimdiff" | "rview" | "rvim" | "micro" | "nano" | "hx"
@@ -184,6 +181,7 @@ pub fn classify_executable(name: &str, alternate_screen_active: bool) -> Applica
     }
 }
 
+#[must_use]
 pub fn normalize_executable_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -199,6 +197,7 @@ pub fn normalize_executable_name(raw: &str) -> Option<String> {
     }
 }
 
+#[must_use]
 pub fn is_shell_executable(name: &str) -> bool {
     let Some(norm) = normalize_executable_name(name) else {
         return false;
@@ -223,6 +222,7 @@ pub fn is_shell_executable(name: &str) -> bool {
     )
 }
 
+#[must_use]
 pub fn is_prompt_helper_executable(name: &str) -> bool {
     let Some(norm) = normalize_executable_name(name) else {
         return false;
@@ -233,6 +233,7 @@ pub fn is_prompt_helper_executable(name: &str) -> bool {
     )
 }
 
+#[must_use]
 pub fn is_ssh_executable(name: &str) -> bool {
     let Some(norm) = normalize_executable_name(name) else {
         return false;
@@ -241,84 +242,4 @@ pub fn is_ssh_executable(name: &str) -> bool {
         norm.to_ascii_lowercase().as_str(),
         "ssh" | "mosh" | "mosh-client" | "et"
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_classify_editors_monitors_git_and_file_managers() {
-        let vim = detect_application_state(Some("nvim"), None, true);
-        assert_eq!(vim.application_category, ApplicationCategory::Editor);
-        assert_eq!(
-            vim.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-pencil.gpa")
-        );
-
-        let micro = detect_application_state(Some("micro"), None, true);
-        assert_eq!(micro.application_category, ApplicationCategory::Editor);
-
-        let btop = detect_application_state(Some("btop"), None, true);
-        assert_eq!(btop.application_category, ApplicationCategory::Monitor);
-        assert_eq!(
-            btop.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-monitor.gpa")
-        );
-
-        let lazygit = detect_application_state(Some("lazygit"), None, true);
-        assert_eq!(lazygit.application_category, ApplicationCategory::Git);
-        assert_eq!(
-            lazygit.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-git.gpa")
-        );
-
-        let yazi = detect_application_state(Some("yazi"), None, true);
-        assert_eq!(yazi.application_category, ApplicationCategory::FileManager);
-        assert_eq!(
-            yazi.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-folder-silhouette.gpa")
-        );
-
-        let less = detect_application_state(Some("less"), None, true);
-        assert_eq!(less.application_category, ApplicationCategory::Pager);
-        assert_eq!(
-            less.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-text-left.gpa")
-        );
-
-        let tmux = detect_application_state(Some("tmux"), None, true);
-        assert_eq!(tmux.application_category, ApplicationCategory::Multiplexer);
-        assert_eq!(
-            tmux.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-zoom-fit.gpa")
-        );
-    }
-
-    #[test]
-    fn test_unknown_alt_screen_vs_running_command_vs_idle() {
-        let unknown_tui = detect_application_state(Some("ncdu"), None, true);
-        assert_eq!(
-            unknown_tui.application_category,
-            ApplicationCategory::GenericTui
-        );
-        assert_eq!(
-            unknown_tui.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-3d-box.gpa")
-        );
-
-        let build = detect_application_state(Some("cargo"), None, false);
-        assert_eq!(
-            build.application_category,
-            ApplicationCategory::RunningCommand
-        );
-        assert_eq!(
-            build.application_category.gpa_resource_path(),
-            Some("/dev/boxxy/BoxxyTerminal/icons/boxxy-celestial-loader.gpa")
-        );
-
-        let idle_shell = detect_application_state(Some("fish"), None, false);
-        assert_eq!(idle_shell.application_category, ApplicationCategory::Idle);
-        assert!(!idle_shell.application_category.is_active());
-    }
 }

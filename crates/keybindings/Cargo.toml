@@ -2,15 +2,14 @@
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description = "Centralized keyboard shortcut registry, custom keybindings.toml store, conflict analyzer, and GTK4 capture dispatcher."
+description = "Pure-Rust keyboard shortcut registry, custom keybindings.toml store, conflict analyzer, and focus-scoped dispatch engine."
 license.workspace = true
 name = "boxxy-keybindings"
 
 [dependencies]
 arc-swap.workspace = true
+bitflags.workspace = true
 boxxy-sys-utils.workspace = true
-gtk4.workspace = true
-libadwaita.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

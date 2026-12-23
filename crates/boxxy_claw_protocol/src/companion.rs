@@ -103,7 +103,11 @@ fn short_filename(path: &str) -> String {
 }
 
 fn short_command_label(cmd: &str) -> String {
-    let first_line = cmd.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let first_line = cmd
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     truncate_chars_cow(first_line, 44).into_owned()
 }
 
@@ -170,7 +174,8 @@ pub fn build_companion_chat_items(
                         attachments.push(truncate_chars_cow(trimmed, 36).into_owned());
                     }
                 }
-                let clean = truncate_chars_cow(content.trim(), MAX_COMPANION_TEXT_CHARS).into_owned();
+                let clean =
+                    truncate_chars_cow(content.trim(), MAX_COMPANION_TEXT_CHARS).into_owned();
                 if !clean.is_empty() || !attachments.is_empty() {
                     all_items.push(CompanionChatItem::User {
                         content: clean,
@@ -322,7 +327,11 @@ mod tests {
                 pane_id: "p1".to_string(),
                 agent_name: Some("Alpha".to_string()),
                 character_id: Some("char-1".to_string()),
-                diff: FileDiff::compute("src/parser.rs", Some("fn old() {}\n"), "fn updated() {}\n"),
+                diff: FileDiff::compute(
+                    "src/parser.rs",
+                    Some("fn old() {}\n"),
+                    "fn updated() {}\n",
+                ),
                 auto_approved: true,
                 usage: None,
             },
@@ -353,7 +362,11 @@ mod tests {
                 content, artifacts, ..
             } => {
                 assert_eq!(content, "Updated the parser.");
-                assert!(artifacts.iter().any(|a| a.kind == "trace" && a.label == "1 edit"));
+                assert!(
+                    artifacts
+                        .iter()
+                        .any(|a| a.kind == "trace" && a.label == "1 edit")
+                );
                 assert!(artifacts.iter().any(|a| a.kind == "image"));
             }
             CompanionChatItem::User { .. } => panic!("expected assistant item"),

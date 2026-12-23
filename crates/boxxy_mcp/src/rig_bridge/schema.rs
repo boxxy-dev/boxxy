@@ -239,8 +239,9 @@ fn collapse_optional_nullable_type(obj: &mut Map<String, Value>) {
             && branches.len() == 2
         {
             let is_null_branch = |v: &Value| {
-                v.as_object()
-                    .is_some_and(|m| m.len() == 1 && m.get("type").and_then(Value::as_str) == Some("null"))
+                v.as_object().is_some_and(|m| {
+                    m.len() == 1 && m.get("type").and_then(Value::as_str) == Some("null")
+                })
             };
             if is_null_branch(&branches[0]) && branches[1].is_object() {
                 Some(branches[1].clone())
@@ -440,14 +441,29 @@ mod tests {
 
         assert_eq!(compact["properties"]["optional_filter"]["type"], "string");
         assert_eq!(compact["properties"]["optional_limit"]["type"], "integer");
-        assert!(compact["properties"]["optional_limit"].get("anyOf").is_none());
-        assert!(compact["properties"]["optional_limit"].get("format").is_none());
-        assert!(compact["properties"]["optional_limit"].get("minimum").is_none());
+        assert!(
+            compact["properties"]["optional_limit"]
+                .get("anyOf")
+                .is_none()
+        );
+        assert!(
+            compact["properties"]["optional_limit"]
+                .get("format")
+                .is_none()
+        );
+        assert!(
+            compact["properties"]["optional_limit"]
+                .get("minimum")
+                .is_none()
+        );
 
         // Non-zero minimums, semantic string formats, and required nullable fields are preserved.
         assert_eq!(compact["properties"]["positive_retries"]["minimum"], 1);
         assert_eq!(compact["properties"]["since_timestamp"]["type"], "string");
-        assert_eq!(compact["properties"]["since_timestamp"]["format"], "date-time");
+        assert_eq!(
+            compact["properties"]["since_timestamp"]["format"],
+            "date-time"
+        );
         assert_eq!(
             compact["properties"]["required_nullable"]["type"],
             json!(["string", "null"])

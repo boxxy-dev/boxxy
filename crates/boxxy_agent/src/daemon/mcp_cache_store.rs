@@ -4,9 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use boxxy_db::Db;
 use boxxy_db::store::Store;
-use boxxy_mcp::manager::{
-    MAX_PERSISTED_DISCOVERY_AGE_MS, McpCatalogStore, PersistedToolList,
-};
+use boxxy_mcp::manager::{MAX_PERSISTED_DISCOVERY_AGE_MS, McpCatalogStore, PersistedToolList};
 use log::warn;
 
 /// Persists discovered MCP tool catalogs in `boxxy.db` (`mcp_tool_cache`) so cold daemon

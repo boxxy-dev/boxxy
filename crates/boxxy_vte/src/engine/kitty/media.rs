@@ -60,10 +60,7 @@ pub(super) fn is_safe_kitty_temp_file(path: &Path) -> bool {
     if !path_str.contains("tty-graphics-protocol") {
         return false;
     }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
 
@@ -244,11 +241,7 @@ pub(super) fn load_local_transmission(
                             e
                         );
                     } else {
-                        log::warn!(
-                            "KittyGraphics: Failed to read shm {:?}: {}",
-                            shm_path,
-                            e
-                        );
+                        log::warn!("KittyGraphics: Failed to read shm {:?}: {}", shm_path, e);
                     }
                     Err(EBADF_READ_FAILED.to_string())
                 }
@@ -349,9 +342,8 @@ pub(super) fn evaluate_feature_query(
                 "\x1b_Gi={id};EINVAL:e key only allowed in query action\x1b\\"
             ));
         }
-        return image_number.map(|num| {
-            format!("\x1b_GI={num};EINVAL:e key only allowed in query action\x1b\\")
-        });
+        return image_number
+            .map(|num| format!("\x1b_GI={num};EINVAL:e key only allowed in query action\x1b\\"));
     }
 
     let Some(id) = image_id else {

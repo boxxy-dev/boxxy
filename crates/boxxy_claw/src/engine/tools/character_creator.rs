@@ -129,9 +129,7 @@ pub fn validate_character_slug(raw: &str) -> Result<String, String> {
     }
 
     let bytes = normalized.as_bytes();
-    let starts_and_ends_alnum = bytes
-        .first()
-        .is_some_and(u8::is_ascii_alphanumeric)
+    let starts_and_ends_alnum = bytes.first().is_some_and(u8::is_ascii_alphanumeric)
         && bytes.last().is_some_and(u8::is_ascii_alphanumeric);
     let chars_valid = normalized
         .chars()
@@ -346,7 +344,10 @@ impl Tool for PrepareCharacterAssetsTool {
             .await
             .is_ok_and(|m| m.is_file());
         let char_dir_str = char_dir.to_string_lossy().into_owned();
-        let manifest_path = char_dir.join("manifest.toml").to_string_lossy().into_owned();
+        let manifest_path = char_dir
+            .join("manifest.toml")
+            .to_string_lossy()
+            .into_owned();
         let character_toml_path = char_dir
             .join("CHARACTER.toml")
             .to_string_lossy()
@@ -422,7 +423,10 @@ impl Tool for PrepareCharacterAssetsTool {
 
         let same_source = matches!(
             (&portrait_src, &avatar_src),
-            (Some(ResolvedSource::Attached), Some(ResolvedSource::Attached))
+            (
+                Some(ResolvedSource::Attached),
+                Some(ResolvedSource::Attached)
+            )
         ) || matches!(
             (&portrait_src, &avatar_src),
             (Some(ResolvedSource::File(a)), Some(ResolvedSource::File(b))) if a == b
@@ -518,10 +522,7 @@ impl Tool for PrepareCharacterAssetsTool {
         // Stage cropped preview files under `<boxxyclaw>/generated/` so the user can visually
         // inspect BOTH the 16:9 portrait and 1:1 avatar right inside the `Approve & Write` card
         // (and steer with a new prompt if they want changes before writing to `characters/<slug>/`).
-        let gen_dir = chars_root
-            .parent()
-            .unwrap_or(&chars_root)
-            .join("generated");
+        let gen_dir = chars_root.parent().unwrap_or(&chars_root).join("generated");
         let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let short_uuid = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let mut staged_paths: Vec<PathBuf> = Vec::with_capacity(2);
@@ -682,7 +683,9 @@ impl Tool for PrepareCharacterAssetsTool {
 mod tests {
     use super::*;
     use crate::engine::session::ClawSession;
-    use boxxy_assets::image::{AVATAR_SIZE, PORTRAIT_HEIGHT, PORTRAIT_WIDTH, decode_character_asset_rgba};
+    use boxxy_assets::image::{
+        AVATAR_SIZE, PORTRAIT_HEIGHT, PORTRAIT_WIDTH, decode_character_asset_rgba,
+    };
     use boxxy_claw_protocol::ClawEngineEvent;
 
     fn synthetic_widescreen_png(w: u32, h: u32) -> Vec<u8> {
@@ -809,7 +812,10 @@ mod tests {
         assert!(out.success, "expected success, got: {out:?}");
         let portrait_path = PathBuf::from(out.portrait_path.as_deref().unwrap());
         let avatar_path = PathBuf::from(out.avatar_path.as_deref().unwrap());
-        assert_eq!(portrait_path, chars_dir.join("sora-dev").join("portrait.webp"));
+        assert_eq!(
+            portrait_path,
+            chars_dir.join("sora-dev").join("portrait.webp")
+        );
         assert_eq!(avatar_path, chars_dir.join("sora-dev").join("AVATAR.png"));
 
         let decoded_portrait =
@@ -929,8 +935,21 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(attached_out.success, "expected attached crop: {attached_out:?}");
-        assert!(chars_dir.join("pasted-companion").join("portrait.webp").is_file());
-        assert!(chars_dir.join("pasted-companion").join("AVATAR.png").is_file());
+        assert!(
+            attached_out.success,
+            "expected attached crop: {attached_out:?}"
+        );
+        assert!(
+            chars_dir
+                .join("pasted-companion")
+                .join("portrait.webp")
+                .is_file()
+        );
+        assert!(
+            chars_dir
+                .join("pasted-companion")
+                .join("AVATAR.png")
+                .is_file()
+        );
     }
 }

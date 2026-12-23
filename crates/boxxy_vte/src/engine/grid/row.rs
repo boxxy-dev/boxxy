@@ -22,6 +22,10 @@ pub struct Row<T> {
     /// This is the upper bound on the number of elements in the row, which have been modified
     /// since the last reset. All cells after this point are guaranteed to be equal.
     pub(crate) occ: usize,
+
+    /// Whether a shell prompt starts on this row (`OSC 133;A`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(super) prompt_start: bool,
 }
 
 impl<T: PartialEq> PartialEq for Row<T> {
@@ -52,7 +56,11 @@ impl<T: Default> Row<T> {
             inner.set_len(columns);
         }
 
-        Row { inner, occ: 0 }
+        Row {
+            inner,
+            occ: 0,
+            prompt_start: false,
+        }
     }
 
     /// Increase the number of columns in the row.
@@ -81,16 +89,15 @@ impl<T: Default> Row<T> {
         // allocating a new Vec via `split_off`. When `self.occ <= columns` and the
         // template cell at the end of the row is empty, all cells in `columns..`
         // are guaranteed empty in O(1).
-        let trailing_len = if self.occ <= columns
-            && self.inner.last().is_some_and(GridCell::is_empty)
-        {
-            0
-        } else {
-            self.inner[columns..]
-                .iter()
-                .rposition(|c| !c.is_empty())
-                .map_or(0, |i| i + 1)
-        };
+        let trailing_len =
+            if self.occ <= columns && self.inner.last().is_some_and(GridCell::is_empty) {
+                0
+            } else {
+                self.inner[columns..]
+                    .iter()
+                    .rposition(|c| !c.is_empty())
+                    .map_or(0, |i| i + 1)
+            };
 
         if trailing_len == 0 {
             self.inner.truncate(columns);
@@ -123,6 +130,7 @@ impl<T: Default> Row<T> {
         D: PartialEq,
     {
         debug_assert!(!self.inner.is_empty());
+        self.prompt_start = false;
 
         // Mark all cells as dirty if template cell changed.
         // All cells in `self.occ..len` are identical, so checking `self.occ.min(len - 1)`
@@ -145,7 +153,11 @@ impl<T: Default> Row<T> {
 impl<T> Row<T> {
     #[inline]
     pub fn from_vec(vec: Vec<T>, occ: usize) -> Row<T> {
-        Row { inner: vec, occ }
+        Row {
+            inner: vec,
+            occ,
+            prompt_start: false,
+        }
     }
 
     #[inline]

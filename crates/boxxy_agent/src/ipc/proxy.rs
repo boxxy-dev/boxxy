@@ -122,11 +122,8 @@ pub trait Agent {
 
     /// Rebinds a detached `ClawSession` and `CharacterClaim` associated with PTY `pid`
     /// to `new_holder_id`, triggers UI state hydration, and returns `Option<ClaimedSession>` JSON.
-    async fn reattach_holder_by_pid(
-        &self,
-        pid: u32,
-        new_holder_id: String,
-    ) -> zbus::Result<String>;
+    async fn reattach_holder_by_pid(&self, pid: u32, new_holder_id: String)
+    -> zbus::Result<String>;
 
     /// Returns a JSON array of `PendingTaskInfo` across all open and detached agent sessions.
     async fn get_pending_tasks(&self) -> zbus::Result<String>;
@@ -175,8 +172,11 @@ pub trait Agent {
     async fn restore_detached_requested(&self, pid: u32, cwd: String) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn spawn_character_requested(&self, character_id: String, cwd: String)
-    -> zbus::Result<()>;
+    async fn spawn_character_requested(
+        &self,
+        character_id: String,
+        cwd: String,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn continue_session_requested(

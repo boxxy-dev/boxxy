@@ -57,7 +57,7 @@ pub use search::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boxxy_model_selection::{
+    use boxxy_models::{
         AnthropicModel, ChatGptModel, CopilotModel, CustomModelConfig, DeepSeekModel, GeminiModel,
         GroqModel, MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiApiRoute,
         OpenAiCompatibleEndpoint, OpenAiModel, OpenCodeGoModel, OpenCodeZenModel, ThinkingLevel,
@@ -313,7 +313,7 @@ mod tests {
         );
         assert_eq!(
             native_search_provider_tool(&ModelProvider::OpenRouter(
-                boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-4")
+                boxxy_models::OpenRouterConfig::new("anthropic/claude-sonnet-4")
             )),
             None
         );
@@ -464,7 +464,7 @@ mod tests {
 
         // OpenRouter with a base vendor/model slug resolves via fallback
         let openrouter = Some(ModelProvider::OpenRouter(
-            boxxy_model_selection::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
+            boxxy_models::OpenRouterConfig::new("anthropic/claude-sonnet-5"),
         ));
         assert_eq!(model_context_window(&openrouter), Some(1_000_000));
 
@@ -648,8 +648,7 @@ mod tests {
         assert_eq!(model_name, "claude-sonnet-5.5");
         assert_eq!(native_search_provider_tool(&copilot_prov), None);
 
-        let zai_coding =
-            ModelProvider::ZaiCoding(ZaiModel::Glm5_3, Some(ThinkingLevel::Low));
+        let zai_coding = ModelProvider::ZaiCoding(ZaiModel::Glm5_3, Some(ThinkingLevel::Low));
         let (zai_backend, zai_provider, zai_model, zai_reasoning) =
             build_provider_model(&zai_coding, &creds);
         assert!(matches!(zai_backend, ProviderModelBackend::Static(_)));

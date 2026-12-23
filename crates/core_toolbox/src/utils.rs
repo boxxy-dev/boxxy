@@ -134,10 +134,7 @@ mod tests {
     #[test]
     fn test_resolve_path_absolute() {
         assert_eq!(resolve_path("/workspace/app", "/etc/hosts"), "/etc/hosts");
-        assert_eq!(
-            resolve_path("/workspace/app", "/etc/./hosts"),
-            "/etc/hosts"
-        );
+        assert_eq!(resolve_path("/workspace/app", "/etc/./hosts"), "/etc/hosts");
     }
 
     #[test]

@@ -40,6 +40,49 @@ pub enum SlashSubmitEffect {
 }
 
 impl SlashCommand {
+    /// Every command, in the order the completion list shows them.
+    pub const ALL: [Self; 16] = [
+        Self::Btw,
+        Self::Incognito,
+        Self::Resume,
+        Self::Debate,
+        Self::Drama,
+        Self::Stop,
+        Self::Undo,
+        Self::Models,
+        Self::Store,
+        Self::Vibe,
+        Self::Sleep,
+        Self::Pin,
+        Self::Web,
+        Self::Code,
+        Self::Clear,
+        Self::Exit,
+    ];
+
+    /// The command as typed, without its slash.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Btw => "btw",
+            Self::Incognito => "incognito",
+            Self::Resume => "resume",
+            Self::Debate => "debate",
+            Self::Drama => "drama",
+            Self::Stop => "stop",
+            Self::Undo => "undo",
+            Self::Models => "models",
+            Self::Store => "store",
+            Self::Vibe => "vibe",
+            Self::Sleep => "sleep",
+            Self::Pin => "pin",
+            Self::Web => "web",
+            Self::Code => "code",
+            Self::Clear => "clear",
+            Self::Exit => "exit",
+        }
+    }
+
     /// Parses a leading slash command and its trimmed argument remainder.
     ///
     /// Returns `None` for non-command text, unrecognized `/tokens`, Unix filesystem
@@ -59,41 +102,9 @@ impl SlashCommand {
             return None;
         }
 
-        let cmd = if head.eq_ignore_ascii_case("btw") {
-            Self::Btw
-        } else if head.eq_ignore_ascii_case("incognito") {
-            Self::Incognito
-        } else if head.eq_ignore_ascii_case("resume") {
-            Self::Resume
-        } else if head.eq_ignore_ascii_case("debate") {
-            Self::Debate
-        } else if head.eq_ignore_ascii_case("drama") {
-            Self::Drama
-        } else if head.eq_ignore_ascii_case("stop") {
-            Self::Stop
-        } else if head.eq_ignore_ascii_case("undo") {
-            Self::Undo
-        } else if head.eq_ignore_ascii_case("models") {
-            Self::Models
-        } else if head.eq_ignore_ascii_case("store") {
-            Self::Store
-        } else if head.eq_ignore_ascii_case("vibe") {
-            Self::Vibe
-        } else if head.eq_ignore_ascii_case("sleep") {
-            Self::Sleep
-        } else if head.eq_ignore_ascii_case("pin") {
-            Self::Pin
-        } else if head.eq_ignore_ascii_case("web") {
-            Self::Web
-        } else if head.eq_ignore_ascii_case("code") {
-            Self::Code
-        } else if head.eq_ignore_ascii_case("clear") {
-            Self::Clear
-        } else if head.eq_ignore_ascii_case("exit") {
-            Self::Exit
-        } else {
-            return None;
-        };
+        let cmd = Self::ALL
+            .into_iter()
+            .find(|cmd| head.eq_ignore_ascii_case(cmd.name()))?;
 
         if !cmd.accepts_args() && !rest.is_empty() {
             return None;
@@ -288,6 +299,8 @@ mod tests {
         assert!(SlashCommand::auto_submits_on_complete("/resume sess-01"));
         assert!(!SlashCommand::auto_submits_on_complete("/resume "));
         assert!(!SlashCommand::auto_submits_on_complete("/debate "));
-        assert!(!SlashCommand::auto_submits_on_complete("/drama :levi-kujo "));
+        assert!(!SlashCommand::auto_submits_on_complete(
+            "/drama :levi-kujo "
+        ));
     }
 }

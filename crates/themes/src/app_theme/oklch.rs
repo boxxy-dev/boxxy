@@ -197,8 +197,8 @@ pub fn oklch_to_hex(color: Oklch) -> String {
 /// standalone text, icon tint, or subtle chip label directly on top of a dark or light card surface.
 ///
 /// For example, a sunny pastel yellow (`#ffe066`, `L ≈ 0.90`) stays `#ffe066` as a solid badge fill
-/// (`@boxxy_highlight_bg_color`), while clamping down to `L <= 0.52` for `@boxxy_highlight_color`
-/// when rendered as text on a crisp `#ffffff` light card.
+/// (`BoxxyTokens::highlight`), while clamping down to `L <= 0.52` for
+/// `BoxxyTokens::highlight_readable` when rendered as text on a crisp `#ffffff` light card.
 #[must_use]
 pub fn readable_color_on_surface(hex: &str, is_surface_dark: bool) -> String {
     let Some(mut oklch) = hex_to_oklch(hex) else {

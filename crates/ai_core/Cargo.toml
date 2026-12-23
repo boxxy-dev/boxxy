@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 rig.workspace = true
-boxxy-model-selection = { path = "../model_selection" }
+boxxy-models.workspace = true
 boxxy-sys-utils.workspace = true
 
 [dev-dependencies]

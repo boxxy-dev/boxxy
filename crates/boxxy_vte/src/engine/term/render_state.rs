@@ -237,11 +237,7 @@ impl RenderState {
                 .min(end_col + 1);
 
             let mut line_str = String::new();
-            for cell in row_slice
-                .iter()
-                .take(row_len)
-                .skip(start_col.min(row_len))
-            {
+            for cell in row_slice.iter().take(row_len).skip(start_col.min(row_len)) {
                 if !cell
                     .flags
                     .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -273,8 +269,8 @@ impl RenderState {
                 }
             } else {
                 res.push_str(&line_str);
-                let is_wrapped = row_len > 0
-                    && row_slice[row_len - 1].flags.contains(Flags::WRAPLINE);
+                let is_wrapped =
+                    row_len > 0 && row_slice[row_len - 1].flags.contains(Flags::WRAPLINE);
                 if line_idx != range.end.line.0
                     && end_col >= self.columns.saturating_sub(1)
                     && !is_wrapped
@@ -445,7 +441,10 @@ impl RenderState {
             if continues_above && continues_below {
                 return false;
             }
-            if (continues_above || continues_below) && s_col > 0 && cell_highlight(&start_r[0]) == Some(h) {
+            if (continues_above || continues_below)
+                && s_col > 0
+                && cell_highlight(&start_r[0]) == Some(h)
+            {
                 return false;
             }
 
@@ -493,7 +492,11 @@ impl RenderState {
         for r in s_row..=e_row {
             let r_cells = row_slice(r);
             let c_start = if r == s_row { s_col } else { 0 };
-            let c_end = if r == e_row { e_col } else { scan_cols.saturating_sub(1) };
+            let c_end = if r == e_row {
+                e_col
+            } else {
+                scan_cols.saturating_sub(1)
+            };
             let mut line_str = String::new();
             for cell in &r_cells[c_start..=c_end.min(self.columns - 1)] {
                 if !cell
@@ -539,7 +542,11 @@ impl RenderState {
 
         let cursor_row = (self.cursor_point.line.0 + self.display_offset)
             .clamp(0, self.screen_lines as i32 - 1) as usize;
-        let cursor_col = self.cursor_point.column.0.min(self.columns.saturating_sub(1));
+        let cursor_col = self
+            .cursor_point
+            .column
+            .0
+            .min(self.columns.saturating_sub(1));
 
         // Find the last row that has any visible content (or the cursor row).
         let mut last_row = cursor_row;

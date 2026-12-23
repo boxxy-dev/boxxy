@@ -1,9 +1,21 @@
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use uuid::Uuid;
 
 static SESSION_ID: LazyLock<ArcSwap<String>> =
     LazyLock::new(|| ArcSwap::from_pointee(Uuid::new_v4().to_string()));
+
+static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
+static INSTALL_ID: LazyLock<ArcSwapOption<String>> = LazyLock::new(ArcSwapOption::empty);
+
+/// Configures telemetry opt-in state and `install_id` from user preferences without coupling
+/// `boxxy-telemetry` directly to `boxxy-settings`.
+pub fn configure_identity(enable_telemetry: bool, install_id: Option<&str>) {
+    TELEMETRY_ENABLED.store(enable_telemetry, Ordering::Relaxed);
+    let canonical = install_id.and_then(parse_canonical_uuid).map(Arc::new);
+    INSTALL_ID.store(canonical);
+}
 
 #[cfg(test)]
 pub(crate) static TEST_TELEMETRY_OVERRIDE: std::sync::atomic::AtomicU8 =
@@ -18,18 +30,16 @@ const SYNTHETIC_TEST_INSTALL_ID: &str = "00000000-0000-4000-8000-000000000001";
 pub(crate) fn is_telemetry_enabled() -> bool {
     #[cfg(test)]
     {
-        match TEST_TELEMETRY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        match TEST_TELEMETRY_OVERRIDE.load(Ordering::Relaxed) {
             1 => return true,
             2 => return false,
             _ => {}
         }
     }
-    if boxxy_sys_utils::is_dev_instance()
-        && boxxy_sys_utils::env::telemetry_endpoint().is_none()
-    {
+    if boxxy_sys_utils::is_dev_instance() && boxxy_sys_utils::env::telemetry_endpoint().is_none() {
         return false;
     }
-    boxxy_preferences::Settings::load().enable_telemetry
+    TELEMETRY_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Validates and canonicalizes a UUID string (lowercase hyphenated).
@@ -39,18 +49,16 @@ pub(crate) fn parse_canonical_uuid(raw: &str) -> Option<String> {
     Uuid::parse_str(raw.trim()).ok().map(|u| u.to_string())
 }
 
-/// Reads the current `install_id` lock-free from `Settings` and validates that it is a
-/// well-formed UUID so malformed or missing IDs are never written into `telemetry_journal`.
+/// Reads the current `install_id` lock-free and validates that it is a well-formed UUID so
+/// malformed or missing IDs are never written into `telemetry_journal`.
 #[must_use]
 pub(crate) fn valid_install_id() -> Option<String> {
-    if let Some(raw) = boxxy_preferences::Settings::load().install_id.as_deref()
-        && let Some(valid) = parse_canonical_uuid(raw)
-    {
-        return Some(valid);
+    if let Some(id) = INSTALL_ID.load_full() {
+        return Some((*id).clone());
     }
 
     #[cfg(test)]
-    if TEST_TELEMETRY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+    if TEST_TELEMETRY_OVERRIDE.load(Ordering::Relaxed) == 1 {
         return Some(SYNTHETIC_TEST_INSTALL_ID.to_string());
     }
 

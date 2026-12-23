@@ -2,19 +2,23 @@
 name = "boxxy-core-widgets"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
+description = "Boxxy neo-brutalist Rune core widgets: tactile buttons, pill CTAs, linked strips, boxed lists, portrait banners, autocomplete popover, and avatar cropper."
 license.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
-boxxy-assets = { path = "../boxxy_assets" }
+boxxy-assets.workspace = true
+boxxy-gpa.workspace = true
 boxxy-sys-utils.workspace = true
-glib.workspace = true
-gtk4.workspace = true
-libadwaita.workspace = true
-log.workspace = true
+boxxy-themes.workspace = true
+parking_lot.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+rune-register.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

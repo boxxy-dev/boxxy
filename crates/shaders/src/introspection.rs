@@ -498,8 +498,13 @@ fn record_globals_member(name: &str, caps: &mut ShaderCapabilities) {
         "iTime" | "iTimeDelta" | "iFrame" | "iChannelTime" | "iDate" => {
             caps.uses_continuous_time = true;
         }
-        "iCurrentCursor" | "iPreviousCursor" | "iCurrentCursorColor" | "iPreviousCursorColor"
-        | "iCurrentCursorStyle" | "iPreviousCursorStyle" | "iCursorVisible" => {
+        "iCurrentCursor"
+        | "iPreviousCursor"
+        | "iCurrentCursorColor"
+        | "iPreviousCursorColor"
+        | "iCurrentCursorStyle"
+        | "iPreviousCursorStyle"
+        | "iCursorVisible" => {
             caps.uses_cursor = true;
         }
         "iTimeCursorChange" => {
@@ -553,7 +558,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 ";
         let compiled =
             compile_shader_source("test_bitcast", src, false).expect("shader compiles via naga 31");
-        assert!(!compiled.desktop_330.used_driver_fallback);
+        assert!(!compiled.fragment_wgsl.is_empty());
         assert!(
             compiled.capabilities.uses_continuous_time,
             "Expression::Bitcast must keep operand uniform loads live"

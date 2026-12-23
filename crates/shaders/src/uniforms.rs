@@ -147,7 +147,7 @@ pub struct BoxxyExtUbo {
     pub i_progress: [f32; 4],
     /// Scroll metrics: `[display_offset, screen_lines, history_size, normalized_depth]`.
     pub i_scroll: [f32; 4],
-    /// Readability controls: `[auto_dim_enabled, auto_dim_strength, dpi_scale, readability_mode]`.
+    /// `[0.0, 0.0, dpi_scale, 0.0]`; the zeros were settings of the GTK version.
     pub i_readability: [f32; 4],
     /// Active Boxxy theme primary accent RGBA.
     pub i_boxxy_accent_color: [f32; 4],
@@ -159,6 +159,9 @@ pub struct BoxxyExtUbo {
     pub i_boxxy_character_color: [f32; 4],
     /// Claw state: `[state(0=off,1=waiting,2=working,3=action,4=sleep), change_time, 0.0, 0.0]`.
     pub i_boxxy_claw_state: [f32; 4],
+    /// Where the pane is in the copied window picture, in physical pixels: `[x, y, width, height]`.
+    /// The compositor fills it in.
+    pub screen_rect: [f32; 4],
 }
 
 impl Default for BoxxyExtUbo {
@@ -182,6 +185,7 @@ impl Default for BoxxyExtUbo {
             i_boxxy_highlight_color: [1.0, 0.549, 0.412, 1.0],
             i_boxxy_character_color: [0.486, 0.361, 1.0, 1.0],
             i_boxxy_claw_state: [0.0, 0.0, 0.0, 0.0],
+            screen_rect: [0.0; 4],
         }
     }
 }
@@ -199,7 +203,8 @@ const _: () = {
     assert!(std::mem::offset_of!(BoxxyExtUbo, i_boxxy_highlight_color) == 144);
     assert!(std::mem::offset_of!(BoxxyExtUbo, i_boxxy_character_color) == 160);
     assert!(std::mem::offset_of!(BoxxyExtUbo, i_boxxy_claw_state) == 176);
-    assert!(std::mem::size_of::<BoxxyExtUbo>() == 192);
+    assert!(std::mem::offset_of!(BoxxyExtUbo, screen_rect) == 192);
+    assert!(std::mem::size_of::<BoxxyExtUbo>() == 208);
 };
 
 /// Fixed-capacity `std140` buffer backing dynamic `// control` uniforms (`binding = 2`).

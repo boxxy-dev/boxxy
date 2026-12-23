@@ -219,7 +219,12 @@ mod tests {
             .await
             .unwrap();
         assert!(deleted.success);
-        assert!(!approval.read_hashes.lock().contains_key("/workspace/src/legacy.rs"));
+        assert!(
+            !approval
+                .read_hashes
+                .lock()
+                .contains_key("/workspace/src/legacy.rs")
+        );
         let snaps = approval.snapshots.lock();
         assert_eq!(snaps.len(), 1);
         assert_eq!(snaps[0].0, "/workspace/src/legacy.rs");

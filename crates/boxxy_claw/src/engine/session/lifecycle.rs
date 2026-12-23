@@ -80,7 +80,7 @@ impl ClawSession {
         };
 
         let db_cell = std::sync::Arc::new(tokio::sync::Mutex::new(Some(db_val)));
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let model = settings.effective_memory_model();
         let ipc_keys = api_keys_lock.read().await.clone();
         let ipc_ollama = ollama_url_lock.read().await.clone();
@@ -147,7 +147,7 @@ impl ClawSession {
         );
 
         if !matches!(msg, ClawMessage::Initialize) {
-            let endpoints = &boxxy_preferences::Settings::load().openai_compatible_endpoints;
+            let endpoints = &boxxy_settings::Settings::load().openai_compatible_endpoints;
             let (web_search_enabled, vibe_enabled, char_id, context_window) = {
                 let state_lock = self.state.lock().await;
                 (
@@ -369,8 +369,8 @@ impl ClawSession {
         );
 
         if self.incognito {
-            boxxy_preferences::Settings::reload();
-            let after = boxxy_preferences::Settings::load();
+            boxxy_settings::Settings::reload();
+            let after = boxxy_settings::Settings::load();
             let new_context_window = boxxy_ai_core::model_context_window_with_endpoints(
                 &after.claw_model,
                 &after.openai_compatible_endpoints,
@@ -378,8 +378,8 @@ impl ClawSession {
             let window_changed = {
                 let mut state_lock = self.state.lock().await;
                 let model_changed = state_lock.current_claw_model != after.claw_model;
-                let changed = state_lock.current_context_window != new_context_window
-                    || model_changed;
+                let changed =
+                    state_lock.current_context_window != new_context_window || model_changed;
                 if model_changed {
                     state_lock.media_budget.reset();
                 }
@@ -480,7 +480,7 @@ impl ClawSession {
         let model_label = |m: &Option<_>| -> String {
             m.as_ref().map_or_else(
                 || "Default".to_string(),
-                |p: &boxxy_model_selection::ModelProvider| p.format_label(),
+                |p: &boxxy_models::ModelProvider| p.format_label(),
             )
         };
 
@@ -494,10 +494,10 @@ impl ClawSession {
             )
         };
 
-        boxxy_preferences::Settings::reload();
+        boxxy_settings::Settings::reload();
         crate::registry::skills::reload_if_initialized().await;
 
-        let after = boxxy_preferences::Settings::load();
+        let after = boxxy_settings::Settings::load();
         let resolved_claw_model = after.resolve_character_model(&self.character_id);
         let resolved_memory_model = after.effective_memory_model();
         let (new_claw, new_memory, new_search) = (
@@ -664,7 +664,7 @@ impl ClawSession {
 
         if self.incognito {
             self.clear_ui_history().await;
-            let settings = boxxy_preferences::Settings::load();
+            let settings = boxxy_settings::Settings::load();
             let context_window = boxxy_ai_core::model_context_window_with_endpoints(
                 &settings.claw_model,
                 &settings.openai_compatible_endpoints,
@@ -746,7 +746,7 @@ impl ClawSession {
             )
             .await;
 
-        let settings = boxxy_preferences::Settings::load();
+        let settings = boxxy_settings::Settings::load();
         let resolved_claw_model = settings.resolve_character_model(&self.character_id);
         let context_window = boxxy_ai_core::model_context_window_with_endpoints(
             &resolved_claw_model,

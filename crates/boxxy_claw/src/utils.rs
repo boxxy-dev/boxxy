@@ -106,7 +106,8 @@ mod tests {
             }
         );
 
-        let unfenced = "Summary [ID: 7] {draft}: {\"key\": \"clean\", \"count\": 9} trailing {brace}";
+        let unfenced =
+            "Summary [ID: 7] {draft}: {\"key\": \"clean\", \"count\": 9} trailing {brace}";
         assert_eq!(
             parse_llm_json::<SamplePayload>(unfenced).unwrap(),
             SamplePayload {

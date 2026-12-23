@@ -21,9 +21,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 #[serial(boxxy_e2e)]
 async fn interactive_terminal_handoff_and_post_stop_btw_context_hygiene_workflow() {
     let mut ws = TestWorkspace::new().await.expect("workspace");
-    ws.write_file("src/editor.rs", "pub fn open_buffer() -> bool {\n    true\n}\n")
-        .await
-        .expect("write editor.rs");
+    ws.write_file(
+        "src/editor.rs",
+        "pub fn open_buffer() -> bool {\n    true\n}\n",
+    )
+    .await
+    .expect("write editor.rs");
 
     let mut pane = ws
         .spawn_pane("pane-interactive-1", 0)
@@ -109,10 +112,9 @@ async fn interactive_terminal_handoff_and_post_stop_btw_context_hygiene_workflow
     let persist_deadline = tokio::time::Instant::now() + TIMEOUT;
     loop {
         if let Ok(Some(sess)) = store.get_session(pane.session_id()).await
-            && sess
-                .history_json
-                .as_deref()
-                .is_some_and(|h| h.contains("command is running interactively in the terminal (`vim`)"))
+            && sess.history_json.as_deref().is_some_and(|h| {
+                h.contains("command is running interactively in the terminal (`vim`)")
+            })
         {
             break;
         }
@@ -128,7 +130,10 @@ async fn interactive_terminal_handoff_and_post_stop_btw_context_hygiene_workflow
     let stop_gate = TurnGate::new();
     ws.llm.push_steps([
         MockStep::tool_call("file_read", &json!({ "path": "src/editor.rs" })),
-        MockStep::gated(stop_gate.clone(), MockStep::text("Aborted before completion")),
+        MockStep::gated(
+            stop_gate.clone(),
+            MockStep::text("Aborted before completion"),
+        ),
     ]);
 
     pane.send_query("Read `src/editor.rs` and prepare a refactor.")
@@ -246,7 +251,9 @@ async fn nested_fences_drama_mode_stop_and_interjection_resumption_workflow() {
         MockStep::gated(levi_gate.clone(), MockStep::text("Interrupted guest line")),
         // After user interjects `"What about rustfmt defaults for 1 turn?"`:
         // Host (`Niko Una`) speaks first:
-        MockStep::text("`rustfmt` defaults to 4 spaces across the entire Rust ecosystem, @levi-kujo!"),
+        MockStep::text(
+            "`rustfmt` defaults to 4 spaces across the entire Rust ecosystem, @levi-kujo!",
+        ),
         // Autonomous Round 1 (1/1 final turn) by Guest (`Levi Kujo`):
         MockStep::text("Agreed — letting `rustfmt` enforce 4 spaces settles the debate cleanly."),
     ]);

@@ -381,9 +381,6 @@ mod tests {
             busy_tool_label("call_mcp_tool", true),
             "Preparing MCP tool…"
         );
-        assert_eq!(
-            busy_tool_label("call_mcp_tool", false),
-            "Running MCP tool…"
-        );
+        assert_eq!(busy_tool_label("call_mcp_tool", false), "Running MCP tool…");
     }
 }

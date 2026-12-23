@@ -80,10 +80,8 @@ impl Tool for ListDirectoryTool {
         let output = match self.env.list_directory(path).await {
             Ok(mut entries) => {
                 // Sort directories first, then allocation-free case-insensitive name order
-                entries.sort_by(|a, b| {
-                    b.1.cmp(&a.1)
-                        .then_with(|| cmp_case_insensitive(&a.0, &b.0))
-                });
+                entries
+                    .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| cmp_case_insensitive(&a.0, &b.0)));
                 let total_entries = entries.len();
                 let truncated = total_entries > MAX_DIR_ENTRIES;
                 ListDirectoryOutput {

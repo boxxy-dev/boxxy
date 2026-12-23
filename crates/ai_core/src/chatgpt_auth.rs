@@ -4,9 +4,7 @@
 use arc_swap::ArcSwap;
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use boxxy_model_selection::{
-    catalog_get_spec, resolve_any_catalog_spec, set_chatgpt_account_models,
-};
+use boxxy_models::{catalog_get_spec, resolve_any_catalog_spec, set_chatgpt_account_models};
 use parking_lot::Mutex;
 use rig::catalog::ModelSpec;
 use rig::completion::CacheRetention;
@@ -388,7 +386,7 @@ pub fn build_chatgpt_model_spec(model_id: &str) -> ModelSpec {
 }
 
 /// Queries the signed-in `ChatGPT` account's live `/backend-api/codex/models` list and updates
-/// [`boxxy_model_selection::set_chatgpt_account_models`].
+/// [`boxxy_models::set_chatgpt_account_models`].
 ///
 /// # Errors
 /// Returns a human-readable error if no valid `ChatGPT` credential is available or the request fails.

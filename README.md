@@ -10,7 +10,7 @@ Boxxy is a full terminal emulator with an agentic AI layer — **BoxxyClaw** —
 
 ## Install
 
-**Native** *(Requires GTK 4.24+)*
+**Native**
 ```bash
 curl -sSf https://raw.githubusercontent.com/boxxy-dev/boxxy/main/scripts/install.sh | sh
 ```
@@ -35,12 +35,12 @@ nix profile install github:boxxy-dev/boxxy
 
 ## Architecture
 
-Boxxy splits a GPU-rendered GTK4/Libadwaita frontend from a host-privileged D-Bus daemon so running shells, character sessions, and reminders survive window closes and Flatpak sandboxing.
+Boxxy splits a GPU-rendered [Rune](https://github.com/anomalyco/rune) frontend from a host-privileged D-Bus daemon so running shells, character sessions, and reminders survive window closes and Flatpak sandboxing.
 
 | Crate | Role |
 | :--- | :--- |
-| `boxxy-app` / `boxxy-window` | GTK4 & Libadwaita UI, tabs, splits, frosted glass, and custom theme engine |
-| `boxxy-vte` | Lock-free pure-Rust terminal engine with GSK rendering, Kittygraphics, and OSC 7/8/133 |
+| `boxxy-app` / `boxxy-window` | Native Rune UI, tabs, splits, frosted glass, and custom theme engine |
+| `boxxy-vte` | Lock-free pure-Rust terminal engine with GPU rendering, Kitty graphics, and OSC 7/8/133 |
 | `boxxy-agent` | Host D-Bus daemon managing persistent PTY ring buffers, character claims, and Dream Cycles |
 | `boxxy-claw` | Per-pane actor engine for characters, FTS5 memory recall, skills, swarm tools, and approvals |
 | `boxxy-ai-core` / `boxxy-mcp` | Unified multi-provider LLM & OAuth layer (`rig`) plus lazy-boot Stdio/HTTP MCP client |

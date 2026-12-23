@@ -6,7 +6,7 @@ mod identity;
 mod journal;
 mod normalize;
 
-pub use identity::{rotate_session_id, session_id, set_session_id};
+pub use identity::{configure_identity, rotate_session_id, session_id, set_session_id};
 pub use normalize::{
     BUILTIN_BOXXY_TOOLS, BUILTIN_PROVIDERS, CUSTOM_ENDPOINT_PROVIDER_NAME, EXTERNAL_MCP_TOOL_NAME,
     REDACTED_MODEL_NAME, normalize_desktop, normalize_model_name, normalize_os, normalize_pkg_type,
@@ -270,11 +270,6 @@ mod tests {
     use super::*;
     use crate::identity::TEST_TELEMETRY_OVERRIDE;
     use boxxy_db::Db;
-    use boxxy_model_selection::{
-        AnthropicModel, ChatGptModel, CopilotModel, DeepSeekModel, GeminiModel, GroqModel,
-        MiniMaxModel, MistralModel, ModelProvider, MoonshotModel, OpenAiModel, OpenCodeGoModel,
-        OpenCodeZenModel, XaiModel, ZaiModel,
-    };
     use serial_test::serial;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -308,10 +303,7 @@ mod tests {
         );
 
         // External MCP server tools (whether direct or via call_mcp_tool) must be bucketed as external_mcp_tool
-        assert_eq!(
-            normalize_tool_name("call_mcp_tool"),
-            EXTERNAL_MCP_TOOL_NAME
-        );
+        assert_eq!(normalize_tool_name("call_mcp_tool"), EXTERNAL_MCP_TOOL_NAME);
         assert_eq!(
             normalize_tool_name("Flathub__get_recently_updated_apps"),
             EXTERNAL_MCP_TOOL_NAME
@@ -323,49 +315,14 @@ mod tests {
     }
 
     #[test]
-    fn test_all_model_provider_variants_sync_with_telemetry_allowlist() {
-        let variants = [
-            ModelProvider::ChatGpt(ChatGptModel::new("gpt-6.2-sol"), None),
-            ModelProvider::Copilot(CopilotModel::new("claude-sonnet-5.5"), None),
-            ModelProvider::Gemini(GeminiModel::new("gemini-3.8-flash"), None),
-            ModelProvider::Ollama("llama3:8b".to_string()),
-            ModelProvider::LlamaCpp("local-model-q4.gguf".to_string()),
-            ModelProvider::Anthropic(AnthropicModel::new("claude-sonnet-5-5"), None),
-            ModelProvider::OpenAi(OpenAiModel::new("gpt-6-astra"), None),
-            ModelProvider::OpenRouter(boxxy_model_selection::OpenRouterConfig::new(
-                "anthropic/claude-sonnet-5-5",
-            )),
-            ModelProvider::DeepSeek(DeepSeekModel::new("deepseek-flash")),
-            ModelProvider::Moonshot(MoonshotModel::new("kimi-k3"), None),
-            ModelProvider::Xai(XaiModel::new("grok-4.7"), None),
-            ModelProvider::Zai(ZaiModel::new("glm-5.3"), None),
-            ModelProvider::ZaiCoding(ZaiModel::new("glm-5.3"), None),
-            ModelProvider::Mistral(MistralModel::new("mistral-large-latest"), None),
-            ModelProvider::MiniMax(MiniMaxModel::new("MiniMax-M3"), None),
-            ModelProvider::Groq(GroqModel::new("openai/gpt-oss-120b"), None),
-            ModelProvider::OpenCodeZen(OpenCodeZenModel::new("claude-sonnet-5-5"), None),
-            ModelProvider::OpenCodeGo(OpenCodeGoModel::new("glm-5.3"), None),
-            ModelProvider::OpenAiCompatible {
-                provider_name: "Private Internal vLLM".to_string(),
-                model_id: "finetuned-internal-70b".to_string(),
-                thinking: None,
-            },
-        ];
-
-        for variant in &variants {
-            let expected = variant.telemetry_provider_name();
-            let normalized = normalize_provider_name(variant.provider_name());
-            assert_eq!(
-                normalized, expected,
-                "Provider {variant:?} drifted between ModelProvider::telemetry_provider_name ({expected}) and normalize_provider_name ({normalized})"
-            );
-            if !matches!(variant, ModelProvider::OpenAiCompatible { .. }) {
-                assert!(
-                    BUILTIN_PROVIDERS.contains(&normalized),
-                    "Built-in provider {normalized} missing from BUILTIN_PROVIDERS"
-                );
-            }
+    fn test_all_builtin_providers_sync_with_telemetry_allowlist() {
+        for &provider in BUILTIN_PROVIDERS {
+            assert_eq!(normalize_provider_name(provider), provider);
         }
+        assert_eq!(
+            normalize_provider_name("Private Internal vLLM"),
+            CUSTOM_ENDPOINT_PROVIDER_NAME
+        );
 
         // Model-name privacy guard: Ollama, llama.cpp & Custom Endpoints must redact model names
         assert_eq!(
@@ -410,22 +367,9 @@ mod tests {
         assert_eq!(normalize_pkg_type("distro"), "distro");
         assert_eq!(normalize_pkg_type("native"), "native");
 
-        assert_eq!(
-            resolve_theme_telemetry(boxxy_preferences::AppThemeMode::Boxxy, "boxxy-dark"),
-            "Boxxy Dark"
-        );
-        assert_eq!(
-            resolve_theme_telemetry(boxxy_preferences::AppThemeMode::Boxxy, "boxxy-light"),
-            "Boxxy Light"
-        );
-        assert_eq!(
-            resolve_theme_telemetry(boxxy_preferences::AppThemeMode::Boxxy, "bauhaus"),
-            "Boxxy Community"
-        );
-        assert_eq!(
-            resolve_theme_telemetry(boxxy_preferences::AppThemeMode::DefaultGtk, "boxxy-dark"),
-            "Adwaita"
-        );
+        assert_eq!(resolve_theme_telemetry("boxxy-dark"), "Boxxy Dark");
+        assert_eq!(resolve_theme_telemetry("boxxy-light"), "Boxxy Light");
+        assert_eq!(resolve_theme_telemetry("bauhaus"), "Boxxy Community");
     }
 
     #[test]

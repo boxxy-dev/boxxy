@@ -90,7 +90,10 @@ pub fn get_characters_dir() -> Result<PathBuf> {
     Ok(config_dir.join("boxxyclaw").join("characters"))
 }
 
-fn read_manifest_strict(slug: &str, char_dir: &Path) -> Option<crate::characters::CharacterManifest> {
+fn read_manifest_strict(
+    slug: &str,
+    char_dir: &Path,
+) -> Option<crate::characters::CharacterManifest> {
     let raw = fs::read_to_string(char_dir.join("manifest.toml")).ok()?;
     parse_and_sanitize_manifest(&raw, slug).ok()
 }
@@ -148,13 +151,14 @@ pub fn save_custom_character_avatar(char_dir: &Path, png_bytes: &[u8]) -> Result
     let has_lowercase_pkg_avatar =
         char_dir.join("avatar.png").is_file() || char_dir.join("avatar.webp").is_file();
 
-    let target = if has_v2_manifest || has_lowercase_pkg_avatar || bundled_default_avatar(slug).is_some() {
-        // Remove any stale `.webp` custom override so `custom_avatar.png` wins deterministically.
-        let _ = fs::remove_file(char_dir.join(CUSTOM_AVATAR_WEBP));
-        char_dir.join(CUSTOM_AVATAR_PNG)
-    } else {
-        char_dir.join("AVATAR.png")
-    };
+    let target =
+        if has_v2_manifest || has_lowercase_pkg_avatar || bundled_default_avatar(slug).is_some() {
+            // Remove any stale `.webp` custom override so `custom_avatar.png` wins deterministically.
+            let _ = fs::remove_file(char_dir.join(CUSTOM_AVATAR_WEBP));
+            char_dir.join(CUSTOM_AVATAR_PNG)
+        } else {
+            char_dir.join("AVATAR.png")
+        };
 
     atomic_write(&target, png_bytes)
         .with_context(|| format!("Failed to save custom avatar at {}", target.display()))?;
@@ -265,7 +269,8 @@ pub fn reset_character_color(slug: &str, char_dir: &Path) -> Result<Option<Strin
                 .color
                 .as_deref()
                 .is_some_and(|c| !c.eq_ignore_ascii_case(bundled_col))
-            && let Ok(patched) = patch_top_level_string_key(&content, "color", bundled_col, None, None)
+            && let Ok(patched) =
+                patch_top_level_string_key(&content, "color", bundled_col, None, None)
         {
             atomic_write(&toml_path, patched)?;
         }
@@ -362,7 +367,8 @@ pub fn reset_character_avatar(slug: &str, char_dir: &Path) -> Result<Option<Vec<
     if let Err(e) = fs::remove_file(&avatar_path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        return Err(e).with_context(|| format!("Failed to remove avatar at {}", avatar_path.display()));
+        return Err(e)
+            .with_context(|| format!("Failed to remove avatar at {}", avatar_path.display()));
     }
     Ok(None)
 }
@@ -793,11 +799,7 @@ fn load_character_from_dir(dir: &Path) -> Result<CharacterInfo> {
                 .filter(|c| is_valid_hex_color(c))
                 .map(str::to_string)
         })
-        .or_else(|| {
-            manifest
-                .as_ref()
-                .and_then(|m| m.theme.accent_color.clone())
-        })
+        .or_else(|| manifest.as_ref().and_then(|m| m.theme.accent_color.clone()))
         .unwrap_or_else(|| FALLBACK_DEFAULT_COLOR.to_string());
 
     let greetings = if raw.greetings.is_empty() {
@@ -1127,7 +1129,10 @@ greetings = ["Ready to inspect the trace."]
         save_character_color(&pkg_dir, "#FF5500").unwrap();
         assert!(has_custom_character_color("sora-dev", &pkg_dir));
         assert!(has_custom_character_avatar("sora-dev", &pkg_dir));
-        assert_eq!(fs::read(pkg_dir.join("avatar.png")).unwrap(), b"pkg-avatar-v1");
+        assert_eq!(
+            fs::read(pkg_dir.join("avatar.png")).unwrap(),
+            b"pkg-avatar-v1"
+        );
 
         // Simulate community author shipping v1.1.0 (overwriting manifest, CHARACTER.toml, avatar, portrait)
         let manifest_v2 = manifest_v1.replace("1.0.0", "1.1.0");
@@ -1159,7 +1164,10 @@ greetings = ["Ready to inspect the trace."]
 
         let after_reset = load_characters_in(&base_dir).unwrap();
         assert_eq!(after_reset[0].config.color, "#4E9A06");
-        assert_eq!(after_reset[0].avatar_rel_path.as_deref(), Some("avatar.png"));
+        assert_eq!(
+            after_reset[0].avatar_rel_path.as_deref(),
+            Some("avatar.png")
+        );
     }
 
     #[test]

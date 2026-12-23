@@ -4,7 +4,7 @@
 
 use boxxy_claw_protocol::TurnTraceItem;
 use boxxy_db::store::Store;
-use boxxy_preferences::Settings;
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, TestWorkspace};
 use serde_json::json;
 use serial_test::serial;
@@ -106,7 +106,9 @@ async fn skills_semantic_injection_activation_and_memory_recall_workflow() {
                 "project_path": ws_scope
             }),
         ),
-        MockStep::text("Inspected OCI layers, activated Archive Packager, and saved runtime preference."),
+        MockStep::text(
+            "Inspected OCI layers, activated Archive Packager, and saved runtime preference.",
+        ),
     ]);
 
     pane.send_query("Inspect podman container layers and package the result.")
@@ -115,9 +117,9 @@ async fn skills_semantic_injection_activation_and_memory_recall_workflow() {
     let (reply_1, trace_1) = pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 1 done");
     assert!(reply_1.contains("Archive Packager"));
     assert!(
-        trace_1.iter().any(
-            |t| matches!(t, TurnTraceItem::Skill { name } if name == "Container Inspector")
-        ),
+        trace_1
+            .iter()
+            .any(|t| matches!(t, TurnTraceItem::Skill { name } if name == "Container Inspector")),
         "triggered skill must be recorded in TurnTraceItem::Skill, got: {trace_1:?}"
     );
 
@@ -168,8 +170,9 @@ async fn skills_semantic_injection_activation_and_memory_recall_workflow() {
     // `preference` fact (under SYSTEM ENVIRONMENT) and the `dreamed` verified fact (via FTS5),
     // while words like `"social"` / `"starting"` / `"target"` MUST NOT falsely substring-trigger
     // `oci` or `tar` skills!
-    ws.llm
-        .push_step(MockStep::text("Using rootless podman and registry.example.com."));
+    ws.llm.push_step(MockStep::text(
+        "Using rootless podman and registry.example.com.",
+    ));
     pane.send_query(
         "Which container runtime and registry should we use when starting target builds for social apps?",
     )
@@ -199,7 +202,9 @@ async fn skills_semantic_injection_activation_and_memory_recall_workflow() {
     );
     assert!(
         t2_conv.contains("--- RELEVANT PREFERENCES & FACTS ---")
-            && t2_conv.contains("container_registry_mirror: Mirror OCI builds through registry.example.com"),
+            && t2_conv.contains(
+                "container_registry_mirror: Mirror OCI builds through registry.example.com"
+            ),
         "dreamed verified memory must be recalled via FTS5 under RELEVANT PREFERENCES & FACTS:\n{t2_conv}"
     );
 

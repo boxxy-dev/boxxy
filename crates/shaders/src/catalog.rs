@@ -3,13 +3,17 @@ use crate::controls::ShaderControlSpec;
 use crate::error::{ShaderDiagnostic, ShaderError};
 use crate::introspection::ShaderCapabilities;
 use crate::metadata::ShaderMetadata;
+use crate::noise::{GeneratedNoiseTexture, generate_builtin_noise};
 use crate::types::{
     AnimationKind, MAX_SHADER_SOURCE_BYTES, SafetyBadge, ShaderCategory, ShaderMode,
 };
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 /// Prefix identifying built-in embedded shaders (e.g. `"bundled:bg_boxxy_aurora"`).
 pub const BUNDLED_PREFIX: &str = "bundled:";
@@ -34,24 +38,9 @@ pub const BUNDLED_SHADERS: &[BundledShaderEntry] = &[
         source: include_str!("../bundled/bg_starfield.glsl"),
     },
     BundledShaderEntry {
-        id: "bundled:bg_cyber_grid",
-        slug: "bg_cyber_grid",
-        source: include_str!("../bundled/bg_cyber_grid.glsl"),
-    },
-    BundledShaderEntry {
-        id: "bundled:bg_film_grain",
-        slug: "bg_film_grain",
-        source: include_str!("../bundled/bg_film_grain.glsl"),
-    },
-    BundledShaderEntry {
         id: "bundled:crt_classic",
         slug: "crt_classic",
         source: include_str!("../bundled/crt_classic.glsl"),
-    },
-    BundledShaderEntry {
-        id: "bundled:phosphor_bloom",
-        slug: "phosphor_bloom",
-        source: include_str!("../bundled/phosphor_bloom.glsl"),
     },
     BundledShaderEntry {
         id: "bundled:command_glitch",
@@ -64,14 +53,9 @@ pub const BUNDLED_SHADERS: &[BundledShaderEntry] = &[
         source: include_str!("../bundled/cursor_blaze.glsl"),
     },
     BundledShaderEntry {
-        id: "bundled:cursor_glow",
-        slug: "cursor_glow",
-        source: include_str!("../bundled/cursor_glow.glsl"),
-    },
-    BundledShaderEntry {
-        id: "bundled:cursor_ripple",
-        slug: "cursor_ripple",
-        source: include_str!("../bundled/cursor_ripple.glsl"),
+        id: "bundled:cursor_sparks",
+        slug: "cursor_sparks",
+        source: include_str!("../bundled/cursor_sparks.glsl"),
     },
 ];
 
@@ -112,7 +96,7 @@ Drop any Ghostty or Shadertoy `.glsl` fragment shader (`void mainImage(out vec4 
 - **Boxxy Native (`BoxxyExt`):** `iBoxxyAccentColor`, `iBoxxySecondaryColor`, `iBoxxyHighlightColor`, `iBoxxyCharacterColor`, `iBoxxyClawState`, `iTimeKeyPress`, `iCommand` (`OSC 133`), `iProgress` (`OSC 9;4`), `iScroll`, `iPreviousFrame`
 
 ## Optional Metadata & Dynamic Preferences Controls
-Add a `/*! boxxy-shader ... */` TOML block and `// control ...` comments to generate live UI sliders in Preferences → Shaders:
+Add a `/*! boxxy-shader ... */` TOML block and `// control ...` comments to generate live UI sliders in the Shaders dialog of Preferences:
 
 ```glsl
 /*! boxxy-shader
@@ -139,7 +123,7 @@ pub fn get_shaders_dir() -> PathBuf {
 
 /// Ensures `<shaders_dir>` and its `README.md` exist on disk.
 ///
-/// Callers on the GTK thread must invoke this inside `spawn_blocking`.
+/// Blocks on the disk, so keep it off the UI thread.
 ///
 /// # Errors
 /// Returns an `io::Error` if `<shaders_dir>` cannot be created.
@@ -150,6 +134,66 @@ pub fn ensure_shaders_dir_in(shaders_dir: &Path) -> std::io::Result<()> {
         let _ = fs::write(&readme, SHADERS_README);
     }
     Ok(())
+}
+
+/// Shaders by ID, so that panes and settings changes share one compilation. Broken ones are `None`.
+static COMPILED: LazyLock<Mutex<HashMap<String, Option<Arc<CompiledShader>>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The compiled shader for an ID, or `None` when it is missing or broken.
+#[must_use]
+pub fn cached_shader(id: &str) -> Option<Arc<CompiledShader>> {
+    let mut compiled = COMPILED.lock();
+    if let Some(known) = compiled.get(id) {
+        return known.clone();
+    }
+    let shader = load_and_compile_shader(id)
+        .inspect_err(|err| log::warn!("Could not load the shader {id}: {err}"))
+        .ok()
+        .map(Arc::new);
+    compiled.insert(id.to_string(), shader.clone());
+    shader
+}
+
+/// Forgets every compiled shader, after files in the shaders folder changed.
+pub fn clear_shader_cache() {
+    COMPILED.lock().clear();
+}
+
+/// Larger channel pictures are scaled down to this.
+const CHANNEL_SPEC: boxxy_assets::image::ThumbnailSpec =
+    boxxy_assets::image::ThumbnailSpec::new(2048, 2048);
+
+fn load_channel(source: &str, shaders_dir: &Path) -> Option<GeneratedNoiseTexture> {
+    if source.starts_with("builtin://") {
+        return generate_builtin_noise(source);
+    }
+    let path = resolve_safe_shader_file(shaders_dir, source)
+        .inspect_err(|err| log::warn!("Shader picture {source}: {err}"))
+        .ok()?;
+    let bytes = fs::read(&path)
+        .inspect_err(|err| log::warn!("Shader picture {source}: {err}"))
+        .ok()?;
+    let image = boxxy_assets::image::generate_thumbnail(&bytes, CHANNEL_SPEC)
+        .inspect_err(|err| log::warn!("Shader picture {source}: {err}"))
+        .ok()?;
+    Some(GeneratedNoiseTexture {
+        width: image.thumb_width,
+        height: image.thumb_height,
+        rgba8: image.rgba_bytes.clone(),
+    })
+}
+
+fn with_channels(mut shader: CompiledShader, shaders_dir: &Path) -> CompiledShader {
+    for (index, slot) in shader.channels.iter_mut().enumerate() {
+        *slot = shader
+            .metadata
+            .defaults
+            .channel(index)
+            .and_then(|source| load_channel(source, shaders_dir))
+            .map(Arc::new);
+    }
+    shader
 }
 
 /// Resolves a shader ID (`"bundled:<slug>"`, bare `<slug>`, or user filename `"foo.glsl"`)
@@ -172,7 +216,8 @@ pub fn load_and_compile_shader_in(
     let trimmed = id.trim();
     if let Some(slug) = trimmed.strip_prefix(BUNDLED_PREFIX) {
         if let Some(entry) = BUNDLED_SHADERS.iter().find(|b| b.slug == slug) {
-            return compile_shader_source(entry.id, entry.source, false);
+            return compile_shader_source(entry.id, entry.source, false)
+                .map(|shader| with_channels(shader, shaders_dir));
         }
         return Err(ShaderError::InvalidPath {
             path: PathBuf::from(trimmed),
@@ -197,11 +242,13 @@ pub fn load_and_compile_shader_in(
             .iter()
             .find(|b| b.slug == trimmed.strip_suffix(".glsl").unwrap_or(trimmed))
     {
-        return compile_shader_source(entry.id, entry.source, false);
+        return compile_shader_source(entry.id, entry.source, false)
+            .map(|shader| with_channels(shader, shaders_dir));
     }
 
     let source = read_bounded_shader_file(&safe_path)?;
     compile_shader_source(&candidate_rel, &source, true)
+        .map(|shader| with_channels(shader, shaders_dir))
 }
 
 /// Resolves a relative asset/shader path strictly inside `shaders_dir`, rejecting `..`,
@@ -383,10 +430,7 @@ pub fn summarize_shader_path(path: &Path) -> ShaderSummary {
         .file_name()
         .and_then(OsStr::to_str)
         .unwrap_or("shader.glsl");
-    let stem = path
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or("shader");
+    let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or("shader");
     match read_bounded_shader_file(path) {
         Ok(src) => summarize_source(
             file_name,
@@ -437,7 +481,9 @@ fn summarize_source(
                     ShaderCategory::Background
                 }
             });
-            let animation = compiled.capabilities.effective_animation(&compiled.metadata);
+            let animation = compiled
+                .capabilities
+                .effective_animation(&compiled.metadata);
             ShaderSummary {
                 id: id.to_string(),
                 name: compiled.metadata.name,

@@ -239,7 +239,11 @@ mod tests {
         store.touch_interaction(id2).await.unwrap();
 
         assert_eq!(
-            store.search_interactions("", Some("proj_alpha"), 10).await.unwrap().len(),
+            store
+                .search_interactions("", Some("proj_alpha"), 10)
+                .await
+                .unwrap()
+                .len(),
             0
         );
         let results = store

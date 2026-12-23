@@ -128,7 +128,10 @@ pub(crate) async fn report_error(
 }
 
 /// Pauses the thinking indicator while awaiting interactive user approval, then resumes it.
-pub(crate) async fn await_proposal<F>(approval: &dyn ApprovalHandler, proposal: F) -> ApprovalOutcome
+pub(crate) async fn await_proposal<F>(
+    approval: &dyn ApprovalHandler,
+    proposal: F,
+) -> ApprovalOutcome
 where
     F: Future<Output = ApprovalOutcome>,
 {

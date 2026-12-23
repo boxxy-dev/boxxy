@@ -213,9 +213,7 @@ impl Tool for CallMcpTool {
             observer: self.observer.clone(),
         };
 
-        let effective_args = args
-            .arguments
-            .unwrap_or_else(|| Value::Object(Map::new()));
+        let effective_args = args.arguments.unwrap_or_else(|| Value::Object(Map::new()));
 
         execute_mcp_tool_call(&ctx, effective_args).await
     }

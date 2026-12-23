@@ -1,56 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-	<metadata_license>CC0-1.0</metadata_license>
-	<project_license>MIT</project_license>
-	<id>dev.boxxy.BoxxyTerminal</id>
-	<name>Boxxy Terminal</name>
-	<developer id="io.github.boxxy-dev">
-    	<name>Boxxy Dev</name>
-    </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <id>dev.boxxy.BoxxyTerminal</id>
+  <name>Boxxy Terminal</name>
+  <developer id="io.github.boxxy-dev">
+    <name>Boxxy Dev</name>
+  </developer>
 
-	<summary>The Stupid Linux Terminal</summary>
-	<description>
-	    <p>A Terminal written in GTK and Rust that integrates a blazing fast Claw-like AI!</p>
-	</description>
+  <summary>Linux terminal powered by AI characters</summary>
+  <description>
+    <p>A GPU-rendered terminal written in Rust, with AI characters that can read your terminal, remember your preferences and run commands for you.</p>
+  </description>
 
-    <url type="homepage">https://boxxy.dev/</url>
-    <url type="bugtracker">https://github.com/boxxy-dev/boxxy/issues</url>
+  <url type="homepage">https://boxxy.dev/</url>
+  <url type="bugtracker">https://github.com/boxxy-dev/boxxy/issues</url>
 
-    <screenshots>
-    	<screenshot type="default">
-     		<image>https://i.imgur.com/IqBh2Sg.png</image>
-     	</screenshot>
-     	<screenshot>
-      		<image>https://i.imgur.com/bMSWSSV.png</image>
-      	</screenshot>
-      	<screenshot>
-       		<image>https://i.imgur.com/OgiPaho.png</image>
-       	</screenshot>
-       	<screenshot>
-        		<image>https://i.imgur.com/6UMbeNK.png</image>
-        	</screenshot>
-    </screenshots>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://i.imgur.com/IqBh2Sg.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://i.imgur.com/bMSWSSV.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://i.imgur.com/OgiPaho.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://i.imgur.com/6UMbeNK.png</image>
+    </screenshot>
+  </screenshots>
 
-    <supports>
-      <control>keyboard</control>
-      <control>pointing</control>
-    </supports>
-    <requires>
-      <display_length compare="ge">360</display_length>
-    </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
   <launchable type="desktop-id">dev.boxxy.BoxxyTerminal.desktop</launchable>
   <provides>
-  	<binary>boxxy-terminal</binary>
+    <binary>boxxy-terminal</binary>
   </provides>
 
   <categories>
-    <category>Graphics</category>
-    <category>Viewer</category>
-    <category>GTK</category>
-    <category>GNOME</category>
+    <category>System</category>
+    <category>TerminalEmulator</category>
   </categories>
 
   <releases>
+    <release version="2.0.0" date="2026-12-23">
+      <description>
+        <p>Boxxy now runs on Rune, a native GPU-rendered interface that replaces GTK.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-11-26">
       <description>
         <p>First stable 1.0.0 release.</p>

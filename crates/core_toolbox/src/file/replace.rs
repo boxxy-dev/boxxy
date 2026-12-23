@@ -70,7 +70,9 @@ fn collect_edit_items(args: ReplaceInFileArgs) -> Result<(String, Vec<FileEditIt
             );
         }
         (Some(_), None) | (None, Some(_)) => {
-            return Err("Both `old_string` and `new_string` must be provided together.".to_string());
+            return Err(
+                "Both `old_string` and `new_string` must be provided together.".to_string(),
+            );
         }
         (None, None) => {}
     }
@@ -92,7 +94,10 @@ fn apply_edits(original: &str, edit_list: &[FileEditItem]) -> Result<(String, us
 
     for (idx, edit) in edit_list.iter().enumerate() {
         if edit.old_string.is_empty() {
-            return Err(format!("Edit #{}: `old_string` must not be empty.", idx + 1));
+            return Err(format!(
+                "Edit #{}: `old_string` must not be empty.",
+                idx + 1
+            ));
         }
         if edit.old_string == edit.new_string {
             return Err(format!(

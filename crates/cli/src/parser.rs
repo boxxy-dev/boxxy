@@ -265,8 +265,7 @@ pub fn build_completion_command(bin_name: &str) -> clap::Command {
             clap::Command::new("+new-tab").about("Open a new tab in the active Boxxy window"),
         )
         .subcommand(
-            clap::Command::new("+help")
-                .about("Show help for Boxxy Terminal or a specific +action"),
+            clap::Command::new("+help").about("Show help for Boxxy Terminal or a specific +action"),
         )
 }
 
@@ -341,7 +340,10 @@ where
 ///
 /// Accepts both pre-validated [`LaunchRequest::to_gapplication_args`] payloads and raw
 /// external D-Bus `CommandLine` argument arrays.
-pub fn parse_remote_launch<I, T>(raw_args: I, base_cwd: Option<&Path>) -> Result<LaunchRequest, String>
+pub fn parse_remote_launch<I, T>(
+    raw_args: I,
+    base_cwd: Option<&Path>,
+) -> Result<LaunchRequest, String>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
@@ -490,7 +492,10 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !matches!(out.components().next_back(), Some(Component::RootDir) | None) {
+                if !matches!(
+                    out.components().next_back(),
+                    Some(Component::RootDir) | None
+                ) {
                     out.pop();
                 }
             }
@@ -507,10 +512,7 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
 fn resolve_working_dir(raw: &Path, base_cwd: Option<&Path>) -> PathBuf {
     let resolved = resolve_path_against(raw, base_cwd);
     if resolved.is_file() {
-        resolved
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or(resolved)
+        resolved.parent().map(Path::to_path_buf).unwrap_or(resolved)
     } else {
         resolved
     }
@@ -715,10 +717,7 @@ fn find_first_plus_token(head: &[OsString]) -> Option<(usize, String)> {
 }
 
 fn print_unknown_action_error(bin_name: &str, unknown: &str, style: TermStyle) {
-    eprintln!(
-        "{} unrecognized action '+{unknown}'",
-        style.red("error:")
-    );
+    eprintln!("{} unrecognized action '+{unknown}'", style.red("error:"));
 
     if let Some(suggestion) = suggest_closest_action(unknown) {
         eprintln!(

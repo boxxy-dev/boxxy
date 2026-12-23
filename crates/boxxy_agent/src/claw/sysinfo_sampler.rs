@@ -22,8 +22,8 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Instant;
 use sysinfo::{
-    Components, CpuRefreshKind, DiskRefreshKind, Disks, Gpus, MemoryRefreshKind,
-    MINIMUM_CPU_UPDATE_INTERVAL, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
+    Components, CpuRefreshKind, DiskRefreshKind, Disks, Gpus, MINIMUM_CPU_UPDATE_INTERVAL,
+    MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
 };
 
 #[derive(Clone, Default)]
@@ -371,8 +371,7 @@ mod tests {
         let json_str = sampler
             .collect_system_info_json()
             .expect("collect_system_info_json should succeed");
-        let parsed: serde_json::Value =
-            serde_json::from_str(&json_str).expect("valid JSON output");
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON output");
 
         assert!(parsed.get("os").is_some());
         assert!(parsed["memory"]["total"].as_u64().unwrap_or(0) > 0);
@@ -380,7 +379,12 @@ mod tests {
         assert!(parsed["cpu"]["count"].as_u64().unwrap_or(0) > 0);
         assert!(parsed.get("gpus").and_then(|v| v.as_array()).is_some());
         assert!(parsed.get("disks").and_then(|v| v.as_array()).is_some());
-        assert!(parsed.get("temperatures").and_then(|v| v.as_array()).is_some());
+        assert!(
+            parsed
+                .get("temperatures")
+                .and_then(|v| v.as_array())
+                .is_some()
+        );
 
         let procs = sampler
             .collect_processes()

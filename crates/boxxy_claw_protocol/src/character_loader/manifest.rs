@@ -329,16 +329,15 @@ pub(super) fn write_custom_color_override(dir: &Path, color: Option<&str>) -> Re
         if let Err(e) = fs::remove_file(&custom_path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            return Err(e)
-                .with_context(|| format!("Failed to remove {}", custom_path.display()));
+            return Err(e).with_context(|| format!("Failed to remove {}", custom_path.display()));
         }
         return Ok(());
     }
 
-    let mut serialized = String::from("# User overrides — preserved across character package updates.\n");
-    serialized.push_str(
-        &toml::to_string_pretty(&overrides).context("Failed to serialize custom.toml")?,
-    );
+    let mut serialized =
+        String::from("# User overrides — preserved across character package updates.\n");
+    serialized
+        .push_str(&toml::to_string_pretty(&overrides).context("Failed to serialize custom.toml")?);
     atomic_write(&custom_path, serialized)
 }
 
@@ -482,8 +481,8 @@ fn validate_manifest_on_disk(
 ) -> std::result::Result<(u32, CharacterManifest), (u32, String)> {
     let raw_man = fs::read_to_string(manifest_path)
         .map_err(|e| (1, format!("{}: read error ({e})", manifest_path.display())))?;
-    let man: CharacterManifest = toml::from_str(&raw_man)
-        .map_err(|e| (1, format!("{}: {e}", manifest_path.display())))?;
+    let man: CharacterManifest =
+        toml::from_str(&raw_man).map_err(|e| (1, format!("{}: {e}", manifest_path.display())))?;
     let ver = man.schema_version;
     if ver == 0 {
         return Err((
@@ -500,7 +499,9 @@ fn validate_manifest_on_disk(
             let clean = validate_relative_asset_path(rel, true)
                 .map_err(|e| (ver, format!("{}: {e}", manifest_path.display())))?;
             if !dir.join(&clean).is_file() {
-                warnings.push(format!("{slug}: manifest {label} '{clean}' not found on disk"));
+                warnings.push(format!(
+                    "{slug}: manifest {label} '{clean}' not found on disk"
+                ));
             }
         }
     }
@@ -522,9 +523,10 @@ fn validate_manifest_on_disk(
 /// missing declared asset files, and valid hex colors).
 #[must_use]
 pub fn validate_character_package_dir(dir: &Path) -> CharacterDirDiagnostic {
-    let slug = dir
-        .file_name()
-        .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let slug = dir.file_name().map_or_else(
+        || dir.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     let mut warnings = Vec::new();
     let mut schema_version = 1u32;
 
@@ -607,7 +609,10 @@ mod tests {
         // a diagnostic parse error rather than overflowing the thread stack.
         let deep_dotted = format!(
             "{} = \"boom\"\n",
-            (0..512).map(|i| format!("k{i}")).collect::<Vec<_>>().join(".")
+            (0..512)
+                .map(|i| format!("k{i}"))
+                .collect::<Vec<_>>()
+                .join(".")
         );
         fs::write(pack_dir.join("CHARACTER.toml"), deep_dotted).expect("write dotted toml");
 

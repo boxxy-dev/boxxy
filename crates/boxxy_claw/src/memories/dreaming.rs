@@ -1,7 +1,7 @@
 use boxxy_ai_core::{AiCredentials, create_agent};
 use boxxy_db::Db;
 use boxxy_db::store::Store;
-use boxxy_model_selection::ModelProvider;
+use boxxy_models::ModelProvider;
 use log::debug;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -234,7 +234,11 @@ impl DreamOrchestrator {
             let mut demoted_any = false;
             for path in &paths {
                 let path_opt = (path != "global").then_some(path.as_str());
-                if store.demote_memory_by_key(key, path_opt).await.unwrap_or(false) {
+                if store
+                    .demote_memory_by_key(key, path_opt)
+                    .await
+                    .unwrap_or(false)
+                {
                     demoted_any = true;
                     debug!("Dream Cycle demoted conflicted key '{key}' in path '{path}'");
                 }
@@ -445,13 +449,29 @@ Note: {audit_complete}"#;
     async fn format_existing_verified_memories_scopes_to_global_and_active_paths() {
         let db = Db::new_in_memory().await.unwrap();
         let store = Store::new(db.pool());
-        store.create_session("sess-scope", "Scope Test").await.unwrap();
         store
-            .add_interaction("sess-scope", Some("/workspace/alpha"), "Switched bundler", None, None)
+            .create_session("sess-scope", "Scope Test")
             .await
             .unwrap();
         store
-            .add_memory("global_shell", None, "Uses fish", Some("system"), true, false)
+            .add_interaction(
+                "sess-scope",
+                Some("/workspace/alpha"),
+                "Switched bundler",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        store
+            .add_memory(
+                "global_shell",
+                None,
+                "Uses fish",
+                Some("system"),
+                true,
+                false,
+            )
             .await
             .unwrap();
         store

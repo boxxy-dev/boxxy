@@ -42,7 +42,8 @@ if [[ -z "${BOXXY_SHELL_INTEGRATION_LOADED:-}" ]]; then
         if [[ "$_boxxy_executing" != "0" ]]; then
             _BOXXY_SAVE_PS1="$PS1"
             _BOXXY_SAVE_PS2="$PS2"
-            PS1='\[\e]133;A;cl=line\a\]'"$PS1"'\[\e]133;B\a\]'
+            # Readline redraws only the last prompt line after a resize, hence redraw=0.
+            PS1='\[\e]133;A;cl=line;redraw=0\a\]'"$PS1"'\[\e]133;B\a\]'
         fi
         if [[ -n "$_boxxy_executing" ]]; then
             builtin printf '\e]133;D;%s\a' "$ret"
@@ -142,14 +143,23 @@ if [[ -o interactive ]] && [[ -z "${BOXXY_SHELL_INTEGRATION_LOADED:-}" ]]; then
         fi
         if [[ -o prompt_percent ]] && [[ "${PS1:-}" != *$'\e]133;B\a'* ]]; then
             _boxxy_saved_ps1="$PS1"
-            PS1+=$'%{\e]133;B\a%}'
+            # Marks inside PS1 come back with every redraw (resize, Ctrl+L).
+            PS1=$'%{\e]133;A;cl=line\a%}'"$PS1"$'%{\e]133;B\a%}'
             _boxxy_marked_ps1="$PS1"
+        fi
+        if [[ -o prompt_percent ]] && [[ "${PS2:-}" != *$'\e]133;P;k=s\a'* ]]; then
+            _boxxy_saved_ps2="$PS2"
+            PS2=$'%{\e]133;P;k=s\a%}'"$PS2"
+            _boxxy_marked_ps2="$PS2"
         fi
     }
 
     _boxxy_preexec() {
         if [[ -n "${_boxxy_saved_ps1+x}" && "$PS1" == "$_boxxy_marked_ps1" ]]; then
             PS1="$_boxxy_saved_ps1"
+        fi
+        if [[ -n "${_boxxy_saved_ps2+x}" && "$PS2" == "$_boxxy_marked_ps2" ]]; then
+            PS2="$_boxxy_saved_ps2"
         fi
         (( _boxxy_state = 1 ))
         builtin printf '\e]133;C\a'
@@ -308,7 +318,11 @@ pub fn ensure_integration_scripts_in(root: &Path) -> std::io::Result<()> {
         FISH_INTEGRATION_SCRIPT,
     )?;
 
-    let nu_dir = root.join("nushell").join("nushell").join("vendor").join("autoload");
+    let nu_dir = root
+        .join("nushell")
+        .join("nushell")
+        .join("vendor")
+        .join("autoload");
     fs::create_dir_all(&nu_dir)?;
     write_if_changed(&nu_dir.join("boxxy.nu"), NUSHELL_INTEGRATION_SCRIPT)?;
 
@@ -474,7 +488,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         ensure_integration_scripts_in(tmp.path()).expect("write scripts");
 
-        let custom_zdot = tmp.path().join("custom-zdot").to_string_lossy().into_owned();
+        let custom_zdot = tmp
+            .path()
+            .join("custom-zdot")
+            .to_string_lossy()
+            .into_owned();
         let mut argv = vec!["/usr/bin/zsh".to_string()];
         let mut env = vec![("ZDOTDIR".to_string(), custom_zdot.clone())];
         apply_shell_integration(&mut argv, &mut env, tmp.path());
@@ -504,11 +522,9 @@ mod tests {
         apply_shell_integration(&mut nu_argv, &mut nu_env, tmp.path());
         let nu_xdg = find_env_var(&nu_env, "XDG_DATA_DIRS").expect("XDG_DATA_DIRS");
         assert!(nu_xdg.starts_with(tmp.path().join("nushell").to_string_lossy().as_ref()));
-        let nu_script = fs::read_to_string(
-            tmp.path()
-                .join("nushell/nushell/vendor/autoload/boxxy.nu"),
-        )
-        .expect("read nushell script");
+        let nu_script =
+            fs::read_to_string(tmp.path().join("nushell/nushell/vendor/autoload/boxxy.nu"))
+                .expect("read nushell script");
         assert!(
             nu_script.contains(r#"str starts-with "list""#),
             "Nushell script must handle both list and string XDG_DATA_DIRS"
@@ -576,10 +592,9 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).expect("create synthetic home");
 
-        let master = posix_openpt(
-            OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-        )
-        .expect("posix_openpt");
+        let master =
+            posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC)
+                .expect("posix_openpt");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let slave_path = ptsname_r(&master).expect("ptsname_r");
@@ -625,7 +640,8 @@ mod tests {
         while started.elapsed() < Duration::from_secs(20) {
             // Send the probe command once the shell has started emitting prompt bytes, so the
             // PTY input queue is never flushed by bash's own startup before it is read.
-            if !command_sent && (!out.is_empty() || started.elapsed() > Duration::from_millis(1500)) {
+            if !command_sent && (!out.is_empty() || started.elapsed() > Duration::from_millis(1500))
+            {
                 // Split the marker in printf so the PTY's input echo cannot self-match OUTPUT_MARKER.
                 nix::unistd::write(&master, b"printf 'BOX_BASH_%s\\n' 'PS0_PROBE'\n")
                     .expect("write probe command");

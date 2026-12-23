@@ -8,12 +8,14 @@
 use crate::engine::session::SessionState;
 use crate::engine::tools::ClawApprovalHandler;
 use base64::Engine as _;
-use boxxy_ai_core::{AiCredentials, ImageAspectRatio, ImageGenParams, generate_image_with_base_url};
+use boxxy_ai_core::{
+    AiCredentials, ImageAspectRatio, ImageGenParams, generate_image_with_base_url,
+};
 use boxxy_claw_protocol::FileDiff;
 use boxxy_core_toolbox::ApprovalHandler as _;
 use boxxy_core_toolbox::blacklist::{is_path_blacklisted, load_blacklist};
 use boxxy_core_toolbox::utils::resolve_path;
-use boxxy_model_selection::ModelProvider;
+use boxxy_models::ModelProvider;
 use rig::message::ImageMediaType;
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
@@ -195,8 +197,7 @@ impl GenerateImageTool {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if raw_ref.eq_ignore_ascii_case("attached")
-                || raw_ref.eq_ignore_ascii_case("clipboard")
+            if raw_ref.eq_ignore_ascii_case("attached") || raw_ref.eq_ignore_ascii_case("clipboard")
             {
                 let attached = self.load_attached_turn_images().await;
                 if attached.is_empty() {
@@ -219,7 +220,9 @@ impl GenerateImageTool {
                 .await
                 .map_err(|e| format!("Cannot read reference image `{resolved_ref}`: {e}"))?;
             if !meta.is_file() {
-                return Err(format!("Reference image `{resolved_ref}` is not a regular file."));
+                return Err(format!(
+                    "Reference image `{resolved_ref}` is not a regular file."
+                ));
             }
             if meta.len() > MAX_REF_IMAGE_BYTES {
                 return Err(format!(
@@ -357,15 +360,17 @@ impl Tool for GenerateImageTool {
             None => None,
         };
 
-        let reference_images =
-            match self.resolve_reference_images(&args, &base_dir, &blacklist).await {
-                Ok(imgs) => imgs,
-                Err(err) => {
-                    let out = GenerateImageOutput::failure(err);
-                    self.approval.finish_tool(Self::NAME, &out).await;
-                    return Ok(out);
-                }
-            };
+        let reference_images = match self
+            .resolve_reference_images(&args, &base_dir, &blacklist)
+            .await
+        {
+            Ok(imgs) => imgs,
+            Err(err) => {
+                let out = GenerateImageOutput::failure(err);
+                self.approval.finish_tool(Self::NAME, &out).await;
+                return Ok(out);
+            }
+        };
 
         let aspect_ratio = ImageAspectRatio::from_str_lenient(args.aspect_ratio.as_deref());
         let start = std::time::Instant::now();
@@ -395,7 +400,9 @@ impl Tool for GenerateImageTool {
             generated.usage.as_ref().map_or((0, 0, 0, 0.0), |u| {
                 let input = u.input_tokens.unwrap_or(0);
                 let output = u.output_tokens.unwrap_or(0);
-                let total = u.total_tokens.unwrap_or_else(|| input.saturating_add(output));
+                let total = u
+                    .total_tokens
+                    .unwrap_or_else(|| input.saturating_add(output));
                 let cost = u
                     .cost
                     .filter(|c| c.total.is_finite() && c.total > 0.0)
@@ -537,7 +544,10 @@ impl Tool for GenerateImageTool {
         let trace_prompt: String = if trimmed_prompt.chars().count() <= MAX_TRACE_PROMPT_CHARS {
             trimmed_prompt.to_string()
         } else {
-            let mut s: String = trimmed_prompt.chars().take(MAX_TRACE_PROMPT_CHARS).collect();
+            let mut s: String = trimmed_prompt
+                .chars()
+                .take(MAX_TRACE_PROMPT_CHARS)
+                .collect();
             s.push('…');
             s
         };
@@ -571,7 +581,7 @@ mod tests {
     use crate::engine::ClawMessage;
     use crate::engine::session::ClawSession;
     use boxxy_claw_protocol::ClawEngineEvent;
-    use boxxy_model_selection::GeminiModel;
+    use boxxy_models::GeminiModel;
     use std::collections::HashMap;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
@@ -697,7 +707,10 @@ mod tests {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
         );
         assert_eq!(std::fs::read(&out.path).unwrap(), png);
-        assert_eq!(out.markdown, format!("![A geometric blue cube]({})", out.path));
+        assert_eq!(
+            out.markdown,
+            format!("![A geometric blue cube]({})", out.path)
+        );
 
         let (gen_count, recorded_path, total_tokens, total_cost) = {
             let lock = state.lock().await;
@@ -783,7 +796,10 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(ok_out.success, "expected approved output_path write: {ok_out:?}");
+        assert!(
+            ok_out.success,
+            "expected approved output_path write: {ok_out:?}"
+        );
         assert_eq!(Path::new(&ok_out.path), expected_target);
         assert_eq!(std::fs::read(&expected_target).unwrap(), png);
 
@@ -905,6 +921,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(ref_res.success, "expected attached image edit to succeed: {ref_res:?}");
+        assert!(
+            ref_res.success,
+            "expected attached image edit to succeed: {ref_res:?}"
+        );
     }
 }

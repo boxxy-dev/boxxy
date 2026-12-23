@@ -248,7 +248,9 @@ pub fn validate_skill_package_dir(dir: &Path) -> Result<ValidatedSkillPackage, S
     let dir_meta = fs::symlink_metadata(dir)
         .map_err(|e| format!("{}: cannot stat skill directory ({e})", dir.display()))?;
     if dir_meta.file_type().is_symlink() {
-        return Err(format!("{slug}: symlinks are not allowed for skill directories"));
+        return Err(format!(
+            "{slug}: symlinks are not allowed for skill directories"
+        ));
     }
     if !dir_meta.is_dir() {
         return Err(format!("{}: not a directory", dir.display()));
@@ -486,8 +488,9 @@ fn validate_strict_skill_markdown<'a>(
         ));
     }
 
-    let raw_map: std::collections::BTreeMap<String, serde_yml::Value> = serde_yml::from_str(yaml_str)
-        .map_err(|e| format!("{ctx_label}: invalid YAML frontmatter ({e})"))?;
+    let raw_map: std::collections::BTreeMap<String, serde_yml::Value> =
+        serde_yml::from_str(yaml_str)
+            .map_err(|e| format!("{ctx_label}: invalid YAML frontmatter ({e})"))?;
 
     let mut unknown_keys: Vec<String> = raw_map
         .keys()
@@ -575,8 +578,7 @@ fn validate_local_v1_markdown(
     md_path: &Path,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
-    let meta =
-        fs::metadata(md_path).map_err(|e| format!("{ctx_label}: cannot stat file ({e})"))?;
+    let meta = fs::metadata(md_path).map_err(|e| format!("{ctx_label}: cannot stat file ({e})"))?;
     if !meta.is_file() {
         return Err(format!("{ctx_label}: not a regular file"));
     }
@@ -587,8 +589,8 @@ fn validate_local_v1_markdown(
         ));
     }
     let bytes = fs::read(md_path).map_err(|e| format!("{ctx_label}: read error ({e})"))?;
-    let raw = std::str::from_utf8(&bytes)
-        .map_err(|e| format!("{ctx_label}: not valid UTF-8 ({e})"))?;
+    let raw =
+        std::str::from_utf8(&bytes).map_err(|e| format!("{ctx_label}: not valid UTF-8 ({e})"))?;
     let without_bom = raw.strip_prefix('\u{feff}').unwrap_or(raw);
 
     if let Some((yaml_str, body)) = split_frontmatter(without_bom) {
@@ -672,9 +674,10 @@ pub fn diagnose_skills_dir(skills_dir: &Path) -> Vec<SkillDirDiagnostic> {
     let mut seen_uuids: HashMap<String, String> = HashMap::new();
 
     for dir_path in folder_paths {
-        let slug = dir_path
-            .file_name()
-            .map_or_else(|| "unknown".to_string(), |n| n.to_string_lossy().trim().to_string());
+        let slug = dir_path.file_name().map_or_else(
+            || "unknown".to_string(),
+            |n| n.to_string_lossy().trim().to_string(),
+        );
         let is_bundled = is_reserved_skill_slug(&slug);
         let has_receipt = dir_path.join(STORE_RECEIPT_FILENAME).is_file();
         let has_manifest = dir_path.join("manifest.toml").exists();
@@ -796,9 +799,10 @@ pub fn diagnose_skills_dir(skills_dir: &Path) -> Vec<SkillDirDiagnostic> {
             .file_stem()
             .and_then(|s| s.to_str())
             .map_or_else(|| "unknown".to_string(), |s| s.trim().to_string());
-        let file_label = file_path
-            .file_name()
-            .map_or_else(|| format!("{slug}.md"), |n| n.to_string_lossy().into_owned());
+        let file_label = file_path.file_name().map_or_else(
+            || format!("{slug}.md"),
+            |n| n.to_string_lossy().into_owned(),
+        );
 
         let mut warnings = Vec::new();
         if folder_slugs.contains(&slug) {

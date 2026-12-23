@@ -9,7 +9,7 @@ pub const MAX_ROUNDTABLE_ROUNDS: u8 = 20;
 /// roundtable turns from `Settings`, clamped to `1..=100` (defaulting to `20`).
 #[must_use]
 pub fn configured_max_roundtable_rounds() -> u8 {
-    boxxy_preferences::Settings::load()
+    boxxy_settings::Settings::load()
         .max_roundtable_turns
         .clamp(1, 100) as u8
 }
@@ -1241,7 +1241,12 @@ mod tests {
         assert_eq!(rt.remaining_rounds, 0);
         assert!(last_prompt.contains("FINAL TURN — LIMIT REACHED"));
         assert!(
-            !rt.invite_guest(host.clone(), levi.clone(), "Try to keep talking".into(), true),
+            !rt.invite_guest(
+                host.clone(),
+                levi.clone(),
+                "Try to keep talking".into(),
+                true
+            ),
             "invite_guest must be rejected once turn limit is reached"
         );
 

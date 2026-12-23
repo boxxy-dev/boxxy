@@ -494,6 +494,24 @@ pub trait Timeout: Default {
     fn pending_timeout(&self) -> bool;
 }
 
+/// What an `OSC 133;A` mark says about the prompt that follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptMark {
+    /// `false` for a further line of the prompt in progress (`k=s`, `k=c`) or a right prompt.
+    pub starts_prompt: bool,
+    /// `false` when the shell does not redraw the whole prompt after a resize (`redraw=0`).
+    pub redraws: bool,
+}
+
+impl Default for PromptMark {
+    fn default() -> Self {
+        Self {
+            starts_prompt: true,
+            redraws: true,
+        }
+    }
+}
+
 /// Type that handles actions from the parser.
 ///
 /// XXX Should probably not provide default impls for everything, but it makes
@@ -503,7 +521,9 @@ pub trait Handler {
     fn set_cwd(&mut self, _: String) {}
 
     /// OSC 133 A: Prompt started
-    fn osc_133_a(&mut self, _cl: Option<String>) {}
+    fn osc_133_a(&mut self, _cl: Option<String>, _mark: PromptMark) {}
+    /// OSC 133 P;k=s: Secondary prompt (`PS2`), which the shell redraws on its own
+    fn osc_133_secondary_prompt(&mut self) {}
     /// OSC 133 B: Command started
     fn osc_133_b(&mut self) {}
     /// OSC 133 C: Command executed (output starts)
@@ -1515,24 +1535,31 @@ where
             b"133" => {
                 if params.len() >= 2 {
                     let mut cl = None;
+                    let mut mark = PromptMark::default();
+                    let mut secondary = false;
                     if params.len() >= 3 {
                         for param in &params[2..] {
                             if let Ok(s) = str::from_utf8(param) {
-                                if let Some(val) = s.strip_prefix("cl=") {
+                                if let Some(val) = s.strip_prefix("redraw=") {
+                                    mark.redraws = val == "1";
+                                } else if let Some(kind) = s.strip_prefix("k=") {
+                                    mark.starts_prompt = !matches!(kind, "s" | "c" | "r");
+                                    secondary = kind == "s";
+                                } else if cl.is_some() {
+                                    continue;
+                                } else if let Some(val) = s.strip_prefix("cl=") {
                                     cl = Some(val.to_string());
-                                    break;
                                 } else if s == "click_events=1" {
                                     // Fish 3.6+/4.x emits `click_events=1` on OSC 133;A to
                                     // request prompt click-to-move-cursor behavior.
                                     cl = Some(String::from("line"));
-                                    break;
                                 }
                             }
                         }
                     }
 
                     match params[1] {
-                        b"A" => self.handler.osc_133_a(cl),
+                        b"A" => self.handler.osc_133_a(cl, mark),
                         b"B" => self.handler.osc_133_b(),
                         b"C" => self.handler.osc_133_c(),
                         b"D" => {
@@ -1546,6 +1573,7 @@ where
                             self.handler.osc_133_d(exit_code);
                         }
                         b"N" => self.handler.osc_133_n(cl),
+                        b"P" if secondary => self.handler.osc_133_secondary_prompt(),
                         _ => unhandled(params),
                     }
                     return;
@@ -1903,9 +1931,7 @@ where
             ('c', intermediates) if next_param_or(0) == 0 => {
                 handler.identify_terminal(intermediates.first().map(|&i| i as char), 'c')
             }
-            ('q', [b'>']) if next_param_or(0) == 0 => {
-                handler.identify_terminal(Some('>'), 'q')
-            }
+            ('q', [b'>']) if next_param_or(0) == 0 => handler.identify_terminal(Some('>'), 'q'),
             ('D', []) => handler.move_backward(next_param_or(1) as usize),
             ('d', []) => handler.goto_line(next_param_or(1) as i32 - 1),
             ('E', []) => handler.move_down_and_cr(next_param_or(1) as usize),
@@ -2212,8 +2238,10 @@ fn percent_decode_uri_path(raw: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) =
-                (decode_hex_nibble(bytes[i + 1]), decode_hex_nibble(bytes[i + 2]))
+            && let (Some(hi), Some(lo)) = (
+                decode_hex_nibble(bytes[i + 1]),
+                decode_hex_nibble(bytes[i + 2]),
+            )
         {
             out.push((hi << 4) | lo);
             i += 3;

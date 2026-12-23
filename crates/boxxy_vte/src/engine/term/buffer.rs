@@ -536,8 +536,13 @@ impl<T> Term<T> {
         }
 
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
-        let delta = self.grid.resize(!is_alt, num_lines, num_cols);
-        let inactive_delta = self.inactive_grid.resize(is_alt, num_lines, num_cols);
+        let live_prompt = self.live_prompt;
+        let delta = self
+            .grid
+            .resize_at_prompt(!is_alt, num_lines, num_cols, live_prompt);
+        let inactive_delta =
+            self.inactive_grid
+                .resize_at_prompt(is_alt, num_lines, num_cols, live_prompt);
 
         // Move vi mode cursor with the content.
         self.vi_mode_cursor.point.line += delta;

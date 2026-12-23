@@ -79,6 +79,14 @@ pub fn last_sync_succeeded() -> bool {
     LAST_SYNC_ONLINE.load(Ordering::Relaxed)
 }
 
+static AUTO_BROADCAST_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Updates the lock-free auto-broadcast opt-in flag from user preferences without coupling
+/// `boxxy-broadcast` directly to `boxxy-settings`.
+pub fn set_auto_broadcast_enabled(enabled: bool) {
+    AUTO_BROADCAST_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
 /// Returns `true` if automatic background polling and persistent toast notifications are active.
 ///
 /// Works out of the box in both Stable and `--dev` (`cargo dev-app`) using
@@ -90,7 +98,7 @@ pub fn is_auto_broadcast_enabled() -> bool {
     {
         return false;
     }
-    boxxy_preferences::Settings::load().enable_broadcasts
+    AUTO_BROADCAST_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Lists all locally cached Boxxy News articles ordered newest-first (`0ms` offline-capable).
@@ -332,7 +340,8 @@ mod tests {
         }"#
         .to_string();
 
-        let endpoint = spawn_mock_rpc_server(vec![(200, baseline_json), (200, new_live_json)]).await;
+        let endpoint =
+            spawn_mock_rpc_server(vec![(200, baseline_json), (200, new_live_json)]).await;
         // SAFETY: serialized via `#[serial]` within unit test process.
         unsafe {
             std::env::set_var("BOXXY_BROADCAST_ENDPOINT", &endpoint);

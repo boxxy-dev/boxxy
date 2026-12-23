@@ -1070,7 +1070,10 @@ mod tests {
             )
             .await;
         workspace
-            .update_pane_skills("pane_rust_spec".to_string(), vec!["rust-expert".to_string()])
+            .update_pane_skills(
+                "pane_rust_spec".to_string(),
+                vec!["rust-expert".to_string()],
+            )
             .await;
 
         let ws_responder = workspace.clone();
@@ -1141,6 +1144,10 @@ mod tests {
                 "Gemini".to_string(),
             )],
         };
-        assert!(!image_host_tool.description().contains("cannot generate images directly"));
+        assert!(
+            !image_host_tool
+                .description()
+                .contains("cannot generate images directly")
+        );
     }
 }

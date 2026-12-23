@@ -249,11 +249,7 @@ fn has_any_toml(snapshot: &DirSnapshot) -> bool {
     })
 }
 
-fn ensure_characters_watch(
-    watcher: &mut dyn Watcher,
-    characters_dir: &Path,
-    force_rewatch: bool,
-) {
+fn ensure_characters_watch(watcher: &mut dyn Watcher, characters_dir: &Path, force_rewatch: bool) {
     let dir_created = if characters_dir.exists() {
         false
     } else {
@@ -368,11 +364,10 @@ fn spawn_character_watcher_with_timeout(
         let (inner_tx, mut inner_rx) = tokio::sync::mpsc::unbounded_channel();
         let dir_for_init = characters_dir.clone();
 
-        let Ok(Some((debouncer, mut last_snapshot))) =
-            tokio::task::spawn_blocking(move || {
-                init_character_debouncer(&dir_for_init, timeout, inner_tx)
-            })
-            .await
+        let Ok(Some((debouncer, mut last_snapshot))) = tokio::task::spawn_blocking(move || {
+            init_character_debouncer(&dir_for_init, timeout, inner_tx)
+        })
+        .await
         else {
             return;
         };
@@ -516,7 +511,10 @@ mod tests {
             root.join("alpha/portrait.webp"),
             DebouncedEventKind::AnyContinuous,
         )]);
-        assert_eq!(classify_debounced_batch(root, &streaming), BatchAction::Ignore);
+        assert_eq!(
+            classify_debounced_batch(root, &streaming),
+            BatchAction::Ignore
+        );
 
         // Once settled (`Any`), snapshot check fires without forcing re-watch.
         let settled = DebouncedEventBatch::Events(vec![DebouncedEvent::new(
@@ -554,11 +552,7 @@ mod tests {
         std::fs::write(&char_toml, "id = \"1\"\nname = \"alpha\"\n").expect("write initial toml");
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        spawn_character_watcher_with_timeout(
-            characters_dir.clone(),
-            Duration::from_millis(50),
-            tx,
-        );
+        spawn_character_watcher_with_timeout(characters_dir.clone(), Duration::from_millis(50), tx);
 
         // Give the background `spawn_blocking` init task a brief moment to register watches.
         tokio::time::sleep(Duration::from_millis(60)).await;
@@ -575,8 +569,11 @@ mod tests {
         );
 
         // 2. Modifying CHARACTER.toml triggers a notification.
-        std::fs::write(&char_toml, "id = \"1\"\nname = \"alpha\"\ncolor = \"#112233\"\n")
-            .expect("update toml");
+        std::fs::write(
+            &char_toml,
+            "id = \"1\"\nname = \"alpha\"\ncolor = \"#112233\"\n",
+        )
+        .expect("update toml");
         tokio::time::timeout(Duration::from_secs(3), rx.recv())
             .await
             .expect("timed out waiting for character edit notification")

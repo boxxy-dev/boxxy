@@ -66,8 +66,7 @@ pub fn extract_file_mention_tokens(text: &str) -> Vec<FileMentionToken> {
             let Some(rest) = word.strip_prefix('@') else {
                 continue;
             };
-            let trimmed =
-                rest.trim_end_matches([',', ';', '!', '?', ')', ']', '}', '"', '\'']);
+            let trimmed = rest.trim_end_matches([',', ';', '!', '?', ')', ']', '}', '"', '\'']);
             // Strip a trailing period unless the token is `..` or ends with `/.`
             let trimmed = if trimmed.ends_with('.') && trimmed != ".." && !trimmed.ends_with("/.") {
                 trimmed.trim_end_matches('.')
@@ -115,7 +114,8 @@ fn split_line_range(token: &str) -> (&str, Option<usize>, Option<usize>) {
             };
             if !start_str.is_empty()
                 && start_str.chars().all(|c| c.is_ascii_digit())
-                && end_opt_str.is_none_or(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_digit()))
+                && end_opt_str
+                    .is_none_or(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_digit()))
                 && let Ok(start) = start_str.parse::<usize>()
                 && start >= 1
             {
@@ -215,8 +215,7 @@ fn resolve_tokens_sync(tokens: &[FileMentionToken], cwd: &str) -> ResolvedFileRe
                 break;
             }
 
-            if let Some((file_section, content_hash)) =
-                format_file_ref(token, &resolved_path, path)
+            if let Some((file_section, content_hash)) = format_file_ref(token, &resolved_path, path)
             {
                 total_bytes_used = total_bytes_used.saturating_add(file_section.len());
                 out.read_hashes.push((resolved_path, content_hash));
@@ -314,17 +313,16 @@ fn format_file_ref(
 
     let mut section = format!(
         "### `{}` (`{}`)\n[Showing lines {}-{} of {}]\n```text\n{}```",
-        token.raw_token,
-        resolved_path,
-        start_line,
-        actual_end_idx,
-        total_lines,
-        body
+        token.raw_token, resolved_path, start_line, actual_end_idx, total_lines, body
     );
 
     if actual_end_idx < total_lines {
         let next_line = actual_end_idx + 1;
-        let reason = if hit_byte_cap { "64 KB slice cap" } else { "line window" };
+        let reason = if hit_byte_cap {
+            "64 KB slice cap"
+        } else {
+            "line window"
+        };
         section.push_str(&format!(
             "\n[Truncated at {reason}. Call `file_read` with `start_line: {next_line}` if you need the rest of the file.]"
         ));
@@ -405,8 +403,7 @@ pub async fn check_externally_modified_files<S: std::hash::BuildHasher>(
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    let is_missing =
-                        msg.contains("File not found") || msg.contains("No such file");
+                    let is_missing = msg.contains("File not found") || msg.contains("No such file");
                     (path, false, is_missing)
                 }
             }
@@ -487,8 +484,9 @@ mod tests {
 
     #[tokio::test]
     async fn shared_blacklist_blocks_auth_tokens_codex_and_symlinked_keys_in_at_mentions() {
-        let merged =
-            boxxy_core_toolbox::blacklist::parse_blacklist_with_defaults(Some("# comment\nsecrets.toml\n"));
+        let merged = boxxy_core_toolbox::blacklist::parse_blacklist_with_defaults(Some(
+            "# comment\nsecrets.toml\n",
+        ));
         assert!(merged.iter().any(|r| r == "/etc/shadow"));
         assert!(merged.iter().any(|r| r == ".ssh/id_ed25519"));
         assert!(merged.iter().any(|r| r == ".codex/auth.json"));
@@ -551,10 +549,7 @@ mod tests {
             async fn write_file(&self, _: String, _: String) -> anyhow::Result<()> {
                 Ok(())
             }
-            async fn list_directory(
-                &self,
-                _: String,
-            ) -> anyhow::Result<Vec<(String, bool, u64)>> {
+            async fn list_directory(&self, _: String) -> anyhow::Result<Vec<(String, bool, u64)>> {
                 Ok(Vec::new())
             }
             async fn delete_file(&self, _: String) -> anyhow::Result<()> {
@@ -572,7 +567,10 @@ mod tests {
         }
 
         let mut disk_files = std::collections::HashMap::new();
-        disk_files.insert("/workspace/src/unchanged.rs".to_string(), "fn a() {}\n".to_string());
+        disk_files.insert(
+            "/workspace/src/unchanged.rs".to_string(),
+            "fn a() {}\n".to_string(),
+        );
         disk_files.insert(
             "/workspace/src/edited.rs".to_string(),
             "fn b() { /* externally modified */ }\n".to_string(),

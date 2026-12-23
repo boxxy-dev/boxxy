@@ -1,9 +1,15 @@
-use gtk4::prelude::ToVariant;
+//! Canonical Command Palette catalog: 43 of the 54 `ShortcutId` actions with live chords,
+//! all 13 Preferences deep-links (`pref.*`), dynamic bookmarks (`bookmark.*`), and meta/diagnostics.
 
-/// Action name registered on `AppWindow` to open `PreferencesComponent` at a specific category page.
+use boxxy_keybindings::Chord;
+
+/// Action name registered on `AppWindow` to open `Preferences` at a specific category page.
 pub const OPEN_PREFERENCES_PAGE_ACTION: &str = "win.open-preferences-page";
 
-/// Metadata for one of the 12 top-level categories in `Preferences`.
+/// Runs the bookmark named by the parameter.
+pub const EXECUTE_BOOKMARK_ACTION: &str = "win.execute-bookmark";
+
+/// Metadata for one of the 13 top-level categories in `Preferences`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreferencesCategorySpec {
     pub page_name: &'static str,
@@ -57,6 +63,7 @@ pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 13] = [
             "settings",
             "shaders",
             "glsl",
+            "wgsl",
             "gpu",
             "crt",
             "scanlines",
@@ -235,7 +242,7 @@ pub const PREFERENCES_CATEGORIES: [PreferencesCategorySpec; 13] = [
     },
 ];
 
-/// Semantic category of an item in [`crate::CommandPaletteComponent`].
+/// Semantic category of an item in [`crate::CommandPaletteState`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandKind {
     /// Standard window, terminal, or application command (`win.*` / `app.*`).
@@ -247,14 +254,14 @@ pub enum CommandKind {
     Bookmark,
 }
 
-/// A single actionable item registered in [`crate::CommandPaletteComponent`].
+/// A single actionable item registered in [`crate::CommandPaletteState`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub action: String,
-    pub parameter: Option<gtk4::glib::Variant>,
-    pub shortcut: Option<String>,
+    pub parameter: Option<String>,
+    pub shortcut: Option<Chord>,
     pub keywords: Vec<String>,
     pub kind: CommandKind,
 }
@@ -281,19 +288,19 @@ impl CommandItem {
             title: spec.title.to_string(),
             subtitle: Some(spec.subtitle_id.to_string()),
             action: OPEN_PREFERENCES_PAGE_ACTION.to_string(),
-            parameter: Some(spec.page_name.to_variant()),
+            parameter: Some(spec.page_name.to_string()),
             shortcut: None,
             keywords: spec.keywords.iter().map(|&k| k.to_string()).collect(),
             kind: CommandKind::PreferencesCategory,
         }
     }
 
-    /// Creates a dynamic bookmark entry targeting `"win.execute-bookmark"`.
+    /// Creates a dynamic bookmark entry whose `parameter` tells the host which one to run.
     #[must_use]
     pub fn bookmark(
         name: impl AsRef<str>,
         filename: impl Into<String>,
-        parameter: gtk4::glib::Variant,
+        parameter: impl Into<String>,
     ) -> Self {
         let name_ref = name.as_ref();
         let filename_owned = filename.into();
@@ -303,8 +310,8 @@ impl CommandItem {
         Self {
             title: format!("Bookmark: {name_ref}"),
             subtitle: Some(format!("bookmark.{slug}")),
-            action: "win.execute-bookmark".to_string(),
-            parameter: Some(parameter),
+            action: EXECUTE_BOOKMARK_ACTION.to_string(),
+            parameter: Some(parameter.into()),
             shortcut: None,
             keywords: vec!["bookmark".to_string(), "script".to_string(), filename_owned],
             kind: CommandKind::Bookmark,
@@ -312,8 +319,8 @@ impl CommandItem {
     }
 
     #[must_use]
-    pub fn with_shortcut(mut self, shortcut: impl Into<String>) -> Self {
-        self.shortcut = Some(shortcut.into());
+    pub fn with_shortcut(mut self, shortcut: Chord) -> Self {
+        self.shortcut = Some(shortcut);
         self
     }
 
@@ -324,8 +331,8 @@ impl CommandItem {
     }
 
     #[must_use]
-    pub fn with_parameter(mut self, parameter: gtk4::glib::Variant) -> Self {
-        self.parameter = Some(parameter);
+    pub fn with_parameter(mut self, parameter: impl Into<String>) -> Self {
+        self.parameter = Some(parameter.into());
         self
     }
 
@@ -337,6 +344,13 @@ impl CommandItem {
     {
         self.keywords = keywords.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Identifies the item's row, whatever its position in the results.
+    #[must_use]
+    pub fn row_key(&self) -> String {
+        let parameter = self.parameter.as_deref().unwrap_or_default();
+        format!("cmd-palette-row-{}-{parameter}", self.action)
     }
 
     /// Subtitle displayed beneath the row title.
@@ -376,30 +390,38 @@ fn cmd_for_id(
     let spec = boxxy_keybindings::spec_for(id);
     let mut item = CommandItem::action(title_override.unwrap_or(spec.title), spec.action_name)
         .with_keywords(spec.keywords.iter().copied());
-    if let Some(accel) = km.primary_gtk_accel(id) {
-        item = item.with_shortcut(accel);
+    if let Some(&chord) = km.chords_for(id).first() {
+        item = item.with_shortcut(chord);
     }
     item
 }
 
-/// Builds the complete static command catalog (core actions + 12 Preferences categories).
+/// Builds the complete static command catalog (core actions + 13 Preferences categories + meta).
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub(super) fn builtin_commands() -> Vec<CommandItem> {
+pub fn builtin_commands() -> Vec<CommandItem> {
     use boxxy_keybindings::ShortcutId as Id;
 
     let km = boxxy_keybindings::keymap();
-    let mut items = Vec::with_capacity(50);
+    let mut items = Vec::with_capacity(64);
 
     // ── Window & Tabs ────────────────────────────────────────────────────────
     items.push(cmd_for_id(&km, Id::NewWindow, None));
     items.push(cmd_for_id(&km, Id::NewTab, None));
     items.push(cmd_for_id(&km, Id::CloseTab, None));
     items.push(cmd_for_id(&km, Id::TabOverview, None));
-    items.push(cmd_for_id(&km, Id::ToggleHeaderBar, Some("Toggle Header Bar")));
+    items.push(cmd_for_id(
+        &km,
+        Id::ToggleHeaderBar,
+        Some("Toggle Header Bar"),
+    ));
     items.push(cmd_for_id(&km, Id::NextTab, None));
     items.push(cmd_for_id(&km, Id::PrevTab, None));
-    items.push(cmd_for_id(&km, Id::DetachedSessions, Some("Detached Shells")));
+    items.push(cmd_for_id(
+        &km,
+        Id::DetachedSessions,
+        Some("Detached Shells"),
+    ));
     items.push(
         CommandItem::action("Open in Files", "win.open-in-files").with_keywords([
             "file manager",
@@ -463,6 +485,7 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
     items.push(
         CommandItem::action("Toggle Terminal Shaders", "win.toggle-shaders").with_keywords([
             "glsl",
+            "wgsl",
             "gpu",
             "crt",
             "bloom",
@@ -470,15 +493,9 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
         ]),
     );
     items.push(
-        CommandItem::action(
-            "Toggle Shader Readability Mode",
-            "win.toggle-shader-readability",
-        )
-        .with_keywords(["shaders", "dim", "contrast", "backdrop"]),
-    );
-    items.push(
         CommandItem::action("Reload Custom Shaders", "win.reload-shaders").with_keywords([
             "glsl",
+            "wgsl",
             "hot reload",
             "recompile",
         ]),
@@ -530,116 +547,6 @@ pub(super) fn builtin_commands() -> Vec<CommandItem> {
             "plugins",
         ]),
     );
-    items.push(
-        CommandItem::action("GTK Inspector", "app.inspector")
-            .with_keywords(["debug", "css", "devtools"]),
-    );
 
     items
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    #[test]
-    fn preferences_categories_have_13_unique_pages_and_titles() {
-        assert_eq!(PREFERENCES_CATEGORIES.len(), 13);
-        let mut pages = HashSet::new();
-        let mut subtitles = HashSet::new();
-        let mut titles = HashSet::new();
-        for cat in PREFERENCES_CATEGORIES {
-            assert_ne!(cat.page_name, "");
-            assert!(
-                cat.subtitle_id.starts_with("pref."),
-                "expected pref.* subtitle_id, got: {}",
-                cat.subtitle_id
-            );
-            assert_ne!(cat.title, "");
-            assert!(
-                pages.insert(cat.page_name),
-                "duplicate page_name: {}",
-                cat.page_name
-            );
-            assert!(
-                subtitles.insert(cat.subtitle_id),
-                "duplicate subtitle_id: {}",
-                cat.subtitle_id
-            );
-            assert!(titles.insert(cat.title), "duplicate title: {}", cat.title);
-        }
-    }
-
-    #[test]
-    fn builtin_commands_have_unique_targets_and_registered_shortcuts() {
-        let km = boxxy_keybindings::keymap();
-        let known_triggers: HashSet<String> = boxxy_keybindings::ShortcutId::ALL
-            .into_iter()
-            .filter_map(|id| km.primary_gtk_accel(id))
-            .collect();
-
-        let cmds = builtin_commands();
-        let mut seen_targets = HashSet::new();
-        let mut pref_cat_count = 0usize;
-
-        for cmd in &cmds {
-            assert_ne!(cmd.title.trim(), "");
-            assert!(
-                cmd.action.starts_with("win.") || cmd.action.starts_with("app."),
-                "unexpected action namespace: {}",
-                cmd.action
-            );
-
-            let param_repr = cmd
-                .parameter
-                .as_ref()
-                .map_or_else(String::new, ToString::to_string);
-            let key = format!("{}::{param_repr}", cmd.action);
-            assert!(seen_targets.insert(key.clone()), "duplicate target: {key}");
-
-            if cmd.kind == CommandKind::PreferencesCategory {
-                pref_cat_count += 1;
-                assert!(cmd.display_subtitle().starts_with("pref."));
-                assert_eq!(cmd.action, OPEN_PREFERENCES_PAGE_ACTION);
-                assert!(cmd.parameter.is_some());
-            }
-
-            if let Some(ref sc) = cmd.shortcut {
-                assert!(
-                    known_triggers.contains(sc.as_str()),
-                    "unregistered shortcut '{sc}' on '{}' (not in boxxy-keybindings)",
-                    cmd.title
-                );
-            }
-        }
-
-        assert_eq!(pref_cat_count, PREFERENCES_CATEGORIES.len());
-    }
-
-    #[test]
-    fn toggle_headerbar_command_matches_chromeless_and_header_queries() {
-        use crate::search::{IndexedEntry, score_entries};
-
-        let entries: Vec<IndexedEntry> = builtin_commands()
-            .into_iter()
-            .map(IndexedEntry::new)
-            .collect();
-        let mut scores = Vec::new();
-
-        for query in ["chromeless", "chrome-less", "hide header", "toggle header"] {
-            score_entries(&entries, query, &mut scores);
-            let best_idx = scores
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, sc)| sc.map(|s| (idx, s)))
-                .max_by(|(idx_a, sa), (idx_b, sb)| sa.cmp(sb).then_with(|| idx_b.cmp(idx_a)))
-                .map(|(idx, _)| idx)
-                .expect("expected matching command");
-            assert_eq!(
-                entries[best_idx].item.action, "win.toggle-headerbar",
-                "query '{query}' should rank Toggle Header Bar first"
-            );
-        }
-    }
 }

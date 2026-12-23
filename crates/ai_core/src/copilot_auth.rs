@@ -2,7 +2,7 @@
 //! built on [`rig::providers::copilot::auth`] and [`rig::client::signed_in::SignedInModel`].
 
 use arc_swap::ArcSwap;
-use boxxy_model_selection::{
+use boxxy_models::{
     DEFAULT_COPILOT_MODEL, catalog_get_spec, resolve_any_catalog_spec, set_copilot_account_models,
 };
 use parking_lot::Mutex;
@@ -230,8 +230,9 @@ pub fn inspect_copilot_auth_in(config_dir: &Path) -> CopilotAuthStatus {
         return CopilotAuthStatus::default();
     }
 
-    let profile = read_bounded_json::<StoredCopilotProfile>(&auth_dir.join(COPILOT_PROFILE_FILENAME))
-        .unwrap_or_default();
+    let profile =
+        read_bounded_json::<StoredCopilotProfile>(&auth_dir.join(COPILOT_PROFILE_FILENAME))
+            .unwrap_or_default();
 
     CopilotAuthStatus {
         signed_in: true,
@@ -299,7 +300,12 @@ pub fn shared_copilot_authenticator() -> Authenticator {
     }
 
     let store = FileTokenStore::new(copilot_auth_dir_in(&config_dir));
-    let auth = Authenticator::new(AuthSource::OAuth, store, DeviceCodeHandler::default(), false);
+    let auth = Authenticator::new(
+        AuthSource::OAuth,
+        store,
+        DeviceCodeHandler::default(),
+        false,
+    );
     *guard = Some((config_dir, auth.clone()));
     auth
 }
@@ -454,7 +460,7 @@ async fn fetch_copilot_models_with_context(
 }
 
 /// Queries the signed-in `GitHub Copilot` account's live `GET /models` catalogue and updates
-/// [`boxxy_model_selection::set_copilot_account_models`].
+/// [`boxxy_models::set_copilot_account_models`].
 ///
 /// # Errors
 /// Returns a human-readable error if no valid `GitHub Copilot` credential is available or the request fails.

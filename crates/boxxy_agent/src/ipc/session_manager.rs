@@ -99,7 +99,12 @@ impl ClawSessionManager {
     pub(crate) fn holder_runtime_info(
         &mut self,
         holder_id: &str,
-    ) -> Option<(String, Option<String>, bool, async_channel::Sender<ClawMessage>)> {
+    ) -> Option<(
+        String,
+        Option<String>,
+        bool,
+        async_channel::Sender<ClawMessage>,
+    )> {
         self.prune_dead();
         let hosted = self.sessions.values().find(|s| s.pane_id == holder_id)?;
         let sid = hosted.active_session_id.read().clone();

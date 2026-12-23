@@ -2,24 +2,18 @@
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Native Rune model selector and Model Assignment dialog."
 license.workspace = true
 name = "boxxy-model-selection"
 
 [dependencies]
-arc-swap = { workspace = true }
 boxxy-core-widgets.workspace = true
+boxxy-gpa.workspace = true
+boxxy-models.workspace = true
 boxxy-sys-utils.workspace = true
-gtk4 = { workspace = true }
-libadwaita = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-reqwest = { workspace = true }
-rig = { workspace = true }
-tokio = { workspace = true }
-
-[dev-dependencies]
-parking_lot = { workspace = true }
+boxxy-themes.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
 
 [lints]
 workspace = true

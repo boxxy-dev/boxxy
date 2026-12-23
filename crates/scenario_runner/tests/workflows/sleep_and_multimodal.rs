@@ -117,8 +117,9 @@ async fn sleep_mode_flushes_history_ignores_errors_and_summarizes_wake_delta() {
 
     // 5. Post-wake Turn 2 receives `[WHILE_YOU_SLEPT]` with the exact slept-through commands
     //    AND clean alternation (no false `[Previous task was interrupted by the user]`!).
-    ws.llm
-        .push_step(MockStep::text("Welcome back — I see `unknown_cmd` failed and `cargo test` passed."));
+    ws.llm.push_step(MockStep::text(
+        "Welcome back — I see `unknown_cmd` failed and `cargo test` passed.",
+    ));
     pane.send_query("What happened while you were sleeping?")
         .await
         .expect("send post-wake query");
@@ -267,8 +268,9 @@ async fn interleaved_multimodal_attachments_and_whats_new_zero_tool_workflow() {
     whats_new_pane.wait_ready(TIMEOUT).await.expect("ready");
 
     ws.llm.push_aux_text("Boxxy Nightly Update Summary");
-    ws.llm
-        .push_step(MockStep::text("Key highlights: faster PTY ring buffer and cleaner diffs."));
+    ws.llm.push_step(MockStep::text(
+        "Key highlights: faster PTY ring buffer and cleaner diffs.",
+    ));
 
     let changelog_prompt = "Summarize what's new in this update!\n\n--- UPDATE CHANGELOG CONTEXT ---\nCommits:\n- refactor(vte): optimize @src/module.rs parser\n";
     whats_new_pane
@@ -288,7 +290,9 @@ async fn interleaved_multimodal_attachments_and_whats_new_zero_tool_workflow() {
         "Read What's New turn must send zero tool schemas"
     );
     assert!(
-        wn_req.system_prompt_text().contains("Full-Metal Kernel Alchemist"),
+        wn_req
+            .system_prompt_text()
+            .contains("Full-Metal Kernel Alchemist"),
         "Read What's New turn must preserve selected character role & personality"
     );
     let wn_conv = wn_req.conversation_text();

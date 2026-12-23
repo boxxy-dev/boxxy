@@ -455,7 +455,7 @@ impl PtySubsystem {
         // Register the PTY session so detach/reattach/list-detached can
         // find it later. viewer_count starts at 1 (the spawning UI).
         // The daemon's FD dup sits idle until detach activates it.
-        let default_persist = boxxy_preferences::Settings::load().pty_persistence;
+        let default_persist = boxxy_settings::Settings::load().pty_persistence;
         self.state
             .pty_registry
             .register_with_owner(
@@ -698,8 +698,8 @@ impl PtySubsystem {
             }
         }
 
-        if let Some(tg) = procfs::read_foreground_tpgid(pid)
-            .filter(|&tg| tg > 1 && tg != std::process::id())
+        if let Some(tg) =
+            procfs::read_foreground_tpgid(pid).filter(|&tg| tg > 1 && tg != std::process::id())
         {
             log::debug!("Signaling foreground process group {tg} with signal {signal}");
             let _ = registry::kill_process_group_safe(tg, signal);
@@ -770,10 +770,9 @@ mod tests {
             .expect("spawn /bin/sh");
         let pid = idle_proc.id();
 
-        let master = posix_openpt(
-            OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-        )
-        .expect("posix_openpt");
+        let master =
+            posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC)
+                .expect("posix_openpt");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let master_owned = std::os::fd::OwnedFd::from(master);
@@ -847,7 +846,8 @@ mod tests {
         ensure_cloexec(&master).expect("ensure_cloexec");
         ensure_nonblocking(&master).expect("ensure_nonblocking");
 
-        let fd_flags = FdFlag::from_bits_retain(fcntl(&master, FcntlArg::F_GETFD).expect("F_GETFD"));
+        let fd_flags =
+            FdFlag::from_bits_retain(fcntl(&master, FcntlArg::F_GETFD).expect("F_GETFD"));
         assert!(fd_flags.contains(FdFlag::FD_CLOEXEC));
         let fl_flags = OFlag::from_bits_retain(fcntl(&master, FcntlArg::F_GETFL).expect("F_GETFL"));
         assert!(fl_flags.contains(OFlag::O_NONBLOCK));
@@ -870,7 +870,10 @@ mod tests {
                     grantpt(&m).expect("grantpt");
                     unlockpt(&m).expect("unlockpt");
                     let slave = ptsname_r(&m).expect("ptsname_r");
-                    assert!(slave.starts_with("/dev/pts/"), "unexpected slave path {slave:?}");
+                    assert!(
+                        slave.starts_with("/dev/pts/"),
+                        "unexpected slave path {slave:?}"
+                    );
                 })
             })
             .collect();

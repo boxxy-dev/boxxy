@@ -84,10 +84,9 @@ impl WorkspaceRegistry {
                 .values()
                 .any(|p| p.alias.eq_ignore_ascii_case(&candidate))
             {
-                let _ = self.next_alias_index.fetch_max(
-                    idx + 1,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                let _ = self
+                    .next_alias_index
+                    .fetch_max(idx + 1, std::sync::atomic::Ordering::Relaxed);
                 return candidate;
             }
         }
@@ -168,9 +167,10 @@ impl WorkspaceRegistry {
         tx: async_channel::Sender<crate::engine::ClawMessage>,
     ) {
         let mut panes = self.panes.write().await;
-        let alias = panes
-            .get(&id)
-            .map_or_else(|| self.mint_alias(&panes), |existing| existing.alias.clone());
+        let alias = panes.get(&id).map_or_else(
+            || self.mint_alias(&panes),
+            |existing| existing.alias.clone(),
+        );
         let entry = panes.entry(id.clone()).or_insert_with(|| PaneState {
             id,
             alias,
@@ -219,9 +219,10 @@ impl WorkspaceRegistry {
     ) -> String {
         let resolved_alias = {
             let mut panes = self.panes.write().await;
-            let alias = panes
-                .get(&id)
-                .map_or_else(|| self.mint_alias(&panes), |existing| existing.alias.clone());
+            let alias = panes.get(&id).map_or_else(
+                || self.mint_alias(&panes),
+                |existing| existing.alias.clone(),
+            );
             let default_name = alias.clone();
             let entry = panes.entry(id.clone()).or_insert_with(|| PaneState {
                 id: id.clone(),
@@ -385,10 +386,7 @@ impl WorkspaceRegistry {
             )));
         }
         let _ = self
-            .drain_pending_commands_for_source(
-                &id,
-                format!("Source pane '{id}' was unregistered."),
-            )
+            .drain_pending_commands_for_source(&id, format!("Source pane '{id}' was unregistered."))
             .await;
 
         self.release_all_locks(&id).await;
@@ -599,10 +597,7 @@ pub(super) fn normalize_lock_resource(resource: &str) -> String {
 }
 
 fn sanitize_radar_command(raw: &str) -> String {
-    let single_line = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let single_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if single_line.len() <= 120 {
         single_line
     } else {

@@ -12,13 +12,10 @@ workspace = true
 [features]
 default = ["ui"]
 ui = [
-    "dep:gtk4",
-    "dep:libadwaita",
-    "dep:gio",
-    "dep:glib",
-    "dep:pango",
     "dep:boxxy-core-widgets",
-    "boxxy-themes/ui",
+    "dep:boxxy-gpa",
+    "dep:rune",
+    "dep:rune-kit",
 ]
 
 [dependencies]
@@ -27,14 +24,18 @@ async-trait.workspace = true
 boxxy-asset-updater.workspace = true
 boxxy-assets = { path = "../boxxy_assets" }
 boxxy-claw-protocol = { path = "../boxxy_claw_protocol" }
+boxxy-core-widgets = { workspace = true, optional = true }
+boxxy-gpa = { workspace = true, optional = true }
 boxxy-sys-utils.workspace = true
-boxxy-themes = { path = "../themes", default-features = false }
+boxxy-themes = { path = "../themes" }
 chrono.workspace = true
 flate2.workspace = true
 libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 reqwest.workspace = true
+rune = { workspace = true, optional = true }
+rune-kit = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,14 +44,6 @@ thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
 uuid.workspace = true
-
-# Optional GTK4 / Libadwaita Store Dialog UI
-boxxy-core-widgets = { workspace = true, optional = true }
-gio = { workspace = true, optional = true }
-glib = { workspace = true, optional = true }
-gtk4 = { workspace = true, optional = true }
-libadwaita = { workspace = true, optional = true }
-pango = { workspace = true, optional = true }
 
 [dev-dependencies]
 image.workspace = true

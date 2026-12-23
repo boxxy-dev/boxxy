@@ -112,7 +112,10 @@ impl RingBuffer {
             let mut stitch = [0u8; 14];
             stitch[..prev_len].copy_from_slice(&self.escape_tail[..prev_len]);
             stitch[prev_len..prev_len + new_prefix_len].copy_from_slice(&bytes[..new_prefix_len]);
-            Self::scan_alt_screen_slice(&stitch[..prev_len + new_prefix_len], &mut self.in_alt_screen);
+            Self::scan_alt_screen_slice(
+                &stitch[..prev_len + new_prefix_len],
+                &mut self.in_alt_screen,
+            );
         }
         Self::scan_alt_screen_slice(bytes, &mut self.in_alt_screen);
 
@@ -325,7 +328,9 @@ fn validate_target_pid(pid: u32) -> std::io::Result<i32> {
 /// Validates that `signal` is either a standard POSIX signal (`nix::sys::signal::Signal`)
 /// or a valid POSIX real-time signal (`SIGRTMIN..=SIGRTMAX`), rejecting `<= 0`, out-of-range
 /// numbers, and reserved NPTL internal signals (`32`/`33` on glibc/musl).
-pub(crate) fn validate_user_signal(signal: i32) -> std::io::Result<Option<nix::sys::signal::Signal>> {
+pub(crate) fn validate_user_signal(
+    signal: i32,
+) -> std::io::Result<Option<nix::sys::signal::Signal>> {
     if let Ok(sig) = nix::sys::signal::Signal::try_from(signal) {
         return Ok(Some(sig));
     }
@@ -373,6 +378,18 @@ pub(crate) fn kill_process_group_safe(pid: u32, signal: i32) -> std::io::Result<
             } else {
                 Err(std::io::Error::last_os_error())
             }
+        }
+    }
+}
+
+/// Ends a shell and the program in front of it, as closing a terminal does. Interactive shells
+/// ignore `SIGTERM`, so it takes `SIGHUP` as well.
+pub(crate) fn terminate_shell(pid: u32) {
+    let front = super::procfs::read_foreground_tpgid(pid)
+        .filter(|&group| group > 1 && group != pid && group != std::process::id());
+    for group in front.into_iter().chain([pid]) {
+        for signal in [libc::SIGTERM, libc::SIGHUP] {
+            let _ = kill_process_group_safe(group, signal);
         }
     }
 }
@@ -728,10 +745,10 @@ impl PtyRegistry {
         }
 
         if should_kill {
-            // SIGTERM the process group; child-waiter will mark_exited() on
+            // End the shell; child-waiter will mark_exited() on
             // SIGCHLD. The UI's FD copy is closed independently when the
             // pane widget is dropped.
-            let _ = kill_process_group_safe(pid, libc::SIGTERM);
+            terminate_shell(pid);
             return DetachOutcome::Terminated;
         }
 
@@ -889,11 +906,13 @@ async fn run_reader(registry: PtyRegistry, pid: u32) {
             Err(_) => break,
         };
 
-        let read_res = ready.try_io(|inner| loop {
-            match nix::unistd::read(inner.get_ref(), &mut buf) {
-                Ok(n) => return Ok(n),
-                Err(nix::errno::Errno::EINTR) => continue,
-                Err(e) => return Err(std::io::Error::from(e)),
+        let read_res = ready.try_io(|inner| {
+            loop {
+                match nix::unistd::read(inner.get_ref(), &mut buf) {
+                    Ok(n) => return Ok(n),
+                    Err(nix::errno::Errno::EINTR) => continue,
+                    Err(e) => return Err(std::io::Error::from(e)),
+                }
             }
         });
 
@@ -998,10 +1017,9 @@ mod tests {
 
         // 1. Open a PTY master/slave pair. O_NONBLOCK on master so the
         //    reader's AsyncFd works without stalling.
-        let master = posix_openpt(
-            OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-        )
-        .expect("posix_openpt");
+        let master =
+            posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC)
+                .expect("posix_openpt");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let slave_path = ptsname_r(&master).expect("ptsname_r");
@@ -1100,10 +1118,9 @@ mod tests {
         use nix::fcntl::OFlag;
         use nix::pty::{grantpt, posix_openpt, unlockpt};
 
-        let master = posix_openpt(
-            OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-        )
-        .expect("posix_openpt");
+        let master =
+            posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC)
+                .expect("posix_openpt");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let master_owned = OwnedFd::from(master);
@@ -1150,10 +1167,9 @@ mod tests {
         use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
         use nix::pty::{grantpt, posix_openpt, unlockpt};
 
-        let master = posix_openpt(
-            OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-        )
-        .expect("posix_openpt");
+        let master =
+            posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC)
+                .expect("posix_openpt");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let master_owned = OwnedFd::from(master);

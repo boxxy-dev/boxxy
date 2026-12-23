@@ -1,355 +1,250 @@
-//! Right-hand theme detail view in `BoxxyStoreDialog` (GSK Live Mini-UI Preview, actions,
-//! optional terminal ANSI palette pairing, and 14-token click-to-copy hex swatches).
+//! The selected theme of the **Themes** tab with its preview, actions, terminal palette and color
+//! tokens, and the questions its actions ask.
+
+#![forbid(unsafe_code)]
 
 use crate::installer::format_byte_size;
 use crate::schema::{LocalInstallState, ThemeCatalogItem, format_changed_aspects};
-use crate::ui::common::{StoreThemeHost, show_store_toast};
-use crate::ui::theme_preview::ThemeMiniPreview;
-use boxxy_themes::ColorDot;
-use boxxy_themes::app_theme::AppThemeColors;
-use gtk4 as gtk;
-use gtk4::prelude::*;
-use libadwaita as adw;
-use std::cell::RefCell;
-use std::rc::Rc;
+use crate::ui::parts::{Question, THIN_BORDER, card, question_view, tag_pill};
+use crate::ui::theme_preview::{ThemeMiniPreview, theme_token_swatch_grid};
+use crate::ui::theme_state::{ThemeQuestion, ThemesState};
+use crate::ui::themes::dots;
+use crate::ui::{StoreAction, StoreDialogState};
+use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::Kit;
 
-const SWATCH_ROLES: [&str; 14] = [
-    "window_bg",
-    "window_fg",
-    "headerbar_bg",
-    "sidebar_bg",
-    "card_bg",
-    "popover_bg",
-    "accent",
-    "accent_fg",
-    "secondary",
-    "secondary_fg",
-    "highlight",
-    "highlight_fg",
-    "ink_border",
-    "shadow",
-];
+const PREVIEW_HEIGHT: f32 = 196.0;
 
-struct SwatchSlot {
-    dot: ColorDot,
-    hex_lbl: gtk::Label,
-    current_hex: Rc<RefCell<String>>,
-    btn: gtk::Button,
+pub(super) fn theme_detail<S: 'static>(
+    themes: &ThemesState,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, StoreAction) + Clone + 'static,
+) -> El {
+    let tok = boxxy_tokens(kit);
+    let frame = card(&tok)
+        .key("store-theme-detail")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full();
+    let Some(item) = themes.selected_slug.as_deref().and_then(|s| themes.item(s)) else {
+        return frame;
+    };
+    let colors = item.sanitized_colors();
+    let mut content = col()
+        .w_full()
+        .pl(16.0)
+        .pr(20.0)
+        .py(14.0)
+        .gap(12.0)
+        .child(
+            ThemeMiniPreview::new(format!("store-theme-hero-{}", item.slug), &colors)
+                .height(PREVIEW_HEIGHT)
+                .build(),
+        )
+        .child(identity(item, kit))
+        .child(action_bar(themes, item, kit, on_action.clone()));
+    if !item.description.trim().is_empty() {
+        content = content.child(
+            text(item.description.as_str())
+                .key("store-theme-description")
+                .w_full()
+                .shrink()
+                .wrap()
+                .selectable(true)
+                .font(type_scale::BODY)
+                .color(tok.popover_fg),
+        );
+    }
+    content = content
+        .children(partner(themes, item, kit, on_action.clone()))
+        .children(pairing(themes, item, kit, on_action.clone()));
+    if !item.tags.is_empty() {
+        content = content.child(
+            row()
+                .key(format!("store-theme-tags-{}", item.slug))
+                .w_full()
+                .flex_wrap()
+                .gap(6.0)
+                .items_center()
+                .children(
+                    item.tags
+                        .iter()
+                        .map(|tag| tag_pill(&format!("#{tag}"), &tok)),
+                ),
+        );
+    }
+    content = content.child(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(
+                text("Color Tokens (click to copy hex)")
+                    .shrink()
+                    .font(type_scale::HEADING)
+                    .color(tok.popover_fg),
+            )
+            .child(theme_token_swatch_grid(
+                &item.slug,
+                &colors,
+                kit,
+                move |s: &mut S, role, hex| {
+                    on_action(s, StoreAction::ThemeHexCopied { role, hex });
+                },
+            )),
+    );
+    // Keyed by theme, so that each starts at the top.
+    let page = col()
+        .key(format!("store-theme-page-{}", item.slug))
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(content)
+        .boxxy_scroll_bar(&tok);
+    if themes.filtered().is_empty() {
+        frame.child(page.opacity(0.5).inert())
+    } else {
+        frame.child(page)
+    }
 }
 
-pub(super) struct ThemeDetailView {
-    pub(super) detail_scroll: gtk::ScrolledWindow,
-    pub(super) preview: ThemeMiniPreview,
-    pub(super) detail_name_lbl: gtk::Label,
-    pub(super) detail_mode_badge: gtk::Label,
-    pub(super) detail_meta_lbl: gtk::Label,
-    pub(super) header_dots: [ColorDot; 4],
-    pub(super) primary_action_btn: gtk::Button,
-    pub(super) install_only_btn: gtk::Button,
-    pub(super) remove_btn: gtk::Button,
-    pub(super) action_hint_lbl: gtk::Label,
-    pub(super) web_detail_btn: gtk::Button,
-    pub(super) detail_desc_lbl: gtk::Label,
-    pub(super) pairing_box: gtk::Box,
-    pub(super) pairing_lbl: gtk::Label,
-    pub(super) apply_palette_btn: gtk::Button,
-    pub(super) detail_tags_wrap: adw::WrapBox,
-    swatches: [SwatchSlot; 14],
+fn identity(item: &ThemeCatalogItem, kit: &Kit) -> El {
+    let tok = boxxy_tokens(kit);
+    let mut meta = Vec::with_capacity(3);
+    if !item.authors.is_empty() {
+        meta.push(format!("by {}", item.authors.join(", ")));
+    }
+    meta.push(format!("v{}", item.version.trim_start_matches('v')));
+    if !item.license.trim().is_empty() {
+        meta.push(item.license.trim().to_string());
+    }
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .child(
+                            text(item.effective_name())
+                                .key("store-theme-name")
+                                .shrink()
+                                .truncate()
+                                .font(type_scale::TITLE_3)
+                                .color(tok.popover_fg),
+                        )
+                        .child(tag_pill(
+                            if item.is_dark() { "Dark" } else { "Light" },
+                            &tok,
+                        )),
+                )
+                .child(
+                    text(meta.join("  ·  "))
+                        .shrink()
+                        .wrap()
+                        .font(type_scale::CAPTION)
+                        .color(tok.popover_fg.alpha(0.7)),
+                ),
+        )
+        .child(
+            row()
+                .gap(4.0)
+                .a11y_hidden()
+                .children(dots("detail-dot", item, 16.0, kit, &tok)),
+        )
 }
 
-impl ThemeDetailView {
-    pub(super) fn from_builder(builder: &gtk::Builder, toast_overlay: &adw::ToastOverlay) -> Self {
-        let detail_scroll: gtk::ScrolledWindow = builder.object("theme_detail_scroll").unwrap();
-        let preview_slot: gtk::Box = builder.object("theme_preview_slot").unwrap();
-        let detail_name_lbl: gtk::Label = builder.object("theme_detail_name_lbl").unwrap();
-        let detail_mode_badge: gtk::Label = builder.object("theme_detail_mode_badge").unwrap();
-        let detail_meta_lbl: gtk::Label = builder.object("theme_detail_meta_lbl").unwrap();
-        let dots_slot: gtk::Box = builder.object("theme_detail_dots_slot").unwrap();
-        let primary_action_btn: gtk::Button = builder.object("theme_primary_action_btn").unwrap();
-        let install_only_btn: gtk::Button = builder.object("theme_install_only_btn").unwrap();
-        let remove_btn: gtk::Button = builder.object("theme_remove_btn").unwrap();
-        let action_hint_lbl: gtk::Label = builder.object("theme_action_hint_lbl").unwrap();
-        let web_detail_btn: gtk::Button = builder.object("theme_web_detail_btn").unwrap();
-        let detail_desc_lbl: gtk::Label = builder.object("theme_detail_desc_lbl").unwrap();
-        let pairing_box: gtk::Box = builder.object("theme_pairing_box").unwrap();
-        let pairing_lbl: gtk::Label = builder.object("theme_pairing_lbl").unwrap();
-        let apply_palette_btn: gtk::Button = builder.object("theme_apply_palette_btn").unwrap();
-        let detail_tags_wrap: adw::WrapBox = builder.object("theme_detail_tags_wrap").unwrap();
-        let swatches_wrap: adw::WrapBox = builder.object("theme_swatches_wrap").unwrap();
+/// What the action bar offers for a theme.
+struct Actions {
+    label: String,
+    /// What the main button does, unless it only states something.
+    press: Option<StoreAction>,
+    suggested: bool,
+    install_only: bool,
+    removable: bool,
+    hint: String,
+}
 
-        let preview = ThemeMiniPreview::new();
-        preview_slot.append(&preview);
-
-        let header_dots = std::array::from_fn(|_| {
-            let dot = ColorDot::new("#1d1d20", 16);
-            dots_slot.append(&dot);
-            dot
-        });
-
-        let swatches = std::array::from_fn(|idx| {
-            let role = SWATCH_ROLES[idx];
-            let current_hex = Rc::new(RefCell::new("#1d1d20".to_string()));
-            let dot = ColorDot::new("#1d1d20", 14);
-
-            let role_lbl = gtk::Label::new(Some(role));
-            role_lbl.set_use_markup(false);
-            role_lbl.add_css_class("caption");
-
-            let hex_lbl = gtk::Label::new(Some("#1d1d20"));
-            hex_lbl.set_use_markup(false);
-            hex_lbl.add_css_class("dim-label");
-            hex_lbl.add_css_class("store-swatch-hex");
-
-            let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            inner.append(&dot);
-            inner.append(&role_lbl);
-            inner.append(&hex_lbl);
-
-            let btn = gtk::Button::new();
-            btn.add_css_class("store-swatch-chip");
-            btn.set_child(Some(&inner));
-
-            let hex_ref = current_hex.clone();
-            let overlay_weak = toast_overlay.downgrade();
-            btn.connect_clicked(move |b| {
-                let hex = hex_ref.borrow().clone();
-                b.clipboard().set_text(&hex);
-                if let Some(ov) = overlay_weak.upgrade() {
-                    show_store_toast(&ov, &format!("Copied {hex} ({role})"));
-                }
-            });
-
-            swatches_wrap.append(&btn);
-            SwatchSlot {
-                dot,
-                hex_lbl,
-                current_hex,
-                btn,
-            }
-        });
-
-        Self {
-            detail_scroll,
-            preview,
-            detail_name_lbl,
-            detail_mode_badge,
-            detail_meta_lbl,
-            header_dots,
-            primary_action_btn,
-            install_only_btn,
-            remove_btn,
-            action_hint_lbl,
-            web_detail_btn,
-            detail_desc_lbl,
-            pairing_box,
-            pairing_lbl,
-            apply_palette_btn,
-            detail_tags_wrap,
-            swatches,
-        }
-    }
-
-    pub(super) fn bind_item(
-        &self,
-        item: &ThemeCatalogItem,
-        state: &LocalInstallState,
-        is_busy: bool,
-        host: &StoreThemeHost,
-    ) {
-        self.detail_scroll.vadjustment().set_value(0.0);
-
-        let colors = item.sanitized_colors();
-        self.preview.set_colors(&colors);
-
-        self.detail_name_lbl.set_text(item.effective_name());
-        self.detail_mode_badge
-            .set_text(if item.is_dark() { "Dark" } else { "Light" });
-
-        let dots = colors.preview_dots();
-        for (idx, dot) in self.header_dots.iter().enumerate() {
-            dot.set_hex(dots[idx]);
-        }
-
-        let mut meta_parts: Vec<String> = Vec::with_capacity(4);
-        if !item.authors.is_empty() {
-            meta_parts.push(format!("by {}", item.authors.join(", ")));
-        }
-        meta_parts.push(format!("v{}", item.version.trim_start_matches('v')));
-        if !item.license.trim().is_empty() {
-            meta_parts.push(item.license.trim().to_string());
-        }
-        self.detail_meta_lbl.set_text(&meta_parts.join("  ·  "));
-
-        self.detail_desc_lbl.set_text(&item.description);
-        self.detail_desc_lbl
-            .set_visible(!item.description.trim().is_empty());
-
-        while let Some(child) = self.detail_tags_wrap.first_child() {
-            self.detail_tags_wrap.remove(&child);
-        }
-        for tag in &item.tags {
-            let chip = gtk::Label::new(Some(&format!("#{tag}")));
-            chip.set_use_markup(false);
-            chip.add_css_class("boxxy-theme-tag-pill");
-            self.detail_tags_wrap.append(&chip);
-        }
-        self.detail_tags_wrap.set_visible(!item.tags.is_empty());
-
-        self.bind_swatches(&colors);
-        self.sync_pairing_controls(item, host);
-        self.sync_action_controls(item, state, is_busy, host);
-    }
-
-    fn bind_swatches(&self, c: &AppThemeColors) {
-        let values: [&str; 14] = [
-            &c.window_bg,
-            &c.window_fg,
-            &c.headerbar_bg,
-            &c.sidebar_bg,
-            &c.card_bg,
-            &c.popover_bg,
-            &c.accent,
-            &c.accent_fg,
-            &c.secondary,
-            &c.secondary_fg,
-            &c.highlight,
-            &c.highlight_fg,
-            &c.ink_border,
-            &c.shadow,
-        ];
-        for (idx, hex) in values.into_iter().enumerate() {
-            let slot = &self.swatches[idx];
-            slot.dot.set_hex(hex);
-            slot.hex_lbl.set_text(hex);
-            slot.btn
-                .set_tooltip_text(Some(&format!("Click to copy {} ({hex})", SWATCH_ROLES[idx])));
-            *slot.current_hex.borrow_mut() = hex.to_string();
-        }
-    }
-
-    pub(super) fn sync_pairing_controls(&self, item: &ThemeCatalogItem, host: &StoreThemeHost) {
-        let Some(raw_pal) = item
-            .recommended_palette
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            self.pairing_box.set_visible(false);
-            return;
+impl Actions {
+    fn of(themes: &ThemesState, item: &ThemeCatalogItem) -> Self {
+        let state = themes.install_state(&item.slug);
+        let install = |apply_after| StoreAction::InstallTheme {
+            slug: item.slug.clone(),
+            apply_after,
         };
-
-        self.pairing_box.set_visible(true);
-        if let Some(resolved) = boxxy_themes::load_palette(raw_pal) {
-            self.pairing_lbl.set_text(&format!(
-                "Recommended Terminal Palette: {}",
-                resolved.name
-            ));
-            if host.is_palette_active(resolved.name) {
-                self.apply_palette_btn.set_label("Palette Active");
-                self.apply_palette_btn.set_sensitive(false);
-            } else {
-                self.apply_palette_btn.set_label("Apply Terminal Palette");
-                self.apply_palette_btn
-                    .set_sensitive(host.apply_terminal_palette.is_some());
-            }
-        } else {
-            self.pairing_lbl
-                .set_text(&format!("Recommended Terminal Palette: {raw_pal}"));
-            self.apply_palette_btn.set_label("Palette Not Found");
-            self.apply_palette_btn.set_sensitive(false);
-        }
-    }
-
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn sync_action_controls(
-        &self,
-        item: &ThemeCatalogItem,
-        state: &LocalInstallState,
-        is_busy: bool,
-        host: &StoreThemeHost,
-    ) {
-        if is_busy {
-            let verb = if state.has_update() {
-                "Updating…"
-            } else {
-                "Installing…"
+        if themes.busy.contains(&item.slug) {
+            return Self {
+                label: if state.has_update() {
+                    "Updating…"
+                } else {
+                    "Installing…"
+                }
+                .to_string(),
+                press: None,
+                suggested: true,
+                install_only: false,
+                removable: false,
+                hint: "Verifying SHA-256 and installing theme…".to_string(),
             };
-            self.primary_action_btn.set_label(verb);
-            self.primary_action_btn.set_sensitive(false);
-            self.primary_action_btn.add_css_class("suggested-action");
-            self.install_only_btn.set_visible(false);
-            self.remove_btn.set_visible(false);
-            self.action_hint_lbl
-                .set_text("Verifying SHA-256 and installing theme…");
-            return;
         }
-
         match state {
             LocalInstallState::NotInstalled => {
-                let size_str = format_byte_size(item.download.tar_gz_size);
-                let can_apply = host.apply_app_theme.is_some();
-                let base_verb = if can_apply {
-                    "Install and Apply"
-                } else {
-                    "Install"
-                };
-                let label = if size_str.is_empty() {
-                    base_verb.to_string()
-                } else {
-                    format!("{base_verb} ({size_str})")
-                };
-                self.primary_action_btn.set_label(&label);
-                self.primary_action_btn.set_sensitive(true);
-                self.primary_action_btn.add_css_class("suggested-action");
-                self.install_only_btn.set_visible(can_apply);
-                self.install_only_btn.set_sensitive(true);
-                self.remove_btn.set_visible(false);
-                self.action_hint_lbl.set_text(if can_apply {
-                    "Applies immediately across all open Boxxy windows."
-                } else {
-                    "Available immediately in Preferences → Themes."
-                });
-            }
-            LocalInstallState::Incompatible { required_version } => {
-                self.primary_action_btn
-                    .set_label(&format!("Requires Boxxy v{required_version}+"));
-                self.primary_action_btn.set_sensitive(false);
-                self.primary_action_btn.remove_css_class("suggested-action");
-                self.install_only_btn.set_visible(false);
-                self.remove_btn.set_visible(false);
-                self.action_hint_lbl
-                    .set_text("Update Boxxy Terminal to install this theme.");
-            }
-            LocalInstallState::Installed {
-                local_slug,
-                modified_locally,
-                ..
-            } => {
-                self.install_only_btn.set_visible(false);
-                self.remove_btn.set_visible(true);
-                self.remove_btn.set_sensitive(true);
-
-                let active = host.is_theme_active(local_slug);
-                if active {
-                    self.primary_action_btn.set_label("Active Theme");
-                    self.primary_action_btn.set_sensitive(false);
-                    self.primary_action_btn.remove_css_class("suggested-action");
-                } else {
-                    self.primary_action_btn.set_label("Apply Theme");
-                    self.primary_action_btn
-                        .set_sensitive(host.apply_app_theme.is_some());
-                    self.primary_action_btn.add_css_class("suggested-action");
+                let size = format_byte_size(item.download.tar_gz_size);
+                Self {
+                    label: if size.is_empty() {
+                        "Install and Apply".to_string()
+                    } else {
+                        format!("Install and Apply ({size})")
+                    },
+                    press: Some(install(true)),
+                    suggested: true,
+                    install_only: true,
+                    removable: false,
+                    hint: "Applies immediately across all open Boxxy windows.".to_string(),
                 }
-
-                if *modified_locally {
-                    self.action_hint_lbl
-                        .set_text("Up to date · Contains local edits in THEME.toml");
-                } else if active {
-                    self.action_hint_lbl
-                        .set_text("Currently active Boxxy app theme.");
-                } else {
-                    self.action_hint_lbl
-                        .set_text("Installed and ready to apply.");
+            }
+            LocalInstallState::Incompatible { required_version } => Self {
+                label: format!("Requires Boxxy v{required_version}+"),
+                press: None,
+                suggested: false,
+                install_only: false,
+                removable: false,
+                hint: "Update Boxxy Terminal to install this theme.".to_string(),
+            },
+            LocalInstallState::Installed {
+                modified_locally, ..
+            } => {
+                let active = themes.is_active(&item.slug);
+                Self {
+                    label: if active {
+                        "Active Theme"
+                    } else {
+                        "Apply Theme"
+                    }
+                    .to_string(),
+                    press: (!active).then(|| StoreAction::ApplyTheme(item.slug.clone())),
+                    suggested: !active,
+                    install_only: false,
+                    removable: true,
+                    hint: if *modified_locally {
+                        "Up to date · Contains local edits in THEME.toml"
+                    } else if active {
+                        "Currently active Boxxy app theme."
+                    } else {
+                        "Installed and ready to apply."
+                    }
+                    .to_string(),
                 }
             }
             LocalInstallState::UpdateAvailable {
@@ -359,30 +254,255 @@ impl ThemeDetailView {
                 modified_locally,
                 ..
             } => {
-                let btn_label = if installed_version == new_version {
-                    "Update".to_string()
-                } else {
-                    format!(
-                        "Update (v{} → v{})",
-                        installed_version.trim_start_matches('v'),
-                        new_version.trim_start_matches('v')
-                    )
-                };
-                self.primary_action_btn.set_label(&btn_label);
-                self.primary_action_btn.set_sensitive(true);
-                self.primary_action_btn.add_css_class("suggested-action");
-                self.install_only_btn.set_visible(false);
-                self.remove_btn.set_visible(true);
-                self.remove_btn.set_sensitive(true);
-
                 let summary = format_changed_aspects(changed_aspects);
-                if *modified_locally {
-                    self.action_hint_lbl
-                        .set_text(&format!("{summary} · Local edits detected"));
-                } else {
-                    self.action_hint_lbl.set_text(&summary);
+                Self {
+                    label: if installed_version == new_version {
+                        "Update".to_string()
+                    } else {
+                        format!(
+                            "Update (v{} → v{})",
+                            installed_version.trim_start_matches('v'),
+                            new_version.trim_start_matches('v')
+                        )
+                    },
+                    press: Some(install(false)),
+                    suggested: true,
+                    install_only: false,
+                    removable: true,
+                    hint: if *modified_locally {
+                        format!("{summary} · Local edits detected")
+                    } else {
+                        summary
+                    },
                 }
             }
         }
     }
+}
+
+fn action_bar<S: 'static>(
+    themes: &ThemesState,
+    item: &ThemeCatalogItem,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, StoreAction) + Clone + 'static,
+) -> El {
+    let tok = boxxy_tokens(kit);
+    let actions = Actions::of(themes, item);
+    let press = |action: StoreAction| {
+        let on_action = on_action.clone();
+        move |s: &mut S| on_action(s, action.clone())
+    };
+    let mut primary = PillCtaButton::new("store-theme-primary-btn", actions.label)
+        .tone(if actions.suggested {
+            TactileTone::Suggested
+        } else {
+            TactileTone::Default
+        })
+        .disabled(actions.press.is_none())
+        .build(kit);
+    if let Some(action) = actions.press {
+        primary = primary.on_press(press(action));
+    }
+    let mut bar = row()
+        .key("store-theme-actions")
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .fill(tok.window_bg)
+        .border(THIN_BORDER, tok.ink_border)
+        .child(primary);
+    if actions.install_only {
+        bar = bar.child(
+            TactileButton::new("store-theme-install-btn", "Install Only")
+                .build(kit)
+                .on_press(press(StoreAction::InstallTheme {
+                    slug: item.slug.clone(),
+                    apply_after: false,
+                })),
+        );
+    }
+    if actions.removable {
+        bar = bar.child(
+            TactileButton::new("store-theme-remove-btn", "Remove")
+                .tone(TactileTone::Destructive)
+                .build(kit)
+                .on_press(press(StoreAction::RemoveTheme(item.slug.clone()))),
+        );
+    }
+    let web = "Open theme page on boxxy.dev/store/themes";
+    bar.child(
+        text(actions.hint)
+            .grow(1.0)
+            .min_w(0.0)
+            .shrink()
+            .wrap()
+            .font(type_scale::CAPTION)
+            .color(tok.popover_fg.alpha(0.7)),
+    )
+    .child(
+        TactileButton::header_icon("store-theme-web-btn", "boxxy-external-link-symbolic", web)
+            .tone(TactileTone::Flat)
+            .build(kit)
+            .help(web)
+            .on_press(press(StoreAction::OpenUrl(item.web_detail_url()))),
+    )
+}
+
+/// The terminal palette that goes with the theme.
+fn pairing<S: 'static>(
+    themes: &ThemesState,
+    item: &ThemeCatalogItem,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, StoreAction) + 'static,
+) -> Option<El> {
+    let tok = boxxy_tokens(kit);
+    let wanted = item.recommended_palette.as_deref()?.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    let palette = boxxy_themes::load_palette(wanted);
+    let name = palette.as_ref().map_or(wanted, |p| p.name);
+    let active = themes.active_palette.trim().eq_ignore_ascii_case(name);
+    let label = match (palette.is_some(), active) {
+        (false, _) => "Palette Not Found",
+        (true, true) => "Palette Active",
+        (true, false) => "Apply Terminal Palette",
+    };
+    let enabled = palette.is_some() && !active;
+    let mut button = TactileButton::new("store-theme-apply-palette-btn", label)
+        .disabled(!enabled)
+        .build(kit);
+    if enabled {
+        let name = name.to_string();
+        button = button.on_press(move |s: &mut S| {
+            on_action(s, StoreAction::ApplyRecommendedPalette(name.clone()));
+        });
+    }
+    Some(companion_bar(
+        "store-theme-palette-pairing",
+        format!("Recommended Terminal Palette: {name}"),
+        button,
+        &tok,
+    ))
+}
+
+/// The same theme in the other mode, which Follow System can switch to.
+fn partner<S: 'static>(
+    themes: &ThemesState,
+    item: &ThemeCatalogItem,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, StoreAction) + 'static,
+) -> Option<El> {
+    let partner = themes.partner(item)?;
+    let installed = |slug: &str| themes.install_state(slug).is_installed();
+    let mode = if partner.is_dark() { "Dark" } else { "Light" };
+    let (label, action) = if themes.is_active(&item.slug) && themes.is_active(&partner.slug) {
+        ("Following System", None)
+    } else if installed(&item.slug) && installed(&partner.slug) {
+        (
+            "Follow System",
+            Some(StoreAction::FollowSystem(item.slug.clone())),
+        )
+    } else {
+        (
+            "Show Theme",
+            Some(StoreAction::ShowTheme(partner.slug.clone())),
+        )
+    };
+    let mut button = TactileButton::new("store-theme-partner-btn", label)
+        .disabled(action.is_none())
+        .build(kit);
+    if let Some(action) = action {
+        button = button.on_press(move |s: &mut S| on_action(s, action.clone()));
+    }
+    Some(companion_bar(
+        "store-theme-partner",
+        format!("{mode} Version: {}", partner.effective_name()),
+        button,
+        &boxxy_tokens(kit),
+    ))
+}
+
+/// Something that goes with the theme, and what to do with it.
+fn companion_bar(key: &'static str, label: String, button: El, tok: &BoxxyTokens) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .pl(14.0)
+        .pr(11.0)
+        .py(8.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .fill(tok.window_bg)
+        .border(THIN_BORDER, tok.ink_border)
+        .child(
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(3.0)
+                .fill(tok.secondary),
+        )
+        .child(
+            text(label)
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .wrap()
+                .font(type_scale::BODY)
+                .color(tok.popover_fg),
+        )
+        .child(button)
+}
+
+pub(super) fn theme_question_view<S: 'static>(
+    state: &StoreDialogState,
+    kit: &Kit,
+    on_action: impl Fn(&mut S, StoreAction) + Clone + 'static,
+) -> Option<El> {
+    let themes = &state.themes;
+    let question = themes.question.as_ref()?;
+    let (ThemeQuestion::Remove { slug } | ThemeQuestion::Overwrite { slug }) = question;
+    let item = themes.item(slug)?;
+    let name = item.effective_name();
+    let (title, body, confirm, tone) = match question {
+        ThemeQuestion::Remove { .. } => (
+            format!("Remove {name}?"),
+            if themes.is_active(slug) {
+                let fallback = if item.is_dark() {
+                    "Boxxy Dark"
+                } else {
+                    "Boxxy Light"
+                };
+                format!(
+                    "{name} is currently your active Boxxy theme. Removing it will delete the theme package from your themes folder and switch back to {fallback}."
+                )
+            } else {
+                format!("Remove {name} from your local themes folder?")
+            },
+            "Remove",
+            TactileTone::Destructive,
+        ),
+        ThemeQuestion::Overwrite { .. } => (
+            format!("Overwrite Local Edits to {name}?"),
+            "You have local modifications in THEME.toml. Updating will replace THEME.toml with the new Store version while preserving any overrides in custom.toml."
+                .to_string(),
+            "Update Theme",
+            TactileTone::Suggested,
+        ),
+    };
+    Some(question_view(
+        &Question {
+            title,
+            body,
+            confirm,
+            tone,
+            on_confirm: StoreAction::ConfirmThemeQuestion,
+            on_cancel: StoreAction::CancelThemeQuestion,
+        },
+        kit,
+        on_action,
+    ))
 }

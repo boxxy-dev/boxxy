@@ -16,6 +16,22 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.resize_at_prompt(reflow, lines, columns, false)
+    }
+
+    /// Resize the grid. With `live_prompt`, the prompt the cursor is in keeps its rows
+    /// instead of reflowing, because the shell is about to redraw it.
+    pub fn resize_at_prompt<D>(
+        &mut self,
+        reflow: bool,
+        lines: usize,
+        columns: usize,
+        live_prompt: bool,
+    ) -> i32
+    where
+        T: ResetDiscriminant<D>,
+        D: PartialEq,
+    {
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
@@ -25,10 +41,20 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             Ordering::Equal => 0,
         };
 
+        let prompt = if live_prompt && reflow && self.columns != columns {
+            self.detach_prompt()
+        } else {
+            None
+        };
+
         match self.columns.cmp(&columns) {
             Ordering::Less => self.grow_columns(reflow, columns),
             Ordering::Greater => self.shrink_columns(reflow, columns),
             Ordering::Equal => (),
+        }
+
+        if let Some(prompt) = prompt {
+            self.attach_prompt(prompt);
         }
 
         // Restore template cell.

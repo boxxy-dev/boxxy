@@ -342,14 +342,9 @@ pub async fn build_streamable_http_client<S: BuildHasher + Sync>(
         .build()
         .context("Failed to build reqwest client for MCP HTTP transport")?;
 
-    let client = serve_http_with_legacy_fallback(
-        handler,
-        http_client,
-        config,
-        trimmed_url,
-        request_timeout,
-    )
-    .await?;
+    let client =
+        serve_http_with_legacy_fallback(handler, http_client, config, trimmed_url, request_timeout)
+            .await?;
 
     client
         .peer()
@@ -395,7 +390,12 @@ mod tests {
         // Multi-byte UTF-8 crossing byte index 7 ("éééé..." has 2-byte chars crossing index 7)
         // must never panic on byte-slice boundaries, and non-ASCII / control characters must
         // be rejected up-front with `PermanentConfigError` (matching `http 1.6` RFC 9110 rules).
-        for invalid in ["éééé-token", "Bearer éééé-token", "Épée secret", "Bearer bad\ntoken"] {
+        for invalid in [
+            "éééé-token",
+            "Bearer éééé-token",
+            "Épée secret",
+            "Bearer bad\ntoken",
+        ] {
             assert!(
                 parse_authorization_header(invalid).is_err(),
                 "Expected PermanentConfigError for invalid HTTP header value '{invalid}'"
