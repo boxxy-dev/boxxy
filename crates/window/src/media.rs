@@ -218,6 +218,9 @@ pub fn welcome_dialog_view<S: 'static>(
         .radius(14.0)
         .clip_rounded(14.0)
         .box_shadow(tok.shadow_popover)
+        // Keeps clicks between the controls from reaching the backdrop.
+        .on_press(|_: &mut S| {})
+        .focusable(false)
         .child(video_stage)
         .child(floating_controls);
 

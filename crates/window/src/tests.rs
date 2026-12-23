@@ -464,6 +464,37 @@ fn welcome_dialog_and_sound_cues_initialize_lazily_and_teardown_instantly() {
 }
 
 #[test]
+fn welcome_dialog_closes_only_from_a_click_beside_it() {
+    let mut welcome = WelcomeDialogState::new();
+    welcome.open();
+    let mut rt = Runtime::new(
+        welcome,
+        |s: &WelcomeDialogState, _| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+            welcome_dialog_view(s, 1100.0, 800.0, &kit, |s: &mut WelcomeDialogState, act| {
+                s.apply(act);
+            })
+            .unwrap_or_else(rune::el)
+        },
+        (1100.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let click = |rt: &mut Runtime<WelcomeDialogState>, (x, y): (f32, f32)| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    };
+    let center = rt.find("welcome-dialog-card").expect("card");
+    click(&mut rt, center);
+    assert!(rt.state.open);
+    click(&mut rt, (8.0, 8.0));
+    assert!(!rt.state.open);
+}
+
+#[test]
 fn window_button_layout_parses_gnome_kde_and_left_handed_layouts() {
     use crate::{WindowButtonLayout, WindowControlButton};
 

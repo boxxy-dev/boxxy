@@ -667,6 +667,9 @@ where
         .border(tok.border_width, tok.ink_border)
         .border_layout()
         .box_shadow(tok.shadow_popover)
+        // Keeps clicks on inactive fields and between the controls from reaching the backdrop.
+        .on_press(|_: &mut S| {})
+        .focusable(false)
         .child(header)
         .child(body)
         .child(footer);

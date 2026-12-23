@@ -670,6 +670,9 @@ pub fn confirm_modal<S: 'static>(
         .fill(tok.popover_bg)
         .border(tok.border_width, tok.ink_border)
         .box_shadow(tok.shadow_popover)
+        // Keeps clicks between the controls from reaching the backdrop.
+        .on_press(|_: &mut S| {})
+        .focusable(false)
         .child(
             text(heading)
                 .shrink()

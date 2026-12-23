@@ -467,6 +467,75 @@ fn global_dialog_gates_done_avatars_badges_escape_and_save_and_jump_in_headless_
 }
 
 #[test]
+fn clicks_on_inactive_fields_and_empty_card_space_keep_the_dialog_open() {
+    let mut state = GlobalModelSelectorState::new(
+        ModelAssignmentConfig {
+            initial_selected_character_id: Some("niko-una".to_string()),
+            ..ModelAssignmentConfig::default()
+        },
+        sample_characters(),
+        "http://127.0.0.1:11434".to_string(),
+        sample_api_keys(),
+        Vec::new(),
+    );
+    let anth_idx = state
+        .default_selector
+        .provider_names()
+        .iter()
+        .position(|&n| n == "Anthropic")
+        .expect("Anthropic");
+    let _ = state.apply_action(ModelDialogAction::DefaultSelector(
+        SelectorAction::SelectProvider(Some(anth_idx)),
+    ));
+
+    let mut rt = Runtime::new(
+        state,
+        |s: &GlobalModelSelectorState, cx| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
+            global_model_selector_view_with_lens(
+                s,
+                &kit,
+                |st| st,
+                |st, act| {
+                    let _ = st.apply_action(act);
+                },
+            )
+            .unwrap_or_else(el)
+        },
+        (960.0, 720.0),
+        Env {
+            system_dark: true,
+            scale: 1.0,
+        },
+    );
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("model-selector-dialog"))
+        .expect("dialog card")
+        .rect;
+    let mut points = vec![("card padding", (card[0] + 8.0, card[1] + 8.0))];
+    for key in [
+        "char-model-prov-trigger",
+        "char-model-model-visual",
+        "char-model-thinking-trigger",
+    ] {
+        points.push((key, rt.find(key).expect(key)));
+    }
+    for (name, (x, y)) in points {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.open, "click on {name} closed the dialog");
+        assert!(!rt.state.any_dropdown_open(), "{name} opened a dropdown");
+    }
+}
+
+#[test]
 fn live_discovery_and_oauth_account_refresh_update_all_selectors() {
     let mut keys = sample_api_keys();
     keys.insert("ChatGPT".to_string(), "oauth-active".to_string());

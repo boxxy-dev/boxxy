@@ -863,6 +863,8 @@ fn font_chooser_filters_previews_and_applies_only_on_select() {
 
     // Only monospaced families show until the filter goes off, and Cancel keeps the old font.
     open(&mut rt);
+    click_card_edge(&mut rt, "pref-font-chooser");
+    assert!(rt.find("pref-font-chooser").is_some());
     assert!(rt.find("pref-font-Gamma Mono").is_some());
     assert!(rt.find("pref-font-Beta Sans").is_none());
     press(&mut rt, "pref-font-monospace");
@@ -1190,10 +1192,29 @@ fn advanced_page_edits_the_shell_command_and_path_pattern() {
     assert_eq!(rt.state.controls.custom_regex_edit.text, default_regex);
 }
 
+/// Clicks the padding of a dialog's card, where no control is.
+fn click_card_edge(rt: &mut Runtime<PreferencesDialogHost>, key: &str) {
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .rect;
+    let (x, y) = (rect[0] + 7.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
 #[test]
 fn reset_everything_asks_first() {
     let mut rt = page(PreferencesCategory::Advanced);
     click(&mut rt, "pref-reset-everything", 2.0);
+    assert!(state(&rt).confirm_reset_everything);
+    click_card_edge(&mut rt, "pref-confirm-reset-everything-modal");
     assert!(state(&rt).confirm_reset_everything);
     click(&mut rt, "pref-confirm-reset-everything-cancel", 3.0);
     assert!(!state(&rt).confirm_reset_everything);

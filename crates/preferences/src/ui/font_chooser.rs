@@ -485,6 +485,10 @@ pub fn font_chooser_view<S: 'static>(
         .fill(tok.popover_bg)
         .border(tok.border_width, tok.ink_border)
         .box_shadow(tok.shadow_popover)
+        // Keeps clicks between the controls from reaching the backdrop.
+        .on_press(|_: &mut S| {})
+        .focusable(false)
+        .preserve_focus_on_press(true)
         .on_key_handler(keys(false))
         .child(header)
         .child(search.on_key_preview_handler(keys(true)))
