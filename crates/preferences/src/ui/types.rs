@@ -4,6 +4,7 @@
 use crate::integrations::{Integration, IntegrationJob};
 use crate::ui::font_chooser::FontChooserAction;
 use crate::ui::mcp_editor::McpServerDraft;
+use crate::ui::pages_characters::{CharacterAction, CharacterJob};
 use crate::ui::pages_shaders::ShaderAction;
 use crate::ui::shortcut_recorder::ShortcutAction;
 use boxxy_keybindings::ShortcutId;
@@ -134,6 +135,7 @@ pub enum PreferencesHostSignal {
     },
     SyncNautilusExtension(bool),
     ResetCharactersToDefaults,
+    Characters(CharacterJob),
     /// The font chooser opened and waits for `PreferencesUiState::font_chooser`'s families.
     LoadFonts,
     BrowseBackgroundImage,
@@ -154,9 +156,12 @@ pub struct PendingThemeRemoval {
 }
 
 impl PreferencesAction {
-    /// Whether this is a step of a drag that is not finished, which is not worth a disk write.
+    /// Whether this is a step of something that is not finished, which is not worth a disk write.
     #[must_use]
     pub const fn is_preview(&self) -> bool {
+        if let Self::Characters(action) = self {
+            return action.is_preview();
+        }
         matches!(
             self,
             Self::PreviewOpacityPct(_)
@@ -248,7 +253,7 @@ pub enum PreferencesAction {
     RemoveCustomEndpoint(usize),
 
     // 5. Characters
-    ArmOrConfirmResetCharacters,
+    Characters(CharacterAction),
 
     // 6. Desktop Integrations
     ToggleNautilusIntegration,

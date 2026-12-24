@@ -11,6 +11,8 @@ async-trait.workspace = true
 boxxy-ai-core = { path = "../ai_core" }
 boxxy-asset-updater = { path = "../asset_updater" }
 boxxy-assets.workspace = true
+boxxy-claw-protocol.workspace = true
+boxxy-claw-ui.workspace = true
 boxxy-core-widgets.workspace = true
 boxxy-gpa.workspace = true
 boxxy-keybindings.workspace = true

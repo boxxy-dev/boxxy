@@ -267,7 +267,7 @@ pub(crate) fn downscale_dynamic(image: DynamicImage, target_w: u32, target_h: u3
     base.resize_exact(tw, th, imageops::FilterType::Lanczos3)
 }
 
-fn resize_view_two_stage<I>(
+pub(crate) fn resize_view_two_stage<I>(
     view: &I,
     target_w: u32,
     target_h: u32,

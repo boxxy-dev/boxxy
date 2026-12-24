@@ -9,7 +9,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use crate::BootstrapState;
 use crate::startup_tests::LIVE_GLOBAL_STATE_LOCK;
 
-fn open_preferences(name: &str) -> Runtime<BootstrapState> {
+pub(crate) fn open_preferences(name: &str) -> Runtime<BootstrapState> {
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -41,7 +41,7 @@ fn signal(rt: &mut Runtime<BootstrapState>, signal: PreferencesHostSignal) {
 }
 
 /// Runs `poll` until `done`.
-fn wait_until(rt: &mut Runtime<BootstrapState>, done: impl Fn(&BootstrapState) -> bool) {
+pub(crate) fn wait_until(rt: &mut Runtime<BootstrapState>, done: impl Fn(&BootstrapState) -> bool) {
     for _ in 0..300 {
         rt.step_headless(1.0 / 60.0);
         if done(&rt.state) {

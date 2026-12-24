@@ -6,8 +6,8 @@ use crate::ui::page::{PrefPage, SearchQuery};
 use crate::ui::{
     PreferencesAction, PreferencesCategory, PreferencesDialogHost, PreferencesHostSignal,
     PreferencesLiveControls, PreferencesSubpage, PreferencesUiState, ShortcutAction, pages_about,
-    pages_agent, pages_apis, pages_core, pages_mcp, pages_shaders, pages_shortcuts, pages_system,
-    pages_themes, pages_toolbox,
+    pages_agent, pages_apis, pages_characters, pages_core, pages_mcp, pages_shaders,
+    pages_shortcuts, pages_system, pages_themes, pages_toolbox,
 };
 use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone, kit_root};
 use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, build_boxxy_kit, type_scale};
@@ -426,6 +426,11 @@ where
             on_modal_action.clone(),
         ));
     }
+    layer.extend(pages_characters::character_modals(
+        state,
+        kit,
+        &on_modal_action,
+    ));
     if state.confirm_reset_shortcuts {
         layer.push(confirm_modal(
             "pref-confirm-reset-shortcuts",
@@ -564,7 +569,14 @@ where
                 pages_apis::apis_page_readonly_controls(state, controls, kit, on_action)
             }
         }
-        PreferencesCategory::Characters => pages_agent::characters_page(state, kit, on_action),
+        PreferencesCategory::Characters => pages_characters::characters_page(
+            state,
+            controls,
+            kit,
+            layer,
+            get_controls_opt,
+            on_action,
+        ),
         PreferencesCategory::DesktopIntegrations => {
             pages_agent::integrations_page(state, kit, on_action)
         }

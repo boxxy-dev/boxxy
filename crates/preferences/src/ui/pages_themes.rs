@@ -65,7 +65,7 @@ fn build_four_theme_dots(
         )
 }
 
-fn build_badge_pill(label: &str, secondary_tone: bool, tok: &BoxxyTokens) -> El {
+pub(super) fn build_badge_pill(label: &str, secondary_tone: bool, tok: &BoxxyTokens) -> El {
     let (fill, fg) = if secondary_tone {
         (tok.secondary, tok.secondary_fg)
     } else {

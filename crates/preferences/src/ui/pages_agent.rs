@@ -1,4 +1,4 @@
-//! Preferences Pages 5, 6, 8 and 9: Characters, Desktop Integrations, Skills and Claw UI & Sounds.
+//! Preferences Pages 6, 8 and 9: Desktop Integrations, Skills and Claw UI & Sounds.
 
 use crate::integrations::{Integration, IntegrationRow};
 use crate::ui::controls::{
@@ -34,95 +34,6 @@ const BUNDLED_SKILLS: &[(&str, &str)] = &[
         "Boxxy-Rune self-development architecture skill",
     ),
 ];
-
-/// Page 5: Characters ("You" profile + Available Characters + Reset to Defaults double-confirm).
-#[must_use]
-pub fn characters_page<S: 'static>(
-    state: &PreferencesUiState,
-    kit: &Kit,
-    on_action: impl Fn(&mut S, PreferencesAction) + Clone + 'static,
-) -> PrefPage {
-    let s = &state.settings;
-    let display_name = if s.user_profile.display_name.trim().is_empty() {
-        "You"
-    } else {
-        s.user_profile.display_name.as_str()
-    };
-
-    let on_store = on_action.clone();
-    let on_folder = on_action.clone();
-    let on_reset = on_action;
-
-    PrefPage::new(14.0)
-        .child(pref_group(
-            "You",
-            vec![
-                pref_info_row(
-                    "Display Name",
-                    Some("Shown on your Claw messages"),
-                    display_name,
-                    kit,
-                ),
-                pref_info_row(
-                    "Profile Accent",
-                    Some("Custom user message tint"),
-                    s.user_profile.color.as_deref().unwrap_or("Theme Default"),
-                    kit,
-                ),
-            ],
-        ))
-        .child(pref_group(
-            "Available Characters",
-            vec![
-                pref_action_row(
-                    "pref-chars-browse-store",
-                    "Community Characters",
-                    Some("Install Characters v2 packages with portraits & greetings"),
-                    "Browse Store…",
-                    TactileTone::Highlight,
-                    kit,
-                    move |st: &mut S| {
-                        on_store(
-                            st,
-                            PreferencesAction::HostSignal(PreferencesHostSignal::OpenStore),
-                        );
-                    },
-                )
-                .keywords("personas agents avatar"),
-                pref_action_row(
-                    "pref-chars-open-folder",
-                    "Characters Folder",
-                    Some("Changes in the characters folder apply automatically."),
-                    "Open Folder",
-                    TactileTone::Default,
-                    kit,
-                    move |st: &mut S| {
-                        on_folder(
-                            st,
-                            PreferencesAction::HostSignal(
-                                PreferencesHostSignal::OpenCharactersFolder,
-                            ),
-                        );
-                    },
-                )
-                .keywords("personas directory"),
-                pref_action_row(
-                    "pref-chars-reset-defaults",
-                    "Reset Bundled Characters",
-                    Some("Restores built-in character prompts & assets"),
-                    if state.reset_chars_armed {
-                        "Confirm Reset"
-                    } else {
-                        "Reset to Defaults"
-                    },
-                    TactileTone::Destructive,
-                    kit,
-                    move |st: &mut S| on_reset(st, PreferencesAction::ArmOrConfirmResetCharacters),
-                )
-                .keywords("personas restore"),
-            ],
-        ))
-}
 
 /// Page 6: Desktop Integrations (Nautilus, GNOME MCP Server, GNOME Shell Companion).
 #[must_use]

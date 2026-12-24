@@ -37,6 +37,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::BootstrapState;
 use crate::live::{LiveEvent, LiveSession};
+use crate::live_prefs_characters::CharacterUpdate;
 
 const WAKE_PREFS_TOAST: WakeKey = WakeKey::new(0xB0CC_0608);
 
@@ -51,6 +52,7 @@ pub(crate) enum PrefsUpdate {
     AgentHasSettings,
     IntegrationStep(Integration, &'static str),
     IntegrationDone(Integration, IntegrationResult),
+    Characters(CharacterUpdate),
 }
 
 /// How long the settings have to stay the same before the daemon hears of them, so that typing
@@ -159,6 +161,7 @@ impl LiveSession {
             }
             PreferencesHostSignal::RestartAgent => self.restart_agent(),
             PreferencesHostSignal::ResetCharactersToDefaults => self.reset_characters(),
+            PreferencesHostSignal::Characters(job) => self.run_character_job(job),
             PreferencesHostSignal::ResetEverything => {
                 // The open dialog would write its old settings back.
                 self.prefs.borrow_mut().close();
@@ -417,6 +420,7 @@ impl LiveSession {
                     self.notify("Could not open this page in your browser.".into(), None);
                 }
             }
+            PrefsUpdate::Characters(update) => self.handle_character_update(update, tx),
             PrefsUpdate::PickVibeFolder => Self::pick_vibe_folder(tx),
             PrefsUpdate::AgentHasSettings => {
                 let mut win = self.window.borrow_mut();
@@ -481,4 +485,4 @@ impl LiveSession {
 
 #[cfg(test)]
 #[path = "live_prefs_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -128,8 +128,7 @@ impl LiveSession {
                 return true;
             }
             if let Some(prefs) = self.prefs.borrow_mut().inner.as_mut()
-                && (std::mem::take(&mut prefs.confirm_reset_everything)
-                    || std::mem::take(&mut prefs.confirm_reset_shortcuts))
+                && prefs.dismiss_question()
             {
                 return true;
             }

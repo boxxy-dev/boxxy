@@ -7,6 +7,7 @@
 //! for system checks and ambient data fetching; all *policy* (such as privacy toggles)
 //! lives in callers.
 
+mod account;
 mod config_dir;
 pub mod dev_mode;
 pub mod env;
@@ -18,6 +19,7 @@ mod runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use account::account_name;
 pub use config_dir::{get_config_dir, get_stable_config_dir};
 pub use dev_mode::{
     CliDevOverrides, DEVEL_AGENT_BUS_NAME, DEVEL_APP_ID, STABLE_AGENT_BUS_NAME, STABLE_APP_ID,

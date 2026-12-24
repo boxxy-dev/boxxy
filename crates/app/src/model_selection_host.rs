@@ -45,6 +45,7 @@ impl LiveSession {
         }
         drop(host);
         self.load_shader_catalog();
+        let _ = self.sync_prefs_characters();
         self.sync_modal_toast_state(false);
     }
 

@@ -36,7 +36,7 @@ fn applying(
 /// Reads an updated package again, so that `view` finds it in memory.
 async fn reload_package(key: &AssetKey) {
     let done = match key.provider_id.as_str() {
-        STORE_CHARACTERS_PROVIDER_ID => change_characters(|| Ok(())).await,
+        STORE_CHARACTERS_PROVIDER_ID => change_characters(|| Ok::<_, String>(())).await,
         STORE_THEMES_PROVIDER_ID => change_themes(|| Ok(())).await,
         _ => Ok(()),
     };

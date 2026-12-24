@@ -11,11 +11,12 @@
 use std::rc::Rc;
 
 use boxxy_themes::boxxy_tokens;
-use rune::{Anim, El, Spring, TextEdit, Tx, el};
+use rune::{Anim, Color, El, Spring, TextEdit, Tx, col, el};
 use rune_kit::{ColorPicker, Hsv, Kit, Placement, Popover};
 
-use crate::tactile::ColorDot;
+use crate::tactile::{ColorDot, ICON_BUTTON_SIZE, TactileButton};
 
+type PressCallback<S> = Rc<dyn Fn(&mut S)>;
 type ColorCallback<S> = Rc<dyn Fn(&mut S, String, &mut Tx)>;
 
 /// Persistent UI state for a [`ColorSwatchPicker`].
@@ -76,6 +77,8 @@ pub struct ColorSwatchPicker<S: 'static> {
     placement: Placement,
     active: bool,
     disabled: bool,
+    filled: bool,
+    reset: Option<(bool, PressCallback<S>)>,
     on_change: Option<ColorCallback<S>>,
     on_commit: Option<ColorCallback<S>>,
 }
@@ -96,6 +99,8 @@ impl<S: 'static> ColorSwatchPicker<S> {
             placement: Placement::BottomEnd,
             active: false,
             disabled: false,
+            filled: false,
+            reset: None,
             on_change: None,
             on_commit: None,
         }
@@ -143,6 +148,21 @@ impl<S: 'static> ColorSwatchPicker<S> {
         self
     }
 
+    /// Fills a `40×28 pt` trigger with the color, instead of a dot inside a button.
+    #[must_use]
+    pub const fn filled(mut self) -> Self {
+        self.filled = true;
+        self
+    }
+
+    /// Adds a "Use Default" button below the colors, which closes the popover. It is disabled
+    /// unless there is a color to reset.
+    #[must_use]
+    pub fn on_reset(mut self, can_reset: bool, f: impl Fn(&mut S) + 'static) -> Self {
+        self.reset = Some((can_reset, Rc::new(f)));
+        self
+    }
+
     /// Invoked with canonical `#rrggbb` on live drag, swatch selection, or valid hex typing.
     #[must_use]
     pub fn on_change(mut self, f: impl Fn(&mut S, String, &mut Tx) + 'static) -> Self {
@@ -176,7 +196,9 @@ impl<S: 'static> ColorSwatchPicker<S> {
         } else {
             tok.ink_border
         };
-        let fill_col = if self.state.open && !self.disabled {
+        let fill_col = if self.filled {
+            swatch_color
+        } else if self.state.open && !self.disabled {
             tok.surface_hover
         } else {
             tok.card_bg
@@ -188,7 +210,10 @@ impl<S: 'static> ColorSwatchPicker<S> {
             .label(format!("{} ({})", self.label, self.state.hsv.hex()))
             .focusable(!self.disabled)
             .press_on_return()
-            .size(28.0, 28.0)
+            .size(
+                if self.filled { 40.0 } else { ICON_BUTTON_SIZE },
+                ICON_BUTTON_SIZE,
+            )
             .center()
             .radius(6.0)
             .fill(fill_col)
@@ -196,16 +221,26 @@ impl<S: 'static> ColorSwatchPicker<S> {
             .box_shadow(tok.shadow_control)
             .motion(Spring::NONE)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
-            .press_motion(Anim::INSTANT, Anim::INSTANT)
-            .child(inner_dot);
+            .press_motion(Anim::INSTANT, Anim::INSTANT);
+        if !self.filled {
+            trigger = trigger.child(inner_dot);
+        }
 
         if self.disabled {
             trigger = trigger.opacity(0.48);
         } else {
             let toggle_access = Rc::clone(&self.access);
+            let (hover, press) = if self.filled {
+                (
+                    swatch_color.mix(Color::WHITE, 0.18),
+                    swatch_color.mix(Color::BLACK, 0.18),
+                )
+            } else {
+                (tok.surface_hover, tok.accent)
+            };
             trigger = trigger
-                .hover_fill(tok.surface_hover)
-                .press_fill(tok.accent)
+                .hover_fill(hover)
+                .press_fill(press)
                 .press_offset(1.0, 1.0)
                 .on_press(move |s: &mut S| {
                     let st = toggle_access(s);
@@ -255,6 +290,26 @@ impl<S: 'static> ColorSwatchPicker<S> {
             picker = picker.swatches(self.swatches);
         }
 
+        let mut content = col()
+            .w_full()
+            .gap(12.0)
+            .child(picker.build(kit).key(format!("{}-picker", self.key)));
+        if let Some((can_reset, on_reset)) = self.reset {
+            let access = Rc::clone(&self.access);
+            let button = TactileButton::new(format!("{}-reset", self.key), "Use Default")
+                .disabled(!can_reset)
+                .build(kit)
+                .w_full();
+            content = content.child(if can_reset {
+                button.on_press(move |s: &mut S| {
+                    access(s).open = false;
+                    on_reset(s);
+                })
+            } else {
+                button
+            });
+        }
+
         Popover::new(&self.key)
             .label(self.label)
             .trigger(trigger)
@@ -265,7 +320,7 @@ impl<S: 'static> ColorSwatchPicker<S> {
             .on_close(move |s: &mut S| {
                 close_access(s).open = false;
             })
-            .child(picker.build(kit).key(format!("{}-picker", self.key)))
+            .child(content)
             .build(kit, layer)
     }
 }

@@ -9,7 +9,8 @@ use rune_kit::{ComboboxOption, ComboboxState, SelectOption, SelectState, root};
 use rune_register::{collect, register, slice};
 
 use crate::autocomplete::{AutocompleteItem, AutocompletePopover, AutocompleteState};
-use crate::avatar::{AvatarCropDialog, AvatarCropState, EditableAvatar};
+use crate::avatar::EditableAvatar;
+use crate::avatar_crop::{AvatarCropDialog, AvatarCropState};
 use crate::color_picker::{ColorSwatchPicker, ColorSwatchPickerState};
 use crate::dropdown::{BoxxyFilterDropdown, BoxxySelect};
 use crate::entry_row::{BoxedEntryRow, BoxedPasswordRow, PasswordFieldState};
@@ -377,13 +378,17 @@ pub fn install_core_stories<S: 'static>(mut pg: Playground<S>) -> Playground<S> 
         ))
         .story(Story::new(
             "Core/AvatarCropDialog",
-            AvatarCropState::default,
+            || {
+                let png = boxxy_gpa::png_asset("dev.boxxy.BoxxyTerminal").expect("app icon");
+                AvatarCropState::from_source(
+                    boxxy_assets::image::load_avatar_source(png).expect("app icon decodes"),
+                )
+            },
             |crop: &AvatarCropState, _cx: &mut Cx<AvatarCropState>| {
                 let kit = build_boxxy_kit("boxxy-dark", false, None, true);
                 AvatarCropDialog::new("crop-story", crop).build(
                     &kit,
-                    |s: &mut AvatarCropState| s.set_zoom(s.zoom - 0.25),
-                    |s: &mut AvatarCropState| s.set_zoom(s.zoom + 0.25),
+                    |s: &mut AvatarCropState, action| s.apply(action),
                     |_| {},
                     |_| {},
                 )

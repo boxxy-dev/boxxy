@@ -849,6 +849,7 @@ impl LiveSession {
         changed |= self.tick_preferences_toast(now, tx);
         changed |= self.tick_shader_preview(now, tx);
         changed |= self.sync_integrations();
+        changed |= self.sync_prefs_characters();
         changed |= self.poll_asset_updates();
         changed |= self.sync_claw_reader();
         if self.sync_claw_inputs(claw_inputs) {

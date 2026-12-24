@@ -10,6 +10,7 @@ mod page;
 pub mod pages_about;
 pub mod pages_agent;
 pub mod pages_apis;
+pub mod pages_characters;
 pub mod pages_core;
 pub mod pages_mcp;
 pub mod pages_shaders;
@@ -23,6 +24,8 @@ mod terminal_colors;
 pub mod types;
 
 #[cfg(test)]
+mod characters_tests;
+#[cfg(test)]
 mod shortcuts_tests;
 #[cfg(test)]
 mod tests;
@@ -30,7 +33,7 @@ mod tests;
 use std::sync::Arc;
 
 use crate::integrations::{Integration, IntegrationJob, IntegrationRow};
-use boxxy_core_widgets::DialogToast;
+use boxxy_core_widgets::{AvatarCropState, DialogToast};
 use boxxy_settings::{CursorShape, ImagePreviewTrigger, Settings, validate_vibe_trusted_dir};
 use boxxy_shaders::ShaderSummary;
 use boxxy_themes::app_theme::{
@@ -46,6 +49,7 @@ pub use dialog_view::{
 pub use font_chooser::{FontChooserAction, FontChooserState, FontFamily, load_font_families};
 pub use live_controls::PreferencesLiveControls;
 pub use mcp_editor::{McpEditorFields, McpServerDraft};
+pub use pages_characters::{CharacterAction, CharacterJob, CharacterList, avatar_crop_focus};
 pub use pages_shaders::{SHADER_PREVIEW_SIZE, ShaderAction, ShaderSlot};
 pub use shortcut_recorder::{ShortcutAction, ShortcutRecorder};
 pub use shortcut_recorder_view::SHORTCUT_CAPTURE_KEY;
@@ -124,7 +128,15 @@ pub struct PreferencesUiState {
     /// Every effect there is. Empty until the host has read the shaders folder.
     shaders: Arc<Vec<ShaderSummary>>,
     pub vibe_dir_error: Option<String>,
-    pub reset_chars_armed: bool,
+    pub characters: CharacterList,
+    /// The slug of the character that is removed once the user agrees.
+    pub removing_character: Option<String>,
+    /// Asks whether to delete all characters but the bundled ones.
+    pub confirm_reset_characters: bool,
+    /// The new picture of the user until it is saved.
+    pub avatar_crop: Option<AvatarCropState>,
+    /// The host is reading the picture for [`Self::avatar_crop`].
+    pub avatar_loading: bool,
     /// Asks whether to delete everything.
     pub confirm_reset_everything: bool,
     /// Asks whether to give up all custom shortcuts.
@@ -153,7 +165,11 @@ impl PreferencesUiState {
             font_chooser: None,
             shaders: Arc::default(),
             vibe_dir_error: None,
-            reset_chars_armed: false,
+            characters: CharacterList::default(),
+            removing_character: None,
+            confirm_reset_characters: false,
+            avatar_crop: None,
+            avatar_loading: false,
             confirm_reset_everything: false,
             confirm_reset_shortcuts: false,
             shortcut_recorder: ShortcutRecorder::default(),
@@ -243,6 +259,16 @@ impl PreferencesUiState {
         self.shaders.iter().find(|shader| shader.id == *id)
     }
 
+    /// Closes the open question or picture cropper. Returns `false` when there is none.
+    pub fn dismiss_question(&mut self) -> bool {
+        std::mem::take(&mut self.confirm_reset_everything)
+            || std::mem::take(&mut self.confirm_reset_shortcuts)
+            || std::mem::take(&mut self.confirm_reset_characters)
+            || self.removing_character.take().is_some()
+            || self.avatar_crop.take().is_some()
+            || self.pending_theme_removal.take().is_some()
+    }
+
     #[must_use]
     pub fn matching_categories(&self) -> &[PreferencesCategory] {
         &self.search_hits
@@ -268,7 +294,6 @@ impl PreferencesUiState {
                 }
                 self.active_category = cat;
                 self.subpage = PreferencesSubpage::None;
-                self.reset_chars_armed = false;
                 None
             }
             PreferencesAction::SetSubpage(sub) => {
@@ -604,17 +629,7 @@ impl PreferencesUiState {
             }
 
             // 5. Characters
-            PreferencesAction::ArmOrConfirmResetCharacters => {
-                if self.reset_chars_armed {
-                    self.reset_chars_armed = false;
-                    let sig = PreferencesHostSignal::ResetCharactersToDefaults;
-                    self.last_host_signal = Some(sig.clone());
-                    Some(sig)
-                } else {
-                    self.reset_chars_armed = true;
-                    None
-                }
-            }
+            PreferencesAction::Characters(action) => self.apply_character_action(action),
 
             // 6. Desktop Integrations
             PreferencesAction::ToggleNautilusIntegration => {

@@ -20,6 +20,8 @@ use boxxy_claw_widget::{
     AttachmentContent, BtwAction, BtwAgent, BtwExchange, ResumeSessionSummary, VibePrompt,
     WorkspaceEntry,
 };
+use boxxy_core_widgets::{AvatarCropState, CropAction};
+use boxxy_settings::Settings;
 use boxxy_terminal::{PickerSources, reduce};
 use rune::Pixels;
 use uuid::Uuid;
@@ -233,10 +235,8 @@ pub(crate) fn demo_characters() -> (Vec<CharacterInfo>, Vec<CharacterClaim>) {
     (catalog, claims)
 }
 
-/// Shows the live window with the character picker open.
-pub(crate) fn show_picker(s: &mut BootstrapState) {
-    let (catalog, claims) = demo_characters();
-    for info in &catalog {
+fn show_demo_pictures(catalog: &[CharacterInfo]) {
+    for info in catalog {
         let slug = info.config.name.trim_end_matches("-chibi");
         let pictures = [
             (
@@ -259,6 +259,48 @@ pub(crate) fn show_picker(s: &mut BootstrapState) {
             }
         }
     }
+}
+
+/// Shows the Characters page of Preferences.
+pub(crate) fn show_character_preferences(s: &mut BootstrapState) {
+    let (catalog, claims) = demo_characters();
+    show_demo_pictures(&catalog);
+    if let Some(bytes) = bundled_default_avatar("niko-una")
+        && let Ok(image) = boxxy_assets::image::decode_character_asset_rgba(bytes)
+    {
+        CHARACTER_IMAGES.insert_pixels(
+            boxxy_assets::user::get_user_avatar_path(),
+            Pixels::from_rgba(image.width, image.height, image.rgba),
+        );
+    }
+    s.scene = AppScene::Preferences;
+    s.prefs_demo
+        .open(Settings::default(), Some("characters"), Vec::new());
+    if let Some(prefs) = s.prefs_demo.inner.as_mut() {
+        prefs.show_characters(&catalog.into(), &claims.into());
+        prefs
+            .characters
+            .set_custom_colors(["levi-kujo".to_string()].into());
+    }
+}
+
+/// Shows the cropper for the user's picture over the Characters page.
+pub(crate) fn show_picture_cropper(s: &mut BootstrapState) {
+    show_character_preferences(s);
+    if let Some(prefs) = s.prefs_demo.inner.as_mut()
+        && let Some(picture) = bundled_default_portrait("levi-kujo")
+        && let Ok(source) = boxxy_assets::image::load_avatar_source(picture)
+    {
+        let mut crop = AvatarCropState::from_source(source);
+        crop.apply(CropAction::SetSize(60));
+        prefs.avatar_crop = Some(crop);
+    }
+}
+
+/// Shows the live window with the character picker open.
+pub(crate) fn show_picker(s: &mut BootstrapState) {
+    let (catalog, claims) = demo_characters();
+    show_demo_pictures(&catalog);
     update_caches(catalog, claims, 1);
     s.scene = AppScene::Live;
     if let Some(pane) = s

@@ -24,6 +24,7 @@ mod live_media;
 mod live_news;
 mod live_palette;
 mod live_prefs;
+mod live_prefs_characters;
 mod live_proposals;
 mod live_pty;
 mod live_self_update;
@@ -1584,6 +1585,12 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 {
                     chooser.set_families(boxxy_preferences::load_font_families());
                 }
+            }),
+            ("preferences-characters", |s| {
+                claw_scene::show_character_preferences(s);
+            }),
+            ("preferences-crop-picture", |s| {
+                claw_scene::show_picture_cropper(s);
             }),
             ("preferences-shortcuts", |s| {
                 live_prefs::show_shortcuts(s, None);

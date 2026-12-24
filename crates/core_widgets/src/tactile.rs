@@ -34,6 +34,9 @@ pub const HEADER_ICON_WIDTH: f32 = 40.0;
 /// Height of a [`TactileSize::HeaderIcon`] button (`24pt` inner + `4pt` vertical padding).
 pub const HEADER_ICON_HEIGHT: f32 = 32.0;
 
+/// Side of a [`TactileSize::Icon`] button, and height of every other small control in a row.
+pub const ICON_BUTTON_SIZE: f32 = 28.0;
+
 /// Geometry preset for [`TactileButton`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TactileSize {
@@ -44,6 +47,8 @@ pub enum TactileSize {
     Compact,
     /// Unified `40×32pt` `HeaderBar` / dialog icon button.
     HeaderIcon,
+    /// `28×28pt` icon button at the end of a row (`−`, `+`, remove).
+    Icon,
     /// Top-level mode switcher (`min_h: 48pt`) with the icon stacked above a bold label.
     Switcher,
 }
@@ -91,6 +96,7 @@ pub struct TactileButton {
     key: String,
     label: Option<String>,
     icon_name: Option<String>,
+    icon_color: Option<Color>,
     a11y_label: Option<String>,
     tone: TactileTone,
     size: TactileSize,
@@ -106,6 +112,7 @@ impl TactileButton {
             key: key.into(),
             label: Some(label.into()),
             icon_name: None,
+            icon_color: None,
             a11y_label: None,
             tone: TactileTone::Default,
             size: TactileSize::Standard,
@@ -126,6 +133,7 @@ impl TactileButton {
             key: key.into(),
             label: None,
             icon_name: Some(icon_name.into()),
+            icon_color: None,
             a11y_label: Some(a11y_label.into()),
             tone: TactileTone::Default,
             size: TactileSize::HeaderIcon,
@@ -133,6 +141,26 @@ impl TactileButton {
             disabled: false,
             shadowless: false,
         }
+    }
+
+    /// Creates the standard `28×28pt` icon button for the end of a row.
+    #[must_use]
+    pub fn icon_only(
+        key: impl Into<String>,
+        icon_name: impl Into<String>,
+        a11y_label: impl Into<String>,
+    ) -> Self {
+        Self {
+            size: TactileSize::Icon,
+            ..Self::header_icon(key, icon_name, a11y_label)
+        }
+    }
+
+    /// Colors only the icon, e.g. red for a trash can.
+    #[must_use]
+    pub const fn icon_color(mut self, color: Color) -> Self {
+        self.icon_color = Some(color);
+        self
     }
 
     #[must_use]
@@ -199,16 +227,21 @@ impl TactileButton {
         };
         if let Some(ref ic) = self.icon_name {
             let icon_size = match self.size {
-                TactileSize::Compact => 14.0,
+                TactileSize::Compact | TactileSize::Icon => 14.0,
                 TactileSize::Standard | TactileSize::HeaderIcon | TactileSize::Switcher => 16.0,
             };
-            content = content.child(boxxy_gpa::icon_el(ic, icon_size, fg));
+            content = content.child(boxxy_gpa::icon_el(
+                ic,
+                icon_size,
+                self.icon_color.unwrap_or(fg),
+            ));
         }
         if let Some(text_label) = self.label.as_deref().filter(|l| !l.is_empty()) {
             let font = match self.size {
-                TactileSize::Compact | TactileSize::Standard | TactileSize::HeaderIcon => {
-                    type_scale::HEADING
-                }
+                TactileSize::Compact
+                | TactileSize::Standard
+                | TactileSize::HeaderIcon
+                | TactileSize::Icon => type_scale::HEADING,
                 TactileSize::Switcher => type_scale::em(0.75, 700.0),
             };
             content = content.child(text(text_label).shrink().truncate().font(font).color(fg));
@@ -235,6 +268,7 @@ impl TactileButton {
             TactileSize::Standard => btn.min_h(34.0).px(12.0).py(5.0),
             TactileSize::Compact => btn.min_h(24.0).px(8.0).py(2.0),
             TactileSize::HeaderIcon => btn.size(HEADER_ICON_WIDTH, HEADER_ICON_HEIGHT),
+            TactileSize::Icon => btn.size(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE),
             TactileSize::Switcher => btn.min_h(48.0).px(4.0).py(5.0),
         };
 

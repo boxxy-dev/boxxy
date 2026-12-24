@@ -908,6 +908,11 @@ fn row_text_never_leaves_its_row_or_touches_a_control() {
     };
     let mut host = PreferencesDialogHost::new();
     host.open(settings, None, Vec::new());
+    let characters = ["alpha", "a-character-with-a-rather-long-name"];
+    host.inner.as_mut().unwrap().show_characters(
+        &Arc::new(characters.map(super::characters_tests::character).to_vec()),
+        &Arc::default(),
+    );
     for width in [1000.0, 760.0, 640.0, 560.0] {
         let mut rt = Runtime::new(
             host.clone(),

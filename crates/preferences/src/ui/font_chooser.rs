@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
-use boxxy_core_widgets::{BoxxySwitch, TactileButton, TactileTone};
+use boxxy_core_widgets::{BoxxySwitch, TactileButton, TactileTone, tactile_slider};
 use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
 use parking_lot::Mutex;
 use rune::{
@@ -14,7 +14,6 @@ use rune::{
 };
 use rune_kit::{Kit, TextInput};
 
-use crate::ui::controls::{group_icon_btn, tactile_slider};
 use crate::ui::{PreferencesAction, PreferencesLiveControls};
 
 /// Terminal font sizes in points.
@@ -416,7 +415,8 @@ pub fn font_chooser_view<S: 'static>(
     );
     let step = |key: &str, icon: &str, label: &str, size: u16| {
         let send = send.clone();
-        group_icon_btn(key, icon, label, &tok, kit)
+        TactileButton::icon_only(key, icon, label)
+            .build(kit)
             .on_press(move |s: &mut S| send(s, FontChooserAction::SetSize(size)))
     };
     let size = row()

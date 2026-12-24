@@ -215,6 +215,9 @@ debug = false
 [profile.dev.package.image]
 opt-level = 2
 debug = false
+# The generic scaling code of `image` is compiled as part of this crate.
+[profile.dev.package.boxxy-assets]
+opt-level = 2
 [profile.dev.package.zune-jpeg]
 opt-level = 2
 debug = false

@@ -1,5 +1,7 @@
 use super::decode::{DecodePolicy, decode_bounded, encode_dynamic_png, encode_rgba_slice_png};
-use super::ops::{RegionCrop, crop_and_resize_dynamic_square, crop_and_resize_rgba_square};
+use super::ops::{
+    RegionCrop, crop_and_resize_dynamic_square, crop_and_resize_rgba_square, resize_view_two_stage,
+};
 use crate::AssetError;
 use image::{ImageFormat, RgbaImage};
 use std::sync::Arc;
@@ -48,6 +50,20 @@ impl AvatarSource {
     #[must_use]
     pub fn rgba(&self) -> &[u8] {
         self.image.as_raw()
+    }
+
+    /// The picture for the screen, scaled down until no side is longer than `max_side`: its
+    /// width, height and RGBA8 pixels.
+    #[must_use]
+    pub fn scaled_rgba(&self, max_side: u32) -> (u32, u32, Vec<u8>) {
+        let (w, h) = self.image.dimensions();
+        let longest = w.max(h);
+        if longest <= max_side {
+            return (w, h, self.rgba().to_vec());
+        }
+        let fit = |side: u32| (side * max_side / longest).max(1);
+        let scaled = resize_view_two_stage(&*self.image, fit(w), fit(h));
+        (scaled.width(), scaled.height(), scaled.into_raw())
     }
 }
 

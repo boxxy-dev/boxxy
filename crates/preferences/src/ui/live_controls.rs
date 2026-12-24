@@ -31,6 +31,9 @@ pub struct PreferencesLiveControls {
     pub custom_command_edit: TextEdit,
     pub custom_regex_edit: TextEdit,
     pub vibe_dir_edit: TextEdit,
+    pub user_name_edit: TextEdit,
+    /// The pickers of the Characters page that were used, by key.
+    pub character_colors: BTreeMap<String, ColorSwatchPickerState>,
     /// Filters the Shortcuts page.
     pub shortcut_search: TextEdit,
     pub mcp_editor: McpEditorFields,
@@ -61,6 +64,7 @@ impl PreferencesLiveControls {
             || self.image_preview_select.is_open()
             || self.cursor_picker.open
             || self.shader_colors.values().any(|picker| picker.open)
+            || self.character_colors.values().any(|picker| picker.open)
             || self.mcp_editor.transport_select.is_open()
     }
 
@@ -135,6 +139,10 @@ impl PreferencesLiveControls {
             self.llamacpp_url_edit = TextEdit::new(&s.llama_cpp_base_url);
         }
 
+        let user_name = &s.user_profile.display_name;
+        if !self.user_name_edit.focused && self.user_name_edit.text != *user_name {
+            self.user_name_edit = TextEdit::new(user_name);
+        }
         if !self.custom_command_edit.focused && self.custom_command_edit.text != s.custom_command {
             self.custom_command_edit = TextEdit::new(&s.custom_command);
         }

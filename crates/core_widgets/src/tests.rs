@@ -102,7 +102,7 @@ fn tactile_button_and_editable_avatar_interactions_in_headless_runtime() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.clicks, 1);
 
-    let (ex, ey) = rt.find("user-av-edit").expect("edit badge present");
+    let (ex, ey) = rt.find("user-av-edit").expect("avatar present");
     rt.pointer_down(ex, ey);
     rt.pointer_up(ex, ey);
     rt.frame(1.0 / 60.0);
@@ -601,20 +601,72 @@ fn portrait_cache_loads_png_and_respects_stat_ttl() {
 }
 
 #[test]
-fn avatar_crop_state_pan_zoom_and_encode_png() {
-    let png_bytes = boxxy_gpa::png_asset("dev.boxxy.BoxxyTerminal").expect("bundled app png");
-    let source = boxxy_assets::image::load_avatar_source(png_bytes).expect("load avatar source");
-    let mut crop = AvatarCropState::from_source(source);
-    assert!(crop.preview_pixels.is_some());
+fn editable_avatar_offers_removal_only_for_a_picture() {
+    fn view(s: &(bool, u32, u32), _cx: &mut Cx<(bool, u32, u32)>) -> El {
+        let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+        let picture =
+            s.0.then(|| rune::Pixels::from_rgba(1, 1, vec![200, 90, 90, 255]));
+        col()
+            .px(20.0)
+            .py(20.0)
+            .child(EditableAvatar::new("av", "ME").pixels(picture).build(
+                &kit,
+                |s: &mut (bool, u32, u32)| s.1 += 1,
+                |s: &mut (bool, u32, u32)| s.2 += 1,
+            ))
+    }
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new((true, 0, 0), view, (200.0, 120.0), env);
+    rt.frame(0.0);
+    let (x, y) = rt.find("av-edit").unwrap();
+    let press = |rt: &mut Runtime<_>, x: f32, y: f32| {
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+    };
+    press(&mut rt, x, y);
+    // The pen badge belongs to the picture.
+    press(&mut rt, x + 19.0, y + 19.0);
+    assert_eq!((rt.state.1, rt.state.2), (2, 0));
+    let (x, y) = rt.find("av-remove").unwrap();
+    press(&mut rt, x, y);
+    assert_eq!((rt.state.1, rt.state.2), (2, 1));
 
-    crop.set_zoom(2.0);
-    crop.pan_by(0.5, -0.25);
-    let region = crop.current_crop().expect("crop region");
-    assert_eq!(region.width, region.height);
+    rt.state.0 = false;
+    rt.update(|_, _| {});
+    rt.frame(0.1);
+    assert!(rt.find("av-remove").is_none());
+}
 
-    let encoded = crop.crop_to_png().expect("encode cropped avatar png");
-    assert!(encoded.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-    assert!(encoded.png_bytes.len() > 64);
+#[test]
+fn a_loading_avatar_cannot_be_pressed() {
+    fn view(_: &Vec<()>, _cx: &mut Cx<Vec<()>>) -> El {
+        let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+        col()
+            .px(20.0)
+            .py(20.0)
+            .child(EditableAvatar::new("av", "ME").loading(true).build(
+                &kit,
+                |s: &mut Vec<()>| s.push(()),
+                |s: &mut Vec<()>| s.push(()),
+            ))
+    }
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(Vec::new(), view, (200.0, 120.0), env);
+    rt.frame(0.0);
+    let (x, y) = rt.find("av-loading").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert!(rt.state.is_empty());
 }
 
 #[test]

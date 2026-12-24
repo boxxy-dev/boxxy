@@ -5,12 +5,11 @@ use crate::ui::PreferencesAction;
 use crate::ui::page::{PrefGroup, PrefRow};
 pub use boxxy_core_widgets::row_labels as pref_row_labels;
 use boxxy_core_widgets::{
-    BoxedList, BoxxySwitch, PillCtaButton, TactileButton, TactileTone, labeled_row,
+    BoxedList, BoxxySwitch, PillCtaButton, TactileButton, TactileTone, labeled_row, tactile_slider,
 };
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, hard_shadow, type_scale};
+use boxxy_themes::{BoxxyChrome, boxxy_tokens, hard_shadow, type_scale};
 use rune::{Anim, Color, El, Tx, TxHandler, col, el, row, text};
 use rune_kit::Kit;
-use rune_kit::headless::Slider;
 
 /// A boxed list without a header (e.g. the `Add AI Provider` card).
 #[must_use]
@@ -185,64 +184,6 @@ pub fn color_well(color: Color, kit: &Kit) -> El {
         )
 }
 
-/// Neo-brutalist slider matching `boxxy/inputs.css` (`scale > trough`). `on_change` gets the value
-/// and whether the drag is done.
-#[must_use]
-#[allow(clippy::too_many_arguments)]
-pub fn tactile_slider<S: 'static>(
-    key: &str,
-    label: &str,
-    value: f32,
-    range: std::ops::RangeInclusive<f32>,
-    keyboard_step: f32,
-    value_text: String,
-    kit: &Kit,
-    on_change: impl Fn(&mut S, f32, bool) + 'static,
-) -> El {
-    const TRACK_W: f32 = 200.0;
-    const THUMB: (f32, f32) = (22.0, 20.0);
-
-    let tok = boxxy_tokens(kit);
-    let part = (value - range.start()) / (range.end() - range.start());
-    let left_w = (TRACK_W - THUMB.0) * part.clamp(0.0, 1.0);
-    let right_w = TRACK_W - THUMB.0 - left_w;
-    let bar = |side: &str, width: f32, fill: Color| {
-        el().key(format!("{key}-{side}"))
-            .w(width)
-            .h(8.0)
-            .radius(4.0)
-            .fill(fill)
-            .border(1.5, tok.ink_border.alpha(0.75))
-    };
-
-    let mut visual = row().w(TRACK_W).h(THUMB.1).items_center();
-    if left_w >= 2.0 {
-        visual = visual.child(bar("left", left_w, tok.accent));
-    }
-    visual = visual.child(
-        el().key(format!("{key}-thumb"))
-            .size(THUMB.0, THUMB.1)
-            .radius(6.0)
-            .fill(tok.card_fg)
-            .border(tok.border_width, tok.ink_border)
-            .box_shadow(hard_shadow(1.5, 2.0, tok.shadow)),
-    );
-    if right_w >= 2.0 {
-        visual = visual.child(bar("right", right_w, tok.window_bg));
-    }
-
-    Slider::new(key, value)
-        .range(range)
-        .step(1.0)
-        .keyboard_step(keyboard_step)
-        .knob_size(THUMB.0)
-        .label(label)
-        .value_text(value_text)
-        .on_change(on_change)
-        .content(visual)
-        .build()
-}
-
 /// Slider row from 10 % to 100 %. `on_change` gets the percentage and whether the drag is done.
 #[must_use]
 pub fn pref_slider_row<S: 'static>(
@@ -277,33 +218,6 @@ pub fn pref_control_row(title: &str, subtitle: Option<&str>, control: El, kit: &
     )
 }
 
-/// Compact square neo-brutalist icon button for inside preference groups (`-`, `+`, clear).
-pub(super) fn group_icon_btn(
-    key: &str,
-    icon_name: &str,
-    a11y: &str,
-    tok: &BoxxyTokens,
-    kit: &Kit,
-) -> El {
-    el().key(key)
-        .role("button")
-        .label(a11y)
-        .focusable(true)
-        .size(28.0, 28.0)
-        .items_center()
-        .justify_center()
-        .radius(kit.radius.md)
-        .fill(tok.card_bg)
-        .hover_fill(tok.surface_hover)
-        .press_fill(tok.accent)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_control)
-        .press_offset(1.0, 1.0)
-        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .press_motion(Anim::INSTANT, Anim::INSTANT)
-        .child(boxxy_gpa::icon_el(icon_name, 14.0, tok.card_fg))
-}
-
 /// Numeric spin row matching `AdwSpinRow` (`value   [-] [+]`).
 #[must_use]
 pub fn pref_stepper_row<S: 'static>(
@@ -330,23 +244,21 @@ pub fn pref_stepper_row<S: 'static>(
                     ),
                 )
                 .child(
-                    group_icon_btn(
-                        &format!("{key}-dec"),
+                    TactileButton::icon_only(
+                        format!("{key}-dec"),
                         "boxxy-minus-symbolic",
-                        &format!("Decrease {title}"),
-                        &tok,
-                        kit,
+                        format!("Decrease {title}"),
                     )
+                    .build(kit)
                     .on_press(on_dec),
                 )
                 .child(
-                    group_icon_btn(
-                        &format!("{key}-inc"),
+                    TactileButton::icon_only(
+                        format!("{key}-inc"),
                         "boxxy-plus-symbolic",
-                        &format!("Increase {title}"),
-                        &tok,
-                        kit,
+                        format!("Increase {title}"),
                     )
+                    .build(kit)
                     .on_press(on_inc),
                 ),
         )),

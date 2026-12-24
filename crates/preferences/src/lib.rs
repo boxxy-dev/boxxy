@@ -5,11 +5,11 @@ use boxxy_settings::Settings;
 
 pub use integrations::{Integration, IntegrationJob, IntegrationResult, IntegrationRow};
 pub use ui::{
-    FontChooserAction, FontChooserState, FontFamily, PendingThemeRemoval, PreferencesAction,
-    PreferencesCategory, PreferencesDialogHost, PreferencesHostSignal, PreferencesLiveControls,
-    PreferencesSubpage, PreferencesUiState, SHORTCUT_CAPTURE_KEY, load_font_families,
-    preferences_dialog_view, preferences_dialog_view_with_controls,
-    preferences_dialog_view_with_lens,
+    CharacterAction, CharacterJob, CharacterList, FontChooserAction, FontChooserState, FontFamily,
+    PendingThemeRemoval, PreferencesAction, PreferencesCategory, PreferencesDialogHost,
+    PreferencesHostSignal, PreferencesLiveControls, PreferencesSubpage, PreferencesUiState,
+    SHORTCUT_CAPTURE_KEY, avatar_crop_focus, load_font_families, preferences_dialog_view,
+    preferences_dialog_view_with_controls, preferences_dialog_view_with_lens,
 };
 
 /// Builds a cached [`rune_kit::Kit`] carrying [`boxxy_themes::BoxxyTokens`] from the given

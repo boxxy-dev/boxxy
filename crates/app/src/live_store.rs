@@ -649,8 +649,8 @@ pub(crate) async fn change_themes<T: Send + 'static>(
 }
 
 /// Changes the characters folder away from the UI thread, then reads the registry again.
-pub(crate) async fn change_characters<T: Send + 'static>(
-    change: impl FnOnce() -> Result<T, boxxy_store::StoreError> + Send + 'static,
+pub(crate) async fn change_characters<T: Send + 'static, E: std::fmt::Display>(
+    change: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let _changing = CHANGING_CHARACTERS

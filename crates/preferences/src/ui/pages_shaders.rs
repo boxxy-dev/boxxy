@@ -1,7 +1,9 @@
 //! Preferences Page 3: Shaders, the list of effects and the subpage with the settings of one. There
 //! is one screen effect and one cursor effect at a time, and every choice applies at once.
 
-use boxxy_core_widgets::{ColorSwatchPicker, TactileButton, TactileTone, labeled_row};
+use boxxy_core_widgets::{
+    ColorSwatchPicker, TactileButton, TactileTone, labeled_row, tactile_slider,
+};
 use boxxy_shaders::{
     ControlKind, ShaderCategory, ShaderControlSpec, ShaderSummary, format_hex_rgba,
 };
@@ -13,7 +15,6 @@ use serde_json::Value;
 use crate::ui::controls::{
     boxxy_switch, color_well, pref_action_row, pref_card, pref_group_with_desc,
     pref_group_with_header, pref_press_row, pref_row_container, pref_row_labels, pref_switch_row,
-    tactile_slider,
 };
 use crate::ui::page::{PrefPage, PrefRow};
 use crate::ui::{

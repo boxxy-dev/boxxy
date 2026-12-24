@@ -130,6 +130,11 @@ impl PortraitImageCache {
         true
     }
 
+    /// Drops one picture, whose file is gone.
+    pub fn forget(&self, path: &Path) {
+        self.inner.lock().remove(path);
+    }
+
     /// Drops all cached entries (called on idle memory trim).
     pub fn clear(&self) {
         self.inner.lock().clear();
@@ -140,7 +145,7 @@ impl PortraitImageCache {
 ///
 /// `Pixels::from_rgba` keeps only the full-size level, so a `256 px` avatar drawn at `34 pt` skips
 /// most source texels and looks pixelated.
-fn mipmapped_pixels(width: u32, height: u32, rgba: Vec<u8>) -> Option<Pixels> {
+pub(crate) fn mipmapped_pixels(width: u32, height: u32, rgba: Vec<u8>) -> Option<Pixels> {
     const MIP_BUILD_TIMEOUT: Duration = Duration::from_secs(10);
 
     let (tx, rx) = std::sync::mpsc::channel();

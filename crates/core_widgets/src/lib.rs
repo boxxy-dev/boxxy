@@ -7,6 +7,7 @@
 
 pub mod autocomplete;
 pub mod avatar;
+pub mod avatar_crop;
 pub mod color_picker;
 pub mod dialog_toast;
 pub mod dropdown;
@@ -15,6 +16,7 @@ pub mod item_menu;
 pub mod labeled_row;
 pub mod option_row;
 pub mod portrait;
+pub mod slider;
 pub mod spinner;
 pub mod stories;
 pub mod tactile;
@@ -24,7 +26,8 @@ pub use autocomplete::{
     AutocompleteItem, AutocompleteKeyOutcome, AutocompletePopover, AutocompleteState,
     autocomplete_row_key, autocomplete_scroll_key, splice_completion,
 };
-pub use avatar::{AvatarCropDialog, AvatarCropState, EDITABLE_AVATAR_SIZE, EditableAvatar};
+pub use avatar::{EDITABLE_AVATAR_SIZE, EditableAvatar};
+pub use avatar_crop::{AvatarCropDialog, AvatarCropState, CropAction, CropHandle};
 pub use color_picker::{ColorSwatchPicker, ColorSwatchPickerState};
 pub use dialog_toast::DialogToast;
 pub use dropdown::{BoxxyFilterDropdown, BoxxySelect};
@@ -42,14 +45,15 @@ pub use rune_kit::headless::SelectOptionState;
 pub use rune_kit::{
     ComboboxOption, ComboboxState, Hsv, Placement, SelectOption, SelectState, root as kit_root,
 };
+pub use slider::tactile_slider;
 pub use spinner::boxxy_spinner;
 pub use stories::{
     CORE_STORIES, CoreStoryEntry, install_core_stories, registered_story_names,
     sample_autocomplete_state, widget_gallery_view,
 };
 pub use tactile::{
-    BoxedList, BoxedRow, BoxxySwitch, ColorDot, HEADER_ICON_HEIGHT, HEADER_ICON_WIDTH, LinkedStrip,
-    PillCtaButton, TactileButton, TactileSize, TactileTone,
+    BoxedList, BoxedRow, BoxxySwitch, ColorDot, HEADER_ICON_HEIGHT, HEADER_ICON_WIDTH,
+    ICON_BUTTON_SIZE, LinkedStrip, PillCtaButton, TactileButton, TactileSize, TactileTone,
 };
 pub use theme_preview::{ThemeMiniPreview, theme_mini_preview};
 
