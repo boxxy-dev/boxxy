@@ -68,7 +68,7 @@ where
 
 /// Renders the complete Boxxy Terminal MVU window shell with a [`Tx`]-aware callback for
 /// host window operations (`MinimizeWindow`, `MaximizeWindow`, `RequestCloseWindow`, `CloseDialog`).
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub fn app_window_view_with_tx<S, F, W>(
     win: &mut AppWindowState,
     width: f32,

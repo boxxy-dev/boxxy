@@ -10,6 +10,7 @@ const COPY: &str = "void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
 /// A pane away from the window's corner: red with a blue lower right quarter, all drawn again
 /// by the shader. The state is the pane's opacity.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn view(opacity: &f32, _: &mut Cx<f32>) -> El {
     let pane = el()
         .key("pane")

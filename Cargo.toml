@@ -57,9 +57,53 @@ suspicious = { level = "warn", priority = -1 }
 complexity = { level = "warn", priority = -1 }
 perf = { level = "warn", priority = -1 }
 style = { level = "warn", priority = -1 }
-pedantic = "warn"
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
 type_complexity = "warn"
-nursery = "warn"
+# Too noisy here. `redundant_pub_crate` also contradicts `unreachable_pub`, and the `mul_add` of
+# `suboptimal_flops` is slow on CPUs without FMA.
+assert_is_empty = "allow"
+branches_sharing_code = "allow"
+case_sensitive_file_extension_comparisons = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+default_trait_access = "allow"
+field_reassign_with_default = "allow"
+float_cmp = "allow"
+fn_params_excessive_bools = "allow"
+format_collect = "allow"
+format_push_string = "allow"
+future_not_send = "allow"
+inline_always = "allow"
+items_after_statements = "allow"
+many_single_char_names = "allow"
+match_same_arms = "allow"
+missing_const_for_fn = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+needless_continue = "allow"
+needless_pass_by_ref_mut = "allow"
+needless_pass_by_value = "allow"
+option_if_let_else = "allow"
+option_option = "allow"
+redundant_pub_crate = "allow"
+significant_drop_in_scrutinee = "allow"
+significant_drop_tightening = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+suboptimal_flops = "allow"
+too_long_first_doc_paragraph = "allow"
+too_many_lines = "allow"
+unnecessary_debug_formatting = "allow"
+unreadable_literal = "allow"
+unused_async = "allow"
+unused_async_trait_impl = "allow"
+unused_self = "allow"
+useless_let_if_seq = "allow"
 
 [workspace.dependencies]
 # Rune UI framework (pinned dev revision: ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46)

@@ -98,7 +98,7 @@ pub fn vibe_prompt_view<S: 'static>(
         .dialog_layer(&tok)
         .center()
         .modal_tx(false, move |s: &mut S, tx: &mut Tx| {
-            on_dismiss(s, false, tx)
+            on_dismiss(s, false, tx);
         })
         .child(card)
 }

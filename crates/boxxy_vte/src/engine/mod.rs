@@ -1,9 +1,5 @@
 //! Boxxy Terminal Engine.
 
-#![warn(rust_2018_idioms)]
-#![deny(clippy::all, clippy::if_not_else, clippy::enum_glob_use)]
-#![cfg_attr(clippy, deny(warnings))]
-
 pub mod event;
 pub mod event_loop;
 pub mod grid;

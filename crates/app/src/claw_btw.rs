@@ -45,7 +45,7 @@ impl LiveSession {
         [w, h]: [f32; 2],
         kit: &Kit,
         inputs: &ClawInputBinding<'_, S>,
-        get_live: impl Fn(&S) -> &LiveSession + Clone + 'static,
+        get_live: impl Fn(&S) -> &Self + Clone + 'static,
     ) -> Option<El> {
         let win = self.window.borrow();
         let pane = btw_pane(&win)?;
@@ -229,7 +229,8 @@ impl LiveSession {
             return None;
         }
         let win = self.window.borrow();
-        let pane = btw_pane(&win).filter(|p| p.btw().is_some_and(|b| b.is_asking()))?;
+        let pane = btw_pane(&win)
+            .filter(|p| p.btw().is_some_and(boxxy_claw_widget::BtwState::is_asking))?;
         inputs.get(&pane.id)?.ask.focused.then(|| pane.id.clone())
     }
 }

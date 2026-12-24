@@ -162,6 +162,7 @@ fn a_program_takes_its_title_along() {
     let _serial = serial();
     let mut h = Harness::new("tab-stale-title");
     let pane = h.pane_id();
+    #[allow(clippy::type_complexity)]
     let ways_out: [(&str, fn(&mut Harness, &str)); 3] = [
         ("the next prompt", |h, pane| {
             h.vte(pane, VteEvent::Osc133D(None));

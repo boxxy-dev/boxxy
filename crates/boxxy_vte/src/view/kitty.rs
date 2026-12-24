@@ -121,7 +121,7 @@ pub fn decode_kitty_image_to_rgba(
                 return None;
             }
             let mut rgba = Vec::with_capacity(pixels * 4);
-            for chunk in data[..expected].chunks_exact(3) {
+            for chunk in data[..expected].as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             Some((*width, *height, rgba))
@@ -161,7 +161,7 @@ pub fn decode_kitty_image_to_rgba(
 
             let mut rgba = Vec::with_capacity(pixel_count * 4);
             if *has_alpha {
-                for pair in data[..expected].chunks_exact(2) {
+                for pair in data[..expected].as_chunks::<2>().0 {
                     let idx = pair[0];
                     let alpha = pair[1];
                     let rgb = lut.get(idx as usize).copied().unwrap_or(default_fg);

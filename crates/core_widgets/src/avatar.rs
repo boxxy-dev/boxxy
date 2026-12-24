@@ -227,8 +227,8 @@ impl AvatarCropState {
             .clamp(16.0, base_side) as u32;
         let max_x = w.saturating_sub(side);
         let max_y = h.saturating_sub(side);
-        let norm_x = (self.pan_x.clamp(-1.0, 1.0) + 1.0) * 0.5;
-        let norm_y = (self.pan_y.clamp(-1.0, 1.0) + 1.0) * 0.5;
+        let norm_x = f32::midpoint(self.pan_x.clamp(-1.0, 1.0), 1.0);
+        let norm_y = f32::midpoint(self.pan_y.clamp(-1.0, 1.0), 1.0);
         let x = ((max_x as f32) * norm_x).round() as u32;
         let y = ((max_y as f32) * norm_y).round() as u32;
         Some(RegionCrop::new(x, y, side, side))

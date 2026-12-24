@@ -335,8 +335,8 @@ fn flatten_arc(
     let cxp = coef * (rx * y1p / ry);
     let cyp = coef * -(ry * x1p / rx);
 
-    let cx = cos_phi * cxp - sin_phi * cyp + (p0[0] + p1[0]) * 0.5;
-    let cy = sin_phi * cxp + cos_phi * cyp + (p0[1] + p1[1]) * 0.5;
+    let cx = cos_phi * cxp - sin_phi * cyp + f32::midpoint(p0[0], p1[0]);
+    let cy = sin_phi * cxp + cos_phi * cyp + f32::midpoint(p0[1], p1[1]);
 
     let ux = (x1p - cxp) / rx;
     let uy = (y1p - cyp) / ry;

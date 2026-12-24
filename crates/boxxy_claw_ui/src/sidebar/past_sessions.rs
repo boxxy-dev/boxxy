@@ -165,7 +165,7 @@ pub(super) fn past_sessions_view<S: 'static>(
                     session_row(item, menu_open, tok, on_action.clone())
                 })),
         )
-        .boxxy_scroll_bar(&tok)
+        .boxxy_scroll_bar(tok)
 }
 
 fn menu_button_key(session_id: &str) -> String {

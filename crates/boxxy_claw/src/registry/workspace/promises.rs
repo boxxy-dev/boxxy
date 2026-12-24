@@ -20,15 +20,12 @@ impl WorkspaceRegistry {
 
     pub async fn get_pane_pending_tasks(&self, pane_id: &str) -> Vec<crate::engine::ScheduledTask> {
         let all_tasks = self.tasks.read().await;
-        all_tasks
-            .get(pane_id)
-            .map(|list| {
-                list.iter()
-                    .filter(|t| t.status == crate::engine::TaskStatus::Pending)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        all_tasks.get(pane_id).map_or_default(|list| {
+            list.iter()
+                .filter(|t| t.status == crate::engine::TaskStatus::Pending)
+                .cloned()
+                .collect()
+        })
     }
 
     pub async fn get_pane_pending_task_count(&self, pane_id: &str) -> u32 {
@@ -131,9 +128,8 @@ impl WorkspaceRegistry {
         let mut pending = self.pending_commands.write().await;
         let matching_targets: Vec<String> = pending
             .iter()
-            .filter_map(|(target_id, (src_opt, _))| {
-                (src_opt.as_deref() == Some(source_pane_id)).then(|| target_id.clone())
-            })
+            .filter(|&(_target_id, (src_opt, _))| src_opt.as_deref() == Some(source_pane_id))
+            .map(|(target_id, (_src_opt, _))| target_id.clone())
             .collect();
         let mut fulfilled = false;
         for target_id in matching_targets {

@@ -210,7 +210,7 @@ impl Harness {
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn spawned_agent_gets_its_own_pane_and_the_source_still_answers() {
     assert_ne!(h.pane_id(), source);
     let request_id = uuid::Uuid::new_v4();
     h.send(ClawUpdate::Event {
-        pane_id: source.clone(),
+        pane_id: source,
         attempt,
         event: ClawEngineEvent::RequestScrollback {
             agent_name: "Levi".into(),
@@ -562,8 +562,7 @@ fn an_idle_drawer_asks_for_no_frames() {
         h.rt.elements()
             .iter()
             .find(|e| e.key.as_deref() == Some(key))
-            .map(|e| e.rect)
-            .unwrap_or_else(|| panic!("no {key}"))
+            .map_or_else(|| panic!("no {key}"), |e| e.rect)
     };
     assert_eq!(rect("terminal-overlay"), rect(&format!("pane-{id}")));
     let (input, actions) = (rect("msgbar-root"), rect("overlay-action-row"));

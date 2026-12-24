@@ -247,10 +247,10 @@ pub fn translate_rune_key_event(
             if !kitty_all_esc {
                 return None;
             }
-            let eff_type = if !pressed {
-                KeyEventType::Release
-            } else {
+            let eff_type = if *pressed {
                 event_type
+            } else {
+                KeyEventType::Release
             };
             if eff_type == KeyEventType::Release && !report_events {
                 return None;
@@ -405,8 +405,8 @@ fn encode_unicode_key(
             bytes.push(0x1b);
         }
         let b = lower as u32;
-        if (b'a' as u32..=b'z' as u32).contains(&b) {
-            bytes.push((b - b'a' as u32 + 1) as u8);
+        if (u32::from(b'a')..=u32::from(b'z')).contains(&b) {
+            bytes.push((b - u32::from(b'a') + 1) as u8);
         } else {
             match ch {
                 ' ' | '@' | '2' => bytes.push(0x00),
@@ -438,7 +438,12 @@ fn encode_unicode_key(
 /// or in Vi Normal/Visual mode.
 #[must_use]
 pub const fn physical_key_to_latin_char(code: PhysicalKeyCode, shift: bool) -> Option<char> {
-    use PhysicalKeyCode::*;
+    use PhysicalKeyCode::{
+        Backquote, Backslash, BracketLeft, BracketRight, Comma, Digit0, Digit1, Digit2, Digit3,
+        Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Equal, KeyA, KeyB, KeyC, KeyD, KeyE, KeyF,
+        KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU,
+        KeyV, KeyW, KeyX, KeyY, KeyZ, Minus, Period, Quote, Semicolon, Slash, Space,
+    };
     let ch = match code {
         KeyA => 'a',
         KeyB => 'b',
@@ -536,7 +541,7 @@ pub fn resolve_key_for_pty(
     };
 
     let unshifted_latin = key_base
-        .filter(|c| c.is_ascii_graphic())
+        .filter(char::is_ascii_graphic)
         .map(|c| c.to_ascii_lowercase())
         .or_else(|| physical_key.and_then(|pk| physical_key_to_latin_char(pk, false)));
 
@@ -545,7 +550,7 @@ pub fn resolve_key_for_pty(
             unshifted_latin
         } else {
             key_base
-                .filter(|c| c.is_ascii_graphic())
+                .filter(char::is_ascii_graphic)
                 .map(|c| c.to_ascii_lowercase())
         };
         return (ev.clone(), base);
@@ -879,48 +884,48 @@ impl TerminalPointerTarget for TerminalBackend {
 
     #[inline]
     fn has_selection(&self) -> bool {
-        TerminalBackend::has_selection(self)
+        Self::has_selection(self)
     }
 
     #[inline]
     fn set_selection(&mut self, sel: Option<Selection>) {
-        TerminalBackend::set_selection(self, sel);
+        Self::set_selection(self, sel);
     }
 
     #[inline]
     fn adjust_selection(&mut self, adjust: SelectionAdjust) {
-        TerminalBackend::adjust_selection(self, adjust);
-        TerminalBackend::copy_selection(self, crate::engine::term::ClipboardType::Selection);
+        Self::adjust_selection(self, adjust);
+        Self::copy_selection(self, crate::engine::term::ClipboardType::Selection);
     }
 
     #[inline]
     fn update_selection_viewport(&mut self, row: usize, col: Column, side: Side) {
-        TerminalBackend::update_selection_viewport(self, row, col, side);
+        Self::update_selection_viewport(self, row, col, side);
     }
 
     #[inline]
     fn scroll_and_update_selection(&mut self, scroll: Scroll, row: usize, col: Column, side: Side) {
-        TerminalBackend::scroll_and_update_selection(self, scroll, row, col, side);
+        Self::scroll_and_update_selection(self, scroll, row, col, side);
     }
 
     #[inline]
     fn scroll_display(&mut self, scroll: Scroll) {
-        TerminalBackend::scroll_display(self, scroll);
+        Self::scroll_display(self, scroll);
     }
 
     #[inline]
     fn scroll_to_prompt(&mut self, direction: VteDirection) {
-        TerminalBackend::scroll_to_prompt(self, direction);
+        Self::scroll_to_prompt(self, direction);
     }
 
     #[inline]
     fn vi_goto_point(&mut self, point: Point) {
-        TerminalBackend::vi_action(self, ViAction::GotoPoint(point));
+        Self::vi_action(self, ViAction::GotoPoint(point));
     }
 
     #[inline]
     fn vi_action(&mut self, action: ViAction) -> Option<String> {
-        TerminalBackend::vi_action(self, action);
+        Self::vi_action(self, action);
         None
     }
 
@@ -932,18 +937,18 @@ impl TerminalPointerTarget for TerminalBackend {
         case_insensitive: bool,
         wrap_around: bool,
     ) {
-        TerminalBackend::search(self, pattern, direction, case_insensitive, wrap_around);
+        Self::search(self, pattern, direction, case_insensitive, wrap_around);
     }
 
     #[inline]
     fn write_pty(&mut self, bytes: Vec<u8>) {
-        TerminalBackend::write_to_pty(self, bytes);
+        Self::write_to_pty(self, bytes);
     }
 
     #[inline]
     fn request_async_copy_selection(&mut self) {
-        TerminalBackend::copy_selection(self, crate::engine::term::ClipboardType::Selection);
-        TerminalBackend::copy_selection(self, crate::engine::term::ClipboardType::Clipboard);
+        Self::copy_selection(self, crate::engine::term::ClipboardType::Selection);
+        Self::copy_selection(self, crate::engine::term::ClipboardType::Clipboard);
     }
 }
 

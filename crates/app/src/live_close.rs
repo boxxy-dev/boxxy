@@ -398,23 +398,20 @@ impl LiveSession {
         let pane_id = pane.id.clone();
         let (tab_id, layout_tag) = {
             let mut win = self.window.borrow_mut();
-            let tab_id = match tab_id {
-                Some(id) => {
-                    let tab = win.tabs.iter_mut().find(|t| t.meta.id == id)?;
-                    tab.terminal.split_active(direction, pane);
-                    win.sync_pane_lifecycle();
-                    id.to_string()
-                }
-                None => {
-                    // `add_tab` picks the id.
-                    let mut tab = WindowTab::new("", pane);
-                    tab.meta.color = settings
-                        .colored_tabs
-                        .then(|| crate::live_appearance::random_tab_color(&win));
-                    tab.terminal.dim_inactive_panes = settings.dim_inactive_panes;
-                    tab.terminal.pane_move_handle = settings.pane_move_handle;
-                    win.add_tab(tab)
-                }
+            let tab_id = if let Some(id) = tab_id {
+                let tab = win.tabs.iter_mut().find(|t| t.meta.id == id)?;
+                tab.terminal.split_active(direction, pane);
+                win.sync_pane_lifecycle();
+                id.to_string()
+            } else {
+                // `add_tab` picks the id.
+                let mut tab = WindowTab::new("", pane);
+                tab.meta.color = settings
+                    .colored_tabs
+                    .then(|| crate::live_appearance::random_tab_color(&win));
+                tab.terminal.dim_inactive_panes = settings.dim_inactive_panes;
+                tab.terminal.pane_move_handle = settings.pane_move_handle;
+                win.add_tab(tab)
             };
             let tab = win.tabs.iter().find(|t| t.meta.id == tab_id)?;
             let layout_tag = tab.terminal.layout_tag(&pane_id);
@@ -654,12 +651,13 @@ async fn find_work(targets: CloseTargets) -> CloseWork {
         return CloseWork::default();
     }
     let checks = targets.pids.iter().map(|&pid| async move {
-        match tokio::time::timeout(PROCESS_TIMEOUT, agent.get_running_processes(pid)).await {
-            Ok(Ok(processes)) => processes,
-            _ => {
-                log::warn!("Could not find out what runs in pid {pid}");
-                Vec::new()
-            }
+        if let Ok(Ok(processes)) =
+            tokio::time::timeout(PROCESS_TIMEOUT, agent.get_running_processes(pid)).await
+        {
+            processes
+        } else {
+            log::warn!("Could not find out what runs in pid {pid}");
+            Vec::new()
         }
     });
     let mut processes = Vec::new();
@@ -714,6 +712,7 @@ type TabShells = Vec<(Direction, DetachedSessionInfo)>;
 
 /// Sorts shells into the tabs they came from, each in the order its panes were opened.
 pub(crate) fn group_by_tab(shells: Vec<DetachedSessionInfo>) -> Vec<TabShells> {
+    #[allow(clippy::type_complexity)]
     let mut tabs: Vec<(String, Vec<(usize, Direction, DetachedSessionInfo)>)> = Vec::new();
     for shell in shells {
         let (tab, position, direction) = parse_layout_tag(&shell.pane_id);

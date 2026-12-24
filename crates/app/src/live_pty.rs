@@ -108,11 +108,7 @@ impl LiveSession {
     /// Splits a pane in any tab and returns the id of the new one.
     pub(crate) fn split_pane(&self, pane_id: &str, dir: Direction) -> Option<String> {
         let settings = Settings::load();
-        let is_dark = self
-            .last_settings
-            .borrow()
-            .as_ref()
-            .map_or(true, |(_, d)| *d);
+        let is_dark = self.last_settings.borrow().as_ref().is_none_or(|(_, d)| *d);
         let spawned = {
             let mut win = self.window.borrow_mut();
             let tab = win

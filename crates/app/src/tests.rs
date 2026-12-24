@@ -27,7 +27,7 @@ fn activation_payload_roundtrips_cli_launch_request_and_xdg_token() {
         dev: DevFlags::default().into(),
     };
     let payload = ActivationPayload {
-        request: req.clone(),
+        request: req,
         activation_token: Some("wayland-token-123".to_string()),
     };
     let json = payload.to_json().expect("serialize payload");
@@ -145,7 +145,7 @@ fn performable_ctrl_c_copies_when_selected_and_sends_sigint_otherwise() {
     // Isolate config writes to an ephemeral runtime directory so tests never touch user config.
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -284,7 +284,7 @@ fn end_to_end_vi_copy_mode_motions_visual_yank_word_search_link_and_ask_claw() {
 
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -694,7 +694,7 @@ fn osc52_store_and_load_roundtrip_middle_click_primary_fallback_and_context_menu
 
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -911,7 +911,7 @@ fn decset_1004_2031_2033_lifecycle_reports_hidden_cache_release_and_600ms_0hz_cu
 
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -1061,11 +1061,10 @@ fn decset_1004_2031_2033_lifecycle_reports_hidden_cache_release_and_600ms_0hz_cu
     // Opening `TabOverview` (or hiding the window) marks the pane hidden, drops `RowPaintCache`,
     // disarms cursor blink (`None`), and emits `\x1b[?999;2n`!
     assert!(
-        rt.state.live.window.borrow().tabs[0].terminal.panes[&pane_id]
+        !rt.state.live.window.borrow().tabs[0].terminal.panes[&pane_id]
             .view
             .cache
-            .len()
-            > 0,
+            .is_empty(),
         "visible pane populated RowPaintCache"
     );
     rt.update(|s, tx| {
@@ -1137,7 +1136,7 @@ fn end_to_end_model_selection_preferences_roundtrip_and_all_entry_points() {
 
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -1484,7 +1483,7 @@ fn sidebar_drag_persists_width_and_overflowing_active_tab_is_revealed() {
 
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides {
         dev: true,
         ephemeral: true,
@@ -1592,7 +1591,7 @@ fn window_snapshot_keeps_floating_size_while_maximized_or_full_screen() {
 fn desktop_text_size_scales_the_window_but_font_size_leaves_the_terminal_alone() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let env = Env {
         system_dark: true,
         scale: 1.0,

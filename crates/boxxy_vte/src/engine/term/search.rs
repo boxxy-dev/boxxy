@@ -31,11 +31,8 @@ pub struct RegexSearch {
 
 impl RegexSearch {
     /// Build the forward and backward search DFAs.
-    pub fn new(search: &str, case_insensitive: bool) -> Result<RegexSearch, Box<BuildError>> {
-        debug!(
-            "RegexSearch::new: query='{}', case_insensitive={}",
-            search, case_insensitive
-        );
+    pub fn new(search: &str, case_insensitive: bool) -> Result<Self, Box<BuildError>> {
+        debug!("RegexSearch::new: query='{search}', case_insensitive={case_insensitive}");
         // Setup configs for both DFA directions.
         //
         // Bounds are based on Regex's meta engine:
@@ -88,11 +85,11 @@ impl RegexSearch {
             true,
         )?;
 
-        Ok(RegexSearch {
+        Ok(Self {
             left_fdfa,
             left_rdfa,
-            right_fdfa,
             right_rdfa,
+            right_fdfa,
         })
     }
 }
@@ -135,9 +132,9 @@ impl LazyDfa {
         let cache = dfa.create_cache();
 
         Ok(Self {
-            direction,
-            cache,
             dfa,
+            cache,
+            direction,
             match_all,
         })
     }
@@ -446,15 +443,14 @@ impl<T> Term<T> {
             }
 
             // Advance grid cell iterator.
-            let mut cell = match next(&mut iter) {
-                Some(Indexed { cell, .. }) => cell,
-                None => {
-                    // Wrap around to other end of the scrollback buffer.
-                    let line = topmost_line - point.line + screen_lines - 1;
-                    let start = Point::new(line, last_column - point.column);
-                    iter = self.grid.iter_from(start);
-                    iter.cell()
-                }
+            let mut cell = if let Some(Indexed { cell, .. }) = next(&mut iter) {
+                cell
+            } else {
+                // Wrap around to other end of the scrollback buffer.
+                let line = topmost_line - point.line + screen_lines - 1;
+                let start = Point::new(line, last_column - point.column);
+                iter = self.grid.iter_from(start);
+                iter.cell()
             };
 
             // Check for completion before potentially skipping over fullwidth characters.
@@ -463,7 +459,7 @@ impl<T> Term<T> {
             self.skip_fullwidth(&mut iter, &mut cell, regex.direction);
 
             c = cell.c;
-            extra = cell.extra.clone();
+            extra.clone_from(&cell.extra);
             let wrapped = iter.cell().flags.contains(Flags::WRAPLINE);
 
             last_point = mem::replace(&mut point, iter.point());
@@ -559,10 +555,7 @@ impl<T> Term<T> {
             let cell = if forward { iter.next() } else { iter.prev() };
 
             // Break if there are no more cells
-            let cell = match cell {
-                Some(cell) => cell,
-                None => break,
-            };
+            let Some(cell) = cell else { break };
 
             // Check if the bracket matches
             if cell.c == end_char && skip_pairs == 0 {

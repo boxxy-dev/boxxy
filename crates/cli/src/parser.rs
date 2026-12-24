@@ -45,7 +45,7 @@ impl LaunchRequest {
     /// Encodes this validated [`LaunchRequest`] into an `argv` vector safe to pass to
     /// `gio::ApplicationExtManual::run_with_args`.
     ///
-    /// Placing the JSON payload after `--` guarantees GLib's internal `GOptionContext`
+    /// Placing the JSON payload after `--` guarantees `GLib`'s internal `GOptionContext`
     /// never intercepts `--help`, `--version`, or unknown flags meant for `-e <cmd>`,
     /// while keeping `--gapplication-replace` and `--gapplication-service` before `--`
     /// so GIO handles single-instance replacement and Wayland activation tokens natively.
@@ -188,7 +188,7 @@ struct LaunchCli {
     #[arg(long, value_name = "TITLE")]
     title: Option<String>,
 
-    /// Replace an existing primary GApplication instance (used during self-update restarts).
+    /// Replace an existing primary `GApplication` instance (used during self-update restarts).
     #[arg(long = "gapplication-replace", hide = true)]
     gapplication_replace: bool,
 

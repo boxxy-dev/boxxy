@@ -22,7 +22,7 @@ pub struct DaemonCore {
     /// agent identity survive UI restarts.
     pub registry: Arc<CharacterRegistry>,
     /// "On battery / on AC" watcher. Constructed early and passed into
-    /// subsystems; UPower updates flow through the same backing channel
+    /// subsystems; `UPower` updates flow through the same backing channel
     /// regardless of when clones were made.
     pub power: power::PowerMonitor,
     /// "No UIs connected" signal.
@@ -43,7 +43,7 @@ impl DaemonCore {
     pub async fn run_with_options(no_singleton: bool) -> Result<()> {
         let state = AgentState::new();
         let db = boxxy_db::Db::new().await.unwrap_or_else(|e| {
-            panic!("Fatal error: failed to initialize database: {}", e);
+            panic!("Fatal error: failed to initialize database: {e}");
         });
 
         // Attach SQLite-backed MCP catalog persistence before any D-Bus or Claw session turns run
@@ -140,7 +140,7 @@ impl DaemonCore {
         // Wire up UPower on the system bus. Failures are logged and non-fatal —
         // `power` stays at the AC default.
         if let Err(e) = power::start(power_tx).await {
-            log::warn!("power: start() failed: {}; assuming AC", e);
+            log::warn!("power: start() failed: {e}; assuming AC");
         }
 
         // Bridge Dreams/Memory model failures from active sessions (title generation,
@@ -282,7 +282,7 @@ impl DaemonCore {
             }
             boxxy_telemetry::flush_journal().await;
 
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+            let mut tick = tokio::time::interval(std::time::Duration::from_mins(30));
             // Consume the immediate first tick so periodic flushes occur every 30 minutes
             // (and immediately when a UI client disconnects).
             tick.tick().await;
@@ -305,13 +305,11 @@ impl DaemonCore {
             let conn_for_sig = conn.clone();
             tokio::spawn(async move {
                 use tokio::signal::unix::{SignalKind, signal};
-                let mut sigterm = match signal(SignalKind::terminate()) {
-                    Ok(s) => s,
-                    Err(_) => return,
+                let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
+                    return;
                 };
-                let mut sigint = match signal(SignalKind::interrupt()) {
-                    Ok(s) => s,
-                    Err(_) => return,
+                let Ok(mut sigint) = signal(SignalKind::interrupt()) else {
+                    return;
                 };
                 tokio::select! {
                     _ = sigterm.recv() => log::info!("SIGTERM received; shutting down sessions and flushing telemetry..."),

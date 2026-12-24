@@ -17,7 +17,7 @@ fn test_image_reaping() {
         let img = Arc::new(KittyImage {
             id,
             image_number: None,
-            unique_id: id as u64,
+            unique_id: u64::from(id),
             data,
             is_anonymous: true,
             transient: false,
@@ -56,7 +56,7 @@ fn test_image_reaping() {
         Arc::new(KittyImage {
             id,
             image_number: None,
-            unique_id: id as u64,
+            unique_id: u64::from(id),
             data,
             is_anonymous: true,
             transient: false,
@@ -108,7 +108,7 @@ fn test_lru_and_transient_eviction_priority() {
             Arc::new(KittyImage {
                 id,
                 image_number: None,
-                unique_id: id as u64,
+                unique_id: u64::from(id),
                 data,
                 is_anonymous: false,
                 transient: false,
@@ -151,7 +151,7 @@ fn test_image_bytes_eviction() {
             Arc::new(KittyImage {
                 id,
                 image_number: None,
-                unique_id: id as u64,
+                unique_id: u64::from(id),
                 data,
                 is_anonymous: false,
                 transient: false,

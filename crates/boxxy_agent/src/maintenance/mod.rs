@@ -38,9 +38,9 @@ impl MaintenanceSubsystem {
         Ok(self.dream_status.get().await.label().to_string())
     }
 
-    /// `true` if UPower reports the laptop is on battery. Exposed so
+    /// `true` if `UPower` reports the laptop is on battery. Exposed so
     /// the UI / future Dreaming configurators can see what's gating
-    /// background work without having to talk to UPower themselves.
+    /// background work without having to talk to `UPower` themselves.
     async fn is_on_battery(&self) -> fdo::Result<bool> {
         Ok(self.power.is_on_battery())
     }

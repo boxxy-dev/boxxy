@@ -121,10 +121,10 @@ impl Bookmark {
 
     #[must_use]
     pub fn language(&self, script: &str) -> ScriptLanguage {
-        if !self.filename.is_empty() {
-            ScriptLanguage::detect(&self.filename, script)
-        } else {
+        if self.filename.is_empty() {
             ScriptLanguage::detect(&self.name, script)
+        } else {
+            ScriptLanguage::detect(&self.filename, script)
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Preferences Page 4: **APIs & Subscriptions** (`BoxedPasswordRow` & `BoxedEntryRow` parity):
-//! - Separate **API Keys** and **Subscriptions** groups (plus connected OAuth rows for ChatGPT /
+//! - Separate **API Keys** and **Subscriptions** groups (plus connected OAuth rows for `ChatGPT` /
 //!   GitHub Copilot, and `+ Add Provider` subpage).
 //! - Masked `BoxedPasswordRow`s with `✎` edit focus, `👁` reveal/hide toggle, and `🗑` destructive
 //!   delete (preserving model assignments during key edits and reverting broken character
@@ -65,7 +65,7 @@ fn build_api_password_row<S, L>(
     with_delete: bool,
     controls: &PreferencesLiveControls,
     kit: &Kit,
-    get_controls_opt: &Option<L>,
+    get_controls_opt: Option<&L>,
     on_action: &(impl Fn(&mut S, PreferencesAction) + Clone + 'static),
 ) -> PrefRow
 where
@@ -444,7 +444,7 @@ where
                 true,
                 controls,
                 kit,
-                &get_controls_opt,
+                get_controls_opt.as_ref(),
                 &on_action,
             ));
         } else {
@@ -458,7 +458,7 @@ where
                 true,
                 controls,
                 kit,
-                &get_controls_opt,
+                get_controls_opt.as_ref(),
                 &on_action,
             ));
         }
@@ -623,7 +623,7 @@ where
         tavily_has_any,
         controls,
         kit,
-        &get_controls_opt,
+        get_controls_opt.as_ref(),
         &on_action,
     );
     let on_native = on_action.clone();
@@ -714,7 +714,7 @@ where
         !llamacpp_direct.trim().is_empty() || llamacpp_env,
         controls,
         kit,
-        &get_controls_opt,
+        get_controls_opt.as_ref(),
         &on_action,
     );
     page = page.child(pref_group_with_desc(

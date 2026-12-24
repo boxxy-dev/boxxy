@@ -1269,7 +1269,7 @@ mod tests {
         let (c_exe, c_args) =
             agent_service::prepare_reload_exec_args(Some(swapped_exe), args).expect("reload spec");
         assert_eq!(c_exe.as_bytes(), b"/usr/local/bin/boxxy-agent");
-        let arg_bytes: Vec<&[u8]> = c_args.iter().map(|c| c.as_bytes()).collect();
+        let arg_bytes: Vec<&[u8]> = c_args.iter().map(std::ffi::CString::as_bytes).collect();
         assert_eq!(
             arg_bytes,
             vec![

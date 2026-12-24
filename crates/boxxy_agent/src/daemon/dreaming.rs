@@ -33,7 +33,7 @@ pub enum DreamStatus {
     Idle,
     /// Feature disabled in Preferences.
     Disabled,
-    /// UPower says we're on battery; standing down until AC.
+    /// `UPower` says we're on battery; standing down until AC.
     PausedOnBattery,
     /// A UI is attached; we'd rather stay out of the way.
     PausedUIAttached,
@@ -44,11 +44,11 @@ pub enum DreamStatus {
 impl DreamStatus {
     pub fn label(&self) -> &'static str {
         match self {
-            DreamStatus::Idle => "idle",
-            DreamStatus::Disabled => "disabled",
-            DreamStatus::PausedOnBattery => "paused_on_battery",
-            DreamStatus::PausedUIAttached => "paused_ui_attached",
-            DreamStatus::Running => "running",
+            Self::Idle => "idle",
+            Self::Disabled => "disabled",
+            Self::PausedOnBattery => "paused_on_battery",
+            Self::PausedUIAttached => "paused_ui_attached",
+            Self::Running => "running",
         }
     }
 }
@@ -231,17 +231,14 @@ pub fn spawn_with_status(core: &super::DaemonCore, conn: Connection) -> DreamTas
                         let _ = boxxy_sys_utils::memory::release_free_memory();
                         // Don't re-run immediately; give the kernel/LLM budget a
                         // break even if nothing else changes.
-                        tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+                        tokio::time::sleep(Duration::from_mins(15)).await;
                     }
                     Err(e) => {
                         consecutive_failures = consecutive_failures.saturating_add(1);
                         let backoff_secs = (60u64 << consecutive_failures.min(4)).min(15 * 60);
                         let err_str = format!("{e:#}");
                         log::warn!(
-                            "dreaming: cycle failed (attempt {}, backing off {}s): {}",
-                            consecutive_failures,
-                            backoff_secs,
-                            err_str
+                            "dreaming: cycle failed (attempt {consecutive_failures}, backing off {backoff_secs}s): {err_str}"
                         );
                         if let Some(summary) = classify_dreams_model_error(&err_str) {
                             let notif = DaemonNotification::new(

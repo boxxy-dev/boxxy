@@ -29,7 +29,7 @@ impl Harness {
 
     fn choice(&self) -> String {
         let item = self.rt.state.live_palette.selected_item();
-        item.map(|i| i.title.clone()).unwrap_or_default()
+        item.map_or_default(|i| i.title.clone())
     }
 
     fn is_on_screen(&self, title: &str) -> bool {
@@ -424,7 +424,7 @@ fn bookmarks_follow_changes_and_ask_before_running() {
     h.type_str("ship now");
     assert_eq!(h.choice(), "Bookmark: Ship Now");
     h.key(Key::Enter, PLAIN);
-    assert!(h.until(|h| h.overlay_is_bookmark()));
+    assert!(h.until(super::Harness::overlay_is_bookmark));
     h.assert_pty_silent();
     h.wait(0.3);
     h.type_str("prod");

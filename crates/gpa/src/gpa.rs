@@ -205,7 +205,7 @@ impl GpaIconDoc {
                 if let Some(st) = el.attr("gpa:state") {
                     default_state = st.trim().to_string();
                 } else if let Some(first) = state_names.first() {
-                    default_state = first.clone();
+                    default_state.clone_from(first);
                 }
                 continue;
             }

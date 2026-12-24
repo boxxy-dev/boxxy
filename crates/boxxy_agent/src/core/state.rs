@@ -26,6 +26,7 @@ pub struct AgentState {
     /// `(holder_id, session_id, character_id, cwd)` entries requested via
     /// `RequestContinueSession` while no Boxxy UI window was open. Drained by
     /// the first window that connects.
+    #[allow(clippy::type_complexity)]
     pub pending_session_continuations: Arc<RwLock<Vec<(String, String, String, String)>>>,
 }
 

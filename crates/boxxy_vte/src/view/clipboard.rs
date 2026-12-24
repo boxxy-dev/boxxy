@@ -113,10 +113,9 @@ fn file_uri_to_local_path(uri: &str) -> Option<String> {
         after_scheme
     } else if after_scheme.starts_with("localhost/") {
         &after_scheme["localhost".len()..]
-    } else if let Some(slash_idx) = after_scheme.find('/') {
-        &after_scheme[slash_idx..]
     } else {
-        return None;
+        let slash_idx = after_scheme.find('/')?;
+        &after_scheme[slash_idx..]
     };
     Some(percent_decode_utf8(path_part))
 }

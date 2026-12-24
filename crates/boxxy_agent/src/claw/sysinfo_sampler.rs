@@ -39,6 +39,7 @@ struct SendGpus(Gpus);
 
 // SAFETY: `SendGpus` is only ever accessed while holding the `SamplerState`
 // `Mutex` lock, guaranteeing exclusive access and no concurrent FFI calls.
+#[allow(clippy::non_send_fields_in_send_ty)]
 unsafe impl Send for SendGpus {}
 
 #[derive(Default)]
@@ -102,7 +103,7 @@ impl SystemSampler {
             .map(|c| c.brand().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Unknown".to_string());
-        let cpu_frequency_mhz = sys.cpus().first().map(|c| c.frequency()).unwrap_or(0);
+        let cpu_frequency_mhz = sys.cpus().first().map_or(0, sysinfo::Cpu::frequency);
         let cpu_load = sys.global_cpu_usage();
 
         // Disks (storage & kind only; skip per-disk I/O counters for fast snapshot).
@@ -300,10 +301,10 @@ fn serialize_disks(disks: &Disks) -> Vec<serde_json::Value> {
         .filter(|d| {
             let name = d.name().to_string_lossy().into_owned();
             // If device name is non-empty, deduplicate multiple subvolume mounts of the same partition
-            if !name.is_empty() {
-                seen.insert((name, d.total_space()))
-            } else {
+            if name.is_empty() {
                 true
+            } else {
+                seen.insert((name, d.total_space()))
             }
         })
         .map(|d| {

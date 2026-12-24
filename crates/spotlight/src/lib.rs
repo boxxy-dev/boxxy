@@ -22,7 +22,6 @@ pub use agent::StartAgent;
 pub use service::{SpotlightAction, SpotlightRequest};
 
 /// Hands `request` to the Spotlight that already runs, or becomes it.
-#[must_use]
 pub fn run(request: SpotlightRequest, start_agent: StartAgent) -> ExitCode {
     let runtime = boxxy_sys_utils::runtime();
     // Holds the name for as long as the app runs.
@@ -41,7 +40,7 @@ pub fn run(request: SpotlightRequest, start_agent: StartAgent) -> ExitCode {
     boxxy_settings::Settings::init();
     boxxy_viewer::media::set_media_notifier(|| surface::send(agent::Event::Redraw));
     let app = surface::build();
-    agent::connect(conn.clone(), start_agent);
+    agent::connect(conn, start_agent);
     surface::apply(request);
     app.run();
     ExitCode::SUCCESS

@@ -236,7 +236,7 @@ impl BookmarkEditorState {
                 return Some(BookmarkEditorRequest::Save(BookmarkDraft {
                     id: self.id,
                     name: self.name.text.trim().to_string(),
-                    script: self.script.text.to_string(),
+                    script: self.script.text.clone(),
                 }));
             }
             BookmarkEditorAction::Save => {}

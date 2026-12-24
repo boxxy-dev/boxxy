@@ -57,7 +57,7 @@ fn new_tabs_use_the_least_used_colors() {
 fn background_image_is_copied_shown_and_removed() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     use_config("background-image-test");
     let _ = Settings::update(|s| {
         s.opacity = 1.0;
@@ -108,7 +108,7 @@ fn background_image_is_copied_shown_and_removed() {
 fn escape_closes_the_font_chooser_before_preferences() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     use_config("font-chooser-test");
     let app = crate::build_app(None);
     let mut rt = app.headless_runtime((1100.0, 700.0), Env::new(true, 1.0));

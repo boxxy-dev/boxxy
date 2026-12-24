@@ -36,6 +36,7 @@ const WAKE_CLAW_TIMERS: WakeKey = WakeKey::new(0xB0CC_0602);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Results of background Claw work. Addressed by pane id, so background tabs keep up.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum ClawUpdate {
     Event {
         pane_id: String,

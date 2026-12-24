@@ -61,7 +61,7 @@ impl LiveSession {
                         .filter(|&fb| fb != primary_code);
                 let kb_mods = rune_mods_to_keybindings(ev.mods);
                 let km = keymap();
-                if let Some(ShortcutId::ModelSelection) = resolve_shortcut(
+                if resolve_shortcut(
                     &km,
                     primary_code,
                     fallback_code,
@@ -70,7 +70,8 @@ impl LiveSession {
                         in_text_input: tx.text_focused(),
                     },
                     |_| true,
-                ) {
+                ) == Some(ShortcutId::ModelSelection)
+                {
                     model_host.close();
                     self.sync_modal_toast_state(false);
                     return true;
@@ -244,7 +245,7 @@ impl LiveSession {
         }
         if prefs_open {
             let km = keymap();
-            if let Some(ShortcutId::Preferences) = resolve_shortcut(
+            if resolve_shortcut(
                 &km,
                 primary_code,
                 fallback_code,
@@ -253,7 +254,8 @@ impl LiveSession {
                     in_text_input: tx.text_focused(),
                 },
                 |_| true,
-            ) {
+            ) == Some(ShortcutId::Preferences)
+            {
                 self.prefs.borrow_mut().close();
                 self.sync_modal_toast_state(false);
                 return true;
@@ -377,7 +379,7 @@ impl LiveSession {
                 let field = &mut claw_inputs.tab_search;
                 field.insert(typed);
                 win.tab_overview.open_search();
-                TabOverviewAction::SetSearchQuery(field.text.to_string())
+                TabOverviewAction::SetSearchQuery(field.text.clone())
             }
             _ => return false,
         };

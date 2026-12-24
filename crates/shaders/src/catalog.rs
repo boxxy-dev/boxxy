@@ -180,7 +180,7 @@ fn load_channel(source: &str, shaders_dir: &Path) -> Option<GeneratedNoiseTextur
     Some(GeneratedNoiseTexture {
         width: image.thumb_width,
         height: image.thumb_height,
-        rgba8: image.rgba_bytes.clone(),
+        rgba8: image.rgba_bytes,
     })
 }
 

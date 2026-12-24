@@ -538,7 +538,7 @@ impl TabTarget {
                 // By now Rune has ended the drag, so the place is the one shown last.
                 let slot = dropped
                     .current
-                    .unwrap_or_else(|| dropped.slot(payload, Some(point).filter(|_| is_strip), tx));
+                    .unwrap_or_else(|| dropped.slot(payload, is_strip.then_some(point), tx));
                 let (payload, slot) = (payload.clone(), Some(slot));
                 on_action(s, TabBarAction::DropTab { payload, slot });
             })

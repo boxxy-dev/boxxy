@@ -3,7 +3,11 @@
 use boxxy_claw_ui::character_style::round_avatar;
 
 use super::hero::{activity_color, dot};
-use super::*;
+use super::{
+    BoxxyChrome, Card, CharacterInfo, El, GUTTER, PICKER_COLUMNS, ScrollSpec, Spotlight,
+    TactileButton, TextInput, Tx, cached_avatar, col, el, resolve_character_display_name, row,
+    text, tint_of, type_scale,
+};
 
 const AVATAR: f32 = 38.0;
 const MAX_HEIGHT: f32 = 300.0;

@@ -16,7 +16,7 @@ pub const MIN_OVERLAY_FONT_SCALE: f32 = 0.60;
 pub const MAX_OVERLAY_FONT_SCALE: f32 = 2.20;
 
 /// Actions emitted by interactive controls inside `TerminalOverlay`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayAction {
     AcceptProposal,
     RejectProposal,

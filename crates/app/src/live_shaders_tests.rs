@@ -65,7 +65,7 @@ fn with_preview<R>(rt: &Runtime<BootstrapState>, f: impl FnOnce(&ShaderPreview) 
 fn effects_open_their_settings_and_switch_from_the_list() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut rt = open_page("shader-page-test");
     let screen = || Settings::load().screen_shader.clone();
     let subpage = |rt: &Runtime<BootstrapState>| {
@@ -135,7 +135,7 @@ fn effects_open_their_settings_and_switch_from_the_list() {
 fn the_glitch_preview_plays_a_failed_command() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut rt = open_page("shader-glitch-test");
     press(&mut rt, "pref-shader-open-bundled:command_glitch", 1.1);
     rt.frame(2.0);
@@ -155,7 +155,7 @@ fn the_glitch_preview_plays_a_failed_command() {
 fn a_changed_file_reaches_open_panes_and_the_dialog() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let rt = open_page("shader-reload-test");
     let dir = get_shaders_dir();
     std::fs::create_dir_all(&dir).unwrap();

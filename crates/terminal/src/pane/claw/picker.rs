@@ -147,6 +147,7 @@ fn card_tooltip(info: &CharacterInfo) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+#[allow(clippy::redundant_closure_for_method_calls)]
 fn card_model(settings: &Settings, character_id: &str) -> CardModel {
     let model = settings.resolve_character_model(character_id);
     let problem = |label: &str| CardModel {

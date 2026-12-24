@@ -51,6 +51,7 @@ pub(crate) struct SidebarSync {
     /// The pane it shows, while it is on screen.
     shown: Option<String>,
     /// The character registry when conversations were last read.
+    #[allow(clippy::type_complexity)]
     listed: Option<(Arc<Vec<CharacterInfo>>, Arc<Vec<CharacterClaim>>)>,
     /// The conversations, and what their rows were built from.
     rows: Option<(u64, PickerSources)>,
@@ -498,7 +499,9 @@ fn sidebar_models(sources: &FooterSources) -> SidebarModels {
     let search = if !settings.enable_web_search || !sources.web_search {
         "Off"
     } else if settings.use_native_search
-        && model.as_ref().is_some_and(|m| m.supports_native_search())
+        && model
+            .as_ref()
+            .is_some_and(boxxy_models::ModelProvider::supports_native_search)
     {
         "Native"
     } else if settings.get_effective_api_key("Tavily").trim().is_empty() {

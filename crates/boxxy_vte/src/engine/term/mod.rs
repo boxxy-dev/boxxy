@@ -393,7 +393,7 @@ impl<T> Term<T> {
         self.config.osc52 = policy;
     }
 
-    pub fn new<D: Dimensions>(config: Config, dimensions: &D, event_proxy: T) -> Term<T> {
+    pub fn new<D: Dimensions>(config: Config, dimensions: &D, event_proxy: T) -> Self {
         let num_cols = dimensions.columns();
         let num_lines = dimensions.screen_lines();
 
@@ -408,7 +408,7 @@ impl<T> Term<T> {
         // Initialize terminal damage, covering the entire terminal upon launch.
         let damage = TermDamageState::new(num_cols, num_lines);
 
-        Term {
+        Self {
             inactive_grid,
             scroll_region,
             event_proxy,
@@ -579,7 +579,7 @@ impl<T> Dimensions for Term<T> {
 
 /// Terminal test helpers.
 pub mod test {
-    use super::*;
+    use super::{Column, Config, Dimensions, Flags, Line, Term, UnicodeWidthChar};
 
     #[cfg(feature = "serde")]
     use serde::{Deserialize, Serialize};

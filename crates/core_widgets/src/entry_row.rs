@@ -14,6 +14,8 @@ use boxxy_themes::{boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, Key, KeyEvent, TextEdit, Tx, TxHandler, col, el, icon, row, text};
 use rune_kit::{Kit, State, TextInput};
 
+type Callback<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+
 /// Convenient bundle for a [`BoxedPasswordRow`] field (`TextEdit` + reveal toggle state).
 #[derive(Clone, Debug, Default)]
 pub struct PasswordFieldState {
@@ -80,10 +82,10 @@ pub struct BoxedEntryRow<S: 'static> {
     disabled: bool,
     invalid: bool,
     show_edit_btn: bool,
-    on_edit_click: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_commit: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_cancel: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_delete: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
+    on_edit_click: Option<Callback<S>>,
+    on_commit: Option<Callback<S>>,
+    on_cancel: Option<Callback<S>>,
+    on_delete: Option<Callback<S>>,
     delete_label: String,
     extra_trailing: Option<El>,
 }
@@ -408,11 +410,11 @@ pub struct BoxedPasswordRow<S: 'static> {
     disabled: bool,
     invalid: bool,
     show_edit_btn: bool,
-    on_toggle_reveal: Rc<dyn Fn(&mut S, &mut Tx)>,
-    on_edit_click: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_commit: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_cancel: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
-    on_delete: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
+    on_toggle_reveal: Callback<S>,
+    on_edit_click: Option<Callback<S>>,
+    on_commit: Option<Callback<S>>,
+    on_cancel: Option<Callback<S>>,
+    on_delete: Option<Callback<S>>,
     delete_label: String,
 }
 

@@ -25,7 +25,7 @@ pub struct RuneEventProxy {
 
 impl EventListener for RuneEventProxy {
     fn send_event(&self, event: Event) {
-        if let Event::Wakeup = event {
+        if matches!(event, Event::Wakeup) {
             // Drop Wakeup if one is already pending
             if self.pending_wakeups.fetch_add(1, Ordering::SeqCst) > 0 {
                 return;
@@ -48,7 +48,7 @@ impl Read for ProxyAgentPty {
             let n = unsafe {
                 libc::read(
                     self.master_fd.as_raw_fd(),
-                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.as_mut_ptr().cast::<libc::c_void>(),
                     buf.len(),
                 )
             };
@@ -70,7 +70,7 @@ impl Write for ProxyAgentPty {
             let n = unsafe {
                 libc::write(
                     self.master_fd.as_raw_fd(),
-                    buf.as_ptr() as *const libc::c_void,
+                    buf.as_ptr().cast::<libc::c_void>(),
                     buf.len(),
                 )
             };
@@ -274,15 +274,6 @@ impl TerminalBackend {
         set_nonblocking(master_fd.as_raw_fd());
 
         let pending_wakeups = Arc::new(AtomicUsize::new(0));
-
-        let _win_size = WindowSize {
-            num_cols: 80,
-            num_lines: 24,
-            cell_width: 10,
-            cell_height: 20,
-            pixel_width: 800,
-            pixel_height: 480,
-        };
 
         let proxy = RuneEventProxy {
             sender,
@@ -645,7 +636,7 @@ mod tests {
 
         // 1. First write publishes immediately (0ms initial latency).
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"First\r\n".as_ptr() as *const _, 7);
+            libc::write(write_fd.as_raw_fd(), b"First\r\n".as_ptr().cast(), 7);
         }
         let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -664,11 +655,11 @@ mod tests {
         // and the trailing flush timer guarantees the final text is published.
         for _ in 0..10 {
             unsafe {
-                libc::write(write_fd.as_raw_fd(), b"X".as_ptr() as *const _, 1);
+                libc::write(write_fd.as_raw_fd(), b"X".as_ptr().cast(), 1);
             }
         }
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"Z".as_ptr() as *const _, 1);
+            libc::write(write_fd.as_raw_fd(), b"Z".as_ptr().cast(), 1);
         }
 
         // Wait slightly longer than MIN_SNAPSHOT_INTERVAL (8ms) for trailing flush.
@@ -721,11 +712,7 @@ mod tests {
             payload.push_str(&format!("line-{i:02}\r\n"));
         }
         unsafe {
-            libc::write(
-                write_fd.as_raw_fd(),
-                payload.as_ptr() as *const _,
-                payload.len(),
-            );
+            libc::write(write_fd.as_raw_fd(), payload.as_ptr().cast(), payload.len());
         }
 
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -819,7 +806,7 @@ mod tests {
 
         // Initial visible write triggers Wakeup and sets `last_snapshot_at`.
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"Init\r\n".as_ptr() as *const _, 6);
+            libc::write(write_fd.as_raw_fd(), b"Init\r\n".as_ptr().cast(), 6);
         }
         let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -831,7 +818,7 @@ mod tests {
         backend.set_visible(false);
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"HiddenOut".as_ptr() as *const _, 9);
+            libc::write(write_fd.as_raw_fd(), b"HiddenOut".as_ptr().cast(), 9);
         }
 
         // No UI `Event::Wakeup` should arrive while unmapped.
@@ -873,11 +860,7 @@ mod tests {
 
         let payload = b"token-alpha\r\nmiddle-line\r\ntoken-omega\r\n";
         unsafe {
-            libc::write(
-                write_fd.as_raw_fd(),
-                payload.as_ptr() as *const _,
-                payload.len(),
-            );
+            libc::write(write_fd.as_raw_fd(), payload.as_ptr().cast(), payload.len());
         }
         let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -941,11 +924,7 @@ mod tests {
         payload.extend_from_slice(b"needle-bottom\r\n");
 
         unsafe {
-            libc::write(
-                write_fd.as_raw_fd(),
-                payload.as_ptr() as *const _,
-                payload.len(),
-            );
+            libc::write(write_fd.as_raw_fd(), payload.as_ptr().cast(), payload.len());
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         while rx.try_recv().is_ok() {}
@@ -999,7 +978,7 @@ mod tests {
         let backend = TerminalBackend::from_fd_with_waker(tx, read_fd, Some(waker));
 
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"Hi\r\n".as_ptr() as *const _, 4);
+            libc::write(write_fd.as_raw_fd(), b"Hi\r\n".as_ptr().cast(), 4);
         }
         let _ = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -1014,7 +993,7 @@ mod tests {
         backend.set_visible(false);
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         unsafe {
-            libc::write(write_fd.as_raw_fd(), b"Quiet\r\n".as_ptr() as *const _, 7);
+            libc::write(write_fd.as_raw_fd(), b"Quiet\r\n".as_ptr().cast(), 7);
         }
         tokio::time::sleep(std::time::Duration::from_millis(35)).await;
         assert_eq!(

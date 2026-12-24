@@ -88,6 +88,7 @@ pub fn next_token<'a>(
         if !taken(&first) {
             return first;
         }
+        #[allow(clippy::maybe_infinite_iter)]
         return (2_u32..)
             .map(|n| format!("[Pasted #{n} ~{lines} {unit}]"))
             .find(|token| !taken(token))

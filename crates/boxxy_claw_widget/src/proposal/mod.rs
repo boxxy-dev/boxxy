@@ -7,7 +7,7 @@ pub use actions::fill_template;
 pub(crate) use view::proposal_card_view;
 pub use view::proposal_field_key;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposal {
     None,
     Command {

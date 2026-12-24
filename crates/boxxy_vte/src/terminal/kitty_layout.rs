@@ -78,12 +78,12 @@ pub struct ResolvedKittyQuad {
 fn color_matches_kitty_id(color: Color, id: u32) -> bool {
     match color {
         Color::Spec(rgb) => {
-            let encoded = ((rgb.r as u32) << 16) | ((rgb.g as u32) << 8) | (rgb.b as u32);
+            let encoded = (u32::from(rgb.r) << 16) | (u32::from(rgb.g) << 8) | u32::from(rgb.b);
             (id & 0x00FF_FFFF) == encoded
         }
-        Color::Indexed(idx) => (id & 0xFF) == (idx as u32),
+        Color::Indexed(idx) => (id & 0xFF) == u32::from(idx),
         Color::Named(named) if (named as usize) < 256 => (id & 0xFF) == (named as u32),
-        _ => false,
+        Color::Named(_) => false,
     }
 }
 

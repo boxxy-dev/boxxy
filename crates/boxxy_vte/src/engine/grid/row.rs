@@ -13,6 +13,7 @@ use crate::engine::term::cell::ResetDiscriminant;
 
 /// A row in the grid.
 #[derive(Default, Clone, Debug)]
+#[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Row<T> {
     inner: Vec<T>,
@@ -38,7 +39,7 @@ impl<T: Default> Row<T> {
     /// Create a new terminal row.
     ///
     /// Ideally the `template` should be `Copy` in all performance sensitive scenarios.
-    pub fn new(columns: usize) -> Row<T> {
+    pub fn new(columns: usize) -> Self {
         debug_assert!(columns >= 1);
 
         let mut inner: Vec<T> = Vec::with_capacity(columns);
@@ -49,14 +50,14 @@ impl<T: Default> Row<T> {
 
             for _ in 1..columns {
                 ptr::write(ptr, T::default());
-                ptr = ptr.offset(1);
+                ptr = ptr.add(1);
             }
             ptr::write(ptr, T::default());
 
             inner.set_len(columns);
         }
 
-        Row {
+        Self {
             inner,
             occ: 0,
             prompt_start: false,
@@ -152,8 +153,8 @@ impl<T: Default> Row<T> {
 #[allow(clippy::len_without_is_empty)]
 impl<T> Row<T> {
     #[inline]
-    pub fn from_vec(vec: Vec<T>, occ: usize) -> Row<T> {
-        Row {
+    pub fn from_vec(vec: Vec<T>, occ: usize) -> Self {
+        Self {
             inner: vec,
             occ,
             prompt_start: false,
@@ -225,6 +226,7 @@ impl<T> Row<T> {
     }
 }
 
+#[allow(clippy::into_iter_without_iter)]
 impl<'a, T> IntoIterator for &'a Row<T> {
     type IntoIter = slice::Iter<'a, T>;
     type Item = &'a T;
@@ -235,6 +237,7 @@ impl<'a, T> IntoIterator for &'a Row<T> {
     }
 }
 
+#[allow(clippy::into_iter_without_iter)]
 impl<'a, T> IntoIterator for &'a mut Row<T> {
     type IntoIter = slice::IterMut<'a, T>;
     type Item = &'a mut T;

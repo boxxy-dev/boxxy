@@ -385,7 +385,7 @@ fn icon_tile(
         .strip_prefix("boxxy-")
         .unwrap_or(name)
         .strip_suffix("-symbolic")
-        .unwrap_or(name.strip_prefix("boxxy-").unwrap_or(name));
+        .unwrap_or_else(|| name.strip_prefix("boxxy-").unwrap_or(name));
 
     col()
         .key(format!("icon-{name}"))
@@ -1362,7 +1362,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
 fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapState> {
     let has_initial_req = initial_req.is_some();
     let replace = initial_req.as_ref().is_some_and(|r| r.replace_existing);
-    let first_shell = initial_req.map(ShellLaunch::from).unwrap_or_default();
+    let first_shell = initial_req.map_or_default(ShellLaunch::from);
     let app_state = boxxy_settings::AppState::load();
     let window_size = (
         app_state.window_width as f32,
@@ -1453,40 +1453,40 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             ("claw-live-edit", claw_scene::show_edit_proposal),
             ("claw-live-bookmark", claw_scene::show_bookmark),
             ("claw-live-composer", |s| {
-                claw_scene::show_composer(s, false)
+                claw_scene::show_composer(s, false);
             }),
             ("claw-live-vibe", |s| claw_scene::show_composer(s, true)),
             ("claw-live-commands", |s| {
-                claw_scene::show_suggestions(s, "/")
+                claw_scene::show_suggestions(s, "/");
             }),
             ("claw-live-files", |s| {
-                claw_scene::show_suggestions(s, "Look at @main")
+                claw_scene::show_suggestions(s, "Look at @main");
             }),
             ("claw-live-peers", |s| {
-                claw_scene::show_suggestions(s, "Ask :")
+                claw_scene::show_suggestions(s, "Ask :");
             }),
             ("claw-live-resume", |s| {
-                claw_scene::show_suggestions(s, "/resume ")
+                claw_scene::show_suggestions(s, "/resume ");
             }),
             ("claw-live-btw-ask", |s| {
-                claw_scene::show_btw(s, claw_scene::BtwScene::Ask)
+                claw_scene::show_btw(s, claw_scene::BtwScene::Ask);
             }),
             ("claw-live-btw-loading", |s| {
-                claw_scene::show_btw(s, claw_scene::BtwScene::Loading)
+                claw_scene::show_btw(s, claw_scene::BtwScene::Loading);
             }),
             ("claw-live-btw-answer", |s| {
-                claw_scene::show_btw(s, claw_scene::BtwScene::Answer)
+                claw_scene::show_btw(s, claw_scene::BtwScene::Answer);
             }),
             ("claw-live-btw-error", |s| {
-                claw_scene::show_btw(s, claw_scene::BtwScene::Error)
+                claw_scene::show_btw(s, claw_scene::BtwScene::Error);
             }),
             ("claw-live-btw-unread", |s| {
-                claw_scene::show_btw(s, claw_scene::BtwScene::Unread)
+                claw_scene::show_btw(s, claw_scene::BtwScene::Unread);
             }),
             ("claw-live-picker", claw_scene::show_picker),
             ("claw-live-rows", |s| claw_scene::show_every_row(s, false)),
             ("claw-live-rows-open", |s| {
-                claw_scene::show_every_row(s, true)
+                claw_scene::show_every_row(s, true);
             }),
             ("claw-live-media", media_scene::show_media),
             ("claw-live-lightbox", media_scene::show_lightbox),
@@ -1495,36 +1495,36 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             ("sidebar-past", |s| show_sidebar(s, SidebarScene::Past)),
             ("sidebar-menu", |s| show_sidebar(s, SidebarScene::Menu)),
             ("sidebar-menu-open", |s| {
-                show_sidebar(s, SidebarScene::MenuOpen)
+                show_sidebar(s, SidebarScene::MenuOpen);
             }),
             ("sidebar-active", |s| show_sidebar(s, SidebarScene::Active)),
             ("sidebar-incognito", |s| {
-                show_sidebar(s, SidebarScene::Incognito)
+                show_sidebar(s, SidebarScene::Incognito);
             }),
             ("sidebar-colors", |s| {
                 show_sidebar(s, SidebarScene::Empty);
                 s.live.show_terminal_colors();
             }),
             ("sidebar-bookmarks", |s| {
-                show_bookmarks(s, BookmarksScene::List)
+                show_bookmarks(s, BookmarksScene::List);
             }),
             ("sidebar-bookmarks-empty", |s| {
-                show_bookmarks(s, BookmarksScene::Empty)
+                show_bookmarks(s, BookmarksScene::Empty);
             }),
             ("sidebar-bookmarks-none", |s| {
-                show_bookmarks(s, BookmarksScene::NoResults)
+                show_bookmarks(s, BookmarksScene::NoResults);
             }),
             ("sidebar-bookmarks-menu", |s| {
-                show_bookmarks(s, BookmarksScene::Menu)
+                show_bookmarks(s, BookmarksScene::Menu);
             }),
             ("sidebar-bookmarks-rename", |s| {
-                show_bookmarks(s, BookmarksScene::Rename)
+                show_bookmarks(s, BookmarksScene::Rename);
             }),
             ("sidebar-bookmarks-drag", |s| {
-                show_bookmarks(s, BookmarksScene::Drag)
+                show_bookmarks(s, BookmarksScene::Drag);
             }),
             ("sidebar-bookmarks-delete", |s| {
-                show_bookmarks(s, BookmarksScene::Delete)
+                show_bookmarks(s, BookmarksScene::Delete);
             }),
             ("claw-ui", |s| {
                 s.scene = AppScene::ClawUi;
@@ -1547,19 +1547,19 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 s.scene = AppScene::ModelSelector;
             }),
             ("bookmarks-editor", |s| {
-                show_bookmark_editor(s, EditorScene::Edit)
+                show_bookmark_editor(s, EditorScene::Edit);
             }),
             ("bookmarks-editor-new", |s| {
-                show_bookmark_editor(s, EditorScene::New)
+                show_bookmark_editor(s, EditorScene::New);
             }),
             ("bookmarks-editor-discard", |s| {
-                show_bookmark_editor(s, EditorScene::Discard)
+                show_bookmark_editor(s, EditorScene::Discard);
             }),
             ("bookmarks-editor-ai", |s| {
-                show_bookmark_editor(s, EditorScene::Generate)
+                show_bookmark_editor(s, EditorScene::Generate);
             }),
             ("bookmarks-editor-error", |s| {
-                show_bookmark_editor(s, EditorScene::Failed)
+                show_bookmark_editor(s, EditorScene::Failed);
             }),
             ("preferences", |s| {
                 s.scene = AppScene::Preferences;
@@ -1586,16 +1586,16 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 }
             }),
             ("preferences-shortcuts", |s| {
-                live_prefs::show_shortcuts(s, None)
+                live_prefs::show_shortcuts(s, None);
             }),
             ("preferences-shortcut", |s| {
                 live_prefs::show_shortcuts(s, Some("Ctrl+Shift+T"));
             }),
             ("preferences-shaders", |s| {
-                live_shaders::show_shaders(s, None)
+                live_shaders::show_shaders(s, None);
             }),
             ("preferences-shader", |s| {
-                live_shaders::show_shaders(s, Some("bundled:bg_boxxy_aurora"))
+                live_shaders::show_shaders(s, Some("bundled:bg_boxxy_aurora"));
             }),
             ("preferences-themes", |s| {
                 s.scene = AppScene::PreferencesThemes;
@@ -1820,14 +1820,14 @@ fn main() -> std::process::ExitCode {
     boxxy_sys_utils::tune_allocator();
 
     // 2. Fast-exit headless +action CLI dispatch before touching GPU or Rune.
-    let launch_request = if !harness::is_harness_run() {
+    let launch_request = if harness::is_harness_run() {
+        None
+    } else {
         match boxxy_cli::dispatch_from_env() {
             boxxy_cli::ParseOutcome::Exit(code) => return code,
             boxxy_cli::ParseOutcome::Launch(req) => Some(req),
             boxxy_cli::ParseOutcome::Spotlight(dev, args) => return run_spotlight(dev, args),
         }
-    } else {
-        None
     };
 
     // 3. Isolated --dev / --instance / --ephemeral / --sync-settings configuration.
@@ -1849,8 +1849,8 @@ fn main() -> std::process::ExitCode {
         && !req.replace_existing
     {
         let payload = single_instance::ActivationPayload::from_env_with_request(req.clone());
-        if let Ok(true) =
-            boxxy_sys_utils::runtime().block_on(single_instance::try_forward_to_primary(&payload))
+        if boxxy_sys_utils::runtime().block_on(single_instance::try_forward_to_primary(&payload))
+            == Ok(true)
         {
             return std::process::ExitCode::SUCCESS;
         }

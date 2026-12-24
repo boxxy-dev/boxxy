@@ -260,7 +260,7 @@ fn global_dialog_gates_done_avatars_badges_escape_and_save_and_jump_in_headless_
     // Pre-populate synthetic avatar pixels for Niko Una (zero disk I/O in view)
     state.avatar_cache.insert_pixels(
         PathBuf::from("/synthetic/avatars/niko.png"),
-        Pixels::from_rgba(2, 2, vec![126, 200, 104, 255].repeat(4)),
+        Pixels::from_rgba(2, 2, [126, 200, 104, 255].repeat(4)),
     );
 
     assert!(!state.can_confirm());

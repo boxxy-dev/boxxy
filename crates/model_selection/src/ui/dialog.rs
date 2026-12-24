@@ -192,10 +192,10 @@ impl GlobalModelSelectorState {
         custom_endpoints: Vec<OpenAiCompatibleEndpoint>,
         shared_cache: LiveModelsCache,
     ) -> Self {
-        let llama_cpp_url = if !config.llama_cpp_url.trim().is_empty() {
-            config.llama_cpp_url.clone()
-        } else {
+        let llama_cpp_url = if config.llama_cpp_url.trim().is_empty() {
             boxxy_sys_utils::env::llamacpp_api_base_url().unwrap_or_default()
+        } else {
+            config.llama_cpp_url.clone()
         };
 
         let default_selector = SingleModelSelectorState::new(
@@ -513,9 +513,7 @@ impl GlobalModelSelectorState {
                 if !self.can_confirm() {
                     return None;
                 }
-                let Some(id) = self.selected_char_id.clone() else {
-                    return None;
-                };
+                let id = self.selected_char_id.clone()?;
                 if self.draft_overrides.contains_key(&id) {
                     self.draft_overrides.remove(&id);
                 } else {

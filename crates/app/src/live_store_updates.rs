@@ -159,7 +159,7 @@ impl LiveSession {
     /// Shows what the service knows already.
     pub(crate) fn load_asset_updates(&self) {
         let service = self.asset_service();
-        let snapshot = service.as_ref().map(|s| s.snapshot()).unwrap_or_default();
+        let snapshot = service.as_ref().map_or_default(|s| s.snapshot());
         self.sync_asset_toast(&snapshot);
         let applying = applying(service.as_ref(), &snapshot);
         self.with_store(|store| store.show_updates(snapshot, &applying));

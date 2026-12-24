@@ -451,12 +451,7 @@ pub fn command_palette_view<S: 'static>(
             })
             .build(&kit)
             .key("cmd-palette-search")
-            .active_descendant(
-                state
-                    .selected_item()
-                    .map(CommandItem::row_key)
-                    .unwrap_or_default(),
-            )
+            .active_descendant(state.selected_item().map_or_default(CommandItem::row_key))
             .grow(1.0)
             .min_w(0.0)
     };
@@ -531,8 +526,7 @@ pub fn command_palette_view<S: 'static>(
                             Cow::Owned(
                                 get_key(s)
                                     .visible_item(idx)
-                                    .map(CommandItem::row_key)
-                                    .unwrap_or_default(),
+                                    .map_or_default(CommandItem::row_key),
                             )
                         },
                         move |s: &S, idx: usize| {

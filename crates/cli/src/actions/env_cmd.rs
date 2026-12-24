@@ -108,8 +108,7 @@ pub fn run(ctx: &ActionContext, args: &EnvArgs) -> Result<ExitCode> {
                     let flag_note = item
                         .cli_flag
                         .as_deref()
-                        .map(|f| format!("  {}", ctx.style.cyan(&format!("({f})"))))
-                        .unwrap_or_default();
+                        .map_or_default(|f| format!("  {}", ctx.style.cyan(&format!("({f})"))));
 
                     println!(
                         "  {}{}  {}",

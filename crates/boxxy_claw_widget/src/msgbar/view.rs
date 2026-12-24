@@ -111,12 +111,11 @@ pub fn msgbar_view<S: 'static>(
     let pane_id = composer.map_or("", |c| c.pane_id());
     let font_size = (BASE_COMPOSER_FONT_PX * font_scale.clamp(0.60, 2.20)).round();
     let blank;
-    let edit = match composer {
-        Some(c) => c.edit,
-        None => {
-            blank = TextEdit::new("");
-            &blank
-        }
+    let edit = if let Some(c) = composer {
+        c.edit
+    } else {
+        blank = TextEdit::new("");
+        &blank
     };
 
     let attach_btn = el().key(attach_anchor_key(pane_id)).child(

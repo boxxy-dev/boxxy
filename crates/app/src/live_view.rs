@@ -168,7 +168,7 @@ impl LiveSession {
         media: &MediaHost,
         bookmark_editor: Option<&BookmarkEditorState>,
         cx: &mut Cx<S>,
-        get_live: impl Fn(&S) -> &LiveSession + Clone + 'static,
+        get_live: impl Fn(&S) -> &Self + Clone + 'static,
         get_palette: impl Fn(&S) -> &CommandPaletteState + Clone + 'static,
         get_palette_mut: impl for<'a> Fn(&'a mut S) -> &'a mut CommandPaletteState + Clone + 'static,
         get_command_hosts: impl for<'a> Fn(&'a mut S) -> CommandHosts<'a> + Clone + 'static,
@@ -401,7 +401,7 @@ impl LiveSession {
                         if next_settings.background_image_path.is_none()
                             && let Some(old) = Settings::load().background_image_path.clone()
                         {
-                            LiveSession::delete_background(old);
+                            Self::delete_background(old);
                         }
                         if preview {
                             Settings::preview(|cur| *cur = next_settings);

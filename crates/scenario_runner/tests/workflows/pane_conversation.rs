@@ -157,14 +157,12 @@ impl UiPane {
 fn state(pane: &PaneState) -> OverlayState {
     pane.aux
         .as_ref()
-        .map(|a| a.claw_overlay.overlay_state.clone())
-        .unwrap_or_default()
+        .map_or_default(|a| a.claw_overlay.overlay_state.clone())
 }
 
 fn rows(pane: &PaneState) -> Vec<PersistentClawRow> {
     pane.claw_timeline()
-        .map(|t| t.full_rows.iter().map(|r| r.data.clone()).collect())
-        .unwrap_or_default()
+        .map_or_default(|t| t.full_rows.iter().map(|r| r.data.clone()).collect())
 }
 
 fn replied(pane: &PaneState, text: &str) -> bool {
@@ -181,14 +179,12 @@ fn asked(pane: &PaneState, text: &str) -> usize {
 }
 
 fn queue(pane: &PaneState) -> Vec<(uuid::Uuid, bool)> {
-    pane.claw_timeline()
-        .map(|t| {
-            t.queued_prompts
-                .iter()
-                .map(|q| (q.id, q.status == QueuedRowStatus::Paused))
-                .collect()
-        })
-        .unwrap_or_default()
+    pane.claw_timeline().map_or_default(|t| {
+        t.queued_prompts
+            .iter()
+            .map(|q| (q.id, q.status == QueuedRowStatus::Paused))
+            .collect()
+    })
 }
 
 #[tokio::test]

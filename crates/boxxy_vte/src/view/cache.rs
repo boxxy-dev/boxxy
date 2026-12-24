@@ -52,12 +52,12 @@ impl Hasher for FxHasher {
 
     #[inline(always)]
     fn write_i32(&mut self, i: i32) {
-        self.mix(i as u32 as u64);
+        self.mix(u64::from(i as u32));
     }
 
     #[inline(always)]
     fn write_u8(&mut self, i: u8) {
-        self.mix(i as u64);
+        self.mix(u64::from(i));
     }
 
     #[inline]
@@ -70,7 +70,7 @@ impl Hasher for FxHasher {
         if !bytes.is_empty() {
             let mut tail = 0u64;
             for (idx, &b) in bytes.iter().enumerate() {
-                tail |= (b as u64) << (idx * 8);
+                tail |= u64::from(b) << (idx * 8);
             }
             self.mix(tail);
         }

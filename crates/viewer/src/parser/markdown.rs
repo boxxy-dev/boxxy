@@ -796,6 +796,7 @@ const fn is_block_tag(tag: &Tag<'_>) -> bool {
     )
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
 const fn is_block_tag_end(tag: &TagEnd) -> bool {
     matches!(
         tag,
@@ -907,7 +908,7 @@ fn maybe_close_implicit_paragraph(
     let is_implicit = matches!(stack.last(), Some(ParseContainer::Paragraph(_, true)));
 
     if is_implicit && let Some(ParseContainer::Paragraph(mut markup, _)) = stack.pop() {
-        close_inline_tags(&mut markup, &inline_styles);
+        close_inline_tags(&mut markup, inline_styles);
         if let Some(block) = finalize_paragraph(markup) {
             push_block(root_blocks, stack, block);
         }

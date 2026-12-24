@@ -1010,8 +1010,7 @@ mod tests {
         h.feed(seq.as_bytes());
         let zw_len = h.term.grid()[Line(0)][Column(0)]
             .zerowidth()
-            .map(|z| z.len())
-            .unwrap_or(0);
+            .map_or(0, <[char]>::len);
         assert_eq!(zw_len, MAX_ZEROWIDTH_CHARS);
 
         // 2. Scrollback clear shrinks storage capacity back down to visible lines

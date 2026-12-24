@@ -150,7 +150,7 @@ fn a_new_story_is_told_once_and_a_reminder_goes_first() {
 
     let toast = shown(&h).expect("toast");
     h.click(&format!("toast-item-{toast}-close"));
-    assert_eq!(h.take_news_jobs(), [NewsJob::MarkDismissed(id.clone())]);
+    assert_eq!(h.take_news_jobs(), [NewsJob::MarkDismissed(id)]);
     h.wait(0.5);
     assert!(!h.shows("Boxxy News:"));
 

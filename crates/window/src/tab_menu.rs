@@ -298,7 +298,7 @@ where
         el().size(DOT_SIZE, DOT_SIZE)
             .center()
             .radius(DOT_SIZE * 0.5)
-            .fill(color.unwrap_or(tok.popover_fg.alpha(0.12)))
+            .fill(color.unwrap_or_else(|| tok.popover_fg.alpha(0.12)))
             .border(tok.border_width, tok.ink_border)
     };
     let swatch = |key: String, label: &str, selected: bool, dot: El, action: TabBarAction| {

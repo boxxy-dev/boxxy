@@ -478,7 +478,7 @@ impl RenderState {
                     lines_out.push(String::new());
                 }
             }
-            while lines_out.last().is_some_and(|l| l.is_empty()) {
+            while lines_out.last().is_some_and(std::string::String::is_empty) {
                 lines_out.pop();
             }
             let joined = lines_out.join("\n");
@@ -571,8 +571,7 @@ impl RenderState {
             let mut last_col = row_slice
                 .iter()
                 .rposition(|c| !c.is_empty())
-                .map(|idx| idx + 1)
-                .unwrap_or(0);
+                .map_or(0, |idx| idx + 1);
             if r == cursor_row {
                 last_col = last_col.max(cursor_col);
             }
@@ -730,9 +729,8 @@ impl RenderState {
                         .rposition(|c| c.flags.contains(Flags::SEMANTIC_CMD));
                     let last_content = row_cells.iter().rposition(|c| !c.is_empty());
                     e = last_cmd
-                        .map(|l| l + 1)
-                        .unwrap_or(0)
-                        .max(last_content.map(|l| l + 1).unwrap_or(0));
+                        .map_or(0, |l| l + 1)
+                        .max(last_content.map_or(0, |l| l + 1));
                 }
                 e
             };
@@ -744,8 +742,7 @@ impl RenderState {
                 .iter()
                 .rposition(|c| c.flags.contains(Flags::SEMANTIC_PROMPT));
 
-            let line_start_bound =
-                first_cmd.unwrap_or_else(|| last_prompt.map(|p| p + 1).unwrap_or(0));
+            let line_start_bound = first_cmd.unwrap_or_else(|| last_prompt.map_or(0, |p| p + 1));
 
             let actual_s_col = s_col.max(line_start_bound);
             let actual_e_col = e_col.max(line_start_bound);
@@ -778,7 +775,7 @@ impl RenderState {
         char_delta * mult
     }
 
-    /// Returns true if every row between line_a and line_b (exclusive of max) has WRAPLINE set,
+    /// Returns true if every row between `line_a` and `line_b` (exclusive of max) has WRAPLINE set,
     /// meaning they form a single logical line in the shell's view.
     fn is_in_same_wrap_chain(&self, line_a: Line, line_b: Line) -> bool {
         if self.columns == 0 || self.cells.is_empty() {
@@ -893,9 +890,8 @@ impl RenderState {
                     .rposition(|c| c.flags.contains(Flags::SEMANTIC_CMD));
                 let last_content = line_cells.iter().rposition(|c| !c.is_empty());
                 let line_end_bound = last_cmd
-                    .map(|l| l + 1)
-                    .unwrap_or(0)
-                    .max(last_content.map(|l| l + 1).unwrap_or(0));
+                    .map_or(0, |l| l + 1)
+                    .max(last_content.map_or(0, |l| l + 1));
                 let command_end = line_end_bound.max(self.cursor_point.column.0);
                 if target_col > command_end {
                     target_col = command_end;
@@ -940,8 +936,7 @@ impl RenderState {
             });
             if !cursor_has_cmd || !target_is_editable {
                 debug!(
-                    "nav B: rejected — semantic guard (cursor_cmd={} target_editable={})",
-                    cursor_has_cmd, target_is_editable
+                    "nav B: rejected — semantic guard (cursor_cmd={cursor_has_cmd} target_editable={target_is_editable})"
                 );
                 return None;
             }
@@ -955,7 +950,7 @@ impl RenderState {
                 (r + 1) * self.columns <= self.cells.len()
                     && self.cells[r * self.columns..(r + 1) * self.columns]
                         .iter()
-                        .all(|c| c.is_empty())
+                        .all(super::super::grid::GridCell::is_empty)
             });
             if has_gap {
                 debug!("nav B: rejected — blank row between cursor and target");
@@ -983,8 +978,7 @@ impl RenderState {
             // Right bound: don't click into empty space past content.
             let last_content = target_row.iter().rposition(|c| !c.is_empty());
             let content_end = last_content
-                .map(|l| l + 1)
-                .unwrap_or(0)
+                .map_or(0, |l| l + 1)
                 .max(self.cursor_point.column.0);
             if target_col > content_end {
                 target_col = content_end;

@@ -141,8 +141,7 @@ impl TerminalPalette {
     pub fn resolved_background(&self, osc_colors: Option<&Colors>) -> Color {
         osc_colors
             .and_then(|c| c.get(NamedColor::Background as usize))
-            .map(ansi_rgb_to_color)
-            .unwrap_or(self.background)
+            .map_or(self.background, ansi_rgb_to_color)
     }
 
     /// Resolves effective default foreground color, honoring `OSC 10` overrides.
@@ -150,8 +149,7 @@ impl TerminalPalette {
     pub fn resolved_foreground(&self, osc_colors: Option<&Colors>) -> Color {
         osc_colors
             .and_then(|c| c.get(NamedColor::Foreground as usize))
-            .map(ansi_rgb_to_color)
-            .unwrap_or(self.foreground)
+            .map_or(self.foreground, ansi_rgb_to_color)
     }
 
     /// Resolves effective cursor color, honoring `OSC 12` overrides.
@@ -159,8 +157,7 @@ impl TerminalPalette {
     pub fn resolved_cursor(&self, osc_colors: Option<&Colors>) -> Color {
         osc_colors
             .and_then(|c| c.get(NamedColor::Cursor as usize))
-            .map(ansi_rgb_to_color)
-            .unwrap_or(self.cursor)
+            .map_or(self.cursor, ansi_rgb_to_color)
     }
 
     /// Resolves a single ANSI [`AnsiColor`] into a Rune [`Color`].
@@ -429,17 +426,14 @@ pub(crate) fn build_cached_row(
             cell.flags & Flags::ALL_UNDERLINES
         };
         if !ul_flags.is_empty() {
-            let ul_color = cell
-                .underline_color()
-                .map(|uc| {
-                    let resolved = palette.resolve_ansi(uc, osc_colors, true);
-                    if cell.flags.contains(Flags::DIM) {
-                        dim_color(resolved, dim_factor)
-                    } else {
-                        resolved
-                    }
-                })
-                .unwrap_or(fg);
+            let ul_color = cell.underline_color().map_or(fg, |uc| {
+                let resolved = palette.resolve_ansi(uc, osc_colors, true);
+                if cell.flags.contains(Flags::DIM) {
+                    dim_color(resolved, dim_factor)
+                } else {
+                    resolved
+                }
+            });
             match ul_run {
                 Some((start, end, prev_flags, prev_col))
                     if end == col && prev_flags == ul_flags && prev_col == ul_color =>
@@ -564,7 +558,7 @@ pub(crate) fn build_cached_row(
             if has_procedural {
                 reading.push(' ');
             }
-            if !is_hidden && !(ch == ' ' && zw_slice.is_none()) {
+            if !is_hidden && (ch != ' ' || zw_slice.is_some()) {
                 let mut cluster = String::with_capacity(8);
                 cluster.push(ch);
                 if let Some(zw) = zw_slice {

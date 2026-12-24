@@ -66,7 +66,7 @@ impl Rgb {
     /// [W3C's luminance algorithm]: https://www.w3.org/TR/WCAG20/#relativeluminancedef
     pub fn luminance(self) -> f64 {
         let channel_luminance = |channel| {
-            let channel = channel as f64 / 255.;
+            let channel = f64::from(channel) / 255.;
             if channel <= 0.03928 {
                 channel / 12.92
             } else {
@@ -84,7 +84,7 @@ impl Rgb {
     /// Implementation of [W3C's contrast algorithm].
     ///
     /// [W3C's contrast algorithm]: https://www.w3.org/TR/WCAG20/#contrast-ratiodef
-    pub fn contrast(self, other: Rgb) -> f64 {
+    pub fn contrast(self, other: Self) -> f64 {
         let self_luminance = self.luminance();
         let other_luminance = other.luminance();
 
@@ -100,25 +100,25 @@ impl Rgb {
 
 // A multiply function for Rgb, as the default dim is just *2/3.
 impl Mul<f32> for Rgb {
-    type Output = Rgb;
+    type Output = Self;
 
-    fn mul(self, rhs: f32) -> Rgb {
-        let result = Rgb {
+    fn mul(self, rhs: f32) -> Self {
+        let result = Self {
             r: (f32::from(self.r) * rhs).clamp(0.0, 255.0) as u8,
             g: (f32::from(self.g) * rhs).clamp(0.0, 255.0) as u8,
             b: (f32::from(self.b) * rhs).clamp(0.0, 255.0) as u8,
         };
 
-        log::trace!("Scaling RGB by {} from {:?} to {:?}", rhs, self, result);
+        log::trace!("Scaling RGB by {rhs} from {self:?} to {result:?}");
         result
     }
 }
 
-impl Add<Rgb> for Rgb {
-    type Output = Rgb;
+impl Add<Self> for Rgb {
+    type Output = Self;
 
-    fn add(self, rhs: Rgb) -> Rgb {
-        Rgb {
+    fn add(self, rhs: Self) -> Self {
+        Self {
             r: self.r.saturating_add(rhs.r),
             g: self.g.saturating_add(rhs.g),
             b: self.b.saturating_add(rhs.b),
@@ -126,11 +126,11 @@ impl Add<Rgb> for Rgb {
     }
 }
 
-impl Sub<Rgb> for Rgb {
-    type Output = Rgb;
+impl Sub<Self> for Rgb {
+    type Output = Self;
 
-    fn sub(self, rhs: Rgb) -> Rgb {
-        Rgb {
+    fn sub(self, rhs: Self) -> Self {
+        Self {
             r: self.r.saturating_sub(rhs.r),
             g: self.g.saturating_sub(rhs.g),
             b: self.b.saturating_sub(rhs.b),
@@ -147,7 +147,7 @@ impl Display for Rgb {
 impl FromStr for Rgb {
     type Err = ();
 
-    fn from_str(s: &str) -> Result<Rgb, ()> {
+    fn from_str(s: &str) -> Result<Self, ()> {
         let chars = if s.starts_with("0x") && s.len() == 8 {
             &s[2..]
         } else if s.starts_with('#') && s.len() == 7 {
@@ -163,14 +163,14 @@ impl FromStr for Rgb {
                 let g = (color & 0xFF) as u8;
                 color >>= 8;
                 let r = color as u8;
-                Ok(Rgb { r, g, b })
+                Ok(Self { r, g, b })
             }
             Err(_) => Err(()),
         }
     }
 }
 
-/// Parse colors in XParseColor format.
+/// Parse colors in `XParseColor` format.
 fn xparse_color(color: &[u8]) -> Option<Rgb> {
     if !color.is_empty() && color[0] == b'#' {
         parse_legacy_color(&color[1..])
@@ -340,22 +340,19 @@ impl<T: Timeout> Processor<T> {
         self.parser.advance(&mut performer, &buffer[..offset]);
         self.state.sync_state.buffer = buffer;
 
-        match bsu_offset {
+        if let Some(bsu_offset) = bsu_offset {
             // Just clear processed bytes if there is a new BSU.
             //
             // NOTE: We do not need to re-process for a new ESU since the `advance_sync`
             // function checks for BSUs in reverse.
-            Some(bsu_offset) => {
-                let new_len = self.state.sync_state.buffer.len() - bsu_offset;
-                self.state.sync_state.buffer.copy_within(bsu_offset.., 0);
-                self.state.sync_state.buffer.truncate(new_len);
-            }
+            let new_len = self.state.sync_state.buffer.len() - bsu_offset;
+            self.state.sync_state.buffer.copy_within(bsu_offset.., 0);
+            self.state.sync_state.buffer.truncate(new_len);
+        } else {
             // Report mode and clear state if no new BSU is present.
-            None => {
-                handler.unset_private_mode(NamedPrivateMode::SyncUpdate.into());
-                self.state.sync_state.timeout.clear_timeout();
-                self.state.sync_state.buffer.clear();
-            }
+            handler.unset_private_mode(NamedPrivateMode::SyncUpdate.into());
+            self.state.sync_state.timeout.clear_timeout();
+            self.state.sync_state.buffer.clear();
         }
     }
 
@@ -736,10 +733,10 @@ pub trait Handler {
     /// DECSTBM - Set the terminal scrolling region.
     fn set_scrolling_region(&mut self, _top: usize, _bottom: Option<usize>) {}
 
-    /// DECKPAM - Set keypad to applications mode (ESCape instead of digits).
+    /// DECKPAM - Set keypad to applications mode (`ESCape` instead of digits).
     fn set_keypad_application_mode(&mut self) {}
 
-    /// DECKPNM - Set keypad to numeric mode (digits instead of ESCape seq).
+    /// DECKPNM - Set keypad to numeric mode (digits instead of `ESCape` seq).
     fn unset_keypad_application_mode(&mut self) {}
 
     /// Set one of the graphic character sets, G0 to G3, as the active charset.
@@ -816,10 +813,10 @@ pub trait Handler {
     /// [`behavior`]: crate::ansi::KeyboardModesApplyBehavior
     fn set_keyboard_mode(&mut self, _mode: KeyboardModes, _behavior: KeyboardModesApplyBehavior) {}
 
-    /// Set XTerm's [`ModifyOtherKeys`] option.
+    /// Set `XTerm`'s [`ModifyOtherKeys`] option.
     fn set_modify_other_keys(&mut self, _mode: ModifyOtherKeys) {}
 
-    /// Report XTerm's [`ModifyOtherKeys`] state.
+    /// Report `XTerm`'s [`ModifyOtherKeys`] state.
     ///
     /// The output is of form `CSI > 4 ; mode m`.
     fn report_modify_other_keys(&mut self) {}
@@ -860,7 +857,7 @@ bitflags! {
 /// This only applies to keys corresponding to ascii characters.
 ///
 /// For the details on how to implement the mode handling correctly, consult
-/// [`XTerm's implementation`] and the [`output`] of XTerm's provided [`perl
+/// [`XTerm's implementation`] and the [`output`] of `XTerm`'s provided [`perl
 /// script`]. Some libraries and implementations also use the [`fixterms`]
 /// definition of the `CSI u`.
 ///
@@ -892,10 +889,10 @@ pub enum ModifyOtherKeys {
     /// [`example`]: https://invisible-island.net/xterm/modified-keys.html
     EnableExceptWellDefined,
     /// Enables this feature for all keys including the exceptions of
-    /// [`Self::EnableExceptWellDefined`].  XTerm still ignores the special
+    /// [`Self::EnableExceptWellDefined`].  `XTerm` still ignores the special
     /// cases built into the X11 library. Any shifted (modified) ordinary
     /// key send an escape sequence. The Alt- and Meta- modifiers cause
-    /// XTerm to send escape sequences.
+    /// `XTerm` to send escape sequences.
     ///
     /// For more details, consult the [`example`] for the suggested translation.
     ///
@@ -1190,24 +1187,24 @@ impl NamedColor {
     #[must_use]
     pub fn to_bright(self) -> Self {
         match self {
-            NamedColor::Foreground => NamedColor::BrightForeground,
-            NamedColor::Black => NamedColor::BrightBlack,
-            NamedColor::Red => NamedColor::BrightRed,
-            NamedColor::Green => NamedColor::BrightGreen,
-            NamedColor::Yellow => NamedColor::BrightYellow,
-            NamedColor::Blue => NamedColor::BrightBlue,
-            NamedColor::Magenta => NamedColor::BrightMagenta,
-            NamedColor::Cyan => NamedColor::BrightCyan,
-            NamedColor::White => NamedColor::BrightWhite,
-            NamedColor::DimForeground => NamedColor::Foreground,
-            NamedColor::DimBlack => NamedColor::Black,
-            NamedColor::DimRed => NamedColor::Red,
-            NamedColor::DimGreen => NamedColor::Green,
-            NamedColor::DimYellow => NamedColor::Yellow,
-            NamedColor::DimBlue => NamedColor::Blue,
-            NamedColor::DimMagenta => NamedColor::Magenta,
-            NamedColor::DimCyan => NamedColor::Cyan,
-            NamedColor::DimWhite => NamedColor::White,
+            Self::Foreground => Self::BrightForeground,
+            Self::Black => Self::BrightBlack,
+            Self::Red => Self::BrightRed,
+            Self::Green => Self::BrightGreen,
+            Self::Yellow => Self::BrightYellow,
+            Self::Blue => Self::BrightBlue,
+            Self::Magenta => Self::BrightMagenta,
+            Self::Cyan => Self::BrightCyan,
+            Self::White => Self::BrightWhite,
+            Self::DimForeground => Self::Foreground,
+            Self::DimBlack => Self::Black,
+            Self::DimRed => Self::Red,
+            Self::DimGreen => Self::Green,
+            Self::DimYellow => Self::Yellow,
+            Self::DimBlue => Self::Blue,
+            Self::DimMagenta => Self::Magenta,
+            Self::DimCyan => Self::Cyan,
+            Self::DimWhite => Self::White,
             val => val,
         }
     }
@@ -1215,24 +1212,24 @@ impl NamedColor {
     #[must_use]
     pub fn to_dim(self) -> Self {
         match self {
-            NamedColor::Black => NamedColor::DimBlack,
-            NamedColor::Red => NamedColor::DimRed,
-            NamedColor::Green => NamedColor::DimGreen,
-            NamedColor::Yellow => NamedColor::DimYellow,
-            NamedColor::Blue => NamedColor::DimBlue,
-            NamedColor::Magenta => NamedColor::DimMagenta,
-            NamedColor::Cyan => NamedColor::DimCyan,
-            NamedColor::White => NamedColor::DimWhite,
-            NamedColor::Foreground => NamedColor::DimForeground,
-            NamedColor::BrightBlack => NamedColor::Black,
-            NamedColor::BrightRed => NamedColor::Red,
-            NamedColor::BrightGreen => NamedColor::Green,
-            NamedColor::BrightYellow => NamedColor::Yellow,
-            NamedColor::BrightBlue => NamedColor::Blue,
-            NamedColor::BrightMagenta => NamedColor::Magenta,
-            NamedColor::BrightCyan => NamedColor::Cyan,
-            NamedColor::BrightWhite => NamedColor::White,
-            NamedColor::BrightForeground => NamedColor::Foreground,
+            Self::Black => Self::DimBlack,
+            Self::Red => Self::DimRed,
+            Self::Green => Self::DimGreen,
+            Self::Yellow => Self::DimYellow,
+            Self::Blue => Self::DimBlue,
+            Self::Magenta => Self::DimMagenta,
+            Self::Cyan => Self::DimCyan,
+            Self::White => Self::DimWhite,
+            Self::Foreground => Self::DimForeground,
+            Self::BrightBlack => Self::Black,
+            Self::BrightRed => Self::Red,
+            Self::BrightGreen => Self::Green,
+            Self::BrightYellow => Self::Yellow,
+            Self::BrightBlue => Self::Blue,
+            Self::BrightMagenta => Self::Magenta,
+            Self::BrightCyan => Self::Cyan,
+            Self::BrightWhite => Self::White,
+            Self::BrightForeground => Self::Foreground,
             val => val,
         }
     }
@@ -1250,9 +1247,9 @@ impl Color {
     #[inline(always)]
     pub const fn pack_u32(self) -> u32 {
         match self {
-            Color::Named(n) => n as u32,
-            Color::Indexed(i) => 0x0100_0000 | (i as u32),
-            Color::Spec(rgb) => {
+            Self::Named(n) => n as u32,
+            Self::Indexed(i) => 0x0100_0000 | (i as u32),
+            Self::Spec(rgb) => {
                 0x0200_0000 | ((rgb.r as u32) << 16) | ((rgb.g as u32) << 8) | (rgb.b as u32)
             }
         }
@@ -1339,8 +1336,8 @@ impl StandardCharset {
     #[inline]
     pub fn map(self, c: char) -> char {
         match self {
-            StandardCharset::Ascii => c,
-            StandardCharset::SpecialCharacterAndLineDrawing => match c {
+            Self::Ascii => c,
+            Self::SpecialCharacterAndLineDrawing => match c {
                 '_' => ' ',
                 '`' => '◆',
                 'a' => '▒',
@@ -1469,7 +1466,7 @@ where
             C0::SUB => self.handler.substitute(),
             C0::SI => self.handler.set_active_charset(CharsetIndex::G0),
             C0::SO => self.handler.set_active_charset(CharsetIndex::G1),
-            _ => debug!("[unhandled] execute byte={:02x}", byte),
+            _ => debug!("[unhandled] execute byte={byte:02x}"),
         }
     }
 
@@ -1522,8 +1519,7 @@ where
                     if let Some(path) = uri.strip_prefix("file://") {
                         let raw_path = path
                             .split_once('/')
-                            .map(|(_, p)| format!("/{p}"))
-                            .unwrap_or_else(|| path.to_string());
+                            .map_or_else(|| path.to_string(), |(_, p)| format!("/{p}"));
                         self.handler.set_cwd(percent_decode_uri_path(&raw_path));
                     }
                     return;
@@ -1692,12 +1688,9 @@ where
                 }
 
                 for chunk in params[1..].chunks(2) {
-                    let index = match parse_number(chunk[0]) {
-                        Some(index) => index,
-                        None => {
-                            unhandled(params);
-                            continue;
-                        }
+                    let Some(index) = parse_number(chunk[0]) else {
+                        unhandled(params);
+                        continue;
                     };
 
                     if let Some(c) = xparse_color(chunk[1]) {
@@ -1720,7 +1713,7 @@ where
                 // URI is URL-encoded. However `;` is a special character and might be
                 // passed as is, thus we need to rebuild the URI.
                 let mut uri = str::from_utf8(params[2]).unwrap_or_default().to_string();
-                for param in params[3..].iter() {
+                for param in &params[3..] {
                     uri.push(';');
                     uri.push_str(str::from_utf8(param).unwrap_or_default());
                 }
@@ -1736,7 +1729,7 @@ where
                 let id = link_params
                     .split(|&b| b == b':')
                     .find_map(|kv| kv.strip_prefix(b"id="))
-                    .and_then(|kv| str::from_utf8(kv).ok().map(|e| e.to_owned()));
+                    .and_then(|kv| str::from_utf8(kv).ok().map(std::borrow::ToOwned::to_owned));
 
                 self.handler.set_hyperlink(Some(Hyperlink { id, uri }));
             }
@@ -1896,6 +1889,7 @@ where
         }
 
         let mut params_iter = params.iter();
+        #[allow(clippy::mut_mut)]
         let handler = &mut self.handler;
 
         let mut next_param_or = |default: u16| match params_iter.next() {
@@ -1906,7 +1900,7 @@ where
         match (action, intermediates) {
             ('@', []) => handler.insert_blank(next_param_or(1) as usize),
             ('A', []) => handler.move_up(next_param_or(1) as usize),
-            ('B', []) | ('e', []) => handler.move_down(next_param_or(1) as usize),
+            ('B' | 'e', []) => handler.move_down(next_param_or(1) as usize),
             ('b', []) => {
                 if let Some(c) = self.state.preceding_char {
                     let count = (next_param_or(1) as usize).min(16_384);
@@ -1927,16 +1921,16 @@ where
                     debug!("tried to repeat with no preceding char");
                 }
             }
-            ('C', []) | ('a', []) => handler.move_forward(next_param_or(1) as usize),
+            ('C' | 'a', []) => handler.move_forward(next_param_or(1) as usize),
             ('c', intermediates) if next_param_or(0) == 0 => {
-                handler.identify_terminal(intermediates.first().map(|&i| i as char), 'c')
+                handler.identify_terminal(intermediates.first().map(|&i| i as char), 'c');
             }
             ('q', [b'>']) if next_param_or(0) == 0 => handler.identify_terminal(Some('>'), 'q'),
             ('D', []) => handler.move_backward(next_param_or(1) as usize),
-            ('d', []) => handler.goto_line(next_param_or(1) as i32 - 1),
+            ('d', []) => handler.goto_line(i32::from(next_param_or(1)) - 1),
             ('E', []) => handler.move_down_and_cr(next_param_or(1) as usize),
             ('F', []) => handler.move_up_and_cr(next_param_or(1) as usize),
-            ('G', []) | ('`', []) => handler.goto_col(next_param_or(1) as usize - 1),
+            ('G' | '`', []) => handler.goto_col(next_param_or(1) as usize - 1),
             ('W', [b'?']) if next_param_or(0) == 5 => handler.set_tabs(8),
             ('g', []) => {
                 let mode = match next_param_or(0) {
@@ -1950,14 +1944,14 @@ where
 
                 handler.clear_tabs(mode);
             }
-            ('H', []) | ('f', []) => {
-                let y = next_param_or(1) as i32;
+            ('H' | 'f', []) => {
+                let y = i32::from(next_param_or(1));
                 let x = next_param_or(1) as usize;
                 handler.goto(y - 1, x - 1);
             }
             ('h', []) => {
                 for param in params_iter.map(|param| param[0]) {
-                    handler.set_mode(Mode::new(param))
+                    handler.set_mode(Mode::new(param));
                 }
             }
             ('h', [b'?']) => {
@@ -1971,7 +1965,7 @@ where
                         self.terminated = true;
                     }
 
-                    handler.set_private_mode(PrivateMode::new(param))
+                    handler.set_private_mode(PrivateMode::new(param));
                 }
             }
             ('I', []) => handler.move_forward_tabs(next_param_or(1)),
@@ -2029,12 +2023,12 @@ where
             ('L', []) => handler.insert_blank_lines(next_param_or(1) as usize),
             ('l', []) => {
                 for param in params_iter.map(|param| param[0]) {
-                    handler.unset_mode(Mode::new(param))
+                    handler.unset_mode(Mode::new(param));
                 }
             }
             ('l', [b'?']) => {
                 for param in params_iter.map(|param| param[0]) {
-                    handler.unset_private_mode(PrivateMode::new(param))
+                    handler.unset_private_mode(PrivateMode::new(param));
                 }
             }
             ('M', []) => handler.delete_lines(next_param_or(1) as usize),
@@ -2060,7 +2054,7 @@ where
                 if params_iter.next() == Some(&[4]) {
                     handler.report_modify_other_keys();
                 } else {
-                    unhandled!()
+                    unhandled!();
                 }
             }
             ('n', []) => handler.device_status(next_param_or(0) as usize),
@@ -2184,7 +2178,7 @@ where
                 configure_charset!(
                     StandardCharset::SpecialCharacterAndLineDrawing,
                     intermediates
-                )
+                );
             }
             (b'7', []) => self.handler.save_cursor_position(),
             (b'8', [b'#']) => self.handler.decaln(),
@@ -2501,13 +2495,13 @@ mod tests {
         }
 
         fn reset_color(&mut self, index: usize) {
-            self.reset_colors.push(index)
+            self.reset_colors.push(index);
         }
     }
 
     impl Default for MockHandler {
-        fn default() -> MockHandler {
-            MockHandler {
+        fn default() -> Self {
+            Self {
                 index: CharsetIndex::G0,
                 charset: StandardCharset::Ascii,
                 attr: None,

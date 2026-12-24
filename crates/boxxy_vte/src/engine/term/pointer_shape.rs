@@ -78,7 +78,7 @@ pub(crate) fn canonical_pointer_shape(raw: &str) -> Option<&'static str> {
 
 impl<T: EventListener> Term<T> {
     /// Handles Kitty's `OSC 22 ; <op><names> ST` mouse pointer shape protocol:
-    /// - `` or `=`: clear the active screen's pointer shape stack (reset to default)
+    /// - empty or `=`: clear the active screen's pointer shape stack (reset to default)
     /// - `[=]name1,name2`: set top of stack (or push if empty) to first supported shape
     /// - `>name1,name2`: push all supported shapes onto the active stack (evicting oldest if full)
     /// - `<`: pop top shape off the active stack

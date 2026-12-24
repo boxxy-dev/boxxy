@@ -33,6 +33,7 @@ pub enum TerminalProposal {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum TerminalEventKind {
     TitleChanged(String),
     DirectoryChanged(String),
@@ -82,6 +83,7 @@ pub struct PaneInit {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum PaneOutput {
     Focused(String),
     Exited(String, i32),

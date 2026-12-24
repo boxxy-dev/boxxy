@@ -12,6 +12,7 @@ use crate::close_protection::CloseScope;
 use crate::shell::AppWindowState;
 
 impl AppWindowState {
+    #[allow(clippy::match_wildcard_for_single_variants)]
     pub(super) fn apply_terminal_tab_action<S: 'static>(&mut self, ta: TabAction, tx: &mut Tx) {
         let chromeless = self.hide_headerbar;
         let mut toggle_sidebar = false;

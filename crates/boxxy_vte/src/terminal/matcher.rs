@@ -60,7 +60,7 @@ pub fn match_row_cells(
             let last_col = byte_to_col
                 .get(trimmed_end.saturating_sub(1))
                 .copied()
-                .unwrap_or(cols.saturating_sub(1));
+                .unwrap_or_else(|| cols.saturating_sub(1));
             let end_col = if row_cells
                 .get(last_col)
                 .is_some_and(|cell| cell.flags.contains(Flags::WIDE_CHAR))

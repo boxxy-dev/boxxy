@@ -176,9 +176,8 @@ impl<T> Term<T> {
         use crate::engine::index::{Boundary, Side};
         use crate::engine::selection::SelectionAdjust;
 
-        let mut sel = match self.selection.take() {
-            Some(sel) => sel,
-            None => return false,
+        let Some(mut sel) = self.selection.take() else {
+            return false;
         };
 
         let Some(mut end_pt) = sel.normalize_for_keyboard_adjust(self) else {
@@ -579,8 +578,8 @@ impl<T> Term<T> {
 
         // Emit in-band resize report when DECSET 2048 is active.
         if self.mode.contains(TermMode::IN_BAND_RESIZE) {
-            let pixel_h = (num_lines as u32) * (self.cell_height as u32);
-            let pixel_w = (num_cols as u32) * (self.cell_width as u32);
+            let pixel_h = (num_lines as u32) * u32::from(self.cell_height);
+            let pixel_w = (num_cols as u32) * u32::from(self.cell_width);
             self.event_proxy.send_event(Event::PtyWrite(format!(
                 "\x1b[48;{num_lines};{num_cols};{pixel_h};{pixel_w}t"
             )));

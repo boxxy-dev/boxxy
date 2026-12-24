@@ -569,11 +569,11 @@ fn headless_runtime_verifies_kitty_rgba_indexed_csi_u_drag_copy_and_vi_yank() {
     let spec = AppSpec {
         poll: Some(|s: &mut HarnessState, _now, _tx| {
             let g = s.view.borrow().render_state.load().generation;
-            if g != s.last_seen_gen {
+            if g == s.last_seen_gen {
+                false
+            } else {
                 s.last_seen_gen = g;
                 true
-            } else {
-                false
             }
         }),
         ..AppSpec::new(
@@ -1205,7 +1205,7 @@ fn block_cursor_glyph_lands_at_once_when_typing_mid_line() {
                 Key::End => s.term.feed(b"\x1b[20G"),
                 Key::Home => s.term.feed(b"\x1b[1G"),
                 _ => return false,
-            };
+            }
             let next = Arc::new(s.term.render_state());
             s.view.borrow().render_state.store(next);
             true

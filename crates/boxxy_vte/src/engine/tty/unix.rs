@@ -68,9 +68,9 @@ fn get_pw_entry(buf: &mut [i8; 1024]) -> Result<Passwd<'_>> {
         libc::getpwuid_r(
             uid,
             entry.as_mut_ptr(),
-            buf.as_mut_ptr() as *mut _,
+            buf.as_mut_ptr().cast(),
             buf.len(),
-            &mut res,
+            &raw mut res,
         )
     };
     let entry = unsafe { entry.assume_init() };
@@ -370,7 +370,7 @@ impl OnResize for Pty {
     fn on_resize(&mut self, window_size: WindowSize) {
         let win = window_size.to_winsize();
 
-        let res = unsafe { libc::ioctl(self.file.as_raw_fd(), libc::TIOCSWINSZ, &win as *const _) };
+        let res = unsafe { libc::ioctl(self.file.as_raw_fd(), libc::TIOCSWINSZ, &raw const win) };
 
         if res < 0 {
             log::debug!("ioctl TIOCSWINSZ failed: {}", Error::last_os_error());

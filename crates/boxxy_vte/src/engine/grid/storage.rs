@@ -29,6 +29,7 @@ const MAX_CACHE_SIZE: usize = 1_000;
 /// [`Deref`]: std::ops::Deref
 /// [`zero`]: #structfield.zero
 #[derive(Clone, Debug)]
+#[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub(super) struct Storage<T> {
     inner: Vec<Row<T>>,
@@ -64,7 +65,7 @@ impl<T: PartialEq> PartialEq for Storage<T> {
 
 impl<T> Storage<T> {
     #[inline]
-    pub(super) fn with_capacity(visible_lines: usize, columns: usize) -> Storage<T>
+    pub(super) fn with_capacity(visible_lines: usize, columns: usize) -> Self
     where
         T: Default,
     {
@@ -72,7 +73,7 @@ impl<T> Storage<T> {
         let mut inner = Vec::with_capacity(visible_lines);
         inner.resize_with(visible_lines, || Row::new(columns));
 
-        Storage {
+        Self {
             inner,
             zero: 0,
             visible_lines,
@@ -151,7 +152,7 @@ impl<T> Storage<T> {
     /// Swap implementation for Row<T>.
     ///
     /// Exploits the known size of Row<T> to produce a slightly more efficient
-    /// swap than going through slice::swap.
+    /// swap than going through `slice::swap`.
     pub(super) fn swap(&mut self, a: Line, b: Line) {
         debug_assert_eq!(mem::size_of::<Row<T>>(), mem::size_of::<usize>() * 5);
 
@@ -162,8 +163,16 @@ impl<T> Storage<T> {
             // SAFETY: The debug_assert above confirms Row<T> is exactly 5 usizes wide.
             // Cast to a qword array to opt out of copy restrictions and avoid
             // drop hazards. Byte arrays prevent LLVM vectorization here.
-            let a_ptr = self.inner.as_mut_ptr().add(a) as *mut MaybeUninit<[usize; 5]>;
-            let b_ptr = self.inner.as_mut_ptr().add(b) as *mut MaybeUninit<[usize; 5]>;
+            let a_ptr = self
+                .inner
+                .as_mut_ptr()
+                .add(a)
+                .cast::<MaybeUninit<[usize; 5]>>();
+            let b_ptr = self
+                .inner
+                .as_mut_ptr()
+                .add(b)
+                .cast::<MaybeUninit<[usize; 5]>>();
 
             std::ptr::swap(a_ptr, b_ptr);
         }
@@ -323,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "positive < self.len")]
     #[cfg(debug_assertions)]
     fn indexing_above_inner_len() {
         let storage = Storage::<char>::with_capacity(1, 1);
@@ -353,7 +362,7 @@ mod tests {
     ///   2: -
     ///   3: \0
     ///   ...
-    ///   MAX_CACHE_SIZE: \0
+    ///   `MAX_CACHE_SIZE`: \0
     #[test]
     fn grow_after_zero() {
         // Setup storage area.
@@ -396,7 +405,7 @@ mod tests {
     ///   2: -
     ///   3: \0
     ///   ...
-    ///   MAX_CACHE_SIZE: \0
+    ///   `MAX_CACHE_SIZE`: \0
     #[test]
     fn grow_before_zero() {
         // Setup storage area.

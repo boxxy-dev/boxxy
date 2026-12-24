@@ -760,83 +760,80 @@ fn check_shell_integration() -> DiagnosticCheck {
 
 fn check_agent_daemon(ctx: &ActionContext, expected_config_dir: &Path) -> DiagnosticCheck {
     let bus_name = boxxy_sys_utils::agent_bus_name();
-    match ctx.run_async(cli_ops::query_status()) {
-        Ok(status) => {
-            let expected_ver = full_version_str();
-            let mut details = vec![format!(
-                "Power: {}, Dream Cycle: {}, Active Claw Panes: {}, Detached Shells: {}",
-                status.power_source,
-                status.dream_cycle,
-                status.active_claw_panes,
-                status.detached_shells
-            )];
-            if let Some(ref fp) = status.daemon_footprint {
-                details.push(format!("Daemon Footprint: {}", fp.format_human()));
-            }
-            if let Some(ref ui_fp) = status.ui_footprint {
-                details.push(format!("UI Footprint: {}", ui_fp.format_human()));
-            }
+    if let Ok(status) = ctx.run_async(cli_ops::query_status()) {
+        let expected_ver = full_version_str();
+        let mut details = vec![format!(
+            "Power: {}, Dream Cycle: {}, Active Claw Panes: {}, Detached Shells: {}",
+            status.power_source,
+            status.dream_cycle,
+            status.active_claw_panes,
+            status.detached_shells
+        )];
+        if let Some(ref fp) = status.daemon_footprint {
+            details.push(format!("Daemon Footprint: {}", fp.format_human()));
+        }
+        if let Some(ref ui_fp) = status.ui_footprint {
+            details.push(format!("UI Footprint: {}", ui_fp.format_human()));
+        }
 
-            let mut level = CheckLevel::Ok;
-            if status.version != expected_ver {
-                level = CheckLevel::Warn;
-                details.push(format!(
-                    "Version mismatch: daemon is '{}', CLI is '{expected_ver}' (will auto-upgrade on next window launch or `+agent restart`).",
-                    status.version
-                ));
-            }
-            if Path::new(&status.config_dir) != expected_config_dir {
-                level = CheckLevel::Warn;
-                details.push(format!(
-                    "Config dir mismatch: daemon uses '{}', expected '{}'.",
-                    status.config_dir,
-                    expected_config_dir.display()
-                ));
-            }
+        let mut level = CheckLevel::Ok;
+        if status.version != expected_ver {
+            level = CheckLevel::Warn;
+            details.push(format!(
+                "Version mismatch: daemon is '{}', CLI is '{expected_ver}' (will auto-upgrade on next window launch or `+agent restart`).",
+                status.version
+            ));
+        }
+        if Path::new(&status.config_dir) != expected_config_dir {
+            level = CheckLevel::Warn;
+            details.push(format!(
+                "Config dir mismatch: daemon uses '{}', expected '{}'.",
+                status.config_dir,
+                expected_config_dir.display()
+            ));
+        }
 
+        DiagnosticCheck {
+            id: "daemon",
+            label: "Host Daemon",
+            level,
+            summary: format!("Running v{} on {bus_name}", status.version),
+            details,
+        }
+    } else {
+        let expected_bin = expected_agent_binary_path();
+        if let Some(ref bin_path) = expected_bin
+            && bin_path.is_file()
+        {
             DiagnosticCheck {
                 id: "daemon",
                 label: "Host Daemon",
-                level,
-                summary: format!("Running v{} on {bus_name}", status.version),
-                details,
+                level: CheckLevel::Ok,
+                summary: format!(
+                    "Idle / not running on {bus_name} (binary ready at {})",
+                    bin_path.display()
+                ),
+                details: Vec::new(),
             }
-        }
-        Err(_) => {
-            let expected_bin = expected_agent_binary_path();
-            if let Some(ref bin_path) = expected_bin
-                && bin_path.is_file()
-            {
-                DiagnosticCheck {
-                    id: "daemon",
-                    label: "Host Daemon",
-                    level: CheckLevel::Ok,
-                    summary: format!(
-                        "Idle / not running on {bus_name} (binary ready at {})",
-                        bin_path.display()
-                    ),
-                    details: Vec::new(),
-                }
-            } else if boxxy_sys_utils::is_flatpak() {
-                DiagnosticCheck {
-                    id: "daemon",
-                    label: "Host Daemon",
-                    level: CheckLevel::Ok,
-                    summary: format!(
-                        "Not yet deployed on host ({bus_name}; deployed automatically on first window launch)"
-                    ),
-                    details: Vec::new(),
-                }
-            } else {
-                DiagnosticCheck {
-                    id: "daemon",
-                    label: "Host Daemon",
-                    level: CheckLevel::Warn,
-                    summary: format!(
-                        "Not running on {bus_name} and sibling `boxxy-agent` binary was not found alongside current executable"
-                    ),
-                    details: Vec::new(),
-                }
+        } else if boxxy_sys_utils::is_flatpak() {
+            DiagnosticCheck {
+                id: "daemon",
+                label: "Host Daemon",
+                level: CheckLevel::Ok,
+                summary: format!(
+                    "Not yet deployed on host ({bus_name}; deployed automatically on first window launch)"
+                ),
+                details: Vec::new(),
+            }
+        } else {
+            DiagnosticCheck {
+                id: "daemon",
+                label: "Host Daemon",
+                level: CheckLevel::Warn,
+                summary: format!(
+                    "Not running on {bus_name} and sibling `boxxy-agent` binary was not found alongside current executable"
+                ),
+                details: Vec::new(),
             }
         }
     }
@@ -877,9 +874,7 @@ fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .map(|m| m.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {

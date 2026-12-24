@@ -78,6 +78,7 @@ pub(crate) fn keep_extension(name: &str, old_filename: &str) -> String {
 pub struct BookmarksManager;
 
 impl BookmarksManager {
+    #[allow(clippy::unnecessary_wraps)]
     fn get_base_dir() -> Option<PathBuf> {
         let config_dir = boxxy_sys_utils::get_config_dir().join("bookmarks");
         if !config_dir.exists() {

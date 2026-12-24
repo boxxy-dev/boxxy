@@ -144,8 +144,8 @@ pub struct Grid<T> {
 }
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
-    pub fn new(lines: usize, columns: usize, max_scroll_limit: usize) -> Grid<T> {
-        Grid {
+    pub fn new(lines: usize, columns: usize, max_scroll_limit: usize) -> Self {
+        Self {
             raw: Storage::with_capacity(lines, columns),
             max_scroll_limit,
             history_epoch: 0,

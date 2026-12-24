@@ -171,7 +171,7 @@ where
                         pane_id: pid_drag.clone(),
                         x: d.x,
                         y: d.y,
-                        window: (d.window[0], d.window[1]),
+                        window: d.window.into(),
                         mods: tx.mods(),
                     },
                     tx,
@@ -191,10 +191,10 @@ where
             );
         })
         .on_hover_change(move |s: &mut S, hovered: bool, tx: &mut Tx| {
-            if !hovered {
-                on_leave_cb(s, PaneAction::PointerLeave(pid_leave.clone()), tx);
-            } else {
+            if hovered {
                 tx.live_only();
+            } else {
+                on_leave_cb(s, PaneAction::PointerLeave(pid_leave.clone()), tx);
             }
         })
         .on_wheel(move |s: &mut S, ev: WheelEvent, tx: &mut Tx| {
@@ -423,7 +423,7 @@ where
 
         if aux.search_bar.open {
             let pid = pane.id.clone();
-            let cb = on_action.clone();
+            let cb = on_action;
             if let Some(sb_el) = search_bar_view(
                 &aux.search_bar,
                 &format!("{key}-search"),

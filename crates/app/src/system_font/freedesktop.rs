@@ -140,7 +140,7 @@ pub(super) fn from_qt(value: &str) -> Option<InterfaceFont> {
             .filter(|s| *s > 0.0)
     };
     let (points, pixels) = (size(), size());
-    InterfaceFont::new(family, points.or(pixels.map(|px| px * 72.0 / 96.0)))
+    InterfaceFont::new(family, points.or_else(|| pixels.map(|px| px * 72.0 / 96.0)))
 }
 
 pub(super) fn from_kdeglobals(text: &str) -> Option<InterfaceFont> {

@@ -101,8 +101,8 @@ pub struct OsdState {
 }
 
 /// Lazily allocated auxiliary UI state for a pane.
-/// Fresh shell panes hold `aux: None` so they allocate zero SearchBar, AppMenu,
-/// MediaPreview, or Claw drawer state until first activation.
+/// Fresh shell panes hold `aux: None` so they allocate zero `SearchBar`, `AppMenu`,
+/// `MediaPreview`, or Claw drawer state until first activation.
 #[derive(Clone, Debug, Default)]
 pub struct PaneAuxUi {
     pub search_bar: SearchBarState,
@@ -759,12 +759,12 @@ impl PaneState {
                 }
             }
             TerminalKeyOutcome::ViAskClaw { sync_text } => {
-                if !self.view.vi.is_active() {
+                if self.view.vi.is_active() {
+                    (true, self.enqueue_vi_ask_claw_and_exit())
+                } else {
                     self.on_vi_mode_exited();
                     self.open_claw_with_extracted_text(sync_text.as_deref());
                     (true, None)
-                } else {
-                    (true, self.enqueue_vi_ask_claw_and_exit())
                 }
             }
         }
@@ -845,11 +845,11 @@ impl PaneState {
         let in_reveal_strip = can_reveal_sb
             && self.last_viewport_width > 40.0
             && x >= (self.last_viewport_width - 22.0).max(0.0);
-        let changed_sb = if self.scrollbar_edge_revealed != in_reveal_strip {
+        let changed_sb = if self.scrollbar_edge_revealed == in_reveal_strip {
+            false
+        } else {
             self.scrollbar_edge_revealed = in_reveal_strip;
             true
-        } else {
-            false
         };
         if !changed_link && !changed_preview && !changed_sb {
             tx.live_only();
@@ -910,10 +910,10 @@ impl PaneState {
 
     /// Updates hover expansion (`6 pt` -> `12 pt`) on the overlay vertical scrollbar thumb.
     pub fn apply_scrollbar_hover(&mut self, hovered: bool, tx: &mut Tx) {
-        if self.scrollbar_hovered != hovered {
-            self.scrollbar_hovered = hovered;
-        } else {
+        if self.scrollbar_hovered == hovered {
             tx.live_only();
+        } else {
+            self.scrollbar_hovered = hovered;
         }
     }
 
@@ -1022,6 +1022,7 @@ impl PaneState {
     /// Handles a right-button press at `(x, y)`: yields cleanly to TUI apps when `MOUSE_MODE`
     /// is active without `Shift`, and opens Boxxy's context menu otherwise (including on
     /// `Shift + Right-Click` inside TUIs).
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_secondary_press(
         &mut self,
         x: f32,
@@ -1180,7 +1181,7 @@ impl PaneState {
     /// notifications, and Stage 1/2 shader configuration) onto this pane.
     /// Pure in-memory update (zero disk I/O); bumps `view.palette.revision` only when changed.
     pub fn apply_settings(&mut self, settings: &Settings, is_dark: bool) {
-        self.view.config.font.family = settings.font_name.clone();
+        self.view.config.font.family.clone_from(&settings.font_name);
         self.view.config.font.size_pt = f32::from(settings.font_size.clamp(6, 72));
         self.view.config.font.cell_width_scale = settings.cell_width_scale as f32;
         self.view.config.font.cell_height_scale = settings.cell_height_scale as f32;

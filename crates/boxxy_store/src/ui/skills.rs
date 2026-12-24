@@ -108,7 +108,7 @@ fn category_select<S: 'static>(
             .map(|c| SelectOption::new(c.slug.clone(), format!("{} ({})", c.name, c.count))),
     );
     let (on_toggle, on_close) = (on_action.clone(), on_action.clone());
-    BoxxySelect::options("store-skill-category", options.collect::<Vec<_>>())
+    BoxxySelect::options("store-skill-category", options)
         .label("Filter by category")
         .current(Some(skills.category.as_deref().unwrap_or(ALL_CATEGORIES)))
         .open(skills.category_open)

@@ -31,7 +31,7 @@ impl ClawSession {
             let mut state = session.state.try_lock().unwrap();
             state.parent_id = Some(parent_session_id);
             state.is_headless = true;
-            state.agent_name = name.clone();
+            state.agent_name.clone_from(&name);
             state.status = crate::engine::AgentStatus::Working;
         }
 
@@ -263,7 +263,7 @@ impl ClawSession {
             }
         }
 
-        let current_quality = state_lock.context_quality.clone();
+        let current_quality = state_lock.context_quality;
 
         // --- HARD WAKE INTERCEPT ---
         // If User is waking from Sleep to Waiting, we enter Working to summarize history
@@ -384,7 +384,7 @@ impl ClawSession {
                     state_lock.media_budget.reset();
                 }
                 state_lock.persistent_agent = None;
-                state_lock.current_claw_model = after.claw_model.clone();
+                state_lock.current_claw_model.clone_from(&after.claw_model);
                 state_lock.current_context_window = new_context_window;
                 state_lock.current_memory_model = after.effective_memory_model();
                 changed
@@ -423,8 +423,8 @@ impl ClawSession {
         {
             character_id_switched =
                 !self.character_id.is_empty() && info.config.id != self.character_id;
-            self.character_id = info.config.id.clone();
-            self.name = info.config.display_name.clone();
+            self.character_id.clone_from(&info.config.id);
+            self.name.clone_from(&info.config.display_name);
             character_changed = true;
         }
 
@@ -458,9 +458,9 @@ impl ClawSession {
                         }
                     }
                 }
-                state_lock.character_id = self.character_id.clone();
-                state_lock.character_display_name = self.name.clone();
-                state_lock.agent_name = self.name.clone();
+                state_lock.character_id.clone_from(&self.character_id);
+                state_lock.character_display_name.clone_from(&self.name);
+                state_lock.agent_name.clone_from(&self.name);
             }
             self.total_tokens = state_lock.total_tokens;
             self.context_tokens = state_lock.context_tokens;
@@ -651,7 +651,7 @@ impl ClawSession {
 
         let mut state_lock = self.state.lock().await;
         state_lock.reset_ephemeral_session_context();
-        state_lock.agent_name = name.clone();
+        state_lock.agent_name.clone_from(&name);
         state_lock.history.clear();
         state_lock.flushed_watermark = 0;
         state_lock.title_requested = false;

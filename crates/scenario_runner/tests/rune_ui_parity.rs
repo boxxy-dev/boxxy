@@ -127,7 +127,7 @@ fn fractional_scale_pixel_stability_under_quarter_pixel_drift() {
 
         // Advance settled frames and assert < 0.25 px stationary drift.
         for i in 1..=5 {
-            rt.frame(i as f64 / 60.0);
+            rt.frame(f64::from(i) / 60.0);
             let (hx, hy) = rt.find("boxxy-headerbar").expect("headerbar present");
             let (tx, ty) = rt.find("boxxy-tab-bar").expect("tab bar present");
             assert!(

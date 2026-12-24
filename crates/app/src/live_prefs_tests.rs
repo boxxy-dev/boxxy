@@ -62,7 +62,7 @@ fn toast(s: &BootstrapState) -> Option<String> {
 fn resetting_characters_restores_them_and_says_so_over_the_dialog() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut rt = open_preferences("reset-characters-test");
     ensure_default_character().unwrap();
     let dir = get_characters_dir().unwrap();
@@ -93,7 +93,7 @@ fn resetting_characters_restores_them_and_says_so_over_the_dialog() {
 fn reset_everything_starts_over_with_the_default_files() {
     let _guard = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut rt = open_preferences("reset-everything-test");
     let config = boxxy_sys_utils::get_config_dir();
     std::fs::write(config.join("mine.txt"), "x").unwrap();
@@ -127,7 +127,7 @@ fn reset_everything_starts_over_with_the_default_files() {
 fn recorded_keys_become_the_shortcut_and_do_not_run_the_old_one() {
     let _serial = LIVE_GLOBAL_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut rt = open_preferences("record-shortcut");
     boxxy_keybindings::reset_all();
     let press = |rt: &mut Runtime<BootstrapState>, key: Key, mods: Mods| {

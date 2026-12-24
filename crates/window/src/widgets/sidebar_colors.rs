@@ -204,7 +204,7 @@ fn palette_row_key(id: &str) -> String {
 }
 
 fn render_palette_preview_row<S: 'static>(
-    pal: ParsedPaletteStatic,
+    pal: &ParsedPaletteStatic,
     is_active: bool,
     tok: &BoxxyTokens,
     on_palette: impl Fn(&mut S, PaletteAction) + 'static,
@@ -219,8 +219,8 @@ fn render_palette_preview_row<S: 'static>(
     };
 
     let mut swatches = row().items_center().gap(5.0).a11y_hidden();
-    for idx in 1..=6 {
-        let c = parse_rune_color(variant.colors[idx], tok.accent);
+    for color in &variant.colors[1..=6] {
+        let c = parse_rune_color(color, tok.accent);
         swatches = swatches.child(
             el().size(11.0, 11.0)
                 .radius(3.0)
@@ -462,8 +462,8 @@ pub fn window_sidebar_body_view<S: 'static>(
                                 },
                                 move |_s: &S, idx: usize| {
                                     let tok_row = boxxy_tokens(&kit_rows);
-                                    if let Some(&pal) = items_for_rows.get(idx) {
-                                        let is_active = is_named(&pal, &active_pal);
+                                    if let Some(pal) = items_for_rows.get(idx) {
+                                        let is_active = is_named(pal, &active_pal);
                                         render_palette_preview_row(
                                             pal,
                                             is_active,

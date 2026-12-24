@@ -199,15 +199,13 @@ fn emit_tag(
                     .bg(tok.secondary_subtle, 3.0),
             );
         }
-        ActiveTag::Link { start, href } if end > start => {
-            if is_allowed_link(&href, policy) {
-                spans.push(
-                    Span::new(start, end)
-                        .color(tok.secondary_readable)
-                        .underline(tok.secondary_readable),
-                );
-                links.push(Link::new(start..end, href.clone()).href(href));
-            }
+        ActiveTag::Link { start, href } if end > start && is_allowed_link(&href, policy) => {
+            spans.push(
+                Span::new(start, end)
+                    .color(tok.secondary_readable)
+                    .underline(tok.secondary_readable),
+            );
+            links.push(Link::new(start..end, href.clone()).href(href));
         }
         _ => {}
     }

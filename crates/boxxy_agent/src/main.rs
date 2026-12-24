@@ -151,7 +151,7 @@ fn main() -> Result<()> {
             env!("CARGO_PKG_VERSION"),
             boxxy_sys_utils::agent_bus_name()
         );
-        info!("Using config directory: {:?}", resolved_config_dir);
+        info!("Using config directory: {resolved_config_dir:?}");
 
         if !cli.no_singleton {
             match daemon::singleton::try_claim_or_handoff().await? {

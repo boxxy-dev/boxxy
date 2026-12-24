@@ -293,7 +293,7 @@ impl Worker {
                 surface::quit();
             }
             Command::Hidden { .. } => {
-                boxxy_sys_utils::memory::schedule_idle_memory_trim(TRIM_DELAY)
+                boxxy_sys_utils::memory::schedule_idle_memory_trim(TRIM_DELAY);
             }
             Command::StartAgent => {
                 if !is_running(agent).await?

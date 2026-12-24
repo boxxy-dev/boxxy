@@ -50,6 +50,7 @@ impl ClawSession {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_command_finished(
         &self,
         exit_code: i32,
@@ -64,7 +65,7 @@ impl ClawSession {
         if self.incognito {
             return;
         }
-        *current_dir = cwd.clone();
+        current_dir.clone_from(&cwd);
 
         let workspace = crate::registry::workspace::global_workspace().await;
         let last_cmd =

@@ -7,7 +7,11 @@ use boxxy_claw_ui::character_style::{cached_portrait, round_avatar};
 use boxxy_claw_ui::sidebar::tasks::format_task_countdown;
 use rune::SurfaceFit;
 
-use super::*;
+use super::{
+    Card, Color, El, SIDE_PADDING, ScrollSpec, Spotlight, TactileButton, TactileTone, Tx,
+    cached_avatar, col, el, resolve_character_display_name, row, surface, text, tint_of,
+    type_scale,
+};
 use crate::state::Activity;
 
 const SWITCHER_LEN: usize = 5;
@@ -216,7 +220,7 @@ impl Card<'_> {
                 )
                 .size(SWITCHER_AVATAR + 6.0, SWITCHER_AVATAR + 6.0)
                 .border(2.0, ring)
-                .help(name.clone())
+                .help(name)
                 .child(picture),
             );
         }

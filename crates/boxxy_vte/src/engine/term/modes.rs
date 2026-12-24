@@ -62,19 +62,19 @@ impl From<KeyboardModes> for TermMode {
         let mut mode = Self::empty();
 
         let disambiguate_esc_codes = value.contains(KeyboardModes::DISAMBIGUATE_ESC_CODES);
-        mode.set(TermMode::DISAMBIGUATE_ESC_CODES, disambiguate_esc_codes);
+        mode.set(Self::DISAMBIGUATE_ESC_CODES, disambiguate_esc_codes);
 
         let report_event_types = value.contains(KeyboardModes::REPORT_EVENT_TYPES);
-        mode.set(TermMode::REPORT_EVENT_TYPES, report_event_types);
+        mode.set(Self::REPORT_EVENT_TYPES, report_event_types);
 
         let report_alternate_keys = value.contains(KeyboardModes::REPORT_ALTERNATE_KEYS);
-        mode.set(TermMode::REPORT_ALTERNATE_KEYS, report_alternate_keys);
+        mode.set(Self::REPORT_ALTERNATE_KEYS, report_alternate_keys);
 
         let report_all_keys_as_esc = value.contains(KeyboardModes::REPORT_ALL_KEYS_AS_ESC);
-        mode.set(TermMode::REPORT_ALL_KEYS_AS_ESC, report_all_keys_as_esc);
+        mode.set(Self::REPORT_ALL_KEYS_AS_ESC, report_all_keys_as_esc);
 
         let report_associated_text = value.contains(KeyboardModes::REPORT_ASSOCIATED_TEXT);
-        mode.set(TermMode::REPORT_ASSOCIATED_TEXT, report_associated_text);
+        mode.set(Self::REPORT_ASSOCIATED_TEXT, report_associated_text);
 
         mode
     }
@@ -84,23 +84,23 @@ impl From<TermMode> for KeyboardModes {
     fn from(value: TermMode) -> Self {
         let mut mode = Self::empty();
         mode.set(
-            KeyboardModes::DISAMBIGUATE_ESC_CODES,
+            Self::DISAMBIGUATE_ESC_CODES,
             value.contains(TermMode::DISAMBIGUATE_ESC_CODES),
         );
         mode.set(
-            KeyboardModes::REPORT_EVENT_TYPES,
+            Self::REPORT_EVENT_TYPES,
             value.contains(TermMode::REPORT_EVENT_TYPES),
         );
         mode.set(
-            KeyboardModes::REPORT_ALTERNATE_KEYS,
+            Self::REPORT_ALTERNATE_KEYS,
             value.contains(TermMode::REPORT_ALTERNATE_KEYS),
         );
         mode.set(
-            KeyboardModes::REPORT_ALL_KEYS_AS_ESC,
+            Self::REPORT_ALL_KEYS_AS_ESC,
             value.contains(TermMode::REPORT_ALL_KEYS_AS_ESC),
         );
         mode.set(
-            KeyboardModes::REPORT_ASSOCIATED_TEXT,
+            Self::REPORT_ASSOCIATED_TEXT,
             value.contains(TermMode::REPORT_ASSOCIATED_TEXT),
         );
         mode
@@ -108,12 +108,12 @@ impl From<TermMode> for KeyboardModes {
 }
 
 impl Default for TermMode {
-    fn default() -> TermMode {
-        TermMode::SHOW_CURSOR
-            | TermMode::LINE_WRAP
-            | TermMode::ALTERNATE_SCROLL
-            | TermMode::URGENCY_HINTS
-            | TermMode::GRAPHEME_CLUSTERING
+    fn default() -> Self {
+        Self::SHOW_CURSOR
+            | Self::LINE_WRAP
+            | Self::ALTERNATE_SCROLL
+            | Self::URGENCY_HINTS
+            | Self::GRAPHEME_CLUSTERING
     }
 }
 
@@ -147,8 +147,8 @@ pub(super) struct TabStops {
 
 impl TabStops {
     #[inline]
-    pub(super) fn new(columns: usize) -> TabStops {
-        TabStops {
+    pub(super) fn new(columns: usize) -> Self {
+        Self {
             tabs: (0..columns).map(|i| i % INITIAL_TABSTOPS == 0).collect(),
         }
     }
@@ -350,8 +350,8 @@ impl<T: EventListener> Term<T> {
                 use crate::engine::grid::Dimensions;
                 let rows = self.screen_lines();
                 let cols = self.columns();
-                let pixel_h = (rows as u32) * (self.cell_height as u32);
-                let pixel_w = (cols as u32) * (self.cell_width as u32);
+                let pixel_h = (rows as u32) * u32::from(self.cell_height);
+                let pixel_w = (cols as u32) * u32::from(self.cell_width);
                 self.event_proxy.send_event(Event::PtyWrite(format!(
                     "\x1b[48;{rows};{cols};{pixel_h};{pixel_w}t"
                 )));

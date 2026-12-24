@@ -25,7 +25,7 @@ pub const RING_BUFFER_CAPACITY: usize = 4 * 1024 * 1024;
 
 /// Maximum idle time before the sweeper SIGTERMs a detached, persistent
 /// session. The timer resets whenever the shell produces output.
-pub const DETACHED_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
+pub const DETACHED_TTL: std::time::Duration = std::time::Duration::from_hours(4);
 
 /// Sweeper tick interval. Coarse on purpose — the TTL is hours.
 pub const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -225,7 +225,7 @@ impl RingBuffer {
 
 pub struct PtySession {
     pub pid: u32,
-    /// The pane_id / layout_tag exposed in `list_detached_sessions()` for split grouping.
+    /// The `pane_id` / `layout_tag` exposed in `list_detached_sessions()` for split grouping.
     pub pane_id: String,
     /// The active terminal pane UUID (`holder_id` in `CharacterRegistry` / `WorkspaceRegistry`).
     pub original_pane_id: String,
@@ -346,17 +346,16 @@ pub(crate) fn validate_user_signal(
 /// overflowed `pid_t`, or the daemon itself) and invalid/reserved signal numbers.
 pub(crate) fn kill_process_safe(pid: u32, signal: i32) -> std::io::Result<()> {
     let raw_pid = validate_target_pid(pid)?;
-    match validate_user_signal(signal)? {
-        Some(sig) => nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw_pid), sig)
-            .map_err(std::io::Error::from),
-        None => {
-            // Validated POSIX real-time signal (`SIGRTMIN..=SIGRTMAX`).
-            let rc = unsafe { libc::kill(raw_pid, signal) };
-            if rc == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
+    if let Some(sig) = validate_user_signal(signal)? {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw_pid), sig)
+            .map_err(std::io::Error::from)
+    } else {
+        // Validated POSIX real-time signal (`SIGRTMIN..=SIGRTMAX`).
+        let rc = unsafe { libc::kill(raw_pid, signal) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
         }
     }
 }
@@ -367,17 +366,16 @@ pub(crate) fn kill_process_safe(pid: u32, signal: i32) -> std::io::Result<()> {
 /// signals every user process in the desktop session.
 pub(crate) fn kill_process_group_safe(pid: u32, signal: i32) -> std::io::Result<()> {
     let raw_pid = validate_target_pid(pid)?;
-    match validate_user_signal(signal)? {
-        Some(sig) => nix::sys::signal::killpg(nix::unistd::Pid::from_raw(raw_pid), sig)
-            .map_err(std::io::Error::from),
-        None => {
-            // Validated POSIX real-time signal (`SIGRTMIN..=SIGRTMAX`).
-            let rc = unsafe { libc::killpg(raw_pid, signal) };
-            if rc == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
+    if let Some(sig) = validate_user_signal(signal)? {
+        nix::sys::signal::killpg(nix::unistd::Pid::from_raw(raw_pid), sig)
+            .map_err(std::io::Error::from)
+    } else {
+        // Validated POSIX real-time signal (`SIGRTMIN..=SIGRTMAX`).
+        let rc = unsafe { libc::killpg(raw_pid, signal) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
         }
     }
 }
@@ -544,7 +542,7 @@ impl PtyRegistry {
     pub async fn set_pane_id(&self, pid: u32, pane_id: String) {
         if let Some(s) = self.inner.write().await.get_mut(&pid) {
             if !pane_id.contains("::") {
-                s.original_pane_id = pane_id.clone();
+                s.original_pane_id.clone_from(&pane_id);
             }
             s.pane_id = pane_id;
         }
@@ -643,11 +641,7 @@ impl PtyRegistry {
         if let Some(handle) = s.reader_task.take() {
             handle.abort();
         }
-        let buffer = s
-            .ring_buffer
-            .take()
-            .map(|b| b.snapshot())
-            .unwrap_or_default();
+        let buffer = s.ring_buffer.take().map_or_default(|b| b.snapshot());
         s.viewer_count = s.viewer_count.saturating_add(1);
         s.last_activity = Instant::now();
 
@@ -670,9 +664,7 @@ impl PtyRegistry {
     pub async fn detach_with_snapshot(&self, pid: u32, initial_snapshot: &[u8]) -> DetachOutcome {
         let orig_pane_id = {
             let map = self.inner.read().await;
-            map.get(&pid)
-                .map(|s| s.original_pane_id.clone())
-                .unwrap_or_default()
+            map.get(&pid).map_or_default(|s| s.original_pane_id.clone())
         };
         let has_active_work = super::shell_has_active_process(pid)
             || has_pending_claw_work_for_pane(&orig_pane_id).await;
@@ -708,8 +700,7 @@ impl PtyRegistry {
                 // No FD on record — session was registered without one
                 // (e.g. a test, or a future code path). Nothing to drain.
                 log::warn!(
-                    "detach(pid={}): persistence_enabled but session has no FD — shell will block when kernel PTY buffer fills",
-                    pid
+                    "detach(pid={pid}): persistence_enabled but session has no FD — shell will block when kernel PTY buffer fills"
                 );
                 return DetachOutcome::DetachedUnbuffered;
             }
@@ -721,6 +712,7 @@ impl PtyRegistry {
         if start_reader {
             let registry = self.clone();
             let handle = tokio::spawn(async move {
+                #[allow(clippy::large_futures)]
                 run_reader(registry, pid).await;
             });
             let attached_handle = {
@@ -816,7 +808,7 @@ impl PtyRegistry {
         };
 
         for pid in to_kill {
-            log::info!("pty-registry: SIGTERM zombie detached session pid={}", pid);
+            log::info!("pty-registry: SIGTERM zombie detached session pid={pid}");
             let _ = kill_process_group_safe(pid, libc::SIGTERM);
             // mark_exited() is driven by the child-waiter when SIGCHLD fires.
         }
@@ -894,16 +886,15 @@ async fn run_reader(registry: PtyRegistry, pid: u32) {
         match unsafe { AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) } {
             Ok(f) => f,
             Err(e) => {
-                log::warn!("run_reader(pid={}): AsyncFd::register failed: {}", pid, e);
+                log::warn!("run_reader(pid={pid}): AsyncFd::register failed: {e}");
                 return;
             }
         };
 
     let mut buf = [0u8; READ_CHUNK];
     loop {
-        let mut ready = match async_fd.readable().await {
-            Ok(g) => g,
-            Err(_) => break,
+        let Ok(mut ready) = async_fd.readable().await else {
+            break;
         };
 
         let read_res = ready.try_io(|inner| {
@@ -1062,7 +1053,7 @@ mod tests {
                 .read()
                 .await
                 .get(&fake_pid)
-                .and_then(|s| s.ring_buffer.as_ref().map(|b| b.len()))
+                .and_then(|s| s.ring_buffer.as_ref().map(super::RingBuffer::len))
                 .unwrap_or(0)
                 >= marker.len()
             {

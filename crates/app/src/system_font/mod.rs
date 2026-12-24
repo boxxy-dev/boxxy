@@ -169,7 +169,7 @@ enum Source {
     },
     /// A settings file, watched for changes when no portal answers.
     File { path: PathBuf, parse: Parser },
-    /// `font-name` of a GSettings schema that no portal serves. Read once per launch.
+    /// `font-name` of a `GSettings` schema that no portal serves. Read once per launch.
     GSettings { schema: &'static str },
     /// What the desktop uses when the user never chose a font.
     Assumed {

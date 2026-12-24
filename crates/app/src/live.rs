@@ -190,6 +190,7 @@ pub(crate) struct LiveSession {
     pub(crate) is_main: bool,
     pub(crate) initial_working_dir: Rc<RefCell<Option<String>>>,
     pub(crate) initial_command: Rc<RefCell<Option<Vec<String>>>>,
+    #[allow(clippy::type_complexity)]
     pub(crate) last_settings: Rc<RefCell<Option<(Arc<Settings>, bool)>>>,
     pub(crate) last_viewport: Rc<RefCell<(f32, f32, f32)>>,
     /// Whether the Tabs Overview was open, and its selected card, at the last poll.
@@ -214,6 +215,7 @@ pub(crate) struct LiveSession {
     /// The newest article that no toast was answered for: its id and title.
     pub(crate) unseen_news: Rc<RefCell<Option<(String, String)>>>,
     /// The settings whose default model was last checked, and what was wrong with it.
+    #[allow(clippy::type_complexity)]
     pub(crate) checked_model: Rc<RefCell<(Option<Arc<Settings>>, Option<String>)>>,
     pub(crate) resume_sessions: Rc<RefCell<ResumeSessions>>,
     /// What the Claw sidebar was last filled from.
@@ -304,10 +306,10 @@ impl LiveSession {
             resume_sessions: Rc::default(),
             sidebar: Rc::default(),
             waiting_bookmarks: Rc::default(),
-            claw_opener: Rc::new(RefCell::new(Rc::new(LiveSession::open_claw_session))),
-            shell_runner: Rc::new(RefCell::new(Rc::new(LiveSession::run_on_daemon))),
-            update_runner: Rc::new(RefCell::new(Rc::new(LiveSession::run_update))),
-            news_runner: Rc::new(RefCell::new(Rc::new(LiveSession::run_news))),
+            claw_opener: Rc::new(RefCell::new(Rc::new(Self::open_claw_session))),
+            shell_runner: Rc::new(RefCell::new(Rc::new(Self::run_on_daemon))),
+            update_runner: Rc::new(RefCell::new(Rc::new(Self::run_update))),
+            news_runner: Rc::new(RefCell::new(Rc::new(Self::run_news))),
             claw_timer_due: Rc::new(Cell::new(None)),
             reduced_motion: Rc::new(Cell::new(false)),
             last_answer: Rc::new(Cell::new(f64::NEG_INFINITY)),
@@ -548,6 +550,7 @@ impl LiveSession {
     /// Drains pending async PTY/daemon/discovery events and advances the focus-gated 600 ms cursor
     /// blink deadline on Rune's `poll` tick.
     /// Returns `true` ONLY when visible state actually changed (0 Hz idle at rest).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn poll<S: 'static>(
         &self,
         palette: &mut CommandPaletteState,
@@ -980,11 +983,7 @@ impl LiveSession {
                 self.check_close_request();
                 if is_split_spawn {
                     let settings = Settings::load();
-                    let is_dark = self
-                        .last_settings
-                        .borrow()
-                        .as_ref()
-                        .map_or(true, |(_, d)| *d);
+                    let is_dark = self.last_settings.borrow().as_ref().is_none_or(|(_, d)| *d);
                     let spawn_target = {
                         let mut win = self.window.borrow_mut();
                         win.active_tab_mut().map(|tab| {
@@ -1021,11 +1020,7 @@ impl LiveSession {
     /// tab.
     pub(crate) fn open_tab(&self, shell: ShellLaunch) {
         let settings = Settings::load();
-        let is_dark = self
-            .last_settings
-            .borrow()
-            .as_ref()
-            .map_or(true, |(_, d)| *d);
+        let is_dark = self.last_settings.borrow().as_ref().is_none_or(|(_, d)| *d);
         let (tab_id, pane_id, cwd) = {
             let mut win = self.window.borrow_mut();
             let active_cwd = win
@@ -1053,7 +1048,7 @@ impl LiveSession {
         self.spawn_pty_for(tab_id, pane_id, cwd, shell.command);
     }
 
-    /// Handles a [`WindowAction`] in live mode (including spawning a real PTY on NewTab).
+    /// Handles a [`WindowAction`] in live mode (including spawning a real PTY on `NewTab`).
     pub(crate) fn handle_window_action(&self, action: WindowAction) {
         let Some(action) = self
             .take_viewer_action(action)

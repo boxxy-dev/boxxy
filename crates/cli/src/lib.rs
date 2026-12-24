@@ -13,7 +13,7 @@ pub use parser::{
 use std::path::PathBuf;
 
 /// Parses `std::env::args_os()` at process startup, executing any headless `+action`,
-/// `--help`, or `--version` immediately before GTK or GResources initialize.
+/// `--help`, or `--version` immediately before GTK or `GResources` initialize.
 #[must_use]
 pub fn dispatch_from_env() -> ParseOutcome {
     let cwd: Option<PathBuf> = std::env::current_dir().ok();

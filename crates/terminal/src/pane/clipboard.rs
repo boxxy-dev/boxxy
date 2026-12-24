@@ -250,11 +250,11 @@ impl PaneState {
                 let ext_tracker = self.last_external_clipboard.clone();
                 t.read_clipboard_erased(move |_, content, tx2| {
                     let ext = content.text();
-                    let resolved = if !ext.is_empty() {
+                    let resolved = if ext.is_empty() {
+                        osc52_fallback.as_deref().filter(|s| !s.is_empty())
+                    } else {
                         *ext_tracker.borrow_mut() = Some(ext.to_string());
                         Some(ext)
-                    } else {
-                        osc52_fallback.as_deref().filter(|s| !s.is_empty())
                     };
                     if let Some(text) = resolved {
                         let resp = formatter(text);
@@ -477,6 +477,7 @@ impl PaneState {
             .or(Some(raw))
     }
 
+    #[allow(clippy::redundant_closure_for_method_calls)]
     fn osc8_hyperlink_at(&self, row: usize, col: usize) -> Option<String> {
         let state = self.view.render_state.load();
         if row >= state.screen_lines || col >= state.columns {

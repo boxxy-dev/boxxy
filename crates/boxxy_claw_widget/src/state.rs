@@ -3,7 +3,8 @@
 use crate::proposal::Proposal;
 
 /// The exclusive interaction state of the Claw overlay drawer.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum OverlayState {
     /// Agent is ready. No pending proposal, no active task visible to the drawer.
     #[default]

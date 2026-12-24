@@ -34,7 +34,7 @@ fn viewers(win: &mut AppWindowState) -> impl Iterator<Item = &mut StructuredView
 
 /// Takes expired ticks off copy buttons. Returns `true` when one went.
 pub(crate) fn tick_viewers(win: &mut AppWindowState, now: f64) -> bool {
-    viewers(win).fold(false, |changed, viewer| viewer.tick(now) || changed)
+    viewers(win).any(|viewer| viewer.tick(now))
 }
 
 pub(crate) fn viewers_due(win: &mut AppWindowState) -> Option<f64> {

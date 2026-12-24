@@ -268,17 +268,17 @@ impl LiveSession {
                 memory_model,
             } => {
                 let _ = Settings::update(|s| {
-                    s.claw_model = default_claw.clone();
-                    s.character_models = character_models.clone();
-                    s.memory_model = memory_model.clone();
+                    s.claw_model.clone_from(&default_claw);
+                    s.character_models.clone_from(&character_models);
+                    s.memory_model.clone_from(&memory_model);
                 });
             }
             ModelDialogOutcome::OpenApis { saved } => {
                 if let Some(payload) = saved {
                     let _ = Settings::update(|s| {
-                        s.claw_model = payload.default_claw.clone();
-                        s.character_models = payload.character_models.clone();
-                        s.memory_model = payload.memory_model.clone();
+                        s.claw_model.clone_from(&payload.default_claw);
+                        s.character_models.clone_from(&payload.character_models);
+                        s.memory_model.clone_from(&payload.memory_model);
                     });
                 }
                 self.open_preferences_category(Some("apis"), prefs_controls, sys_dark);

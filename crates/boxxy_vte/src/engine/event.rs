@@ -105,30 +105,30 @@ pub enum Event {
 impl Debug for Event {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Event::ClipboardStore(ty, text) => write!(f, "ClipboardStore({ty:?}, {text})"),
-            Event::ClipboardLoad(ty, _) => write!(f, "ClipboardLoad({ty:?})"),
-            Event::TextAreaSizeRequest(_) => write!(f, "TextAreaSizeRequest"),
-            Event::ColorRequest(index, _) => write!(f, "ColorRequest({index})"),
-            Event::PtyWrite(text) => write!(f, "PtyWrite({text})"),
-            Event::Title(title) => write!(f, "Title({title})"),
-            Event::CwdChanged(cwd) => write!(f, "CwdChanged({cwd})"),
-            Event::AltScreenChanged(entered) => write!(f, "AltScreenChanged({entered})"),
-            Event::Osc133A => write!(f, "Osc133A"),
-            Event::Osc133B => write!(f, "Osc133B"),
-            Event::Osc133C => write!(f, "Osc133C"),
-            Event::Osc133D(exit) => write!(f, "Osc133D({exit:?})"),
-            Event::CursorBlinkingChange => write!(f, "CursorBlinkingChange"),
-            Event::MouseCursorDirty => write!(f, "MouseCursorDirty"),
-            Event::ResetTitle => write!(f, "ResetTitle"),
-            Event::Wakeup => write!(f, "Wakeup"),
-            Event::Bell => write!(f, "Bell"),
-            Event::Exit => write!(f, "Exit"),
-            Event::ChildExit(status) => write!(f, "ChildExit({status:?})"),
-            Event::ProgressChanged { state, progress } => {
+            Self::ClipboardStore(ty, text) => write!(f, "ClipboardStore({ty:?}, {text})"),
+            Self::ClipboardLoad(ty, _) => write!(f, "ClipboardLoad({ty:?})"),
+            Self::TextAreaSizeRequest(_) => write!(f, "TextAreaSizeRequest"),
+            Self::ColorRequest(index, _) => write!(f, "ColorRequest({index})"),
+            Self::PtyWrite(text) => write!(f, "PtyWrite({text})"),
+            Self::Title(title) => write!(f, "Title({title})"),
+            Self::CwdChanged(cwd) => write!(f, "CwdChanged({cwd})"),
+            Self::AltScreenChanged(entered) => write!(f, "AltScreenChanged({entered})"),
+            Self::Osc133A => write!(f, "Osc133A"),
+            Self::Osc133B => write!(f, "Osc133B"),
+            Self::Osc133C => write!(f, "Osc133C"),
+            Self::Osc133D(exit) => write!(f, "Osc133D({exit:?})"),
+            Self::CursorBlinkingChange => write!(f, "CursorBlinkingChange"),
+            Self::MouseCursorDirty => write!(f, "MouseCursorDirty"),
+            Self::ResetTitle => write!(f, "ResetTitle"),
+            Self::Wakeup => write!(f, "Wakeup"),
+            Self::Bell => write!(f, "Bell"),
+            Self::Exit => write!(f, "Exit"),
+            Self::ChildExit(status) => write!(f, "ChildExit({status:?})"),
+            Self::ProgressChanged { state, progress } => {
                 write!(f, "ProgressChanged({state}, {progress})")
             }
-            Event::Osc3008(ctx) => write!(f, "Osc3008({ctx:?})"),
-            Event::ResetColor => write!(f, "ResetColor"),
+            Self::Osc3008(ctx) => write!(f, "Osc3008({ctx:?})"),
+            Self::ResetColor => write!(f, "ResetColor"),
         }
     }
 }

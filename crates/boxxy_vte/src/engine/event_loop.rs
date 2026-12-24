@@ -126,7 +126,7 @@ where
         initial_state.update_from(&mut terminal, 1);
         let render_state = Arc::new(ArcSwap::from_pointee(initial_state));
         Ok((
-            EventLoop {
+            Self {
                 pty,
                 tx: Some(tx),
                 rx,
@@ -607,7 +607,7 @@ where
                         }
                     }
 
-                    _ = resize_sleep_fut => {
+                    () = resize_sleep_fut => {
                         if let Some((window_size, resize_grid)) = resize_pending.take() {
                             if !pty_closed {
                                 self.pty.on_resize(window_size);
@@ -719,7 +719,7 @@ where
                         }
                     }
 
-                    _ = coalesce_sleep_fut => {
+                    () = coalesce_sleep_fut => {
                         if pending_coalesced_render {
                             self.publish_render_state(
                                 RenderPriority::Immediate,
@@ -756,7 +756,7 @@ where
                         guard.clear_ready();
                     }
 
-                    _ = sleep_fut => {
+                    () = sleep_fut => {
                         // Sync timeout reached
                         state.parser.stop_sync(&mut self.terminal);
                         self.publish_render_state(
@@ -849,8 +849,7 @@ where
             }
             RenderPriority::Coalesced => {
                 let elapsed_ok = last_snapshot_at
-                    .map(|last| now.saturating_duration_since(last) >= interval)
-                    .unwrap_or(true);
+                    .is_none_or(|last| now.saturating_duration_since(last) >= interval);
                 if elapsed_ok {
                     *pending_coalesced_render = false;
                     *last_snapshot_at = Some(now);
@@ -1033,7 +1032,7 @@ pub enum EventLoopSendError {
 impl Display for EventLoopSendError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            EventLoopSendError::Send(err) => err.fmt(f),
+            Self::Send(err) => err.fmt(f),
         }
     }
 }
@@ -1099,8 +1098,8 @@ impl State {
 
 impl Writing {
     #[inline]
-    fn new(c: Cow<'static, [u8]>) -> Writing {
-        Writing {
+    fn new(c: Cow<'static, [u8]>) -> Self {
+        Self {
             source: c,
             written: 0,
         }

@@ -20,7 +20,7 @@ use crate::engine::term::{Osc52, TITLE_STACK_MAX_DEPTH, Term, TermMode};
 
 /// Terminal version for escape sequence reports.
 ///
-/// This returns the current terminal version as a unique number based on boxxy_vte's
+/// This returns the current terminal version as a unique number based on `boxxy_vte`'s
 /// semver version. The different versions are padded to ensure that a higher semver version will
 /// always report a higher version number.
 pub(super) fn version_number(mut version: &str) -> usize {
@@ -42,7 +42,8 @@ pub(super) fn version_number(mut version: &str) -> usize {
 /// Returns `true` if `color` has a perceived luminance below 50% (dark background).
 #[inline]
 pub fn is_dark_rgb(color: Rgb) -> bool {
-    let luma = 0.2126 * (color.r as f32) + 0.7152 * (color.g as f32) + 0.0722 * (color.b as f32);
+    let luma =
+        0.2126 * f32::from(color.r) + 0.7152 * f32::from(color.g) + 0.0722 * f32::from(color.b);
     luma < 128.0
 }
 
@@ -238,17 +239,13 @@ impl<T> Term<T> {
                                     }
                                 }
 
-                                let width = match fast_char_width(c) {
-                                    Some(w) => w,
-                                    None => {
-                                        if let Some(next_c) = chars.next() {
-                                            c = next_c;
-                                            continue;
-                                        } else {
-                                            pending_char = false;
-                                            break;
-                                        }
+                                let Some(width) = fast_char_width(c) else {
+                                    if let Some(next_c) = chars.next() {
+                                        c = next_c;
+                                        continue;
                                     }
+                                    pending_char = false;
+                                    break;
                                 };
 
                                 if width == 1 {
@@ -299,10 +296,9 @@ impl<T> Term<T> {
                                     if let Some(next_c) = chars.next() {
                                         c = next_c;
                                         continue;
-                                    } else {
-                                        pending_char = false;
-                                        break;
                                     }
+                                    pending_char = false;
+                                    break;
                                 } else {
                                     break;
                                 }
@@ -519,9 +515,8 @@ impl<T: EventListener> Handler for Term<T> {
         }
 
         // Number of cells the char will occupy.
-        let width = match fast_char_width(c) {
-            Some(width) => width,
-            None => return,
+        let Some(width) = fast_char_width(c) else {
+            return;
         };
 
         // Handle zero-width characters.
@@ -947,13 +942,13 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn goto_line(&mut self, line: i32) {
         trace!("Going to line: {line}");
-        self.goto(line, self.grid.cursor.point.column.0)
+        self.goto(line, self.grid.cursor.point.column.0);
     }
 
     #[inline]
     fn goto_col(&mut self, col: usize) {
         trace!("Going to column: {col}");
-        self.goto(self.grid.cursor.point.line.0, col)
+        self.goto(self.grid.cursor.point.line.0, col);
     }
 
     #[inline]
@@ -991,7 +986,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let line = self.grid.cursor.point.line - lines;
         let column = self.grid.cursor.point.column;
-        self.goto(line.0, column.0)
+        self.goto(line.0, column.0);
     }
 
     #[inline]
@@ -1000,7 +995,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let line = self.grid.cursor.point.line + lines;
         let column = self.grid.cursor.point.column;
-        self.goto(line.0, column.0)
+        self.goto(line.0, column.0);
     }
 
     #[inline]
@@ -1032,7 +1027,7 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn identify_terminal(&mut self, intermediate: Option<char>, action: char) {
         match (action, intermediate) {
-            ('c', None) | ('Z', None) => {
+            ('c' | 'Z', None) => {
                 trace!("Reporting primary device attributes");
                 // kitten icat expects the payload to be > 3 bytes, so `?6c` fails.
                 // We return VT220 response: `\x1b[?62;c` or similar.
@@ -1051,8 +1046,7 @@ impl<T: EventListener> Handler for Term<T> {
                 self.event_proxy.send_event(Event::PtyWrite(text));
             }
             _ => debug!(
-                "Unsupported device attributes intermediate: {:?} action: {}",
-                intermediate, action
+                "Unsupported device attributes intermediate: {intermediate:?} action: {action}"
             ),
         }
     }
@@ -1102,10 +1096,8 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Reporting modifyOtherKeys state");
         let level: u8 = if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_2) {
             2
-        } else if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_1) {
-            1
         } else {
-            0
+            u8::from(self.mode.contains(TermMode::MODIFY_OTHER_KEYS_1))
         };
         self.event_proxy
             .send_event(Event::PtyWrite(format!("\x1b[>4;{level}m")));
@@ -1125,7 +1117,7 @@ impl<T: EventListener> Handler for Term<T> {
                 self.event_proxy.send_event(Event::PtyWrite(text));
             }
             _ => debug!("unknown device status query: {arg}"),
-        };
+        }
     }
 
     #[inline]
@@ -1174,7 +1166,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Moving down and cr: {lines}");
 
         let line = self.grid.cursor.point.line + lines;
-        self.goto(line.0, 0)
+        self.goto(line.0, 0);
     }
 
     #[inline]
@@ -1182,7 +1174,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Moving up and cr: {lines}");
 
         let line = self.grid.cursor.point.line - lines;
-        self.goto(line.0, 0)
+        self.goto(line.0, 0);
     }
 
     /// Insert tab at cursor position.
@@ -1762,7 +1754,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.grid
             .cursor
             .template
-            .set_hyperlink(hyperlink.map(|e| e.into()));
+            .set_hyperlink(hyperlink.map(std::convert::Into::into));
     }
 
     /// Set a terminal attribute.
@@ -2161,25 +2153,21 @@ impl<T: EventListener> Handler for Term<T> {
 
         if let Some((cols, rows, width, height)) = cursor_offset {
             log::debug!(
-                "Term::apc_dispatch: Advancing cursor by cols={:?}, rows={:?}, width={}, height={}",
-                cols,
-                rows,
-                width,
-                height
+                "Term::apc_dispatch: Advancing cursor by cols={cols:?}, rows={rows:?}, width={width}, height={height}"
             );
 
             // If columns or rows are not specified, we should move the cursor by at least 1 column
             // or by the number of cells the image covers if we know the cell size.
             let cols = cols.unwrap_or_else(|| {
                 if self.cell_width > 0 {
-                    (width as f32 / self.cell_width as f32).ceil() as u32
+                    (width as f32 / f32::from(self.cell_width)).ceil() as u32
                 } else {
                     1
                 }
             });
             let rows = rows.unwrap_or_else(|| {
                 if self.cell_height > 0 {
-                    (height as f32 / self.cell_height as f32).ceil() as u32
+                    (height as f32 / f32::from(self.cell_height)).ceil() as u32
                 } else {
                     0
                 }

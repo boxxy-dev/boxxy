@@ -479,10 +479,10 @@ impl ClawSession {
         session_id: String,
     ) -> Self {
         let is_incognito = boxxy_claw_protocol::characters::is_incognito_character(&character_id);
-        self.name = character_display_name.clone();
-        self.character_id = character_id.clone();
+        self.name.clone_from(&character_display_name);
+        self.character_id.clone_from(&character_id);
         self.incognito = is_incognito;
-        self.session_id = session_id.clone();
+        self.session_id.clone_from(&session_id);
         if let Ok(mut state) = self.state.try_lock() {
             let settings = boxxy_settings::Settings::load();
             let resolved_claw = if is_incognito {
@@ -490,7 +490,7 @@ impl ClawSession {
             } else {
                 settings.resolve_character_model(&character_id)
             };
-            state.agent_name = character_display_name.clone();
+            state.agent_name.clone_from(&character_display_name);
             state.character_id = character_id;
             state.character_display_name = character_display_name;
             state.incognito = is_incognito;

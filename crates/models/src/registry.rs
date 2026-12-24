@@ -201,7 +201,7 @@ impl_catalog_provider!(
 
 struct ChatGptProviderImpl;
 impl AiProvider for ChatGptProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ChatGPT"
     }
     fn uses_oauth(&self) -> bool {
@@ -290,7 +290,7 @@ impl AiProvider for ChatGptProviderImpl {
 
 struct CopilotProviderImpl;
 impl AiProvider for CopilotProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "GitHub Copilot"
     }
     fn uses_oauth(&self) -> bool {
@@ -525,7 +525,7 @@ impl_catalog_subscription_provider!(
 
 struct OllamaProviderImpl;
 impl AiProvider for OllamaProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "Ollama"
     }
     fn requires_api_key(&self) -> bool {
@@ -571,7 +571,7 @@ impl AiProvider for OllamaProviderImpl {
 
 struct LlamaCppProviderImpl;
 impl AiProvider for LlamaCppProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "llama.cpp"
     }
     fn requires_api_key(&self) -> bool {
@@ -620,7 +620,7 @@ impl AiProvider for LlamaCppProviderImpl {
 
 struct OpenRouterProviderImpl;
 impl AiProvider for OpenRouterProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "OpenRouter"
     }
     fn uses_custom_entry(&self) -> bool {
@@ -661,7 +661,7 @@ impl AiProvider for OpenRouterProviderImpl {
 
 struct DeepSeekProviderImpl;
 impl AiProvider for DeepSeekProviderImpl {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "DeepSeek"
     }
     fn get_models(&self) -> Vec<String> {

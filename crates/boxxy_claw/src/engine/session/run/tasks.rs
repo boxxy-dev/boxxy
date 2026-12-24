@@ -404,7 +404,9 @@ impl ClawSession {
                 }
             }
 
-            if !completed_events.is_empty() {
+            if completed_events.is_empty() {
+                None
+            } else {
                 state_lock
                     .pending_tasks
                     .retain(|t| t.status == TaskStatus::Pending);
@@ -413,8 +415,6 @@ impl ClawSession {
                     state_lock.character_id.clone(),
                     state_lock.pending_tasks.clone(),
                 ))
-            } else {
-                None
             }
         };
 

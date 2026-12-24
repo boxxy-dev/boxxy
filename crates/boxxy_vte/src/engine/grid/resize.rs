@@ -186,9 +186,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             self.cursor.point.column += 1;
         }
 
-        let mut rows = self.raw.take_all();
+        let rows = self.raw.take_all();
 
-        for (i, mut row) in rows.drain(..).enumerate().rev() {
+        for (i, mut row) in rows.into_iter().enumerate().rev() {
             // Check if reflowing should be performed.
             let last_row = match reversed.last_mut() {
                 Some(last_row) if should_reflow(last_row) => last_row,
@@ -300,7 +300,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Reverse iterator and fill all rows that are still too short.
         let mut new_raw = Vec::with_capacity(reversed.len());
-        for mut row in reversed.drain(..).rev() {
+        for mut row in reversed.into_iter().rev() {
             if row.len() < columns {
                 row.grow(columns);
             }
@@ -326,8 +326,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let mut new_raw = Vec::with_capacity(self.raw.len());
         let mut buffered: Option<Vec<T>> = None;
 
-        let mut rows = self.raw.take_all();
-        for (i, mut row) in rows.drain(..).enumerate().rev() {
+        let rows = self.raw.take_all();
+        for (i, mut row) in rows.into_iter().enumerate().rev() {
             // Append lines left over from the previous row.
             if let Some(buffered) = buffered.take() {
                 // Add a column for every cell added before the cursor, if it goes beyond the new
@@ -380,11 +380,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                         row[Column(columns - 1)].flags_mut().insert(Flags::WRAPLINE);
                         new_raw.push(row);
                         break;
-                    } else {
-                        // Remove the leading spacer from the end of the wrapped row.
-                        wrapped[len - 2].flags_mut().insert(Flags::WRAPLINE);
-                        wrapped.truncate(len - 1);
                     }
+                    // Remove the leading spacer from the end of the wrapped row.
+                    wrapped[len - 2].flags_mut().insert(Flags::WRAPLINE);
+                    wrapped.truncate(len - 1);
                 }
 
                 new_raw.push(row);
@@ -396,8 +395,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
                 if wrapped
                     .last()
-                    .map(|c| c.flags().contains(Flags::WRAPLINE) && i >= 1)
-                    .unwrap_or(false)
+                    .is_some_and(|c| c.flags().contains(Flags::WRAPLINE) && i >= 1)
                     && wrapped.len() < columns
                 {
                     // Make sure previous wrap flag doesn't linger around.
@@ -408,33 +406,32 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                     // Add removed cells to start of next row.
                     buffered = Some(wrapped);
                     break;
-                } else {
-                    // Reflow cursor if a line below it is deleted.
-                    let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
-                    if (i == cursor_buffer_line && self.cursor.point.column < columns)
-                        || i < cursor_buffer_line
-                    {
-                        self.cursor.point.line = max(self.cursor.point.line - 1, Line(0));
-                    }
+                }
+                // Reflow cursor if a line below it is deleted.
+                let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
+                if (i == cursor_buffer_line && self.cursor.point.column < columns)
+                    || i < cursor_buffer_line
+                {
+                    self.cursor.point.line = max(self.cursor.point.line - 1, Line(0));
+                }
 
-                    // Reflow the cursor if it is on this line beyond the width.
-                    if i == cursor_buffer_line && self.cursor.point.column >= columns {
-                        // Since only a single new line is created, we subtract only `columns`
-                        // from the cursor instead of reflowing it completely.
-                        self.cursor.point.column -= columns;
-                    }
+                // Reflow the cursor if it is on this line beyond the width.
+                if i == cursor_buffer_line && self.cursor.point.column >= columns {
+                    // Since only a single new line is created, we subtract only `columns`
+                    // from the cursor instead of reflowing it completely.
+                    self.cursor.point.column -= columns;
+                }
 
-                    // Make sure new row is at least as long as new width.
-                    let occ = wrapped.len();
-                    if occ < columns {
-                        wrapped.resize_with(columns, T::default);
-                    }
-                    row = Row::from_vec(wrapped, occ);
+                // Make sure new row is at least as long as new width.
+                let occ = wrapped.len();
+                if occ < columns {
+                    wrapped.resize_with(columns, T::default);
+                }
+                row = Row::from_vec(wrapped, occ);
 
-                    if i < self.display_offset {
-                        // Since we added a new line, rotate up the viewport.
-                        self.display_offset += 1;
-                    }
+                if i < self.display_offset {
+                    // Since we added a new line, rotate up the viewport.
+                    self.display_offset += 1;
                 }
             }
         }
@@ -467,7 +464,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
 
         // Reverse iterator and use it as the new grid storage.
-        let mut reversed: Vec<Row<T>> = new_raw.drain(..).rev().collect();
+        let mut reversed: Vec<Row<T>> = new_raw.into_iter().rev().collect();
         reversed.truncate(self.max_scroll_limit + self.lines);
         self.raw.replace_inner(reversed);
 

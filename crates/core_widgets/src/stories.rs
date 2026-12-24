@@ -370,8 +370,8 @@ pub fn install_core_stories<S: 'static>(mut pg: Playground<S>) -> Playground<S> 
                 let kit = build_boxxy_kit("boxxy-dark", false, None, true);
                 EditableAvatar::new("avatar-story", "ME").build(
                     &kit,
-                    |_: &mut ()| {},
-                    |_: &mut ()| {},
+                    |(): &mut ()| {},
+                    |(): &mut ()| {},
                 )
             },
         ))

@@ -43,7 +43,7 @@ pub const SIDEBAR_RESIZE_HANDLE_WIDTH: f32 = 4.0;
 pub struct WindowTab {
     pub meta: TabMeta,
     pub terminal: TabTerminalState,
-    /// Non-terminal tabs (e.g. `Bookmarks` gallery) automatically reveal the HeaderBar
+    /// Non-terminal tabs (e.g. `Bookmarks` gallery) automatically reveal the `HeaderBar`
     /// even when `hide_headerbar` is enabled.
     pub is_non_terminal: bool,
 }
@@ -360,7 +360,7 @@ impl AppWindowState {
     pub fn add_tab(&mut self, mut tab: WindowTab) -> String {
         if tab.meta.id.is_empty() {
             let id = self.next_tab_id();
-            tab.meta.id = id.clone();
+            tab.meta.id.clone_from(&id);
             tab.terminal.id = id;
         }
         let id = tab.meta.id.clone();

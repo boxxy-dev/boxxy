@@ -12,12 +12,7 @@ pub struct SearchQuery(Vec<String>);
 impl SearchQuery {
     #[must_use]
     pub fn new(typed: &str) -> Self {
-        Self(
-            typed
-                .split_whitespace()
-                .map(|word| word.to_lowercase())
-                .collect(),
-        )
+        Self(typed.split_whitespace().map(str::to_lowercase).collect())
     }
 
     #[must_use]

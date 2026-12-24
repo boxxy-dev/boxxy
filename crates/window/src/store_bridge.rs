@@ -48,8 +48,7 @@ impl StoreThemeHost for WindowStoreThemeHost {
             return vec![settings.app_theme_id.clone()];
         }
         system_theme_pair(&settings.app_theme_id, &discover_community_themes())
-            .map(|pair| pair.map(|theme| theme.id.clone()).to_vec())
-            .unwrap_or_default()
+            .map_or_default(|pair| pair.map(|theme| theme.id.clone()).to_vec())
     }
 
     fn active_palette_name(&self) -> String {
@@ -60,7 +59,7 @@ impl StoreThemeHost for WindowStoreThemeHost {
         invalidate_community_theme_cache();
         let slug_owned = slug.to_string();
         Settings::update(move |s| {
-            s.app_theme_id = slug_owned.clone();
+            s.app_theme_id = slug_owned;
             s.follow_system_scheme = false;
         });
     }
@@ -76,7 +75,7 @@ impl StoreThemeHost for WindowStoreThemeHost {
     fn apply_palette(&self, palette_name: &str) {
         let pal_owned = palette_name.to_string();
         Settings::update(move |s| {
-            s.theme = pal_owned.clone();
+            s.theme = pal_owned;
         });
     }
 }

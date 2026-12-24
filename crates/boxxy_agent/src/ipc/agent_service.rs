@@ -240,10 +240,7 @@ impl AgentInterface {
         &self,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> String {
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let (was_empty, new_count) = crate::ipc::client_tracker::register_client_and_sync_count(
             owner_bus_name,
             &self.client_count_tx,
@@ -254,7 +251,7 @@ impl AgentInterface {
         } else {
             boxxy_telemetry::session_id()
         };
-        log::info!("Client connected. Total clients: {}", new_count);
+        log::info!("Client connected. Total clients: {new_count}");
 
         let snapshot = self.core.registry.snapshot().await;
 
@@ -280,23 +277,17 @@ impl AgentInterface {
         holder_kind: u8,
         character_id: String,
     ) -> String {
-        let kind = match boxxy_claw_protocol::characters::HolderKind::try_from(holder_kind) {
-            Ok(k) => k,
-            Err(_) => {
-                return serde_json::to_string(&Result::<
-                    boxxy_claw_protocol::characters::ClaimedSession,
-                    boxxy_claw_protocol::characters::ClaimError,
-                >::Err(
-                    boxxy_claw_protocol::characters::ClaimError::UnknownCharacter { character_id },
-                ))
-                .unwrap_or_default();
-            }
+        let Ok(kind) = boxxy_claw_protocol::characters::HolderKind::try_from(holder_kind) else {
+            return serde_json::to_string(&Result::<
+                boxxy_claw_protocol::characters::ClaimedSession,
+                boxxy_claw_protocol::characters::ClaimError,
+            >::Err(
+                boxxy_claw_protocol::characters::ClaimError::UnknownCharacter { character_id },
+            ))
+            .unwrap_or_default();
         };
 
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let result = self
             .do_claim(emitter, conn, holder_id, kind, character_id, owner_bus_name)
             .await;
@@ -355,10 +346,7 @@ impl AgentInterface {
         old_holder_id: &str,
         new_holder_id: String,
     ) -> String {
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let res = self
             .do_reattach_holder(conn, old_holder_id, new_holder_id, owner_bus_name)
             .await;
@@ -372,10 +360,7 @@ impl AgentInterface {
         pid: u32,
         new_holder_id: String,
     ) -> String {
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let old_holder_opt = self.core.state.pty_registry.get_original_pane_id(pid).await;
         let res = if let Some(old_holder_id) = old_holder_opt {
             self.core
@@ -627,7 +612,7 @@ impl AgentInterface {
                             let mut manager = self.session_manager.lock().await;
                             if let Some(hosted) = manager.sessions.get_mut(session_id) {
                                 *hosted.agent_name.write() = display_name;
-                                *hosted.active_session_id.write() = resume_sid.clone();
+                                (*hosted.active_session_id.write()).clone_from(resume_sid);
                                 hosted
                                     .has_activity
                                     .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -666,7 +651,7 @@ impl AgentInterface {
         #[zbus(connection)] conn: &zbus::Connection,
         pane_id: &str,
     ) {
-        log::info!("Focus requested for pane {}", pane_id);
+        log::info!("Focus requested for pane {pane_id}");
         // If `pane_id` belongs to a companion quick-chat session (active or detached with a timer),
         // continue that session inside a live Boxxy Terminal tab.
         if let Some(claim) = self.core.registry.get_claim(pane_id).await
@@ -828,10 +813,7 @@ impl AgentInterface {
         character_id: &str,
         force_new: bool,
     ) -> String {
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let res = self
             .do_open_companion_session(emitter, conn, character_id, force_new, owner_bus_name)
             .await;
@@ -932,14 +914,14 @@ impl AgentInterface {
         }
 
         let snapshot = self.core.registry.snapshot().await;
-        let resolved_char = if !char_query.is_empty() {
+        let resolved_char = if char_query.is_empty() {
+            None
+        } else {
             boxxy_claw_protocol::characters::find_character_exact(
                 &snapshot.catalog,
                 char_query,
                 &[char_query],
             )
-        } else {
-            None
         };
 
         if let Some(info) = resolved_char
@@ -955,9 +937,8 @@ impl AgentInterface {
             return;
         }
 
-        let resolved_char_id = resolved_char
-            .map(|i| i.config.id.clone())
-            .unwrap_or_else(|| char_query.to_string());
+        let resolved_char_id =
+            resolved_char.map_or_else(|| char_query.to_string(), |i| i.config.id.clone());
 
         // Detach the companion holder (if still live) so the incoming terminal pane can
         // adopt the running `ClawSession` actor via `reattach_holder` without killing
@@ -1174,9 +1155,7 @@ impl AgentInterface {
             .await
         {
             log::info!(
-                "Pane {} is detached in background (pid={}); restoring detached session",
-                pane_id,
-                pid
+                "Pane {pane_id} is detached in background (pid={pid}); restoring detached session"
             );
             self.request_restore_detached(emitter, pid).await;
             return;
@@ -1245,10 +1224,7 @@ impl AgentInterface {
             }
 
             log::info!(
-                "Terminal pane {} preempting idle companion holder {} for character {}",
-                holder_id,
-                comp_holder_id,
-                character_id
+                "Terminal pane {holder_id} preempting idle companion holder {comp_holder_id} for character {character_id}"
             );
             let _ =
                 teardown_holder(&self.session_manager, &self.core.registry, &comp_holder_id).await;
@@ -1365,6 +1341,7 @@ impl AgentInterface {
                         let effective_sid = active_session_id.read().clone();
                         let current_agent_name = agent_name_for_events.read().clone();
 
+                        #[allow(clippy::iter_with_drain)]
                         for event in batch.drain(..) {
                             match &event {
                                 ClawEngineEvent::UserMessage { .. }
@@ -1708,7 +1685,7 @@ impl AgentInterface {
                 {
                     let mut manager = self.session_manager.lock().await;
                     if let Some(hosted) = manager.sessions.get_mut(&claimed.session_id) {
-                        *hosted.active_session_id.write() = resume_sid.clone();
+                        (*hosted.active_session_id.write()).clone_from(&resume_sid);
                         hosted
                             .has_activity
                             .store(true, std::sync::atomic::Ordering::Relaxed);

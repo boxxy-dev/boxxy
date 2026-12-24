@@ -256,7 +256,7 @@ impl RoundtableState {
     ) {
         let max_rounds = resolve_turn_limit_for_prompt(&prompt);
         self.speaker_queue.clear();
-        self.topic = prompt.clone();
+        self.topic.clone_from(&prompt);
         self.auto_alternate = multi_turn;
         self.max_rounds = max_rounds;
         self.rounds_taken = 0;

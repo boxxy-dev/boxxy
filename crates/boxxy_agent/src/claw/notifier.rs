@@ -60,7 +60,7 @@ pub async fn send(conn: &Connection, title: &str, message: &str, character_id: O
     let proxy = match FreedesktopNotificationsProxy::new(conn).await {
         Ok(p) => p,
         Err(e) => {
-            log::debug!("notifier: no notification service available: {}", e);
+            log::debug!("notifier: no notification service available: {e}");
             return;
         }
     };
@@ -87,6 +87,6 @@ pub async fn send(conn: &Connection, title: &str, message: &str, character_id: O
         )
         .await
     {
-        log::warn!("notifier: Notify() failed: {}", e);
+        log::warn!("notifier: Notify() failed: {e}");
     }
 }

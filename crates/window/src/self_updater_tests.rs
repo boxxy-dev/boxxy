@@ -21,7 +21,10 @@ fn serve(pages: Pages) -> String {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut lines = BufReader::new(&stream).lines();
-            let request = lines.next().and_then(|l| l.ok()).unwrap_or_default();
+            let request = lines
+                .next()
+                .and_then(std::result::Result::ok)
+                .unwrap_or_default();
             for line in lines {
                 if line.is_ok_and(|l| l.is_empty()) {
                     break;
@@ -76,7 +79,7 @@ fn sha256(data: &[u8]) -> String {
 }
 
 struct Fixture {
-    _home: tempfile::TempDir,
+    home: tempfile::TempDir,
     updater: Updater,
     pages: Pages,
     url: String,
@@ -96,7 +99,7 @@ impl Fixture {
         let url = serve(pages.clone());
         let fixture = Self {
             updater: Updater::new(&url, dir, OLD),
-            _home: home,
+            home,
             pages,
             url,
         };
@@ -181,7 +184,7 @@ async fn an_update_is_found_downloaded_and_installed_once() {
     );
     assert_eq!(fs::read_dir(f.updater.dir.join("bin")).unwrap().count(), 2);
     assert!(!f.updater.pending().exists());
-    let config = f._home.path();
+    let config = f.home.path();
     assert_eq!(
         crate::whats_new::take_update_in(config, &f.updater.dir, NEW),
         Some(WhatsNewRange::new(OLD, NEW))

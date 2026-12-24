@@ -51,7 +51,7 @@ pub fn is_shell_language(lang: &str) -> bool {
     )
 }
 
-/// Strips at most one trailing fence newline (`\r\n` or `\n`) emitted by CommonMark parsers
+/// Strips at most one trailing fence newline (`\r\n` or `\n`) emitted by `CommonMark` parsers
 /// so code cards do not display a phantom empty bottom line while keeping raw source for Copy.
 #[must_use]
 pub fn strip_trailing_fence_newline(code: &str) -> &str {

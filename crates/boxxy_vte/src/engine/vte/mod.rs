@@ -45,7 +45,7 @@ pub struct Parser<const OSC_RAW_BUF_SIZE: usize = MAX_OSC_RAW> {
 
 impl Parser {
     /// Create a new Parser
-    pub fn new() -> Parser {
+    pub fn new() -> Self {
         Default::default()
     }
 }
@@ -79,7 +79,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             match self.state {
                 State::Ground => i += self.advance_ground(performer, &bytes[i..]),
                 State::CsiEntry | State::CsiParam => {
-                    i += self.advance_csi_slice(performer, &bytes[i..])
+                    i += self.advance_csi_slice(performer, &bytes[i..]);
                 }
                 State::OscString => i += self.advance_osc_string_slice(performer, &bytes[i..]),
                 State::SosPmApcString => i += self.advance_apc_string_slice(performer, &bytes[i..]),
@@ -119,7 +119,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             match self.state {
                 State::Ground => i += self.advance_ground(performer, &bytes[i..]),
                 State::CsiEntry | State::CsiParam => {
-                    i += self.advance_csi_slice(performer, &bytes[i..])
+                    i += self.advance_csi_slice(performer, &bytes[i..]);
                 }
                 State::OscString => i += self.advance_osc_string_slice(performer, &bytes[i..]),
                 State::SosPmApcString => i += self.advance_apc_string_slice(performer, &bytes[i..]),
@@ -161,23 +161,23 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => performer.execute(byte),
             0x20..=0x2F => {
                 self.action_collect(byte);
-                self.state = State::CsiIntermediate
+                self.state = State::CsiIntermediate;
             }
             0x30..=0x39 => {
                 self.action_paramnext(byte);
-                self.state = State::CsiParam
+                self.state = State::CsiParam;
             }
             0x3A => {
                 self.action_subparam();
-                self.state = State::CsiParam
+                self.state = State::CsiParam;
             }
             0x3B => {
                 self.action_param();
-                self.state = State::CsiParam
+                self.state = State::CsiParam;
             }
             0x3C..=0x3F => {
                 self.action_collect(byte);
-                self.state = State::CsiParam
+                self.state = State::CsiParam;
             }
             0x40..=0x7E => self.action_csi_dispatch(performer, byte),
             _ => self.anywhere(performer, byte),
@@ -212,7 +212,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => performer.execute(byte),
             0x20..=0x2F => {
                 self.action_collect(byte);
-                self.state = State::CsiIntermediate
+                self.state = State::CsiIntermediate;
             }
             0x30..=0x39 => self.action_paramnext(byte),
             0x3A => self.action_subparam(),
@@ -237,7 +237,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 idx += 1;
                 match b {
                     0x30..=0x39 => {
-                        self.param = (b - b'0') as u16;
+                        self.param = u16::from(b - b'0');
                         self.state = State::CsiParam;
                     }
                     0x3B => {
@@ -284,7 +284,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                             self.param = self
                                 .param
                                 .saturating_mul(10)
-                                .saturating_add((b - b'0') as u16);
+                                .saturating_add(u16::from(b - b'0'));
                         }
                     }
                     0x3B => {
@@ -336,23 +336,23 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => (),
             0x20..=0x2F => {
                 self.action_collect(byte);
-                self.state = State::DcsIntermediate
+                self.state = State::DcsIntermediate;
             }
             0x30..=0x39 => {
                 self.action_paramnext(byte);
-                self.state = State::DcsParam
+                self.state = State::DcsParam;
             }
             0x3A => {
                 self.action_subparam();
-                self.state = State::DcsParam
+                self.state = State::DcsParam;
             }
             0x3B => {
                 self.action_param();
-                self.state = State::DcsParam
+                self.state = State::DcsParam;
             }
             0x3C..=0x3F => {
                 self.action_collect(byte);
-                self.state = State::DcsParam
+                self.state = State::DcsParam;
             }
             0x40..=0x7E => self.action_hook(performer, byte),
             0x7F => (),
@@ -378,7 +378,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => (),
             0x20..=0x2F => {
                 self.action_collect(byte);
-                self.state = State::DcsIntermediate
+                self.state = State::DcsIntermediate;
             }
             0x30..=0x39 => self.action_paramnext(byte),
             0x3A => self.action_subparam(),
@@ -397,17 +397,17 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x18 | 0x1A => {
                 performer.unhook();
                 performer.execute(byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x1B => {
                 performer.unhook();
                 self.reset_params();
-                self.state = State::Escape
+                self.state = State::Escape;
             }
             0x7F => (),
             0x9C => {
                 performer.unhook();
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             _ => (),
         }
@@ -419,53 +419,53 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => performer.execute(byte),
             0x20..=0x2F => {
                 self.action_collect(byte);
-                self.state = State::EscapeIntermediate
+                self.state = State::EscapeIntermediate;
             }
             0x30..=0x4F => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x50 => {
                 self.reset_params();
-                self.state = State::DcsEntry
+                self.state = State::DcsEntry;
             }
             0x51..=0x57 => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x58 => {
                 self.apc_raw.clear();
-                self.state = State::SosPmApcString
+                self.state = State::SosPmApcString;
             }
             0x59..=0x5A => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x5B => {
                 self.reset_params();
-                self.state = State::CsiEntry
+                self.state = State::CsiEntry;
             }
             0x5C => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x5D => {
                 self.osc_raw.clear();
                 self.osc_num_params = 0;
-                self.state = State::OscString
+                self.state = State::OscString;
             }
             0x5E..=0x5F => {
                 self.apc_raw.clear();
-                self.state = State::SosPmApcString
+                self.state = State::SosPmApcString;
             }
             0x60..=0x7E => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             // Anywhere.
             0x18 | 0x1A => {
                 performer.execute(byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x1B => (),
             _ => (),
@@ -479,7 +479,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x20..=0x2F => self.action_collect(byte),
             0x30..=0x7E => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x7F => (),
             _ => self.anywhere(performer, byte),
@@ -492,19 +492,19 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1C..=0x1F => (),
             0x07 => {
                 self.osc_end(performer, byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x18 | 0x1A => {
                 // CAN / SUB abort the OSC sequence without dispatching it.
                 self.osc_raw.clear();
                 self.osc_num_params = 0;
                 performer.execute(byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x1B => {
                 self.osc_end(performer, byte);
                 self.reset_params();
-                self.state = State::Escape
+                self.state = State::Escape;
             }
             0x3B => self.action_osc_put_param(),
             _ => self.action_osc_put(byte),
@@ -546,14 +546,14 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                     self.apc_raw.clear();
                 }
                 performer.execute(byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x1B => {
                 if self.state == State::SosPmApcString {
                     self.apc_end(performer);
                 }
                 self.reset_params();
-                self.state = State::Escape
+                self.state = State::Escape;
             }
             _ => {
                 if self.state == State::SosPmApcString && self.apc_raw.len() < MAX_APC_LEN {
@@ -577,7 +577,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             byte as char,
         );
 
-        self.state = State::Ground
+        self.state = State::Ground;
     }
 
     #[inline]
@@ -636,7 +636,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         } else {
             // Continue collecting bytes into param.
             self.param = self.param.saturating_mul(10);
-            self.param = self.param.saturating_add((byte - b'0') as u16);
+            self.param = self.param.saturating_add(u16::from(byte - b'0'));
         }
     }
 
@@ -704,16 +704,16 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 // CAN / SUB abort the APC sequence without dispatching it.
                 self.apc_raw.clear();
                 performer.execute(byte);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             0x1B => {
                 self.apc_end(performer);
                 self.reset_params();
-                self.state = State::Escape
+                self.state = State::Escape;
             }
             0x9C => {
                 self.apc_end(performer);
-                self.state = State::Ground
+                self.state = State::Ground;
             }
             _ => {
                 if self.apc_raw.len() < MAX_APC_LEN {
@@ -755,9 +755,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         self.params.clear();
     }
 
-    /// Separate method for osc_dispatch that borrows self as read-only
+    /// Separate method for `osc_dispatch` that borrows self as read-only
     ///
-    /// The aliasing is needed here for multiple slices into self.osc_raw
+    /// The aliasing is needed here for multiple slices into `self.osc_raw`
     #[inline]
     fn osc_dispatch<P: Perform>(&self, performer: &mut P, byte: u8) {
         let mut slices: [&[u8]; MAX_OSC_PARAMS] = [&[]; MAX_OSC_PARAMS];
@@ -1196,7 +1196,7 @@ mod tests {
         }
 
         fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, c: char) {
-            let params = params.iter().map(|subparam| subparam.to_vec()).collect();
+            let params = params.iter().map(<[u16]>::to_vec).collect();
             let intermediates = intermediates.to_vec();
             self.dispatched
                 .push(Sequence::Csi(params, intermediates, ignore, c));
@@ -1209,7 +1209,7 @@ mod tests {
         }
 
         fn hook(&mut self, params: &Params, intermediates: &[u8], ignore: bool, c: char) {
-            let params = params.iter().map(|subparam| subparam.to_vec()).collect();
+            let params = params.iter().map(<[u16]>::to_vec).collect();
             let intermediates = intermediates.to_vec();
             self.dispatched
                 .push(Sequence::DcsHook(params, intermediates, ignore, c));

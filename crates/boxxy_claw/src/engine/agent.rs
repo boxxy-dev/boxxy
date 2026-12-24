@@ -99,7 +99,7 @@ impl AgentHook for InFlightTranscriptHook {
 }
 
 /// Hard-blocks any tool execution during an ephemeral `/btw` side query (defense-in-depth
-/// for local or multi-upstream gateways such as Ollama, OpenRouter, and OpenAI-compatible
+/// for local or multi-upstream gateways such as Ollama, `OpenRouter`, and OpenAI-compatible
 /// proxies that reject or ignore wire-level `ToolChoice::None`).
 #[derive(Clone, Copy)]
 struct ForbidToolsHook;
@@ -164,16 +164,16 @@ impl ClawAgent {
 
     #[must_use]
     pub fn display_model_label(&self) -> String {
-        self.config
-            .model
-            .as_ref()
-            .map_or_else(|| self.model_name.clone(), |p| p.display_model_name())
+        self.config.model.as_ref().map_or_else(
+            || self.model_name.clone(),
+            boxxy_models::ModelProvider::display_model_name,
+        )
     }
 
     /// Runs an ephemeral single-answer `/btw` side query against the session's warm prefix
     /// with tool execution strictly disabled (`ToolChoice::None` + `ForbidToolsHook`),
     /// streaming reasoning titles and prose deltas to `BtwProgress`.
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::result_large_err)]
     pub async fn generate_side_answer<P: Into<Message> + Send>(
         &self,
         prompt: P,
@@ -336,6 +336,7 @@ impl ClawAgent {
         Ok((output, Some(wrapper)))
     }
 
+    #[allow(clippy::result_large_err)]
     pub async fn chat<P: Into<Message> + Send>(
         &self,
         prompt: P,
@@ -351,7 +352,7 @@ impl ClawAgent {
         self.chat_streaming(prompt, history, None).await
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::result_large_err)]
     pub async fn chat_streaming<P: Into<Message> + Send>(
         &self,
         prompt: P,
@@ -512,20 +513,20 @@ impl ClawAgent {
                                 kind: rig::streaming::PartKind::Text,
                                 ..
                             }
-                            | rig::streaming::StreamEvent::Text { .. } => {
-                                if !composing_reply {
-                                    composing_reply = true;
-                                    set_in_flight_status("Composing reply…".to_string());
-                                    let _ = sctx
-                                        .tx_ui
-                                        .send(ClawEngineEvent::TurnTraceProgress {
-                                            agent_name: sctx.agent_name.clone(),
-                                            character_id: sctx.character_id.clone(),
-                                            item: None,
-                                            active_status: Some("Thinking…".to_string()),
-                                        })
-                                        .await;
-                                }
+                            | rig::streaming::StreamEvent::Text { .. }
+                                if !composing_reply =>
+                            {
+                                composing_reply = true;
+                                set_in_flight_status("Composing reply…".to_string());
+                                let _ = sctx
+                                    .tx_ui
+                                    .send(ClawEngineEvent::TurnTraceProgress {
+                                        agent_name: sctx.agent_name.clone(),
+                                        character_id: sctx.character_id.clone(),
+                                        item: None,
+                                        active_status: Some("Thinking…".to_string()),
+                                    })
+                                    .await;
                             }
                             _ => {}
                         },
@@ -671,13 +672,10 @@ pub async fn create_claw_agent(
     pane_id: String,
     mcp_handle: Option<std::sync::Arc<boxxy_mcp::manager::McpClientManager>>,
 ) -> anyhow::Result<ClawAgent> {
-    let provider = match &config.model {
-        Some(p) => p,
-        None => {
-            return Err(anyhow::anyhow!(
-                "No Claw model selected. Please configure your models in Settings -> APIs -> Models Selection."
-            ));
-        }
+    let Some(provider) = &config.model else {
+        return Err(anyhow::anyhow!(
+            "No Claw model selected. Please configure your models in Settings -> APIs -> Models Selection."
+        ));
     };
 
     let (ipc_keys, ipc_ollama_url) = {

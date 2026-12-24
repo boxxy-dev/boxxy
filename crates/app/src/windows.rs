@@ -136,7 +136,11 @@ pub(crate) fn focused(live: &LiveSession) {
 pub(crate) fn launch(payload: ActivationPayload) -> bool {
     let window = {
         let routes = routes();
-        routes.focused.as_ref().or(routes.windows.first()).cloned()
+        routes
+            .focused
+            .as_ref()
+            .or_else(|| routes.windows.first())
+            .cloned()
     };
     let Some(window) = window else {
         return false;

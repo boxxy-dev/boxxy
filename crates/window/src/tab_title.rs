@@ -109,8 +109,7 @@ pub fn resolve_tab_titles(
         let parsed_osc = tab
             .raw_title
             .as_deref()
-            .map(|raw| parse_osc_title(raw, local_hostname, is_fg_ssh))
-            .unwrap_or_default();
+            .map_or_default(|raw| parse_osc_title(raw, local_hostname, is_fg_ssh));
 
         let effective_fg_for_detect = fg_clean.as_deref().or(parsed_osc.command.as_deref());
         let app_state = detect_application_state(
@@ -126,7 +125,6 @@ pub fn resolve_tab_titles(
             .filter(|s| !s.is_empty())
         {
             let tooltip = normalized_cwd
-                .clone()
                 .or_else(|| {
                     tab.raw_title
                         .as_deref()
@@ -188,7 +186,6 @@ pub fn resolve_tab_titles(
         if let Some(cmd) = effective_cmd {
             let dir_base = dir_parts.as_ref().map(|(base, _)| base.clone());
             let tooltip = effective_path
-                .clone()
                 .or_else(|| {
                     tab.raw_title
                         .as_deref()
@@ -291,8 +288,7 @@ fn resolve_classic_tab_title(
     let parsed_osc = tab
         .raw_title
         .as_deref()
-        .map(|raw| parse_osc_title(raw, local_hostname, is_fg_ssh))
-        .unwrap_or_default();
+        .map_or_default(|raw| parse_osc_title(raw, local_hostname, is_fg_ssh));
     let effective_fg_for_detect = fg_clean.as_deref().or(parsed_osc.command.as_deref());
     let app_state = detect_application_state(
         effective_fg_for_detect,

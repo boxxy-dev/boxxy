@@ -15,7 +15,7 @@ use rune::Tx;
 use crate::live::{LiveEvent, LiveSession};
 use crate::windows;
 
-const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const CHECK_INTERVAL: Duration = Duration::from_hours(1);
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 /// A download or an installation is under way.

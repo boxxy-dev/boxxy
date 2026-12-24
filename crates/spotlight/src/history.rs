@@ -41,13 +41,12 @@ impl History {
     }
 
     pub(crate) fn older(&mut self, current: &str) -> Option<String> {
-        let at = match self.at {
-            Some(at) => at.saturating_sub(1),
-            None => {
-                let last = self.prompts.len().checked_sub(1)?;
-                self.draft = current.to_string();
-                last
-            }
+        let at = if let Some(at) = self.at {
+            at.saturating_sub(1)
+        } else {
+            let last = self.prompts.len().checked_sub(1)?;
+            self.draft = current.to_string();
+            last
         };
         self.at = Some(at);
         self.prompts.get(at).cloned()

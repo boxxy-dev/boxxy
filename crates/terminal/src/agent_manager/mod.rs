@@ -116,8 +116,7 @@ impl AgentConnection {
                                 let event = crate::TerminalEvent {
                                     id: String::new(),
                                     kind: crate::TerminalEventKind::RestoreDetached(
-                                        args.pid,
-                                        args.cwd.to_string(),
+                                        args.pid, args.cwd,
                                     ),
                                 };
                                 let _ = crate::TERMINAL_EVENT_BUS.send(event);
@@ -147,8 +146,8 @@ impl AgentConnection {
                                 let event = crate::TerminalEvent {
                                     id: String::new(),
                                     kind: crate::TerminalEventKind::SpawnCharacter(
-                                        args.character_id.to_string(),
-                                        args.cwd.to_string(),
+                                        args.character_id.clone(),
+                                        args.cwd,
                                     ),
                                 };
                                 let _ = crate::TERMINAL_EVENT_BUS.send(event);
@@ -178,10 +177,10 @@ impl AgentConnection {
                                 let event = crate::TerminalEvent {
                                     id: String::new(),
                                     kind: crate::TerminalEventKind::ContinueCharacterSession {
-                                        holder_id: args.holder_id.to_string(),
-                                        session_id: args.session_id.to_string(),
-                                        character_id: args.character_id.to_string(),
-                                        cwd: args.cwd.to_string(),
+                                        holder_id: args.holder_id.clone(),
+                                        session_id: args.session_id.clone(),
+                                        character_id: args.character_id.clone(),
+                                        cwd: args.cwd,
                                     },
                                 };
                                 let _ = crate::TERMINAL_EVENT_BUS.send(event);
@@ -332,7 +331,7 @@ impl AgentConnection {
                                 && let Ok(event) =
                                     serde_json::from_str::<ClawEngineEvent>(&args.event_json)
                             {
-                                router.dispatch(&args.session_id.to_string(), event);
+                                router.dispatch(&args.session_id.clone(), event);
                             }
                         }
                     }
@@ -389,7 +388,7 @@ impl AgentConnection {
                     if let Ok(mut stream) = proxy.receive_foreground_process_changed().await {
                         while let Some(signal) = stream.next().await {
                             if let Ok(args) = signal.args() {
-                                router.dispatch(&args.pid, args.process_name.to_string());
+                                router.dispatch(&args.pid, args.process_name.clone());
                             }
                         }
                     }

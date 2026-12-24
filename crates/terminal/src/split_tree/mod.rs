@@ -98,8 +98,8 @@ pub enum SplitNode {
         id: u64,
         orientation: SplitOrientation,
         ratio: f32,
-        first: Box<SplitNode>,
-        second: Box<SplitNode>,
+        first: Box<Self>,
+        second: Box<Self>,
     },
 }
 

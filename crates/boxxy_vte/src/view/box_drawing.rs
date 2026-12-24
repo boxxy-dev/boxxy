@@ -328,11 +328,7 @@ fn append_rounded_corner(
 
     const ARC_STEPS: usize = 6;
     let mut pts = Vec::with_capacity(ARC_STEPS + 3);
-    if (y_edge - (cy + sy * r)).abs() > 0.05 {
-        pts.push([cx, y_edge]);
-    } else {
-        pts.push([cx, y_edge]);
-    }
+    pts.push([cx, y_edge]);
     for i in 0..=ARC_STEPS {
         let theta = (i as f32 / ARC_STEPS as f32) * std::f32::consts::FRAC_PI_2;
         let px = arc_cx - sx * r * theta.cos();

@@ -157,6 +157,7 @@ pub(crate) fn is_non_shell_root_process(pid: u32) -> bool {
 /// Reads the foreground process name from `/proc` for `pid`, resolving wrappers
 /// (`sudo`, `doas`, `env`), interpreter-launched CLI tools via `/proc/<tpgid>/cmdline`,
 /// and direct non-shell root processes (`boxxy-terminal -e <cmd>` or `exec <cmd>`).
+#[allow(clippy::unnecessary_wraps)]
 pub(crate) fn get_foreground_process(pid: u32) -> fdo::Result<String> {
     let Some(tpgid) =
         read_foreground_tpgid(pid).or_else(|| is_non_shell_root_process(pid).then_some(pid))
@@ -227,9 +228,7 @@ pub(crate) fn shell_has_active_process(shell_pid: u32) -> bool {
         return true;
     }
 
-    let has_fg = get_foreground_process(shell_pid)
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
+    let has_fg = get_foreground_process(shell_pid).is_ok_and(|s| !s.is_empty());
     if has_fg {
         return true;
     }

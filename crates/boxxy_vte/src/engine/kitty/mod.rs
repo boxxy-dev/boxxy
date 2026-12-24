@@ -527,7 +527,7 @@ impl KittyGraphics {
                 b"q" => {
                     cmd.quiet = parse_u32(value)
                         .and_then(|n| u8::try_from(n).ok())
-                        .unwrap_or(0)
+                        .unwrap_or(0);
                 }
                 b"m" => cmd.more = value == b"1",
                 _ => {}
@@ -569,7 +569,7 @@ impl KittyGraphics {
             }
         } else {
             self.pending_data.clear();
-            self.pending_command = Some(cmd.clone());
+            self.pending_command = Some(cmd);
         }
 
         if !payload.is_empty() {
@@ -887,7 +887,7 @@ impl KittyGraphics {
                 ) {
                     Ok(data) => data,
                     Err(e) => {
-                        error!("KittyGraphics: Failed to decompress zlib data: {:?}", e);
+                        error!("KittyGraphics: Failed to decompress zlib data: {e:?}");
                         error_msg = Some("EINVAL:zlib decompression failed".to_string());
                         Vec::new()
                     }
@@ -902,7 +902,7 @@ impl KittyGraphics {
                     match image::load_from_memory(&raw_pixels) {
                         Ok(img) => Some(KittyImageData::Dynamic(img)),
                         Err(e) => {
-                            error!("KittyGraphics: Failed to load PNG image: {}", e);
+                            error!("KittyGraphics: Failed to load PNG image: {e}");
                             error_msg = Some(format!("EINVAL:{e}"));
                             None
                         }

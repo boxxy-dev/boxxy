@@ -553,6 +553,7 @@ fn color_swatch_picker_opens_popover_and_commits_hex_and_swatch_picks() {
 
 #[test]
 fn theme_mini_preview_mounts_floating_popover_card_in_full_mode() {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     fn view(dark: &bool, _cx: &mut Cx<bool>) -> El {
         let builtins = boxxy_themes::app_theme::builtin_app_themes();
         let colors = if *dark {

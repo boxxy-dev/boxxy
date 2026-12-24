@@ -1,10 +1,10 @@
-//! UPower client: daemon-wide "am I on battery?" signal.
+//! `UPower` client: daemon-wide "am I on battery?" signal.
 //!
 //! Background work (Dreaming, indexing, anything expensive) pauses
 //! while the laptop is on battery so we don't trade kibibytes of
 //! memory consolidation for unwanted battery drain.
 //!
-//! Fallback: if UPower isn't running (some minimal desktops, most
+//! Fallback: if `UPower` isn't running (some minimal desktops, most
 //! containers, servers), we default to `on_battery = false` — the safe
 //! behaviour is "let work run", not "refuse to work because we can't
 //! tell". The user can still disable auto-dreaming in Preferences.
@@ -63,8 +63,8 @@ pub fn ac_only() -> PowerMonitor {
     PowerMonitor { rx }
 }
 
-/// Subscribes to UPower on the **system** D-Bus and pushes `OnBattery` changes
-/// into `tx`. If the system bus or UPower is unreachable (container, minimal
+/// Subscribes to `UPower` on the **system** D-Bus and pushes `OnBattery` changes
+/// into `tx`. If the system bus or `UPower` is unreachable (container, minimal
 /// desktop, CI) this returns silently; the monitor stays at `false` and lets
 /// background work proceed.
 pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
@@ -76,8 +76,7 @@ pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
         Ok(c) => c,
         Err(e) => {
             log::info!(
-                "power: system D-Bus not reachable ({}); assuming AC always — auto-dreaming stays enabled",
-                e
+                "power: system D-Bus not reachable ({e}); assuming AC always — auto-dreaming stays enabled"
             );
             return Ok(());
         }
@@ -87,8 +86,7 @@ pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
         Ok(p) => p,
         Err(e) => {
             log::info!(
-                "power: UPower proxy init failed ({}); assuming AC always — auto-dreaming stays enabled",
-                e
+                "power: UPower proxy init failed ({e}); assuming AC always — auto-dreaming stays enabled"
             );
             return Ok(());
         }
@@ -97,7 +95,7 @@ pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
     match upower.on_battery().await {
         Ok(b) => {
             let _ = tx.send(b);
-            log::info!("power: initial state on_battery={}", b);
+            log::info!("power: initial state on_battery={b}");
         }
         Err(e) if crate::ipc::is_service_unavailable(&e) => {
             log::info!(
@@ -105,7 +103,7 @@ pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
             );
             return Ok(());
         }
-        Err(e) => log::warn!("power: OnBattery read failed: {}", e),
+        Err(e) => log::warn!("power: OnBattery read failed: {e}"),
     }
 
     let upower_for_task = upower;
@@ -121,7 +119,7 @@ pub async fn start(tx: watch::Sender<bool>) -> Result<()> {
             if let Ok(b) = change.get().await
                 && *tx.borrow() != b
             {
-                log::info!("power: transition on_battery={}", b);
+                log::info!("power: transition on_battery={b}");
                 let _ = tx.send(b);
             }
         }

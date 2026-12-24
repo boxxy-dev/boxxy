@@ -147,8 +147,8 @@ pub(super) async fn list_directory(path: String) -> anyhow::Result<Vec<(String, 
     while let Some(entry) = dir.next_entry().await? {
         let metadata = entry.metadata().await.ok();
         let name = entry.file_name().to_string_lossy().to_string();
-        let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-        let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+        let is_dir = metadata.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let size = metadata.as_ref().map_or(0, std::fs::Metadata::len);
         entries.push((name, is_dir, size));
     }
 
@@ -233,8 +233,7 @@ fn spill_truncated_output_in_dir(dir: &std::path::Path, full_output: &str) -> Op
     // Opportunistically sweep spillover logs older than 24 hours so the
     // tool-output directory never accumulates stale files over time.
     if let Ok(entries) = std::fs::read_dir(dir) {
-        let cutoff =
-            std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(24 * 3600));
+        let cutoff = std::time::SystemTime::now().checked_sub(std::time::Duration::from_hours(24));
         for entry in entries.flatten() {
             if let (Some(cutoff), Ok(meta)) = (cutoff, entry.metadata())
                 && let Ok(modified) = meta.modified()
@@ -401,9 +400,7 @@ fn ensure_path_allowed_with_rules(path: &str, blacklisted: &[String]) -> anyhow:
     let p = std::path::Path::new(path);
     let lexical = normalize_lexical_path(p).to_string_lossy().into_owned();
     let anchored = if p.is_relative() {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(p))
-            .unwrap_or_else(|_| p.to_path_buf())
+        std::env::current_dir().map_or_else(|_| p.to_path_buf(), |cwd| cwd.join(p))
     } else {
         p.to_path_buf()
     };

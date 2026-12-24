@@ -7,8 +7,7 @@ fn main() {
             .output()
             .ok()
             .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "unknown".to_string())
+            .map_or_else(|| "unknown".to_string(), |s| s.trim().to_string())
     });
 
     println!("cargo:rustc-env=GIT_HASH={output}");

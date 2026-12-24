@@ -149,7 +149,7 @@ impl OverviewCard {
         words.extend(tab.cwd());
         words.extend(folder.as_deref());
         words.extend(tab.meta.custom_title.as_deref());
-        words.extend(tab.meta.color.map(|color| color.name()));
+        words.extend(tab.meta.color.map(super::super::tab_menu::TabColor::name));
         words.extend(title.app_state.application_category.label());
         for pane in &panes {
             words.extend(pane.foreground_process.as_deref());
@@ -658,7 +658,7 @@ where
         .label("Search tabs")
         .on_edit(move |s: &mut S| access(s))
         .on_change(move |s: &mut S, _| {
-            let query = read(s).text.to_string();
+            let query = read(s).text.clone();
             on_change(s, TabOverviewAction::SetSearchQuery(query));
         })
         .on_key_preview(move |s: &mut S, ev, _| {

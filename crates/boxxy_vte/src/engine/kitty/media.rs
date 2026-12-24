@@ -211,9 +211,9 @@ pub(super) fn load_local_transmission(
                 Ok(data) => Ok(data),
                 Err(e) => {
                     if action == Action::Query {
-                        log::debug!("KittyGraphics: Query file probe failed {:?}: {}", path, e);
+                        log::debug!("KittyGraphics: Query file probe failed {path:?}: {e}");
                     } else {
-                        log::warn!("KittyGraphics: Failed to read image file {:?}: {}", path, e);
+                        log::warn!("KittyGraphics: Failed to read image file {path:?}: {e}");
                     }
                     Err(EBADF_READ_FAILED.to_string())
                 }
@@ -221,7 +221,7 @@ pub(super) fn load_local_transmission(
         }
         Transmission::SharedMemory => {
             let Some(shm_path) = resolve_shm_path(raw_str) else {
-                log::warn!("KittyGraphics: Rejected invalid SHM name {:?}", raw_str);
+                log::warn!("KittyGraphics: Rejected invalid SHM name {raw_str:?}");
                 return Err(EBADF_READ_FAILED.to_string());
             };
             let res = read_regular_file_slice(&shm_path, offset, size, max_bytes);
@@ -235,13 +235,9 @@ pub(super) fn load_local_transmission(
                 Ok(data) => Ok(data),
                 Err(e) => {
                     if action == Action::Query {
-                        log::debug!(
-                            "KittyGraphics: Query shm probe failed {:?}: {}",
-                            shm_path,
-                            e
-                        );
+                        log::debug!("KittyGraphics: Query shm probe failed {shm_path:?}: {e}");
                     } else {
-                        log::warn!("KittyGraphics: Failed to read shm {:?}: {}", shm_path, e);
+                        log::warn!("KittyGraphics: Failed to read shm {shm_path:?}: {e}");
                     }
                     Err(EBADF_READ_FAILED.to_string())
                 }

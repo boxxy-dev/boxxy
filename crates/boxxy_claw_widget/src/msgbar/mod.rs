@@ -31,7 +31,7 @@ use rune::{ClipboardContent, Key, KeyEvent, Mods, TextEdit};
 use std::ops::Range;
 
 /// Actions emitted by `MsgBar` controls.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MsgBarAction {
     ToggleSleep,
     TogglePin,

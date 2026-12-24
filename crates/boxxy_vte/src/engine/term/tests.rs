@@ -614,7 +614,7 @@ fn damage_public_usage() {
     match term.damage() {
         TermDamage::Full => (),
         TermDamage::Partial(_) => panic!("Expected Full damage, however got Partial "),
-    };
+    }
     term.reset_damage();
 
     term.scroll_display(Scroll::Delta(10));
@@ -1284,9 +1284,9 @@ fn test_calculate_navigation_sequence() {
     use crate::engine::index::{Column, Line, Point};
     use crate::engine::term::cell::{Cell, Flags};
 
-    /// Build a minimal RenderState from row strings.
+    /// Build a minimal `RenderState` from row strings.
     /// '\n'-split rows; each char sets the cell's `c` field.
-    /// cursor_line/cursor_col set the cursor position.
+    /// `cursor_line/cursor_col` set the cursor position.
     fn make_state(rows: &[&str], cursor_line: usize, cursor_col: usize) -> RenderState {
         let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
         let num_rows = rows.len().max(1);

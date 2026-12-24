@@ -1,7 +1,7 @@
 //! Native Rune `SingleModelSelector` supporting `Vertical` & `Horizontal` (3-column) layouts,
 //! `BoxxySelect` (`Provider`, `Thinking Level`), searchable virtualized `BoxxyFilterDropdown`
 //! (`Model` with active green trigger, `🔍 Search…` field, keyboard navigation, trailing `✓`,
-//! and automatic `Escape` / click-outside close), OpenRouter free-form slug + `Provider Routing`
+//! and automatic `Escape` / click-outside close), `OpenRouter` free-form slug + `Provider Routing`
 //! row below `Thinking Level`, `allow_none` guard, live account refresh, and `LiveModelsCache` status.
 
 use boxxy_core_widgets::{ComboboxOption, ComboboxState};
@@ -31,6 +31,7 @@ pub(super) fn is_placeholder_model_label(label: &str) -> bool {
 /// Resolves an effective API key for `provider_name` from `api_keys`, optional `env_fallback`,
 /// and `boxxy_sys_utils::env::PROVIDER_ENV_KEY_MAP`.
 #[must_use]
+#[allow(clippy::implicit_hasher)]
 pub fn resolve_provider_api_key(
     api_keys: &HashMap<String, String>,
     provider_name: &str,
@@ -205,10 +206,10 @@ impl SingleModelSelectorState {
                     .map(|c| c.live_cache().clone())
             })
             .unwrap_or_default();
-        let llama_cpp_url = if !options.llama_cpp_url.trim().is_empty() {
-            options.llama_cpp_url
-        } else {
+        let llama_cpp_url = if options.llama_cpp_url.trim().is_empty() {
             boxxy_sys_utils::env::llamacpp_api_base_url().unwrap_or_default()
+        } else {
+            options.llama_cpp_url
         };
 
         let last_selected_ollama_model = match &initial {
@@ -361,7 +362,7 @@ impl SingleModelSelectorState {
             || self.model_combo.is_open()
     }
 
-    /// Re-syncs the model dropdown when live ChatGPT account models finish loading
+    /// Re-syncs the model dropdown when live `ChatGPT` account models finish loading
     /// while `"ChatGPT"` is the active provider on this selector.
     pub fn refresh_chatgpt_models_if_selected(&mut self) {
         let current = self.get_current_provider();
@@ -482,11 +483,11 @@ impl SingleModelSelectorState {
             self.selected_model_idx = None;
             match &mp {
                 ModelProvider::OpenRouter(cfg) => {
-                    self.custom_model_slug = cfg.model.clone();
+                    self.custom_model_slug.clone_from(&cfg.model);
                     self.custom_model_edit = TextEdit::new(&cfg.model);
                     self.openrouter_routing = cfg.provider_routing.clone().unwrap_or_default();
                     self.openrouter_routing_edit = TextEdit::new(&self.openrouter_routing);
-                    self.last_selected_openrouter_model = cfg.model.clone();
+                    self.last_selected_openrouter_model.clone_from(&cfg.model);
                     self.last_selected_openrouter_thinking = cfg.thinking;
                     self.last_selected_openrouter_routing = self.openrouter_routing.clone();
                     self.sync_openrouter_thinking(cfg.thinking);
@@ -494,11 +495,11 @@ impl SingleModelSelectorState {
                 ModelProvider::OpenAiCompatible {
                     model_id, thinking, ..
                 } => {
-                    self.custom_model_slug = model_id.clone();
+                    self.custom_model_slug.clone_from(model_id);
                     self.custom_model_edit = TextEdit::new(model_id);
                     self.openrouter_routing.clear();
                     self.openrouter_routing_edit = TextEdit::new("");
-                    self.last_selected_openrouter_model = model_id.clone();
+                    self.last_selected_openrouter_model.clone_from(model_id);
                     self.sync_custom_slug_thinking(*thinking);
                 }
                 _ => {
@@ -654,7 +655,7 @@ impl SingleModelSelectorState {
                 }
             }
             SelectorAction::ModelFilterChanged(q) => {
-                self.model_filter = q.clone();
+                self.model_filter.clone_from(&q);
                 if self.model_filter_edit.text != q {
                     self.model_filter_edit = TextEdit::new(&q);
                     let end = self.model_filter_edit.text.len();

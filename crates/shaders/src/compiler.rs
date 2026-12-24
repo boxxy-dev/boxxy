@@ -366,8 +366,7 @@ fn compile_via_naga_wgsl(
                 .collect();
             let summary = diagnostics
                 .first()
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "GLSL parse error".to_string());
+                .map_or_else(|| "GLSL parse error".to_string(), ToString::to_string);
             ShaderError::GlslParse {
                 summary,
                 diagnostics,

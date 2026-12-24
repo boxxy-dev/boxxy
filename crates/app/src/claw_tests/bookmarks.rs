@@ -317,7 +317,7 @@ fn a_bookmark_is_created_and_edited() {
     h.key(Key::Down, PLAIN);
     h.type_str("xy");
     h.key(Key::Backspace, PLAIN);
-    let text = h.editor().script.text.to_string();
+    let text = h.editor().script.text.clone();
     assert_eq!(text, "# print(1)\nprxint(2)\n");
     h.press("bm-editor-name");
     h.select_all();

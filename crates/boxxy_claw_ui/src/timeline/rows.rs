@@ -173,7 +173,7 @@ impl<F> RowCx<'_, F> {
         let dim = if header.dimmed { 0.72 } else { 1.0 };
         let mut ring = el()
             .size(m.avatar + RING, m.avatar + RING)
-            .radius((m.avatar + RING) * 0.5)
+            .radius(f32::midpoint(m.avatar, RING))
             .center()
             .opacity(dim)
             .child(round_avatar(

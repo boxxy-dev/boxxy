@@ -277,7 +277,7 @@ impl PreferencesUiState {
                 None
             }
             PreferencesAction::SearchChanged(q) => {
-                self.search_query = q.clone();
+                self.search_query.clone_from(&q);
                 self.search_edit = TextEdit::new(&q);
                 let end = self.search_edit.text.len();
                 self.search_edit.set_caret(end);

@@ -107,7 +107,7 @@ pub(super) fn tasks_section_view<S: 'static>(
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(list)
-            .boxxy_scroll_bar(&tok),
+            .boxxy_scroll_bar(tok),
     )
 }
 

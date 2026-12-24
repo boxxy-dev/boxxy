@@ -62,7 +62,7 @@ pub enum ChildEvent {
 
 /// A pseudoterminal (or PTY).
 ///
-/// This is a refinement of EventedReadWrite that also provides a channel through which we can be
+/// This is a refinement of `EventedReadWrite` that also provides a channel through which we can be
 /// notified if the PTY child process does something we care about (other than writing to the TTY).
 /// In particular, this allows for race-free child exit notification on UNIX (cf. `SIGCHLD`).
 pub trait EventedPty: EventedReadWrite {

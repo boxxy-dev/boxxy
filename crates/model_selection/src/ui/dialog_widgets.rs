@@ -58,14 +58,12 @@ pub(super) fn character_avatar_el(
     }
 
     let bg = parse_rune_color(&ch.color, tok.secondary);
-    let fg = if !ch.color.trim().is_empty() {
-        if is_hex_dark(&ch.color) {
-            Color::WHITE
-        } else {
-            Color::srgb(0x111418)
-        }
-    } else {
+    let fg = if ch.color.trim().is_empty() {
         tok.secondary_fg
+    } else if is_hex_dark(&ch.color) {
+        Color::WHITE
+    } else {
+        Color::srgb(0x111418)
     };
     let initials = character_initials(&ch.display_name);
     let font_size = (size * 0.36).round();

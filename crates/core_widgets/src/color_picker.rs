@@ -16,6 +16,8 @@ use rune_kit::{ColorPicker, Hsv, Kit, Placement, Popover};
 
 use crate::tactile::ColorDot;
 
+type ColorCallback<S> = Rc<dyn Fn(&mut S, String, &mut Tx)>;
+
 /// Persistent UI state for a [`ColorSwatchPicker`].
 #[derive(Clone, Debug)]
 pub struct ColorSwatchPickerState {
@@ -74,8 +76,8 @@ pub struct ColorSwatchPicker<S: 'static> {
     placement: Placement,
     active: bool,
     disabled: bool,
-    on_change: Option<Rc<dyn Fn(&mut S, String, &mut Tx)>>,
-    on_commit: Option<Rc<dyn Fn(&mut S, String, &mut Tx)>>,
+    on_change: Option<ColorCallback<S>>,
+    on_commit: Option<ColorCallback<S>>,
 }
 
 impl<S: 'static> ColorSwatchPicker<S> {

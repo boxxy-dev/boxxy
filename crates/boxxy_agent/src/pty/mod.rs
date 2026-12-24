@@ -77,8 +77,7 @@ pub(crate) async fn reap_idle_detached_shells(pty_registry: &registry::PtyRegist
         let has_claim = claims.iter().any(|c| c.holder_id == orig_pane_id);
         if !has_tasks && !has_claim && !shell_has_active_process(pid) {
             log::info!(
-                "pty-registry: reaping idle detached shell pid={} (no active child processes)",
-                pid
+                "pty-registry: reaping idle detached shell pid={pid} (no active child processes)"
             );
             pty_registry.set_persistence(pid, false).await;
             let _ = registry::kill_process_group_safe(pid, libc::SIGTERM);
@@ -107,10 +106,9 @@ pub(crate) async fn query_detached_sessions_detailed(
         let (character_id, character_name, character_slug, session_id) =
             if let Some(claim) = claim_opt {
                 let char_info = catalog.iter().find(|c| c.config.id == claim.character_id);
-                let name = char_info
-                    .map(|c| prettify_character_name(&c.config.display_name))
-                    .unwrap_or_default();
-                let slug = char_info.map(|c| c.config.name.clone()).unwrap_or_default();
+                let name =
+                    char_info.map_or_default(|c| prettify_character_name(&c.config.display_name));
+                let slug = char_info.map_or_default(|c| c.config.name.clone());
                 (
                     claim.character_id.clone(),
                     name,
@@ -146,10 +144,10 @@ pub(crate) async fn query_detached_sessions_detailed(
                 } else {
                     String::new()
                 };
-                if !character_name.is_empty() {
-                    fg_proc = format!("{character_name}: {msg}{extra}");
-                } else {
+                if character_name.is_empty() {
                     fg_proc = format!("Reminder: {msg}{extra}");
+                } else {
+                    fg_proc = format!("{character_name}: {msg}{extra}");
                 }
             } else if !character_name.is_empty() {
                 fg_proc = format!("{character_name} (AI Agent)");
@@ -263,10 +261,10 @@ impl PtySubsystem {
     async fn create_pty(&self) -> fdo::Result<OwnedFd> {
         let master_fd =
             posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK)
-                .map_err(|e| fdo::Error::Failed(format!("posix_openpt failed: {}", e)))?;
+                .map_err(|e| fdo::Error::Failed(format!("posix_openpt failed: {e}")))?;
 
-        grantpt(&master_fd).map_err(|e| fdo::Error::Failed(format!("grantpt failed: {}", e)))?;
-        unlockpt(&master_fd).map_err(|e| fdo::Error::Failed(format!("unlockpt failed: {}", e)))?;
+        grantpt(&master_fd).map_err(|e| fdo::Error::Failed(format!("grantpt failed: {e}")))?;
+        unlockpt(&master_fd).map_err(|e| fdo::Error::Failed(format!("unlockpt failed: {e}")))?;
 
         Ok(OwnedFd::from(std::os::fd::OwnedFd::from(master_fd)))
     }
@@ -296,10 +294,7 @@ impl PtySubsystem {
             ));
         }
 
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         let std_fd: std::os::unix::io::OwnedFd = pty_master.into();
         let _ = ensure_cloexec(&std_fd);
 
@@ -323,8 +318,8 @@ impl PtySubsystem {
         // Use re-entrant `ptsname_r` rather than `ptsname` so concurrent `spawn()` calls
         // across Tokio worker threads never race on libc's static `ptsname` buffer.
         let slave_name = ptsname_r(&master_fd).map_err(|e| {
-            log::error!("ptsname_r failed: {}", e);
-            fdo::Error::Failed(format!("ptsname_r failed: {}", e))
+            log::error!("ptsname_r failed: {e}");
+            fdo::Error::Failed(format!("ptsname_r failed: {e}"))
         })?;
         // Pre-allocate CString on the parent side so `pre_exec` performs zero heap
         // allocations between `fork()` and `exec()` (async-signal-safety requirement).
@@ -448,8 +443,8 @@ impl PtySubsystem {
             .await
             .unwrap_or_else(|| Err(std::io::Error::other("the shell-parent thread failed")));
         let mut child = spawned.map_err(|e| {
-            log::error!("Agent spawn failed: {}", e);
-            fdo::Error::Failed(format!("spawn failed: {}", e))
+            log::error!("Agent spawn failed: {e}");
+            fdo::Error::Failed(format!("spawn failed: {e}"))
         })?;
 
         let pid = child
@@ -500,12 +495,8 @@ impl PtySubsystem {
                                     boxxy_claw::registry::workspace::global_workspace().await;
                                 workspace.set_pane_status(orig_pane_id, None).await;
                             }
-                            let _ = PtySubsystem::foreground_process_changed(
-                                &emitter,
-                                pid,
-                                String::new(),
-                            )
-                            .await;
+                            let _ = Self::foreground_process_changed(&emitter, pid, String::new())
+                                .await;
                         }
                     }
 
@@ -517,12 +508,12 @@ impl PtySubsystem {
                                 Ok(s) => exit_status_to_code(s),
                                 Err(_) => -1,
                             };
-                            let _ = PtySubsystem::exited(&emitter, pid, exit_code).await;
+                            let _ = Self::exited(&emitter, pid, exit_code).await;
                             tracked_pids.write().await.remove(&pid);
                             pty_registry.mark_exited(pid, exit_code).await;
                             break;
                         }
-                        _ = &mut notified => {
+                        () = &mut notified => {
                             force_emit = true;
                             interval.reset();
                             continue;
@@ -536,7 +527,7 @@ impl PtySubsystem {
                             Ok(s) => exit_status_to_code(s),
                             Err(_) => -1,
                         };
-                        let _ = PtySubsystem::exited(&emitter, pid, exit_code).await;
+                        let _ = Self::exited(&emitter, pid, exit_code).await;
                         tracked_pids.write().await.remove(&pid);
                         // Transition the session record to `Exited` (retaining exit_code
                         // for `EXITED_TTL` while immediately dropping master_fd and any
@@ -559,7 +550,7 @@ impl PtySubsystem {
                                 let workspace = boxxy_claw::registry::workspace::global_workspace().await;
                                 workspace.set_pane_status(orig_pane_id, status_opt).await;
                             }
-                            let _ = PtySubsystem::foreground_process_changed(&emitter, pid, current_process.clone()).await;
+                            let _ = Self::foreground_process_changed(&emitter, pid, current_process.clone()).await;
                             last_process_name = current_process;
                         }
                     }
@@ -632,10 +623,7 @@ impl PtySubsystem {
         #[zbus(header)] header: zbus::message::Header<'_>,
         pid: u32,
     ) -> fdo::Result<(Vec<u8>, OwnedFd)> {
-        let owner_bus_name = header
-            .sender()
-            .map(|s| s.as_str().to_string())
-            .unwrap_or_default();
+        let owner_bus_name = header.sender().map_or_default(|s| s.as_str().to_string());
         match self.state.pty_registry.reattach(pid).await {
             Some((bytes, fd)) => {
                 self.state.pty_registry.set_owner(pid, owner_bus_name).await;
@@ -659,10 +647,10 @@ impl PtySubsystem {
     }
 
     async fn get_cwd(&self, pid: u32) -> fdo::Result<String> {
-        let link_path = format!("/proc/{}/cwd", pid);
+        let link_path = format!("/proc/{pid}/cwd");
         match std::fs::read_link(link_path) {
             Ok(path) => Ok(path.to_string_lossy().to_string()),
-            Err(e) => Err(fdo::Error::Failed(format!("Failed to read CWD: {}", e))),
+            Err(e) => Err(fdo::Error::Failed(format!("Failed to read CWD: {e}"))),
         }
     }
 

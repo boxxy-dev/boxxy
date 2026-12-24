@@ -112,7 +112,7 @@ impl PaneShaderState {
     pub fn new() -> Self {
         let base = NEXT_PANE_SHADER_MARK.fetch_add(2, Ordering::Relaxed);
         let mut pal = Box::new([[0.0_f32; 4]; 256]);
-        for slot in pal.iter_mut() {
+        for slot in &mut pal {
             slot[3] = 1.0;
         }
         Self {
@@ -245,13 +245,7 @@ impl PaneState {
                 .map_or(self.view.config.default_cursor_shape, |cs| cs.shape)
         };
         let style_id = match shape {
-            CursorShape::Block => {
-                if self.effective_pty_focused {
-                    0
-                } else {
-                    1
-                }
-            }
+            CursorShape::Block => i32::from(!self.effective_pty_focused),
             CursorShape::HollowBlock => 1,
             CursorShape::Beam => 2,
             CursorShape::Underline => 3,
@@ -286,7 +280,10 @@ impl PaneState {
         ];
 
         let cell_sig = (vis_row, cp.column.0, style_id);
-        if self.shaders.last_cursor_cell != Some(cell_sig) {
+        if self.shaders.last_cursor_cell == Some(cell_sig) {
+            self.shaders.current_cursor_rect = rect_px;
+            self.shaders.current_cursor_color = cur_col;
+        } else {
             if self.shaders.last_cursor_cell.is_some() {
                 self.shaders.previous_cursor_rect = self.shaders.current_cursor_rect;
                 self.shaders.previous_cursor_color = self.shaders.current_cursor_color;
@@ -301,9 +298,6 @@ impl PaneState {
             self.shaders.current_cursor_color = cur_col;
             self.shaders.current_cursor_style = style_id;
             self.shaders.last_cursor_cell = Some(cell_sig);
-        } else {
-            self.shaders.current_cursor_rect = rect_px;
-            self.shaders.current_cursor_color = cur_col;
         }
 
         // Refresh cached 256-color resolved palette only when palette or OSC 4 epoch changed.

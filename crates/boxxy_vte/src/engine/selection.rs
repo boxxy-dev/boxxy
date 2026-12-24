@@ -23,8 +23,8 @@ struct Anchor {
 }
 
 impl Anchor {
-    fn new(point: Point, side: Side) -> Anchor {
-        Anchor { point, side }
+    fn new(point: Point, side: Side) -> Self {
+        Self { point, side }
     }
 }
 
@@ -141,7 +141,7 @@ pub struct Selection {
 }
 
 impl Selection {
-    pub fn new(ty: SelectionType, location: Point, side: Side) -> Selection {
+    pub fn new(ty: SelectionType, location: Point, side: Side) -> Self {
         Self {
             region: Range {
                 start: Anchor::new(location, side),
@@ -192,13 +192,14 @@ impl Selection {
         dimensions: &D,
         range: &Range<Line>,
         delta: i32,
-    ) -> Option<Selection> {
+    ) -> Option<Self> {
         let bottommost_line = dimensions.bottommost_line();
         let range_bottom = range.end;
         let range_top = range.start;
 
         let (mut start, mut end) = (&mut self.region.start, &mut self.region.end);
         if start.point > end.point {
+            #[allow(clippy::mut_mut)]
             mem::swap(&mut start, &mut end);
         }
 

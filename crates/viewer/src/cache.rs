@@ -144,7 +144,7 @@ pub fn detect_media_kind(url: &str) -> MediaKind {
 #[must_use]
 pub fn is_allowed_link(href: &str, policy: LinkSafetyPolicy) -> bool {
     let trimmed = href.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return false;
     }
     match policy {
@@ -344,13 +344,12 @@ where
 
     let started = {
         let mut map = IN_FLIGHT_THUMBS.lock();
-        match map.get(&key) {
-            Some(rx) => Err(rx.clone()),
-            None => {
-                let (tx, rx) = tokio::sync::watch::channel(None);
-                map.insert(key.clone(), rx);
-                Ok(tx)
-            }
+        if let Some(rx) = map.get(&key) {
+            Err(rx.clone())
+        } else {
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            map.insert(key.clone(), rx);
+            Ok(tx)
         }
     };
     let tx = match started {

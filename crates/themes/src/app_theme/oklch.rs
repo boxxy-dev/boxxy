@@ -1,4 +1,4 @@
-/// Perceptual OKLab / OKLCH color math, WCAG relative luminance, contrast foreground
+/// Perceptual `OKLab` / OKLCH color math, WCAG relative luminance, contrast foreground
 /// selection, and surface-readability lightness clamping.
 ///
 /// Implemented in pure Rust with zero external dependencies.
@@ -174,7 +174,7 @@ pub fn oklch_to_hex(color: Oklch) -> String {
         let mut low = 0.0_f32;
         let mut high = target_c;
         for _ in 0..14 {
-            let mid = 0.5 * (low + high);
+            let mid = f32::midpoint(low, high);
             let (mr, mg, mb) = oklch_to_linear_srgb(l, mid, h_rad);
             if in_srgb_gamut(mr, mg, mb) {
                 low = mid;

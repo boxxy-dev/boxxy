@@ -252,7 +252,7 @@ impl ClawSession {
                     }
                 }
 
-                let current_quality = state_lock.context_quality.clone();
+                let current_quality = state_lock.context_quality;
                 let agent_name = self.name.clone();
                 drop(state_lock);
 
@@ -416,8 +416,7 @@ impl ClawSession {
                 let model_id = settings
                     .resolve_character_model(&self.character_id)
                     .as_ref()
-                    .map(|m| format!("{m:?}"))
-                    .unwrap_or_default();
+                    .map_or_default(|m| format!("{m:?}"));
 
                 let db_for_persistence = self.db.clone();
                 let character_id_for_db = self.character_id.clone();

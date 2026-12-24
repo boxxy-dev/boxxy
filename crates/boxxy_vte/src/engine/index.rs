@@ -24,8 +24,8 @@ impl Direction {
     #[must_use]
     pub fn opposite(self) -> Self {
         match self {
-            Side::Right => Side::Left,
-            Side::Left => Side::Right,
+            Self::Right => Self::Left,
+            Self::Left => Self::Right,
         }
     }
 }
@@ -53,8 +53,8 @@ pub struct Point<L = Line, C = Column> {
 }
 
 impl<L, C> Point<L, C> {
-    pub fn new(line: L, column: C) -> Point<L, C> {
-        Point { line, column }
+    pub fn new(line: L, column: C) -> Self {
+        Self { line, column }
     }
 }
 
@@ -100,10 +100,10 @@ impl Point {
         let bottommost_line = dimensions.bottommost_line();
 
         match boundary {
-            Boundary::Cursor if self.line < 0 => Point::new(Line(0), Column(0)),
-            Boundary::Grid if self.line < topmost_line => Point::new(topmost_line, Column(0)),
+            Boundary::Cursor if self.line < 0 => Self::new(Line(0), Column(0)),
+            Boundary::Grid if self.line < topmost_line => Self::new(topmost_line, Column(0)),
             Boundary::Cursor | Boundary::Grid if self.line > bottommost_line => {
-                Point::new(bottommost_line, last_column)
+                Self::new(bottommost_line, last_column)
             }
             Boundary::None => {
                 self.line = self.line.grid_clamp(dimensions, boundary);
@@ -115,13 +115,13 @@ impl Point {
 }
 
 impl<L: Ord, C: Ord> PartialOrd for Point<L, C> {
-    fn partial_cmp(&self, other: &Point<L, C>) -> Option<Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl<L: Ord, C: Ord> Ord for Point<L, C> {
-    fn cmp(&self, other: &Point<L, C>) -> Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         match (self.line.cmp(&other.line), self.column.cmp(&other.column)) {
             (Ordering::Equal, ord) | (ord, _) => ord,
         }
@@ -140,7 +140,7 @@ impl Line {
     #[must_use]
     pub fn grid_clamp<D: Dimensions>(self, dimensions: &D, boundary: Boundary) -> Self {
         match boundary {
-            Boundary::Cursor => max(Line(0), min(dimensions.bottommost_line(), self)),
+            Boundary::Cursor => max(Self(0), min(dimensions.bottommost_line(), self)),
             Boundary::Grid => {
                 let bottommost_line = dimensions.bottommost_line();
                 let topmost_line = dimensions.topmost_line();
@@ -177,10 +177,10 @@ impl From<usize> for Line {
 }
 
 impl Add<usize> for Line {
-    type Output = Line;
+    type Output = Self;
 
     #[inline]
-    fn add(self, rhs: usize) -> Line {
+    fn add(self, rhs: usize) -> Self {
         self + rhs as i32
     }
 }
@@ -193,10 +193,10 @@ impl AddAssign<usize> for Line {
 }
 
 impl Sub<usize> for Line {
-    type Output = Line;
+    type Output = Self;
 
     #[inline]
-    fn sub(self, rhs: usize) -> Line {
+    fn sub(self, rhs: usize) -> Self {
         self - rhs as i32
     }
 }
@@ -356,7 +356,10 @@ mod tests {
 
     #[test]
     fn location_ordering() {
-        assert!(Point::new(Line(0), Column(0)) == Point::new(Line(0), Column(0)));
+        assert_eq!(
+            Point::new(Line(0), Column(0)),
+            Point::new(Line(0), Column(0))
+        );
         assert!(Point::new(Line(1), Column(0)) > Point::new(Line(0), Column(0)));
         assert!(Point::new(Line(0), Column(1)) > Point::new(Line(0), Column(0)));
         assert!(Point::new(Line(1), Column(1)) > Point::new(Line(0), Column(0)));

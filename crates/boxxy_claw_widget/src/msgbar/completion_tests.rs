@@ -10,7 +10,7 @@ use crate::{CommandContext, ResumeSessionSummary};
 
 fn labels(ctx: &CompletionContext, text: &str) -> Vec<String> {
     let found = resolve_completions(text, text.len(), ctx);
-    let items = found.map(|(_, items)| items).unwrap_or_default();
+    let items = found.map_or_default(|(_, items)| items);
     items.into_iter().map(|i| i.label).collect()
 }
 

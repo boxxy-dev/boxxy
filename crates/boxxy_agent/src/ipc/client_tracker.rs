@@ -31,11 +31,11 @@ pub fn register_client_and_sync_count(
     }
     let new_count = clients.len();
     client_count_tx.send_if_modified(|curr| {
-        if *curr != new_count {
+        if *curr == new_count {
+            false
+        } else {
             *curr = new_count;
             true
-        } else {
-            false
         }
     });
     (was_empty, new_count)
@@ -53,11 +53,11 @@ pub fn unregister_client_and_sync_count(
     }
     let new_count = clients.len();
     client_count_tx.send_if_modified(|curr| {
-        if *curr != new_count {
+        if *curr == new_count {
+            false
+        } else {
             *curr = new_count;
             true
-        } else {
-            false
         }
     });
     Some(new_count)
@@ -95,11 +95,7 @@ pub async fn spawn_owner_tracker(
             let bus_name = args.name.as_str();
 
             if let Some(new_count) = unregister_client_and_sync_count(bus_name, &client_count_tx) {
-                log::info!(
-                    "Client {} disconnected. Total clients: {}",
-                    bus_name,
-                    new_count
-                );
+                log::info!("Client {bus_name} disconnected. Total clients: {new_count}");
                 // Flush telemetry immediately when a user quits the app so sessions
                 // shorter than the 30-minute periodic interval are not lost.
                 tokio::spawn(async {
@@ -113,12 +109,7 @@ pub async fn spawn_owner_tracker(
             let pty_outcomes = pty_registry.release_owner(bus_name).await;
             let mut detached_pane_ids = HashSet::new();
             for (pid, outcome) in pty_outcomes {
-                log::info!(
-                    "Client {} disconnect released PTY pid={} -> {:?}",
-                    bus_name,
-                    pid,
-                    outcome
-                );
+                log::info!("Client {bus_name} disconnect released PTY pid={pid} -> {outcome:?}");
                 if outcome == crate::pty::registry::DetachOutcome::Detached
                     && let Some(orig_id) = pty_registry.get_original_pane_id(pid).await
                 {
@@ -162,7 +153,7 @@ pub async fn spawn_owner_tracker(
                 }
             }
 
-            log::info!("Client {} releasing remaining owned claims", bus_name);
+            log::info!("Client {bus_name} releasing remaining owned claims");
             let released_claims = registry.release_owner(bus_name).await;
 
             // Cascade swarm and session actor cleanup for each released claim.

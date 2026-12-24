@@ -225,7 +225,7 @@ pub fn skills_page<S: 'static>(
                 on_tog(
                     st,
                     PreferencesAction::ToggleSkillEnabled(slug_owned.clone()),
-                )
+                );
             },
         ));
     }

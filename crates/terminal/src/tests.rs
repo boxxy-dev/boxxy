@@ -905,7 +905,7 @@ fn normalize_file_uri_and_resolve_local_path_handle_line_col_and_ancestor_cwd() 
     std::fs::create_dir_all(&nested_cwd).expect("create temp dirs");
     let lib_rs = src_dir.join("lib.rs");
     std::fs::write(&lib_rs, "pub fn answer() -> u32 { 42 }\n").expect("write lib.rs");
-    let expected = lib_rs.canonicalize().unwrap_or(lib_rs.clone());
+    let expected = lib_rs.canonicalize().unwrap_or_else(|_| lib_rs.clone());
 
     // 1. Resolve `src/lib.rs:42:10` relative to workspace root
     assert_eq!(

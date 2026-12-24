@@ -4,7 +4,10 @@ use boxxy_claw_protocol::CompanionArtifactChip;
 use boxxy_core_widgets::boxxy_spinner;
 use boxxy_viewer::{StructuredViewerState, ViewerAction, ViewerEffect, structured_viewer_view};
 
-use super::*;
+use super::{
+    BoxxyChrome, BoxxyTokens, Card, El, GUTTER, ScrollSpec, Spotlight, TactileButton, TactileTone,
+    Tx, col, el, row, surface, text, type_scale,
+};
 use crate::session::{Body, Item, Session};
 use crate::state::TRANSCRIPT_KEY;
 

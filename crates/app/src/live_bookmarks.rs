@@ -56,7 +56,7 @@ impl LiveSession {
                     return;
                 };
                 updates.send(LiveEvent::BookmarksChanged(entries));
-                if let Err(BroadcastRecvError::Closed) = changes.recv().await {
+                if matches!(changes.recv().await, Err(BroadcastRecvError::Closed)) {
                     return;
                 }
                 if updates.is_closed() {

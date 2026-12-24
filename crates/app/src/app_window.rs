@@ -16,7 +16,9 @@ use crate::{AppScene, BootstrapState, live_appearance, view, windows};
 fn sans_families(app_state: &AppState) -> &'static str {
     static KNOWN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let wanted = InterfaceFont::cached(app_state).sans_families();
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut known = KNOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(families) = known.iter().find(|f| **f == wanted) {
         return families;
     }

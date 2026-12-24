@@ -8,11 +8,10 @@ fn main() {
             .output()
             .ok()
             .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "unknown".to_string())
+            .map_or_else(|| "unknown".to_string(), |s| s.trim().to_string())
     });
 
-    println!("cargo:rustc-env=GIT_HASH={}", output);
+    println!("cargo:rustc-env=GIT_HASH={output}");
     println!("cargo:rerun-if-env-changed=GIT_HASH");
     // Only track git HEAD changes in release builds so dev/test commits don't
     // invalidate boxxy-agent and every downstream UI crate.
@@ -22,7 +21,7 @@ fn main() {
             && let Some(stripped) = ref_path.strip_prefix("ref: ")
         {
             let path = format!("../../.git/{}", stripped.trim());
-            println!("cargo:rerun-if-changed={}", path);
+            println!("cargo:rerun-if-changed={path}");
         }
     }
 }

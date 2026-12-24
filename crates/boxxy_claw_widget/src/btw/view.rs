@@ -399,7 +399,7 @@ impl<F> DialogCx<'_, F> {
                             .font(type_scale::HEADING)
                             .color(tok.window_fg),
                     )
-                    .boxxy_scroll_bar(&tok),
+                    .boxxy_scroll_bar(tok),
             )
             .child(el().w_full().h(1.0).fill(tok.window_fg.alpha(0.15)));
         if let Some(request) = request {
@@ -431,7 +431,7 @@ impl<F> DialogCx<'_, F> {
                         self.kit,
                         move |s: &mut S, action, tx| on_viewer(s, BtwAction::Viewer(action), tx),
                     ))
-                    .boxxy_scroll_bar(&tok),
+                    .boxxy_scroll_bar(tok),
             );
         }
         col()

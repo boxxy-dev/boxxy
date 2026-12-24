@@ -580,7 +580,7 @@ mod tests {
         let sub_tier_multi: rig::agent::PromptResponse = serde_json::from_value(serde_json::json!({
             "content": [{ "type": "text", "text": "Done" }],
             "usage": { "input_tokens": 320_000, "output_tokens": 2_000, "total_tokens": 322_000 },
-            "completion_calls": [call_a.clone(), call_b],
+            "completion_calls": [call_a, call_b],
             "messages": []
         }))
         .expect("valid multi-step PromptResponse");

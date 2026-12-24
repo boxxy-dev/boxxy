@@ -105,7 +105,7 @@ fn long_history_scrolls_streams_and_rests() {
     let id = h.pane_id();
 
     measure(&mut h, "scroll up", 600, |h, _| {
-        h.rt.wheel(600.0, 400.0, 180.0)
+        h.rt.wheel(600.0, 400.0, 180.0);
     });
     let key = timeline_scroll_key(&id);
     h.rt.update(move |_, tx| tx.scroll_to_bottom(key));

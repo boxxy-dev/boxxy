@@ -210,7 +210,7 @@ pub struct UserProfile {
 }
 
 /// What the user changed about one shader.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct PerShaderConfig {
     /// Values of its `// control` uniforms that differ from the shader's own.

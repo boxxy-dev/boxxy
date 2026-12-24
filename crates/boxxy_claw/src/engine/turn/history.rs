@@ -831,7 +831,7 @@ pub fn prepare_settled_history_for_speaker(
                             && spk_id != current_speaker_id;
                         let spk_name_owned = spk_name.to_string();
                         let body_owned = body.to_string();
-                        t.text = body_owned.clone();
+                        t.text.clone_from(&body_owned);
                         if is_other && !has_tool_call {
                             other_speaker = Some((spk_name_owned, body_owned));
                         }

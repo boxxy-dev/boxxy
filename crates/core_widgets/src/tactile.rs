@@ -1,6 +1,6 @@
 //! Boxxy neo-brutalist tactile and flush widget primitives built on Rune & `BoxxyTokens`.
 //!
-//! Enforces the exact Shadow vs. Non-Shadow visual hierarchy and unified HeaderBar / tactile
+//! Enforces the exact Shadow vs. Non-Shadow visual hierarchy and unified `HeaderBar` / tactile
 //! button geometry from `crates/themes/BOXXY_THEME_API.md` §4–5.
 
 #![forbid(unsafe_code)]
@@ -42,7 +42,7 @@ pub enum TactileSize {
     Standard,
     /// Compact modifier (`.compact-btn`: `min_h: 24pt` = `20pt` inner + `2pt` vertical, `8pt` horizontal).
     Compact,
-    /// Unified `40×32pt` HeaderBar / dialog icon button.
+    /// Unified `40×32pt` `HeaderBar` / dialog icon button.
     HeaderIcon,
     /// Top-level mode switcher (`min_h: 48pt`) with the icon stacked above a bold label.
     Switcher,
@@ -115,7 +115,7 @@ impl TactileButton {
         }
     }
 
-    /// Creates a `40×32pt` HeaderBar / dialog icon button (`BOXXY_THEME_API.md` §5.4).
+    /// Creates a `40×32pt` `HeaderBar` / dialog icon button (`BOXXY_THEME_API.md` §5.4).
     #[must_use]
     pub fn header_icon(
         key: impl Into<String>,
@@ -733,7 +733,7 @@ impl ColorDot {
             el().key(format!("{}-ring", self.key))
                 .size(self.size + 6.0, self.size + 6.0)
                 .center()
-                .radius((self.size + 6.0) * 0.5)
+                .radius(f32::midpoint(self.size, 6.0))
                 .border(2.0, tok.accent)
                 .child(dot)
         } else {

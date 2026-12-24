@@ -49,6 +49,7 @@ impl Harness {
 fn space_types_in_the_shell_after_the_overview_and_never_leaves_it() {
     let _serial = serial();
     let mut h = Harness::new("overview-space");
+    #[allow(clippy::type_complexity)]
     let ways_out: [(&str, fn(&mut Harness)); 4] = [
         ("Escape", |h| h.key(Key::Escape, PLAIN)),
         ("the close button", |h| h.press("ov-close")),

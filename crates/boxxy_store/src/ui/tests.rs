@@ -559,10 +559,10 @@ fn skill_jobs_start_once_ask_before_edits_go_and_outlive_the_dialog() {
 #[test]
 fn themes_tab_unified_toolbar_quad_rows_popover_preview_and_14_inspectable_swatches() {
     let mut state = demo_store_state(StoreTab::Themes);
-    if let Some(first) = state.themes.items.first_mut() {
-        if first.tags.is_empty() {
-            first.tags = vec!["dark".to_string(), "slate".to_string()];
-        }
+    if let Some(first) = state.themes.items.first_mut()
+        && first.tags.is_empty()
+    {
+        first.tags = vec!["dark".to_string(), "slate".to_string()];
     }
     let slug = state.themes.items[0].slug.clone();
 

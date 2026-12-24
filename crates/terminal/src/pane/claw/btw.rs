@@ -142,7 +142,7 @@ impl PaneState {
         let was_open = self.is_btw_open();
         let pending = self.overlay_mut().btw.reset_session();
         self.focus_composer_after_btw(was_open);
-        pending.map(|id| self.cancel_btw(id)).unwrap_or_default()
+        pending.map_or_default(|id| self.cancel_btw(id))
     }
 
     /// Ends a side question that will get no answer. It can be retried.

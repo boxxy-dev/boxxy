@@ -44,7 +44,7 @@ impl std::fmt::Debug for SearchViewportCache {
             .field("literal", &self.literal)
             .field("case_insensitive", &self.case_insensitive)
             .field("match_count", &self.matches.len())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

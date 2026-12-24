@@ -260,6 +260,7 @@ pub struct SidebarPortraitFrame;
 
 impl SidebarPortraitFrame {
     #[must_use]
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(key: impl Into<String>, fallback_title: impl Into<String>) -> PortraitBanner {
         PortraitBanner::new(key, fallback_title)
             .size(SIDEBAR_PORTRAIT_SIZE.0, SIDEBAR_PORTRAIT_SIZE.1)

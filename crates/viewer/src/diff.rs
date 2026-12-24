@@ -296,8 +296,7 @@ fn split_path_display(path: &str) -> (String, String) {
         .parent()
         .and_then(|d| d.to_str())
         .filter(|d| !d.is_empty())
-        .map(|d| format!("{d}/"))
-        .unwrap_or_default();
+        .map_or_default(|d| format!("{d}/"));
     (dir, filename)
 }
 

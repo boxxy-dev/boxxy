@@ -56,7 +56,7 @@ struct RegistryInner {
     claims: HashMap<String /* holder_id */, OwnedClaim>,
     migrations: HashMap<String /* old_id */, String /* new_id */>,
     revision: u64,
-    /// Reverse index (owner_bus_name → holder_ids) — built and maintained
+    /// Reverse index (`owner_bus_name` → `holder_ids`) — built and maintained
     /// alongside `claims`. Used by `release_owner` to avoid scanning.
     by_owner: HashMap<String, HashSet<String>>,
 }
@@ -299,8 +299,7 @@ impl CharacterRegistry {
         let effective_id = inner
             .migrations
             .get(session_character_id)
-            .map(String::as_str)
-            .unwrap_or(session_character_id);
+            .map_or(session_character_id, String::as_str);
 
         let fallback_names = [session_display_name, session_agent_name.unwrap_or_default()];
         let resolved = boxxy_claw_protocol::characters::resolve_character(
@@ -325,23 +324,23 @@ impl CharacterRegistry {
                     .iter()
                     .find(|c| c.config.id == existing.character_id)
             {
-                target_id = existing_info.config.id.clone();
-                target_display = existing_info.config.display_name.clone();
+                target_id.clone_from(&existing_info.config.id);
+                target_display.clone_from(&existing_info.config.display_name);
             } else if let Some(free_info) = inner.catalog.iter().find(|info| {
                 !inner
                     .claims
                     .iter()
                     .any(|(other_id, c)| other_id != holder_id && c.character_id == info.config.id)
             }) {
-                target_id = free_info.config.id.clone();
-                target_display = free_info.config.display_name.clone();
+                target_id.clone_from(&free_info.config.id);
+                target_display.clone_from(&free_info.config.display_name);
             }
         }
 
         let mut claim_changed = false;
         if let Some(claim) = inner.claims.get_mut(holder_id) {
             if claim.character_id != target_id {
-                claim.character_id = target_id.clone();
+                claim.character_id.clone_from(&target_id);
                 claim_changed = true;
             }
             if let Some(new_sid) = resumed_session_id.filter(|s| !s.is_empty())
@@ -401,8 +400,7 @@ impl CharacterRegistry {
                         .catalog
                         .iter()
                         .find(|c| c.config.id == character_id)
-                        .map(|c| c.config.display_name.clone())
-                        .unwrap_or_else(|| "Unknown".to_string());
+                        .map_or_else(|| "Unknown".to_string(), |c| c.config.display_name.clone());
 
                     return Err(ClaimError::AlreadyTaken {
                         holder_id: other_holder_id.clone(),
@@ -543,7 +541,7 @@ impl CharacterRegistry {
         // Reattaching into a terminal pane always promotes the holder kind to `Pane`
         // (including live `HolderKind::Companion` quick-chat sessions handed off to Boxxy).
         claim.holder_kind = HolderKind::Pane;
-        claim.owner_bus_name = new_owner_bus_name.clone();
+        claim.owner_bus_name.clone_from(&new_owner_bus_name);
         let session_id = claim.session_id.clone();
         let holder_kind = claim.holder_kind;
         let character_id = claim.character_id.clone();
@@ -810,8 +808,7 @@ impl CharacterRegistry {
             .catalog
             .iter()
             .find(|c| c.config.id == claim.character_id)
-            .map(|c| c.config.display_name.clone())
-            .unwrap_or_else(|| "Unknown".to_string());
+            .map_or_else(|| "Unknown".to_string(), |c| c.config.display_name.clone());
 
         Some(PeerInfo {
             holder_id: holder_id.clone(),
@@ -898,13 +895,13 @@ mod tests {
         assert_eq!(target.config.id, "id-3");
 
         // Removing last character (c3) wraps around to first character (c1)
-        let after_remove_c3 = vec![c1.clone(), c2.clone()];
+        let after_remove_c3 = vec![c1, c2.clone()];
         let target_last =
             find_replacement_character(&old_catalog, &after_remove_c3, "id-3").unwrap();
         assert_eq!(target_last.config.id, "id-1");
 
         // Removing first character (c1) transfers to next character (c2)
-        let after_remove_c1 = vec![c2.clone(), c3.clone()];
+        let after_remove_c1 = vec![c2, c3];
         let target_first =
             find_replacement_character(&old_catalog, &after_remove_c1, "id-1").unwrap();
         assert_eq!(target_first.config.id, "id-2");

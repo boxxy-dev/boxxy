@@ -143,7 +143,10 @@ async fn run_btw_query(params: BtwQueryParams) {
     let mut prompt_body = String::with_capacity(trimmed_question.len() + 384);
     prompt_body.push_str(BTW_INSTRUCTIONS);
     let active_model_hint = if is_incognito {
-        settings.claw_model.as_ref().map(|m| m.display_model_name())
+        settings
+            .claw_model
+            .as_ref()
+            .map(boxxy_models::ModelProvider::display_model_name)
     } else {
         settings
             .resolve_character_model(&character_id)

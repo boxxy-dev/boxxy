@@ -382,16 +382,13 @@ impl PaneState {
         let ClawSession::Claiming { pending, .. } = std::mem::take(session) else {
             return;
         };
-        match session_id {
-            Some(id) => {
-                self.link_session(attempt, id, None, outbox, pending);
-                self.reveal_claw_drawer();
-                self.sync_claw_badge();
-            }
-            None => {
-                self.lose_btw("The conversation did not come back with its shell.");
-                self.return_to(None);
-            }
+        if let Some(id) = session_id {
+            self.link_session(attempt, id, None, outbox, pending);
+            self.reveal_claw_drawer();
+            self.sync_claw_badge();
+        } else {
+            self.lose_btw("The conversation did not come back with its shell.");
+            self.return_to(None);
         }
     }
 

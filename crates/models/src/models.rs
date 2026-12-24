@@ -322,9 +322,7 @@ pub fn resolve_any_catalog_spec(slug: &str) -> Option<&'static ModelSpec> {
 /// Returns available [`ThinkingLevel`]s for an arbitrary model slug by consulting [`Catalog::builtin`].
 #[must_use]
 pub fn catalog_thinking_levels_for_any_slug(slug: &str) -> Vec<ThinkingLevel> {
-    resolve_any_catalog_spec(slug)
-        .map(thinking_levels_from_spec)
-        .unwrap_or_default()
+    resolve_any_catalog_spec(slug).map_or_default(thinking_levels_from_spec)
 }
 
 /// Returns the recommended default [`ThinkingLevel`] for `(vendor, model_id)` from [`Catalog::builtin`].
@@ -363,9 +361,7 @@ pub fn catalog_uses_budget_thinking(vendor: &str, model_id: &str) -> bool {
 
 /// Resolves the human-readable display name for `(vendor, model_id)` from [`Catalog::builtin`].
 pub fn catalog_display_name<'a>(vendor: &str, model_id: &'a str) -> &'a str {
-    catalog_get_spec(vendor, model_id)
-        .map(|spec| spec.display_name.as_str())
-        .unwrap_or(model_id)
+    catalog_get_spec(vendor, model_id).map_or(model_id, |spec| spec.display_name.as_str())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,13 +376,13 @@ impl GeminiModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<GeminiModel> {
-        let models: Vec<GeminiModel> = catalog_models_for_vendor("gcp.gemini")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("gcp.gemini")
             .into_iter()
-            .map(|spec| GeminiModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![GeminiModel::new("gemini-3.8-flash")]
+            vec![Self::new("gemini-3.8-flash")]
         } else {
             models
         }
@@ -438,12 +434,12 @@ pub enum ThinkingLevel {
 impl fmt::Display for ThinkingLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ThinkingLevel::None => write!(f, "None"),
-            ThinkingLevel::Minimal => write!(f, "Minimal"),
-            ThinkingLevel::Low => write!(f, "Low"),
-            ThinkingLevel::Medium => write!(f, "Medium"),
-            ThinkingLevel::High => write!(f, "High"),
-            ThinkingLevel::XHigh => write!(f, "Extreme High"),
+            Self::None => write!(f, "None"),
+            Self::Minimal => write!(f, "Minimal"),
+            Self::Low => write!(f, "Low"),
+            Self::Medium => write!(f, "Medium"),
+            Self::High => write!(f, "High"),
+            Self::XHigh => write!(f, "Extreme High"),
         }
     }
 }
@@ -451,32 +447,32 @@ impl fmt::Display for ThinkingLevel {
 impl ThinkingLevel {
     pub fn api_name(&self) -> &'static str {
         match self {
-            ThinkingLevel::None => "none",
-            ThinkingLevel::Minimal => "minimal",
-            ThinkingLevel::Low => "low",
-            ThinkingLevel::Medium => "medium",
-            ThinkingLevel::High => "high",
-            ThinkingLevel::XHigh => "xhigh",
+            Self::None => "none",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
         }
     }
 
     #[must_use]
     pub const fn short_label(self) -> &'static str {
         match self {
-            ThinkingLevel::None => "Off",
-            ThinkingLevel::Minimal => "Minimal",
-            ThinkingLevel::Low => "Low",
-            ThinkingLevel::Medium => "Medium",
-            ThinkingLevel::High => "High",
-            ThinkingLevel::XHigh => "Max",
+            Self::None => "Off",
+            Self::Minimal => "Minimal",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::XHigh => "Max",
         }
     }
 
     pub fn anthropic_budget_tokens(&self) -> u32 {
         match self {
-            ThinkingLevel::Low => 2_000,
-            ThinkingLevel::Medium => 8_000,
-            ThinkingLevel::High => 32_000,
+            Self::Low => 2_000,
+            Self::Medium => 8_000,
+            Self::High => 32_000,
             _ => 2_000,
         }
     }
@@ -534,13 +530,13 @@ impl AnthropicModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<AnthropicModel> {
-        let models: Vec<AnthropicModel> = catalog_models_for_vendor("anthropic")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("anthropic")
             .into_iter()
-            .map(|spec| AnthropicModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![AnthropicModel::new("claude-sonnet-5-5")]
+            vec![Self::new("claude-sonnet-5-5")]
         } else {
             models
         }
@@ -590,13 +586,13 @@ impl OpenAiModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<OpenAiModel> {
-        let models: Vec<OpenAiModel> = catalog_models_for_vendor("openai")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("openai")
             .into_iter()
-            .map(|spec| OpenAiModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![OpenAiModel::new("gpt-6.1-sol")]
+            vec![Self::new("gpt-6.1-sol")]
         } else {
             models
         }
@@ -654,7 +650,7 @@ fn is_selectable_chatgpt_slug(slug: &str) -> bool {
     true
 }
 
-/// Updates (or clears when `None`) the live ChatGPT subscription model list discovered via
+/// Updates (or clears when `None`) the live `ChatGPT` subscription model list discovered via
 /// [`rig::client::chatgpt_models::account_models`].
 ///
 /// When empty or `None`, [`ChatGptModel::all`] falls back to [`Catalog::builtin`]'s `"chatgpt"` vendor.
@@ -685,21 +681,21 @@ impl ChatGptModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<ChatGptModel> {
+    pub fn all() -> Vec<Self> {
         if let Some(ref account_slugs) = **CHATGPT_ACCOUNT_MODELS_CACHE.load()
             && !account_slugs.is_empty()
         {
             return account_slugs
                 .iter()
-                .map(|slug| ChatGptModel(slug.clone()))
+                .map(|slug| Self(slug.clone()))
                 .collect();
         }
-        let models: Vec<ChatGptModel> = catalog_models_for_vendor("chatgpt")
+        let models: Vec<Self> = catalog_models_for_vendor("chatgpt")
             .into_iter()
-            .map(|spec| ChatGptModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![ChatGptModel::new(rig::providers::chatgpt::DEFAULT_MODEL)]
+            vec![Self::new(rig::providers::chatgpt::DEFAULT_MODEL)]
         } else {
             models
         }
@@ -825,21 +821,21 @@ impl CopilotModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<CopilotModel> {
+    pub fn all() -> Vec<Self> {
         if let Some(ref account_slugs) = **COPILOT_ACCOUNT_MODELS_CACHE.load()
             && !account_slugs.is_empty()
         {
             return account_slugs
                 .iter()
-                .map(|slug| CopilotModel(slug.clone()))
+                .map(|slug| Self(slug.clone()))
                 .collect();
         }
-        let models: Vec<CopilotModel> = catalog_models_for_vendor("copilot")
+        let models: Vec<Self> = catalog_models_for_vendor("copilot")
             .into_iter()
-            .map(|spec| CopilotModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![CopilotModel::new(DEFAULT_COPILOT_MODEL)]
+            vec![Self::new(DEFAULT_COPILOT_MODEL)]
         } else {
             models
         }
@@ -917,13 +913,13 @@ impl DeepSeekModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<DeepSeekModel> {
-        let models: Vec<DeepSeekModel> = catalog_models_for_vendor("deepseek")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("deepseek")
             .into_iter()
-            .map(|spec| DeepSeekModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![DeepSeekModel::new("deepseek-flash")]
+            vec![Self::new("deepseek-flash")]
         } else {
             models
         }
@@ -969,13 +965,13 @@ impl MoonshotModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<MoonshotModel> {
-        let models: Vec<MoonshotModel> = catalog_models_for_vendor("moonshot")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("moonshot")
             .into_iter()
-            .map(|spec| MoonshotModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![MoonshotModel::new("kimi-k3")]
+            vec![Self::new("kimi-k3")]
         } else {
             models
         }
@@ -1020,13 +1016,13 @@ impl XaiModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<XaiModel> {
-        let models: Vec<XaiModel> = catalog_models_for_vendor("xai")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("xai")
             .into_iter()
-            .map(|spec| XaiModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![XaiModel::new("grok-4.7")]
+            vec![Self::new("grok-4.7")]
         } else {
             models
         }
@@ -1071,13 +1067,13 @@ impl ZaiModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<ZaiModel> {
-        let models: Vec<ZaiModel> = catalog_models_for_vendor("zai")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("zai")
             .into_iter()
-            .map(|spec| ZaiModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![ZaiModel::new("glm-5.3")]
+            vec![Self::new("glm-5.3")]
         } else {
             models
         }
@@ -1122,13 +1118,13 @@ impl MistralModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<MistralModel> {
-        let models: Vec<MistralModel> = catalog_models_for_vendor("mistral")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("mistral")
             .into_iter()
-            .map(|spec| MistralModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![MistralModel::new("mistral-large-latest")]
+            vec![Self::new("mistral-large-latest")]
         } else {
             models
         }
@@ -1173,13 +1169,13 @@ impl MiniMaxModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<MiniMaxModel> {
-        let models: Vec<MiniMaxModel> = catalog_models_for_vendor("minimax")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("minimax")
             .into_iter()
-            .map(|spec| MiniMaxModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![MiniMaxModel::new("MiniMax-M3")]
+            vec![Self::new("MiniMax-M3")]
         } else {
             models
         }
@@ -1224,13 +1220,13 @@ impl GroqModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<GroqModel> {
-        let models: Vec<GroqModel> = catalog_models_for_vendor("groq")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("groq")
             .into_iter()
-            .map(|spec| GroqModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![GroqModel::new("openai/gpt-oss-120b")]
+            vec![Self::new("openai/gpt-oss-120b")]
         } else {
             models
         }
@@ -1275,13 +1271,13 @@ impl OpenCodeZenModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<OpenCodeZenModel> {
-        let models: Vec<OpenCodeZenModel> = catalog_models_for_vendor("opencode")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("opencode")
             .into_iter()
-            .map(|spec| OpenCodeZenModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![OpenCodeZenModel::new("claude-sonnet-5-5")]
+            vec![Self::new("claude-sonnet-5-5")]
         } else {
             models
         }
@@ -1326,13 +1322,13 @@ impl OpenCodeGoModel {
         Self(id.into())
     }
 
-    pub fn all() -> Vec<OpenCodeGoModel> {
-        let models: Vec<OpenCodeGoModel> = catalog_models_for_vendor("opencode-go")
+    pub fn all() -> Vec<Self> {
+        let models: Vec<Self> = catalog_models_for_vendor("opencode-go")
             .into_iter()
-            .map(|spec| OpenCodeGoModel(spec.id.clone()))
+            .map(|spec| Self(spec.id.clone()))
             .collect();
         if models.is_empty() {
-            vec![OpenCodeGoModel::new("glm-5.3")]
+            vec![Self::new("glm-5.3")]
         } else {
             models
         }
@@ -1377,10 +1373,10 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum OpenAiApiRoute {
-    /// Standard `/chat/completions` route (used by LiteLLM, vLLM, llama.cpp, OpenCode Go chat models).
+    /// Standard `/chat/completions` route (used by `LiteLLM`, vLLM, llama.cpp, `OpenCode` Go chat models).
     #[default]
     ChatCompletions,
-    /// OpenAI `/responses` route (used by OpenCode Zen/Go for GPT & Grok models).
+    /// `OpenAI` `/responses` route (used by `OpenCode` Zen/Go for GPT & Grok models).
     Responses,
 }
 
@@ -1528,7 +1524,7 @@ impl CustomModelConfig {
     }
 }
 
-/// Configuration for a custom OpenAI-compatible provider endpoint (e.g. OpenCode Go, OpenCode Zen, LiteLLM, vLLM, llama.cpp).
+/// Configuration for a custom OpenAI-compatible provider endpoint (e.g. `OpenCode` Go, `OpenCode` Zen, `LiteLLM`, vLLM, llama.cpp).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenAiCompatibleEndpoint {
     /// Unique provider name displayed in dropdowns and settings (e.g. `"OpenCode Go"`, `"OpenCode Zen"`, `"Local vLLM"`).
@@ -1541,7 +1537,7 @@ pub struct OpenAiCompatibleEndpoint {
     /// Whether this endpoint requires an API key (`true` for cloud gateways, `false` for local unauthenticated servers).
     #[serde(default = "default_true")]
     pub requires_api_key: bool,
-    /// When `true` (e.g. local server or flat-rate subscription like OpenCode Go), token cost is `$0.00` unless overridden on the model.
+    /// When `true` (e.g. local server or flat-rate subscription like `OpenCode` Go), token cost is `$0.00` unless overridden on the model.
     #[serde(default)]
     pub zero_cost: bool,
     /// Configured models for this endpoint.
@@ -1557,7 +1553,7 @@ pub struct OpenAiCompatibleEndpoint {
 }
 
 impl OpenAiCompatibleEndpoint {
-    /// Preset for **OpenCode Go** (`https://opencode.ai/zen/go/v1`, subscription-based).
+    /// Preset for **`OpenCode` Go** (`https://opencode.ai/zen/go/v1`, subscription-based).
     #[must_use]
     pub fn preset_opencode_go() -> Self {
         let base_url = "https://opencode.ai/zen/go/v1".to_string();
@@ -1593,7 +1589,7 @@ impl OpenAiCompatibleEndpoint {
         }
     }
 
-    /// Preset for **OpenCode Zen** (`https://opencode.ai/zen/v1`, pay-as-you-go).
+    /// Preset for **`OpenCode` Zen** (`https://opencode.ai/zen/v1`, pay-as-you-go).
     #[must_use]
     pub fn preset_opencode_zen() -> Self {
         let base_url = "https://opencode.ai/zen/v1".to_string();
@@ -1634,7 +1630,7 @@ impl OpenAiCompatibleEndpoint {
         }
     }
 
-    /// Preset for **LiteLLM Proxy** (`http://localhost:4000/v1`).
+    /// Preset for **`LiteLLM` Proxy** (`http://localhost:4000/v1`).
     #[must_use]
     pub fn preset_litellm() -> Self {
         Self {
@@ -1763,7 +1759,7 @@ pub async fn fetch_openai_compatible_models(
     }
 }
 
-/// Configuration for an OpenRouter model, including optional thinking effort and
+/// Configuration for an `OpenRouter` model, including optional thinking effort and
 /// upstream provider routing (`provider.only` / `provider.order`).
 ///
 /// Deserializes transparently from both legacy plain model strings (`"anthropic/claude-sonnet-4"`)
@@ -1807,7 +1803,7 @@ impl OpenRouterConfig {
         self
     }
 
-    /// Parses comma-separated OpenRouter upstream provider slugs, preserving order and
+    /// Parses comma-separated `OpenRouter` upstream provider slugs, preserving order and
     /// removing empty or duplicate entries.
     #[must_use]
     pub fn parse_routing_slugs(raw: &str) -> Vec<String> {
@@ -1837,11 +1833,10 @@ impl OpenRouterConfig {
     pub fn parsed_providers(&self) -> Vec<String> {
         self.provider_routing
             .as_deref()
-            .map(Self::parse_routing_slugs)
-            .unwrap_or_default()
+            .map_or_default(Self::parse_routing_slugs)
     }
 
-    /// Returns the Thinking Level dropdown labels for OpenRouter (`"Default"` at index 0).
+    /// Returns the Thinking Level dropdown labels for `OpenRouter` (`"Default"` at index 0).
     #[must_use]
     pub fn thinking_dropdown_labels() -> Vec<String> {
         Self::THINKING_OPTIONS
@@ -1975,25 +1970,25 @@ pub enum ModelProvider {
 impl ModelProvider {
     pub fn provider_name(&self) -> &str {
         match self {
-            ModelProvider::ChatGpt(_, _) => "ChatGPT",
-            ModelProvider::Copilot(_, _) => "GitHub Copilot",
-            ModelProvider::Gemini(_, _) => "Gemini",
-            ModelProvider::Ollama(_) => "Ollama",
-            ModelProvider::LlamaCpp(_) => "llama.cpp",
-            ModelProvider::Anthropic(_, _) => "Anthropic",
-            ModelProvider::OpenAi(_, _) => "OpenAI",
-            ModelProvider::OpenRouter(_) => "OpenRouter",
-            ModelProvider::DeepSeek(_) => "DeepSeek",
-            ModelProvider::Moonshot(_, _) => "Moonshot",
-            ModelProvider::Xai(_, _) => "xAI",
-            ModelProvider::Zai(_, _) => "Z.ai",
-            ModelProvider::ZaiCoding(_, _) => "Z.ai Coding Plan",
-            ModelProvider::Mistral(_, _) => "Mistral",
-            ModelProvider::MiniMax(_, _) => "MiniMax",
-            ModelProvider::Groq(_, _) => "Groq",
-            ModelProvider::OpenCodeZen(_, _) => "OpenCode Zen",
-            ModelProvider::OpenCodeGo(_, _) => "OpenCode Go",
-            ModelProvider::OpenAiCompatible { provider_name, .. } => provider_name.as_str(),
+            Self::ChatGpt(_, _) => "ChatGPT",
+            Self::Copilot(_, _) => "GitHub Copilot",
+            Self::Gemini(_, _) => "Gemini",
+            Self::Ollama(_) => "Ollama",
+            Self::LlamaCpp(_) => "llama.cpp",
+            Self::Anthropic(_, _) => "Anthropic",
+            Self::OpenAi(_, _) => "OpenAI",
+            Self::OpenRouter(_) => "OpenRouter",
+            Self::DeepSeek(_) => "DeepSeek",
+            Self::Moonshot(_, _) => "Moonshot",
+            Self::Xai(_, _) => "xAI",
+            Self::Zai(_, _) => "Z.ai",
+            Self::ZaiCoding(_, _) => "Z.ai Coding Plan",
+            Self::Mistral(_, _) => "Mistral",
+            Self::MiniMax(_, _) => "MiniMax",
+            Self::Groq(_, _) => "Groq",
+            Self::OpenCodeZen(_, _) => "OpenCode Zen",
+            Self::OpenCodeGo(_, _) => "OpenCode Go",
+            Self::OpenAiCompatible { provider_name, .. } => provider_name.as_str(),
         }
     }
 
@@ -2012,71 +2007,71 @@ impl ModelProvider {
     #[must_use]
     pub fn telemetry_provider_name(&self) -> &'static str {
         match self {
-            ModelProvider::ChatGpt(_, _) => "ChatGPT",
-            ModelProvider::Copilot(_, _) => "GitHub Copilot",
-            ModelProvider::Gemini(_, _) => "Gemini",
-            ModelProvider::Ollama(_) => "Ollama",
-            ModelProvider::LlamaCpp(_) => "llama.cpp",
-            ModelProvider::Anthropic(_, _) => "Anthropic",
-            ModelProvider::OpenAi(_, _) => "OpenAI",
-            ModelProvider::OpenRouter(_) => "OpenRouter",
-            ModelProvider::DeepSeek(_) => "DeepSeek",
-            ModelProvider::Moonshot(_, _) => "Moonshot",
-            ModelProvider::Xai(_, _) => "xAI",
-            ModelProvider::Zai(_, _) => "Z.ai",
-            ModelProvider::ZaiCoding(_, _) => "Z.ai Coding Plan",
-            ModelProvider::Mistral(_, _) => "Mistral",
-            ModelProvider::MiniMax(_, _) => "MiniMax",
-            ModelProvider::Groq(_, _) => "Groq",
-            ModelProvider::OpenCodeZen(_, _) => "OpenCode Zen",
-            ModelProvider::OpenCodeGo(_, _) => "OpenCode Go",
-            ModelProvider::OpenAiCompatible { .. } => "Custom Endpoints",
+            Self::ChatGpt(_, _) => "ChatGPT",
+            Self::Copilot(_, _) => "GitHub Copilot",
+            Self::Gemini(_, _) => "Gemini",
+            Self::Ollama(_) => "Ollama",
+            Self::LlamaCpp(_) => "llama.cpp",
+            Self::Anthropic(_, _) => "Anthropic",
+            Self::OpenAi(_, _) => "OpenAI",
+            Self::OpenRouter(_) => "OpenRouter",
+            Self::DeepSeek(_) => "DeepSeek",
+            Self::Moonshot(_, _) => "Moonshot",
+            Self::Xai(_, _) => "xAI",
+            Self::Zai(_, _) => "Z.ai",
+            Self::ZaiCoding(_, _) => "Z.ai Coding Plan",
+            Self::Mistral(_, _) => "Mistral",
+            Self::MiniMax(_, _) => "MiniMax",
+            Self::Groq(_, _) => "Groq",
+            Self::OpenCodeZen(_, _) => "OpenCode Zen",
+            Self::OpenCodeGo(_, _) => "OpenCode Go",
+            Self::OpenAiCompatible { .. } => "Custom Endpoints",
         }
     }
 
     pub fn api_model_name(&self) -> &str {
         match self {
-            ModelProvider::ChatGpt(model, _) => model.api_name(),
-            ModelProvider::Copilot(model, _) => model.api_name(),
-            ModelProvider::Gemini(model, _) => model.api_name(),
-            ModelProvider::Ollama(model) | ModelProvider::LlamaCpp(model) => model.as_str(),
-            ModelProvider::Anthropic(model, _) => model.api_name(),
-            ModelProvider::OpenAi(model, _) => model.api_name(),
-            ModelProvider::OpenRouter(cfg) => cfg.model.as_str(),
-            ModelProvider::DeepSeek(model) => model.api_name(),
-            ModelProvider::Moonshot(model, _) => model.api_name(),
-            ModelProvider::Xai(model, _) => model.api_name(),
-            ModelProvider::Zai(model, _) | ModelProvider::ZaiCoding(model, _) => model.api_name(),
-            ModelProvider::Mistral(model, _) => model.api_name(),
-            ModelProvider::MiniMax(model, _) => model.api_name(),
-            ModelProvider::Groq(model, _) => model.api_name(),
-            ModelProvider::OpenCodeZen(model, _) => model.api_name(),
-            ModelProvider::OpenCodeGo(model, _) => model.api_name(),
-            ModelProvider::OpenAiCompatible { model_id, .. } => model_id.as_str(),
+            Self::ChatGpt(model, _) => model.api_name(),
+            Self::Copilot(model, _) => model.api_name(),
+            Self::Gemini(model, _) => model.api_name(),
+            Self::Ollama(model) | Self::LlamaCpp(model) => model.as_str(),
+            Self::Anthropic(model, _) => model.api_name(),
+            Self::OpenAi(model, _) => model.api_name(),
+            Self::OpenRouter(cfg) => cfg.model.as_str(),
+            Self::DeepSeek(model) => model.api_name(),
+            Self::Moonshot(model, _) => model.api_name(),
+            Self::Xai(model, _) => model.api_name(),
+            Self::Zai(model, _) | Self::ZaiCoding(model, _) => model.api_name(),
+            Self::Mistral(model, _) => model.api_name(),
+            Self::MiniMax(model, _) => model.api_name(),
+            Self::Groq(model, _) => model.api_name(),
+            Self::OpenCodeZen(model, _) => model.api_name(),
+            Self::OpenCodeGo(model, _) => model.api_name(),
+            Self::OpenAiCompatible { model_id, .. } => model_id.as_str(),
         }
     }
 
     pub fn format_label(&self) -> String {
         match self {
-            ModelProvider::ChatGpt(model, _) => format!("ChatGPT/{model}"),
-            ModelProvider::Copilot(model, _) => format!("GitHub Copilot/{model}"),
-            ModelProvider::Gemini(model, _) => format!("Google/{}", model),
-            ModelProvider::Ollama(model) => format!("Ollama/{}", model),
-            ModelProvider::LlamaCpp(model) => format!("llama.cpp/{model}"),
-            ModelProvider::Anthropic(model, _) => format!("Anthropic/{}", model),
-            ModelProvider::OpenAi(model, _) => format!("OpenAI/{}", model),
-            ModelProvider::OpenRouter(cfg) => format!("OpenRouter/{}", cfg.model),
-            ModelProvider::DeepSeek(model) => format!("DeepSeek/{}", model),
-            ModelProvider::Moonshot(model, _) => format!("Moonshot/{}", model),
-            ModelProvider::Xai(model, _) => format!("xAI/{}", model),
-            ModelProvider::Zai(model, _) => format!("Z.ai/{}", model),
-            ModelProvider::ZaiCoding(model, _) => format!("Z.ai Coding Plan/{model}"),
-            ModelProvider::Mistral(model, _) => format!("Mistral/{}", model),
-            ModelProvider::MiniMax(model, _) => format!("MiniMax/{}", model),
-            ModelProvider::Groq(model, _) => format!("Groq/{}", model),
-            ModelProvider::OpenCodeZen(model, _) => format!("OpenCode Zen/{}", model),
-            ModelProvider::OpenCodeGo(model, _) => format!("OpenCode Go/{}", model),
-            ModelProvider::OpenAiCompatible {
+            Self::ChatGpt(model, _) => format!("ChatGPT/{model}"),
+            Self::Copilot(model, _) => format!("GitHub Copilot/{model}"),
+            Self::Gemini(model, _) => format!("Google/{model}"),
+            Self::Ollama(model) => format!("Ollama/{model}"),
+            Self::LlamaCpp(model) => format!("llama.cpp/{model}"),
+            Self::Anthropic(model, _) => format!("Anthropic/{model}"),
+            Self::OpenAi(model, _) => format!("OpenAI/{model}"),
+            Self::OpenRouter(cfg) => format!("OpenRouter/{}", cfg.model),
+            Self::DeepSeek(model) => format!("DeepSeek/{model}"),
+            Self::Moonshot(model, _) => format!("Moonshot/{model}"),
+            Self::Xai(model, _) => format!("xAI/{model}"),
+            Self::Zai(model, _) => format!("Z.ai/{model}"),
+            Self::ZaiCoding(model, _) => format!("Z.ai Coding Plan/{model}"),
+            Self::Mistral(model, _) => format!("Mistral/{model}"),
+            Self::MiniMax(model, _) => format!("MiniMax/{model}"),
+            Self::Groq(model, _) => format!("Groq/{model}"),
+            Self::OpenCodeZen(model, _) => format!("OpenCode Zen/{model}"),
+            Self::OpenCodeGo(model, _) => format!("OpenCode Go/{model}"),
+            Self::OpenAiCompatible {
                 provider_name,
                 model_id,
                 ..
@@ -2089,23 +2084,23 @@ impl ModelProvider {
     #[must_use]
     pub fn display_model_name(&self) -> String {
         match self {
-            ModelProvider::ChatGpt(model, _) => model.to_string(),
-            ModelProvider::Copilot(model, _) => model.to_string(),
-            ModelProvider::Gemini(model, _) => model.to_string(),
-            ModelProvider::Ollama(model) | ModelProvider::LlamaCpp(model) => model.clone(),
-            ModelProvider::OpenRouter(cfg) => cfg.model.clone(),
-            ModelProvider::Anthropic(model, _) => model.to_string(),
-            ModelProvider::OpenAi(model, _) => model.to_string(),
-            ModelProvider::DeepSeek(model) => model.to_string(),
-            ModelProvider::Moonshot(model, _) => model.to_string(),
-            ModelProvider::Xai(model, _) => model.to_string(),
-            ModelProvider::Zai(model, _) | ModelProvider::ZaiCoding(model, _) => model.to_string(),
-            ModelProvider::Mistral(model, _) => model.to_string(),
-            ModelProvider::MiniMax(model, _) => model.to_string(),
-            ModelProvider::Groq(model, _) => model.to_string(),
-            ModelProvider::OpenCodeZen(model, _) => model.to_string(),
-            ModelProvider::OpenCodeGo(model, _) => model.to_string(),
-            ModelProvider::OpenAiCompatible { model_id, .. } => model_id.clone(),
+            Self::ChatGpt(model, _) => model.to_string(),
+            Self::Copilot(model, _) => model.to_string(),
+            Self::Gemini(model, _) => model.to_string(),
+            Self::Ollama(model) | Self::LlamaCpp(model) => model.clone(),
+            Self::OpenRouter(cfg) => cfg.model.clone(),
+            Self::Anthropic(model, _) => model.to_string(),
+            Self::OpenAi(model, _) => model.to_string(),
+            Self::DeepSeek(model) => model.to_string(),
+            Self::Moonshot(model, _) => model.to_string(),
+            Self::Xai(model, _) => model.to_string(),
+            Self::Zai(model, _) | Self::ZaiCoding(model, _) => model.to_string(),
+            Self::Mistral(model, _) => model.to_string(),
+            Self::MiniMax(model, _) => model.to_string(),
+            Self::Groq(model, _) => model.to_string(),
+            Self::OpenCodeZen(model, _) => model.to_string(),
+            Self::OpenCodeGo(model, _) => model.to_string(),
+            Self::OpenAiCompatible { model_id, .. } => model_id.clone(),
         }
     }
 
@@ -2114,51 +2109,48 @@ impl ModelProvider {
     #[must_use]
     pub fn effective_thinking_level(&self) -> Option<ThinkingLevel> {
         match self {
-            ModelProvider::ChatGpt(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Copilot(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Gemini(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Anthropic(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::OpenAi(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Moonshot(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Xai(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Zai(model, t) | ModelProvider::ZaiCoding(model, t) => {
+            Self::ChatGpt(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Copilot(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Gemini(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Anthropic(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::OpenAi(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Moonshot(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Xai(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Zai(model, t) | Self::ZaiCoding(model, t) => {
                 (*t).or_else(|| model.default_thinking_level())
             }
-            ModelProvider::Mistral(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::MiniMax(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::Groq(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::OpenCodeZen(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::OpenCodeGo(model, t) => (*t).or_else(|| model.default_thinking_level()),
-            ModelProvider::DeepSeek(model) => model.default_thinking_level(),
-            ModelProvider::OpenRouter(cfg) => cfg.thinking,
-            ModelProvider::OpenAiCompatible { thinking, .. } => *thinking,
-            ModelProvider::Ollama(_) | ModelProvider::LlamaCpp(_) => None,
+            Self::Mistral(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::MiniMax(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::Groq(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::OpenCodeZen(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::OpenCodeGo(model, t) => (*t).or_else(|| model.default_thinking_level()),
+            Self::DeepSeek(model) => model.default_thinking_level(),
+            Self::OpenRouter(cfg) => cfg.thinking,
+            Self::OpenAiCompatible { thinking, .. } => *thinking,
+            Self::Ollama(_) | Self::LlamaCpp(_) => None,
         }
     }
 
     /// Returns `true` if this provider supports built-in server-side web search
-    /// (Gemini Google Search grounding, OpenAI / ChatGPT Responses `web_search`, Anthropic `web_search_20250305`).
+    /// (Gemini Google Search grounding, `OpenAI` / `ChatGPT` Responses `web_search`, Anthropic `web_search_20250305`).
     pub fn supports_native_search(&self) -> bool {
         matches!(
             self,
-            ModelProvider::ChatGpt(_, _)
-                | ModelProvider::Gemini(_, _)
-                | ModelProvider::OpenAi(_, _)
-                | ModelProvider::Anthropic(_, _)
+            Self::ChatGpt(_, _) | Self::Gemini(_, _) | Self::OpenAi(_, _) | Self::Anthropic(_, _)
         )
     }
 
     /// Returns `true` if this provider supports native image generation using the same credentials
-    /// (Gemini Nano Banana, OpenAI GPT-Image, xAI Grok Imagine, MiniMax image-01, OpenRouter multimodal).
+    /// (Gemini Nano Banana, `OpenAI` GPT-Image, xAI Grok Imagine, `MiniMax` image-01, `OpenRouter` multimodal).
     #[must_use]
     pub const fn supports_image_generation(&self) -> bool {
         matches!(
             self,
-            ModelProvider::Gemini(_, _)
-                | ModelProvider::OpenAi(_, _)
-                | ModelProvider::Xai(_, _)
-                | ModelProvider::MiniMax(_, _)
-                | ModelProvider::OpenRouter(_)
+            Self::Gemini(_, _)
+                | Self::OpenAi(_, _)
+                | Self::Xai(_, _)
+                | Self::MiniMax(_, _)
+                | Self::OpenRouter(_)
         )
     }
 }
@@ -2171,7 +2163,7 @@ impl fmt::Display for ModelProvider {
 
 impl Default for ModelProvider {
     fn default() -> Self {
-        ModelProvider::Gemini(
+        Self::Gemini(
             GeminiModel::new("gemini-3.8-flash"),
             Some(ThinkingLevel::Low),
         )
@@ -2879,8 +2871,10 @@ mod tests {
             .await
             .expect("bind mock /v1/models server");
         let addr = listener.local_addr().expect("local_addr");
-        let captured_headers: std::sync::Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>> =
-            std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        #[allow(clippy::type_complexity)]
+        let captured_headers: std::sync::Arc<
+            parking_lot::Mutex<Vec<(String, Option<String>)>>,
+        > = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
         let captured_bg = std::sync::Arc::clone(&captured_headers);
 
         let server = tokio::spawn(async move {

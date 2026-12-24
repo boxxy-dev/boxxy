@@ -51,7 +51,7 @@ impl PanePreview {
     }
 
     fn size(&self) -> [f32; 2] {
-        [self.pane_size.0, self.pane_size.1].map(|side| side * PREVIEW_SCALE)
+        <[f32; 2]>::from(self.pane_size).map(|side| side * PREVIEW_SCALE)
     }
 
     fn view(&self) -> El {

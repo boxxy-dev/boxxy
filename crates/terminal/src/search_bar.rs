@@ -294,7 +294,7 @@ where
         .flush()
         .build(kit)
         .on_press(move |s: &mut S, tx: &mut Tx| {
-            on_opts(s, SearchBarAction::ToggleOptionsPopover, tx)
+            on_opts(s, SearchBarAction::ToggleOptionsPopover, tx);
         });
 
     let on_close = on_action.clone();
@@ -368,7 +368,7 @@ where
                     state.match_case,
                 )
                 .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_mc(s, SearchBarAction::ToggleMatchCase, tx)
+                    on_mc(s, SearchBarAction::ToggleMatchCase, tx);
                 }),
             )
             .child(
@@ -378,7 +378,7 @@ where
                     state.whole_words,
                 )
                 .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_ww(s, SearchBarAction::ToggleWholeWords, tx)
+                    on_ww(s, SearchBarAction::ToggleWholeWords, tx);
                 }),
             )
             .child(

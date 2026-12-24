@@ -146,7 +146,7 @@ pub fn spawn_turn(
     agent_name: String,
     prompt: &str,
     snapshot: &str,
-    _session_ctx: &str,
+    session_ctx: &str,
     cwd: String,
     is_new_task: bool,
     env: Arc<dyn ClawEnvironment>,
@@ -164,7 +164,7 @@ pub fn spawn_turn(
     let cwd_clone = cwd;
     let images_clone = image_attachments;
     let image_meta_clone = image_attachment_meta;
-    let session_ctx_clone = _session_ctx.to_string();
+    let session_ctx_clone = session_ctx.to_string();
 
     tokio::spawn(async move {
         let (
@@ -417,7 +417,7 @@ pub fn spawn_turn(
             character_id,
         ) = {
             let mut state_lock = state.lock().await;
-            state_lock.current_dir = cwd_clone.clone();
+            state_lock.current_dir.clone_from(&cwd_clone);
             for stale_deleted in &deleted_tracked_paths {
                 state_lock.read_file_hashes.remove(stale_deleted);
             }

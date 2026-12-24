@@ -118,7 +118,7 @@ impl ClawEnvironment for ClawSubsystem {
         use tokio::io::AsyncReadExt;
 
         if !std::path::Path::new(&cwd).exists() {
-            return Err(anyhow::anyhow!("Working directory does not exist: {}", cwd));
+            return Err(anyhow::anyhow!("Working directory does not exist: {cwd}"));
         }
 
         let mut child = unsafe {
@@ -154,12 +154,12 @@ impl ClawEnvironment for ClawSubsystem {
                         let _ = err.take(8192).read_to_end(&mut err_bytes).await;
                     }
                     let stderr_str = String::from_utf8_lossy(&err_bytes).to_string();
-                    return Err(anyhow::anyhow!("Process exited immediately: {}", stderr_str));
+                    return Err(anyhow::anyhow!("Process exited immediately: {stderr_str}"));
                 }
                 // Exited with code 0 immediately — launcher script pattern, still valid
                 Ok(pid)
             }
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+            () = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
                 // Still running after 250ms. Drain stderr to `sink()` in the background
                 // instead of dropping the pipe read-end (which would send SIGPIPE/EPIPE
                 // to the detached process on its next stderr write), then reap on exit.

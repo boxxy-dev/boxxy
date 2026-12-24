@@ -13,8 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 fn overlay(pane: &PaneState) -> OverlayState {
     pane.aux
         .as_ref()
-        .map(|a| a.claw_overlay.overlay_state.clone())
-        .unwrap_or_default()
+        .map_or_default(|a| a.claw_overlay.overlay_state.clone())
 }
 
 #[tokio::test]

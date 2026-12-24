@@ -14,7 +14,7 @@
 pub const MAINTENANCE_NICE: i32 = 19;
 
 /// Sets the calling thread's nice level. Returns `Err` only if the
-/// syscall itself fails — not if the user lacks CAP_SYS_NICE to nice
+/// syscall itself fails — not if the user lacks `CAP_SYS_NICE` to nice
 /// *up*, because we only ever nice down and that's unprivileged.
 pub fn set_current_thread_nice(nice: i32) -> std::io::Result<()> {
     // SAFETY: `setpriority` is a safe, side-effect-only syscall; the
@@ -54,7 +54,7 @@ mod tests {
         // full 19 avoids starving the rest of the test harness.
         set_current_thread_nice(5).expect("setpriority(+5)");
         let read = get_current_thread_nice().expect("getpriority");
-        assert!(read >= 5, "expected nice >= 5, got {}", read);
+        assert!(read >= 5, "expected nice >= 5, got {read}");
     }
 
     #[test]

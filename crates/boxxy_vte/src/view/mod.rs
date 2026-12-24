@@ -540,11 +540,11 @@ impl TerminalViewState {
             .pointer
             .check_hover_link(&state, row, col, mods.ctrl)
             .map(|(_, span)| span);
-        if self.hovered_link != next_hover {
+        if self.hovered_link == next_hover {
+            was_hidden
+        } else {
             self.hovered_link = next_hover;
             true
-        } else {
-            was_hidden
         }
     }
 
@@ -959,11 +959,11 @@ impl TerminalViewState {
             .pointer
             .check_hover_link(&state, row, col, mods.ctrl)
             .map(|(_, span)| span);
-        if self.hovered_link != next_hover {
+        if self.hovered_link == next_hover {
+            false
+        } else {
             self.hovered_link = next_hover;
             true
-        } else {
-            false
         }
     }
 
@@ -982,11 +982,11 @@ impl TerminalViewState {
                     self.ime_preedit.take().is_some()
                 } else {
                     let next = Some((text.clone(), *cursor));
-                    if self.ime_preedit != next {
+                    if self.ime_preedit == next {
+                        false
+                    } else {
                         self.ime_preedit = next;
                         true
-                    } else {
-                        false
                     }
                 }
             }
@@ -1010,7 +1010,9 @@ impl TerminalViewState {
                     }
                     return had_preedit;
                 }
-                if !text.is_empty() {
+                if text.is_empty() {
+                    had_preedit
+                } else {
                     let state = target.render_state();
                     if !state.is_alt_screen
                         && self.config.scroll_on_keystroke
@@ -1022,8 +1024,6 @@ impl TerminalViewState {
                     self.pointer.on_key_typed();
                     target.write_pty(text.as_bytes().to_vec());
                     true
-                } else {
-                    had_preedit
                 }
             }
             rune::Ime::Disabled => self.ime_preedit.take().is_some(),
@@ -1369,10 +1369,12 @@ pub fn terminal_view_sized(
     if let Some((ref preedit_str, _)) = view.ime_preedit
         && !preedit_str.is_empty()
     {
-        let (c_col, c_row) = caret_cell.unwrap_or((
-            state.cursor_point.column.0.min(u16::MAX as usize) as u16,
-            state.cursor_point.line.0.max(0).min(u16::MAX as i32) as u16,
-        ));
+        let (c_col, c_row) = caret_cell.unwrap_or_else(|| {
+            (
+                state.cursor_point.column.0.min(u16::MAX as usize) as u16,
+                state.cursor_point.line.0.max(0).min(i32::from(u16::MAX)) as u16,
+            )
+        });
         let pre_cols = preedit_str.chars().count().max(1) as f32;
         let [px, py, _pw, ph] = snap_box_edges(
             pad + f32::from(c_col) * cw,

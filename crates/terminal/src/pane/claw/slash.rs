@@ -204,8 +204,7 @@ impl PaneState {
             .working_dir
             .as_ref()
             .filter(|_| !commands.incognito)
-            .map(PathBuf::from)
-            .unwrap_or_default();
+            .map_or_default(PathBuf::from);
         let current = self.overlay_mut().picker.selected_id.clone();
         let current = current.filter(|_| !commands.incognito);
 
