@@ -33,6 +33,8 @@ pub fn run(request: SpotlightRequest, start_agent: StartAgent) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Tells it apart from the terminal, which is the same program file.
+    boxxy_sys_utils::set_process_name("boxxy-spotlight");
     rune::prewarm_gpu();
     rune::text::prewarm_system_fonts();
     rune::set_app_id(boxxy_sys_utils::spotlight_app_id());

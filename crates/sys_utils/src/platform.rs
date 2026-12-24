@@ -182,6 +182,18 @@ pub fn can_self_update() -> bool {
     )
 }
 
+/// Sets the name that system monitors show for this process. Linux keeps the first 15 bytes.
+///
+/// No-op on other platforms.
+pub fn set_process_name(name: &str) {
+    #[cfg(target_os = "linux")]
+    if let Err(err) = std::fs::write("/proc/self/comm", name) {
+        log::debug!("Could not name the process {name}: {err}");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = name;
+}
+
 /// Lightweight Linux `/proc/<pid>/smaps_rollup` + thread/FD footprint snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ProcessFootprint {
@@ -451,6 +463,14 @@ NAME=\"Synthetic Linux\"
             );
             assert!(!is_user_managed_path(&symlink_path));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_name_is_set_in_full() {
+        set_process_name("boxxy-spotlight");
+        let name = std::fs::read_to_string("/proc/self/comm").unwrap();
+        assert_eq!(name.trim_end(), "boxxy-spotlight");
     }
 
     #[test]

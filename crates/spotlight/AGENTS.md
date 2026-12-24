@@ -1,7 +1,7 @@
 # `boxxy-spotlight` Agents & Architecture
 
 ## Responsibilities
-Character Spotlight: a small window over the desktop to talk to a character (`boxxy-terminal +spotlight [CHARACTER] [--hide] [--background]`). It is the same program file as the terminal but a process of its own, which stays hidden between uses.
+Character Spotlight: a small window over the desktop to talk to a character (`boxxy-terminal +spotlight [CHARACTER] [--hide] [--background]`). It is the same program file as the terminal but a process of its own, named `boxxy-spotlight` in system monitors, which stays hidden between uses.
 
 ## Module Layout
 - **`src/lib.rs`**: `run`: hands the request to the running Spotlight, or becomes it. The app calls it before any of the terminal's startup, and passes the function that starts the agent.
