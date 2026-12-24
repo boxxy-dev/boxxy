@@ -55,6 +55,8 @@ fn the_lightbox_takes_the_keys_and_closes_before_the_drawer() {
     assert_eq!(h.shown().as_deref(), Some("/demo/dusk.png"));
     h.click("lightbox-previous");
     assert_eq!(h.shown().as_deref(), Some("/demo/sea.png"));
+    h.key(Key::Right, PLAIN);
+    assert_eq!(h.shown().as_deref(), Some("/demo/dusk.png"));
     h.type_str("x");
     h.key(Key::Text("t".into()), CTRL);
 

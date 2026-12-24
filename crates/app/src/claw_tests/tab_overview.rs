@@ -20,7 +20,7 @@ impl Harness {
         win.tab_overview.search_query.clone()
     }
 
-    fn space(&mut self) {
+    pub(super) fn space(&mut self) {
         self.key(Key::Text(" ".into()), PLAIN);
     }
 

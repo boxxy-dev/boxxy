@@ -52,5 +52,6 @@ Binary entry point (`boxxy-terminal`) for Boxxy Terminal on Rune. Orchestrates p
 - Never touch GPU or Rune runtime before headless `+action` CLI commands have had a chance to fast-exit (wired in Step 08).
 - Keep `view` pure and allocation-light; never perform disk or network I/O inside `view` or `poll`.
 - A command for another pane runs there or not at all (`ClawEffect::RunCommand`). The engine hears `TerminalCommandAccepted` only once the command was typed in.
+- The keyboard belongs to the shell: `LiveSession::view` sets `Cx::keyboard_focus_only()` (a clicked button does not take the focus) and `Cx::no_focus_rescue()` (no button gets it when a focused field goes away), or the next Space would press that button. A control that needs keys after a click, such as a list with arrow keys, asks with `.focus_on_press()`. `claw_tests/shell_focus.rs` clicks everything around the terminal to check this.
 - Preserve `CpuFirst::Auto` so Frame 1 lands immediately while Vulkan pipelines warm in the background.
 - Text uses `boxxy_themes::type_scale` styles matched to the GTK label's CSS class, not hardcoded sizes.

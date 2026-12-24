@@ -34,6 +34,7 @@ mod news;
 mod palette;
 mod proposals;
 mod self_update;
+mod shell_focus;
 mod sidebar;
 mod store;
 mod store_skills;

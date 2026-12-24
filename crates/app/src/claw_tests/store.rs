@@ -489,6 +489,27 @@ fn themes_install_apply_update_and_go_away() {
 }
 
 #[test]
+fn a_clicked_row_takes_the_arrow_keys() {
+    let _serial = serial();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    publish_themes(&tmp.path().join("store"), "1.0.0");
+    let mut h = Harness::with_size("store-theme-arrows", (1300.0, 900.0));
+    h.use_store(tmp.path());
+    h.open_store_themes();
+    let slugs: Vec<String> = h.store(|s| {
+        let shown = s.themes.filtered();
+        shown.iter().map(|item| item.slug.clone()).collect()
+    });
+    let selected = |h: &Harness| h.store(|s| s.themes.selected_slug.clone());
+    h.click(&format!("store-theme-row-{}", slugs[0]));
+    assert_eq!(selected(&h).as_ref(), Some(&slugs[0]));
+    h.key(Key::Down, PLAIN);
+    assert_eq!(selected(&h).as_ref(), Some(&slugs[1]));
+    h.key(Key::Up, PLAIN);
+    assert_eq!(selected(&h).as_ref(), Some(&slugs[0]));
+}
+
+#[test]
 fn a_theme_and_its_partner_follow_the_system() {
     let _serial = serial();
     let tmp = tempfile::tempdir().expect("tempdir");

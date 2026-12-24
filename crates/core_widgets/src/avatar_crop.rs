@@ -397,6 +397,7 @@ impl<'a> AvatarCropDialog<'a> {
             .role("group")
             .label("Picture with the part to use")
             .focusable(true)
+            .focus_on_press()
             .size(CANVAS.0, CANVAS.1)
             .radius(kit.radius.md)
             .clip_rounded(kit.radius.md)

@@ -209,6 +209,7 @@ fn skill_row<S: 'static>(
         .label(item.effective_name())
         .a11y_selected(selected)
         .focusable(true)
+        .focus_on_press()
         .press_on_return()
         .w_full()
         .px(12.0)

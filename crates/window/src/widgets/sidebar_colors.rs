@@ -351,6 +351,7 @@ pub fn window_sidebar_body_view<S: 'static>(
                 .role("searchbox")
                 .label("Filter terminal palettes")
                 .focusable(true)
+                .focus_on_press()
                 .w_full()
                 .min_h(32.0)
                 .px(10.0)
@@ -395,6 +396,7 @@ pub fn window_sidebar_body_view<S: 'static>(
                         .role("button")
                         .label("Clear palette search")
                         .focusable(true)
+                        .preserve_focus_on_press(true)
                         .size(20.0, 20.0)
                         .center()
                         .radius(10.0)
@@ -437,6 +439,7 @@ pub fn window_sidebar_body_view<S: 'static>(
                     .role("listbox")
                     .label("Terminal palettes")
                     .focusable(true)
+                    .focus_on_press()
                     .no_focus_ring()
                     .scroll(ScrollSpec {
                         stick_bottom: false,

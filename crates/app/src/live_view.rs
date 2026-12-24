@@ -188,6 +188,11 @@ impl LiveSession {
         // Terminal text follows the text scale but not the interface font's size, as in GTK.
         let font_scale = self.interface_font_scale.get();
         cx.zoom(cx.system_text_scale() * font_scale);
+        // The keys are for the shell unless a text field or dialog has them. A clicked button must
+        // not keep the focus, nor one nearby get it when a focused field goes away: the next Space
+        // would press it. What needs the keys after a click asks with `focus_on_press`.
+        cx.keyboard_focus_only();
+        cx.no_focus_rescue();
         self.reduced_motion.set(cx.is_reduced_motion());
         self.media_open.set(media.is_open());
         let get_live_media = get_live.clone();
