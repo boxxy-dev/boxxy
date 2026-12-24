@@ -527,14 +527,13 @@ impl ClawSession {
         }
 
         if character_changed {
-            let db_guard = self.db.lock().await;
-            if let Some(db) = &*db_guard {
+            let db_opt = self.db.lock().await.clone();
+            if let Some(db) = db_opt {
                 let store = boxxy_db::store::Store::new(db.pool());
                 let _ = store
                     .update_session_character(&self.session_id, &self.character_id, &self.name)
                     .await;
             }
-            drop(db_guard);
 
             let _ = self
                 .tx_ui
@@ -711,12 +710,11 @@ impl ClawSession {
             drop(db_guard);
         }
 
-        let db_guard = self.db.lock().await;
-        if let Some(db) = &*db_guard {
+        let db_opt = self.db.lock().await.clone();
+        if let Some(db) = db_opt {
             let store = boxxy_db::store::Store::new(db.pool());
             let _ = store.clear_claw_events(&self.session_id).await;
         }
-        drop(db_guard);
 
         self.clear_ui_history().await;
 

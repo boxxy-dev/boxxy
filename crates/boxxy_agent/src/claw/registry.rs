@@ -155,6 +155,13 @@ impl CharacterRegistry {
         // 1. Load new catalog (if all characters were deleted, load_characters rebuilds defaults)
         let new_catalog = boxxy_claw_protocol::character_loader::load_characters()?;
 
+        // Never wait for the database while holding `inner`: every claim and snapshot needs it.
+        let store = boxxy_db::store::Store::new(self.db.pool());
+        let session_char_ids = store
+            .get_distinct_session_character_ids()
+            .await
+            .unwrap_or_default();
+
         let mut inner = self.inner.write().await;
 
         // 2. Snapshot old catalog & compute hashes of OLD catalog
@@ -234,27 +241,17 @@ impl CharacterRegistry {
             }
 
             // Check DB sessions for any orphaned character_ids
-            let store = boxxy_db::store::Store::new(self.db.pool());
-            if let Ok(session_char_ids) = store.get_distinct_session_character_ids().await {
-                for char_id in session_char_ids {
-                    if !catalog_ids.contains(&char_id)
-                        && !new_migrations.contains_key(&char_id)
-                        && let Some(target) =
-                            find_replacement_character(&old_catalog, &inner.catalog, &char_id)
-                    {
-                        new_migrations.insert(
-                            char_id,
-                            (target.config.id.clone(), target.config.display_name.clone()),
-                        );
-                    }
+            for char_id in session_char_ids {
+                if !catalog_ids.contains(&char_id)
+                    && !new_migrations.contains_key(&char_id)
+                    && let Some(target) =
+                        find_replacement_character(&old_catalog, &inner.catalog, &char_id)
+                {
+                    new_migrations.insert(
+                        char_id,
+                        (target.config.id.clone(), target.config.display_name.clone()),
+                    );
                 }
-            }
-
-            // Persist all session character migrations to SQLite
-            for (old_id, (new_id, new_display_name)) in &new_migrations {
-                let _ = store
-                    .migrate_character_sessions(old_id, new_id, new_display_name)
-                    .await;
             }
         }
 
@@ -264,13 +261,22 @@ impl CharacterRegistry {
                 *existing_target = new_id.clone();
             }
         }
-        for (old_id, (new_id, _)) in new_migrations {
+        for (old_id, (new_id, _)) in &new_migrations {
             if !old_id.is_empty() {
-                inner.migrations.insert(old_id, new_id);
+                inner.migrations.insert(old_id.clone(), new_id.clone());
             }
+        }
+        drop(inner);
+
+        // Persist all session character migrations to SQLite
+        for (old_id, (new_id, new_display_name)) in &new_migrations {
+            let _ = store
+                .migrate_character_sessions(old_id, new_id, new_display_name)
+                .await;
         }
 
         // 6. Broadcast updated registry and sync in-process caches
+        let mut inner = self.inner.write().await;
         inner.revision += 1;
         let snapshot = inner.snapshot();
         boxxy_claw_protocol::characters::update_caches(
@@ -1049,6 +1055,39 @@ mod tests {
                 .iter()
                 .any(|c| c.holder_id == "pane-inc-b" && c.character_id == inc_id)
         );
+    }
+
+    #[tokio::test]
+    async fn test_registry_answers_while_a_reload_waits_for_the_database() {
+        let db = boxxy_db::Db::new_in_memory().await.unwrap();
+        let reg = std::sync::Arc::new(CharacterRegistry::load_or_default(&db).await);
+        let store = boxxy_db::store::Store::new(db.pool());
+        store
+            .ensure_session_exists("s-orphan", "deleted-character", "Deleted", "/")
+            .await
+            .unwrap();
+
+        // Take every connection, so that the reload has to wait.
+        let mut busy = Vec::new();
+        for _ in 0..db.pool().options().get_max_connections() {
+            busy.push(db.pool().acquire().await.unwrap());
+        }
+        let reload = tokio::spawn({
+            let reg = reg.clone();
+            async move { reg.reload_catalog().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!reload.is_finished());
+        tokio::time::timeout(std::time::Duration::from_secs(1), reg.snapshot())
+            .await
+            .expect("the registry must not wait for the database");
+
+        drop(busy);
+        reload.await.unwrap().expect("reload_catalog");
+        let ids = store.get_distinct_session_character_ids().await.unwrap();
+        let catalog = reg.snapshot().await.catalog;
+        assert_eq!(ids.len(), 1);
+        assert!(catalog.iter().any(|c| c.config.id == ids[0]));
     }
 
     #[tokio::test]

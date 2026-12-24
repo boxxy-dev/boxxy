@@ -1161,16 +1161,18 @@ impl AgentInterface {
             return;
         }
 
-        let manager = self.session_manager.lock().await;
-        for session in manager.sessions.values() {
-            if session.pane_id == pane_id {
-                let effective_sid = session.active_session_id.read().clone();
-                let event = ClawEngineEvent::FocusPane;
-                if let Ok(event_json) = serde_json::to_string(&event) {
-                    let _ = Self::claw_event(&emitter, effective_sid, event_json).await;
-                }
-                break;
-            }
+        let effective_sid = {
+            let manager = self.session_manager.lock().await;
+            manager
+                .sessions
+                .values()
+                .find(|session| session.pane_id == pane_id)
+                .map(|session| session.active_session_id.read().clone())
+        };
+        if let Some(effective_sid) = effective_sid
+            && let Ok(event_json) = serde_json::to_string(&ClawEngineEvent::FocusPane)
+        {
+            let _ = Self::claw_event(&emitter, effective_sid, event_json).await;
         }
     }
 
