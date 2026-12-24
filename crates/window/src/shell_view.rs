@@ -152,6 +152,7 @@ where
     };
 
     let (on_tb, fill) = (on_action.clone(), fill_title.clone());
+    let on_maximize = on_window_cmd.clone();
     let tab_bar = tab_bar_view(
         &win.window_id,
         &tab_pairs,
@@ -165,6 +166,7 @@ where
             }
             on_tb(s, WindowAction::TabBar(act));
         },
+        move |s: &mut S, tx: &mut Tx| on_maximize(s, WindowAction::MaximizeWindow, tx),
     );
 
     let on_overview = on_action.clone();

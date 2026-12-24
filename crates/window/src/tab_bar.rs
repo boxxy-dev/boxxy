@@ -157,8 +157,9 @@ impl TabBarState {
 }
 
 /// Renders `BoxxyTabBar` with dynamic `250..=120 pt` flush tabs and a gliding `+` button.
+/// `on_double_click` runs for a double click on a tab, which stands for one on the header bar.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub fn tab_bar_view<S, F>(
+pub fn tab_bar_view<S, F, D>(
     window_id: &str,
     tabs: &[(TabMeta, ResolvedTabTitle)],
     active_idx: usize,
@@ -166,10 +167,12 @@ pub fn tab_bar_view<S, F>(
     bar_state: &TabBarState,
     kit: &Kit,
     on_action: F,
+    on_double_click: D,
 ) -> El
 where
     S: 'static,
     F: Fn(&mut S, TabBarAction) + Clone + 'static,
+    D: Fn(&mut S, &mut Tx) + Clone + 'static,
 {
     let tok = boxxy_tokens(kit);
     let dragged_outside = bar_state.is_dragged_outside();
@@ -252,6 +255,7 @@ where
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .keyboard_focus_only()
             .on_press(move |s: &mut S| on_sel(s, TabBarAction::SelectTab(idx)))
+            .on_double_press(on_double_click.clone())
             .child(close_btn);
 
         let (hover_id, on_hover) = (meta.id.clone(), on_action.clone());

@@ -9,13 +9,15 @@ use boxxy_themes::build_boxxy_kit;
 use rune::{Env, Ime, Key, KeyEvent, Mods, PointerButton, Runtime};
 
 use crate::shell_view::app_window_view_with_tx;
-use crate::{AppWindowState, TabColor, WindowTab};
+use crate::{AppWindowState, TabColor, WindowAction, WindowTab};
 
 const SIZE: (f32, f32) = (1000.0, 640.0);
 
 struct Harness {
     win: Rc<RefCell<AppWindowState>>,
     inputs: ClawInputHost,
+    /// How often the window was asked to maximize or restore.
+    maximized: usize,
 }
 
 fn window(id: &str, tabs: &[&str]) -> AppWindowState {
@@ -32,6 +34,7 @@ fn run(win: AppWindowState) -> Runtime<Harness> {
     let state = Harness {
         win: Rc::new(RefCell::new(win)),
         inputs: ClawInputHost::default(),
+        maximized: 0,
     };
     let mut rt = Runtime::new(
         state,
@@ -50,7 +53,10 @@ fn run(win: AppWindowState) -> Runtime<Harness> {
                 &kit,
                 Some(&inputs),
                 |s: &mut Harness, act| s.win.borrow_mut().apply_action(act),
-                |s: &mut Harness, act, _| s.win.borrow_mut().apply_action(act),
+                |s: &mut Harness, act, _| {
+                    s.maximized += usize::from(matches!(act, WindowAction::MaximizeWindow));
+                    s.win.borrow_mut().apply_action(act);
+                },
             )
         },
         SIZE,
@@ -256,4 +262,41 @@ fn middle_click_asks_to_close_the_tab() {
     let request = rt.state.win.borrow_mut().take_close_request();
     let tab_id = "b".to_string();
     assert_eq!(request, Some(crate::CloseScope::Tab { tab_id }));
+}
+
+#[test]
+fn a_double_click_on_a_tab_maximizes_and_restores_the_window() {
+    let mut rt = run(window("w", &["a", "b", "c"]));
+    let mut clock = Clock(0.0);
+    let click = |rt: &mut Runtime<Harness>, key: &str| {
+        let (x, y) = center(rt, key);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    };
+
+    // On a tab in the back, which it also selects.
+    for times in 1..=2 {
+        click(&mut rt, "tab-b");
+        click(&mut rt, "tab-b");
+        clock.settle(&mut rt);
+        assert_eq!(rt.state.maximized, times);
+        assert_eq!(rt.state.win.borrow().active_tab_idx, 1);
+    }
+
+    // Going from tab to tab quickly, or clicking one now and then, is no double click.
+    click(&mut rt, "tab-a");
+    click(&mut rt, "tab-c");
+    clock.settle(&mut rt);
+    click(&mut rt, "tab-c");
+    clock.settle(&mut rt);
+    // Neither is closing two tabs in a row.
+    let (x, y) = center(&rt, "tab-close-b");
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        clock.0 += 0.05;
+        rt.frame(clock.0);
+    }
+    clock.settle(&mut rt);
+    assert_eq!(rt.state.maximized, 2);
 }
