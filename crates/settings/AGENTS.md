@@ -18,4 +18,5 @@ All modules are private; import everything as `boxxy_settings::Name`.
 2. **Built-in Shaders:** `BUNDLED_SHADER_IDS` repeats the ids of `boxxy-shaders`, which must not be a dependency. A test in `boxxy-preferences` compares the two, so change both together.
 3. **One Cache per Process:** `Settings::load()` reads `ArcSwap<Settings>` without locking. `Settings::update(|s| ...)` skips no-op writes, persists atomically via a PID+generation-stamped `.tmp` + `rename`, syncs the `boxxy-telemetry` and `boxxy-broadcast` opt-in state, and broadcasts once on `SETTINGS_EVENT_BUS`. `Settings::preview` changes memory only.
 4. **Old Files Keep Loading:** Legacy `settings.json` files carrying `"app_theme_mode": "default_gtk"` or `"app_theme_id": "system-*"` migrate on load to `"boxxy-dark"` / `"boxxy-light"` (with `follow_system_scheme: true` for `"system-follow"` or the `Default` color scheme).
-5. **Zero Blocking UI I/O:** Callers never trigger disk reloads inside Rune `view` or `poll`.
+5. **One `install_id` per User:** The first start saves a new `install_id` under a lock on the config directory, so the app and the agent share it. A `settings.json` that cannot be read is never overwritten for this; such a run has no id and records no telemetry.
+6. **Zero Blocking UI I/O:** Callers never trigger disk reloads inside Rune `view` or `poll`.

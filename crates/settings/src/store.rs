@@ -40,29 +40,64 @@ impl Settings {
     }
 
     pub fn init() {
-        let mut settings = if let Some(path) = Self::get_path()
-            && let Ok(content) = fs::read_to_string(&path)
-            && !content.trim().is_empty()
-        {
-            match Self::from_json_migrated(&content) {
-                Ok(s) => s,
-                Err(e) => {
-                    log::warn!("Failed to parse settings.json, falling back to defaults: {e}");
-                    Self::default()
-                }
-            }
-        } else {
-            seed_first_boot_pending_if_fresh_in(&boxxy_sys_utils::get_config_dir());
-            Self::default()
-        };
-
-        if settings.install_id.is_none() {
-            settings.install_id = Some(uuid::Uuid::new_v4().to_string());
-        }
+        let settings = Self::get_path().map_or_else(Self::default, |path| Self::read_from(&path));
 
         settings.sync_external_crates();
         SETTINGS_CACHE.store(Arc::new(settings));
         SETTINGS_INITIALIZED.store(true, Ordering::Release);
+    }
+
+    /// Reads the settings and makes sure that their `install_id` is on disk. Without a saved one,
+    /// every launch, and the app and the agent each, would count as another user.
+    ///
+    /// A file that cannot be read is left alone, and the settings then have no `install_id`,
+    /// so nothing is recorded for them.
+    pub(crate) fn read_from(path: &Path) -> Self {
+        match Self::parse_file(path) {
+            Ok(Some(settings)) if settings.install_id.is_some() => settings,
+            Ok(_) => Self::create_install_id(path),
+            Err(e) => {
+                log::warn!("Failed to load settings.json, falling back to defaults: {e}");
+                Self::default()
+            }
+        }
+    }
+
+    /// Returns `None` if the file is missing or empty.
+    fn parse_file(path: &Path) -> Result<Option<Self>, String> {
+        match fs::read_to_string(path) {
+            Ok(content) if content.trim().is_empty() => Ok(None),
+            Ok(content) => Self::from_json_migrated(&content)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn create_install_id(path: &Path) -> Self {
+        let config_dir = path.parent().unwrap_or(path);
+        // The app and the agent can start at the same time. The second one reads the first one's id.
+        let _lock = fs::File::open(config_dir).and_then(|dir| dir.lock().map(|()| dir));
+        let mut settings = match Self::parse_file(path) {
+            Ok(Some(settings)) if settings.install_id.is_some() => return settings,
+            Ok(Some(settings)) => settings,
+            Ok(None) => {
+                seed_first_boot_pending_if_fresh_in(config_dir);
+                Self::default()
+            }
+            Err(_) => return Self::default(),
+        };
+
+        settings.install_id = Some(uuid::Uuid::new_v4().to_string());
+        let saved = serde_json::to_string_pretty(&settings)
+            .map_err(std::io::Error::from)
+            .and_then(|content| atomic_write_file(path, &content));
+        if let Err(e) = saved {
+            log::warn!("Failed to save a new install_id: {e}");
+            settings.install_id = None;
+        }
+        settings
     }
 
     /// Lock-free atomic pointer load of the current `Settings` snapshot.
@@ -105,7 +140,7 @@ impl Settings {
         };
 
         if fresh.install_id.is_none() {
-            fresh.install_id = Some(uuid::Uuid::new_v4().to_string());
+            fresh.install_id.clone_from(&Self::load().install_id);
         }
         fresh.sync_external_crates();
         SETTINGS_CACHE.store(Arc::new(fresh));

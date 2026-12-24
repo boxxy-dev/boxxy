@@ -19,7 +19,8 @@ Provides a privacy-first, lightweight observability layer for Boxxy Terminal tha
 ## Key Invariants
 1. **Zero OTel SDK Bloat:** Emits standard OTLP/HTTP JSON directly via `serde` + `reqwest`, avoiding `opentelemetry_sdk` background OS threads, `PeriodicReader` timer races, and duplicate timestamp erasure.
 2. **Serialized & Lossless Concurrent Export:** `FLUSH_LOCK` prevents concurrent callers (30m daemon timer, client disconnect, reload, `SIGTERM`) from exporting the same batch twice, while `Store::ack_telemetry_events` subtracts `exported_value` and rotates `event_id` if new increments coalesced while an HTTP POST was in flight.
-3. **100% Opt-Out Compliance:** Disabling `enable_telemetry` in Preferences immediately drops the HTTP exporter and purges `telemetry_journal` without requiring an app or daemon restart. Isolated `--dev` instances disable telemetry automatically unless `BOXXY_TELEMETRY_ENDPOINT` is explicitly set.
+3. **100% Opt-Out Compliance:** Disabling `enable_telemetry` in Preferences immediately drops the HTTP exporter and purges `telemetry_journal` without requiring an app or daemon restart.
+4. **No Telemetry from Development:** Isolated `--dev` instances and everything run by Cargo (`cargo test`, `cargo run`) record nothing unless `BOXXY_TELEMETRY_ENDPOINT` is explicitly set. Scripts that start a built binary with a fresh config directory must use `--dev` / `--ephemeral` or put `"enable_telemetry": false` in its `settings.json`; otherwise each run counts as a new user on the Live dashboard.
 
 ## Instrumentation Points
 

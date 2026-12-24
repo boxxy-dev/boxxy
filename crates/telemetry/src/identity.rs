@@ -7,6 +7,11 @@ static SESSION_ID: LazyLock<ArcSwap<String>> =
     LazyLock::new(|| ArcSwap::from_pointee(Uuid::new_v4().to_string()));
 
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
+/// `cargo test` and `cargo run` set this variable. Tests use a new `install_id` each time, so they
+/// would count as new users.
+static RUN_BY_CARGO: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+
 static INSTALL_ID: LazyLock<ArcSwapOption<String>> = LazyLock::new(ArcSwapOption::empty);
 
 /// Configures telemetry opt-in state and `install_id` from user preferences without coupling
@@ -36,7 +41,9 @@ pub(crate) fn is_telemetry_enabled() -> bool {
             _ => {}
         }
     }
-    if boxxy_sys_utils::is_dev_instance() && boxxy_sys_utils::env::telemetry_endpoint().is_none() {
+    if (*RUN_BY_CARGO || boxxy_sys_utils::is_dev_instance())
+        && boxxy_sys_utils::env::telemetry_endpoint().is_none()
+    {
         return false;
     }
     TELEMETRY_ENABLED.load(Ordering::Relaxed)

@@ -114,3 +114,43 @@ fn settings_roundtrip_and_syncs_atomic_persistence() {
     boxxy_sys_utils::configure_dev_options(boxxy_sys_utils::CliDevOverrides::default());
     boxxy_broadcast::set_auto_broadcast_enabled(true);
 }
+
+#[test]
+fn a_new_install_id_is_saved_and_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+
+    let read = || Settings::read_from(&path).install_id;
+    let (first, second) = std::thread::scope(|scope| {
+        let (app, agent) = (scope.spawn(read), scope.spawn(read));
+        (app.join().unwrap(), agent.join().unwrap())
+    });
+    assert!(first.is_some());
+    assert_eq!(first, second);
+    assert_eq!(read(), first);
+    assert!(dir.path().join(".first_boot_pending").is_file());
+}
+
+#[test]
+fn a_file_without_install_id_gets_one_and_keeps_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, r#"{"app_theme_id": "boxxy-light"}"#).unwrap();
+
+    let first = Settings::read_from(&path);
+    let second = Settings::read_from(&path);
+    assert_eq!(first.app_theme_id, "boxxy-light");
+    assert!(first.install_id.is_some());
+    assert_eq!(first, second);
+    assert!(!dir.path().join(".first_boot_pending").exists());
+}
+
+#[test]
+fn an_unreadable_file_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, "{ \"app_theme_id\": ").unwrap();
+
+    assert_eq!(Settings::read_from(&path).install_id, None);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{ \"app_theme_id\": ");
+}
