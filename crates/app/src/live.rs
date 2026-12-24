@@ -198,8 +198,8 @@ pub(crate) struct LiveSession {
     pub(crate) window_snapshot: Rc<Cell<WindowSnapshot>>,
     /// Interface scale from the desktop font's size; excludes the system text scale.
     pub(crate) interface_font_scale: Rc<Cell<f32>>,
-    /// Part of a zoom step that the wheel or a pinch has made over a drawer.
-    pub(crate) claw_zoom_rest: Rc<Cell<f32>>,
+    /// Part of a zoom step that the wheel or a pinch has made.
+    pub(crate) zoom_rest: Rc<Cell<f32>>,
     pub(crate) blink_deadline: Rc<Cell<Option<f64>>>,
     /// Active tab, tab count, and sidebar visibility last scrolled into view in the tab strip.
     pub(crate) revealed_tab: Rc<RefCell<(String, usize, bool)>>,
@@ -293,7 +293,7 @@ impl LiveSession {
                 1.0,
             ))),
             window_snapshot: Rc::new(Cell::new(WindowSnapshot::default())),
-            claw_zoom_rest: Rc::default(),
+            zoom_rest: Rc::default(),
             interface_font_scale: Rc::new(Cell::new(InterfaceFont::cached(&app_state).scale())),
             blink_deadline: Rc::new(Cell::new(None)),
             revealed_tab: Rc::new(RefCell::new((String::new(), 1, false))),
@@ -954,10 +954,9 @@ impl LiveSession {
                     self.apply_claw_action(&pane_id, act, tx);
                 }
             }
-            WindowAction::Terminal(TabAction::Pane(PaneAction::Magnify {
-                ref pane_id,
-                ref event,
-            })) if self.magnify_claw(pane_id, event) => {}
+            WindowAction::Terminal(TabAction::Pane(PaneAction::Magnify { pane_id, event })) => {
+                self.magnify_text(&pane_id, &event);
+            }
             WindowAction::Terminal(TabAction::Pane(PaneAction::ClawTimeline(pane_id, act))) => {
                 self.apply_claw_timeline_action(&pane_id, act, tx);
             }

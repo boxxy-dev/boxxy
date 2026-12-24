@@ -583,16 +583,6 @@ impl TerminalViewState {
         self.zoom_by_factor(1.1_f32.powf(steps))
     }
 
-    /// Resets `config.font.zoom` to `1.0` (100%).
-    pub fn reset_zoom(&mut self) -> bool {
-        if (self.config.font.zoom - 1.0).abs() > 1e-4 {
-            self.config.font.zoom = 1.0;
-            true
-        } else {
-            false
-        }
-    }
-
     /// Processes a Rune [`rune::WheelEvent`] across `Ctrl+Wheel` zoom, smooth touchpad &
     /// discrete wheel history scrolling, `MOUSE_MODE` (`64`/`65`), `ALTERNATE_SCROLL`
     /// (`DECSET 1007`), `invert_scroll`, and scroll-while-dragging selection.

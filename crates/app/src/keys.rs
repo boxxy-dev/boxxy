@@ -633,39 +633,9 @@ impl LiveSession {
                     pane.reset_terminal();
                 }
             }
-            ShortcutId::ZoomIn => {
-                if self.zoom_claw(Some(1)) {
-                    return;
-                }
-                let mut win = self.window.borrow_mut();
-                if let Some(tab) = win.active_tab_mut()
-                    && let Some(pane) = tab.terminal.active_pane_mut()
-                {
-                    let _ = pane.view.zoom_step(1.0);
-                }
-            }
-            ShortcutId::ZoomOut => {
-                if self.zoom_claw(Some(-1)) {
-                    return;
-                }
-                let mut win = self.window.borrow_mut();
-                if let Some(tab) = win.active_tab_mut()
-                    && let Some(pane) = tab.terminal.active_pane_mut()
-                {
-                    let _ = pane.view.zoom_step(-1.0);
-                }
-            }
-            ShortcutId::ResetZoom => {
-                if self.zoom_claw(None) {
-                    return;
-                }
-                let mut win = self.window.borrow_mut();
-                if let Some(tab) = win.active_tab_mut()
-                    && let Some(pane) = tab.terminal.active_pane_mut()
-                {
-                    let _ = pane.view.reset_zoom();
-                }
-            }
+            ShortcutId::ZoomIn => self.zoom_text(Some(1)),
+            ShortcutId::ZoomOut => self.zoom_text(Some(-1)),
+            ShortcutId::ResetZoom => self.zoom_text(None),
 
             // ── Split Panes ──────────────────────────────────────────────────
             ShortcutId::SplitDown => self.split_active_pane(Direction::Down),

@@ -1,4 +1,5 @@
-//! The drawer's text size: `Ctrl` with `+`, `-`, `0` or the wheel, and pinching.
+//! The text size of the drawer and the terminals: `Ctrl` with `+`, `-`, `0` or the wheel, and
+//! pinching.
 
 #![forbid(unsafe_code)]
 
@@ -11,37 +12,30 @@ use crate::live::LiveSession;
 const STEP_PERCENT: i32 = 10;
 
 impl LiveSession {
-    /// Makes the drawer's text `steps` larger, or smaller below zero. `None` resets it. Returns
-    /// `false` when the active pane shows no drawer, so that the terminal is zoomed instead.
-    pub(crate) fn zoom_claw(&self, steps: Option<i32>) -> bool {
-        let shown = self
+    /// Makes the text of the active pane's drawer, or of the terminals when it shows none, `steps`
+    /// larger, or smaller below zero. `None` resets it.
+    pub(crate) fn zoom_text(&self, steps: Option<i32>) {
+        let drawer = self
             .window
             .borrow()
             .active_tab()
             .and_then(|t| t.terminal.active_pane())
             .is_some_and(PaneState::is_claw_drawer_visible);
-        if shown {
-            step_scale(steps);
-        }
-        shown
+        step_size(drawer, steps);
     }
 
-    /// [`Self::zoom_claw`] for the wheel and pinches over pane `pane_id`.
-    pub(crate) fn magnify_claw(&self, pane_id: &str, event: &MagnifyEvent) -> bool {
-        let shown = self
+    /// [`Self::zoom_text`] for the wheel and pinches over pane `pane_id`.
+    pub(crate) fn magnify_text(&self, pane_id: &str, event: &MagnifyEvent) {
+        let drawer = self
             .window
             .borrow()
             .pane(pane_id)
             .is_some_and(PaneState::is_claw_drawer_visible);
-        if !shown {
-            return false;
+        let (steps, rest) = take_steps(self.zoom_rest.get(), event);
+        self.zoom_rest.set(rest);
+        if steps != 0 {
+            step_size(drawer, Some(steps));
         }
-        let steps = take_steps(self.claw_zoom_rest.get(), event);
-        self.claw_zoom_rest.set(steps.1);
-        if steps.0 != 0 {
-            step_scale(Some(steps.0));
-        }
-        true
     }
 }
 
@@ -62,13 +56,21 @@ fn take_steps(rest: f32, event: &MagnifyEvent) -> (i32, f32) {
     (total.trunc() as i32, total.fract())
 }
 
-/// Every pane follows the setting, so it is all that has to change.
-fn step_scale(steps: Option<i32>) {
+/// Every pane follows the settings, so they are all that has to change.
+fn step_size(drawer: bool, steps: Option<i32>) {
     let _ = Settings::update(|s| {
-        s.overlay_font_scale = steps.map_or(100, |steps| {
-            let percent = s.overlay_font_scale as i32 + steps * STEP_PERCENT;
-            percent.clamp(60, 220) as u32
-        });
+        if drawer {
+            s.overlay_font_scale = steps.map_or(100, |steps| {
+                let change = steps.saturating_mul(STEP_PERCENT);
+                let percent = (s.overlay_font_scale as i32).saturating_add(change);
+                percent.clamp(60, 220) as u32
+            });
+        } else {
+            s.font_size = steps.map_or_else(
+                || Settings::default().font_size,
+                |steps| i32::from(s.font_size).saturating_add(steps).clamp(6, 72) as u16,
+            );
+        }
     });
 }
 
