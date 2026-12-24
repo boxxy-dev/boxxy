@@ -185,6 +185,9 @@ async fn per_call_tiered_pricing_btw_isolation_salvage_and_headless_rollup_workf
         .await
         .expect("turn 1 DiagnosisComplete");
     assert_eq!(diag_usage.context_tokens, Some(161_000));
+    // Only Step 2 counts: 60k of its 160k prompt, not of the summed 320k.
+    ui_usage.record_turn(&diag_usage);
+    assert_eq!(ui_usage.cache_label().as_deref(), Some("38% cached"));
     assert!((diag_usage.cost_usd.unwrap_or(0.0) - 0.273).abs() < 1e-6);
 
     let (u1_total, u1_ctx, u1_win, u1_cost) = pane

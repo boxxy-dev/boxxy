@@ -1,4 +1,4 @@
-use crate::engine::{ClawMessage, session::SessionState};
+use crate::engine::{ClawEngineEvent, ClawMessage, session::SessionState};
 use boxxy_db::Db;
 use serde_json;
 use std::sync::Arc;
@@ -13,6 +13,51 @@ pub struct PersistenceContext {
     pub settings: boxxy_settings::Settings,
     pub db: Arc<Mutex<Option<Db>>>,
     pub tx_self: async_channel::Sender<ClawMessage>,
+    pub tx_ui: async_channel::Sender<ClawEngineEvent>,
+}
+
+/// Adds what the title call cost to the session, unless the pane has moved on to another one.
+async fn record_title_usage(
+    state: &Mutex<SessionState>,
+    store: &boxxy_db::store::Store<'_>,
+    tx_ui: &async_channel::Sender<ClawEngineEvent>,
+    session_id: &str,
+    usage: &boxxy_claw_protocol::UsageWrapper,
+) {
+    let tokens = usage.total_tokens();
+    let cost = usage.cost_usd.filter(|c| c.is_finite() && *c > 0.0);
+    if tokens == 0 && cost.is_none() {
+        return;
+    }
+    let (total_tokens, context_tokens, context_window, total_cost_usd) = {
+        let mut state = state.lock().await;
+        if state.session_id != session_id || !state.title_requested {
+            return;
+        }
+        state.total_tokens = state.total_tokens.saturating_add(tokens);
+        state.total_cost_usd += cost.unwrap_or(0.0);
+        (
+            state.total_tokens,
+            state.context_tokens,
+            state.current_context_window,
+            state.total_cost_usd,
+        )
+    };
+    let _ = store
+        .update_session_usage_totals(
+            session_id,
+            i64::try_from(total_tokens).unwrap_or(i64::MAX),
+            total_cost_usd,
+        )
+        .await;
+    let _ = tx_ui
+        .send(ClawEngineEvent::UsageUpdated {
+            total_tokens,
+            context_tokens,
+            context_window,
+            total_cost_usd,
+        })
+        .await;
 }
 
 pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<SessionState>>) {
@@ -197,6 +242,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
 
         let state_for_title = state;
         let settings_clone = ctx.settings;
+        let tx_ui = ctx.tx_ui;
 
         // Spawn ONLY the slow Turn-1 title LLM call in the background so UI turn completion stays instant.
         tokio::spawn(async move {
@@ -219,8 +265,18 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
             );
 
             match title_agent.prompt(&initial_user_query).await {
-                Ok((raw_title, _, _)) => {
+                Ok((raw_title, usage, _)) => {
                     crate::engine::summarization::report_dreams_model_success();
+                    if let Some(usage) = usage {
+                        record_title_usage(
+                            &state_for_title,
+                            &store,
+                            &tx_ui,
+                            &session_id_for_db,
+                            &usage.into(),
+                        )
+                        .await;
+                    }
                     let title = raw_title
                         .trim()
                         .trim_matches('"')

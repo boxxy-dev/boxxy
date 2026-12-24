@@ -18,9 +18,10 @@ pub use agent::{
 };
 pub use catalog::{
     enrich_prompt_response_usage, enrich_usage_with_catalog_cost, enrich_usage_with_endpoints_cost,
-    extract_response_context_tokens, model_context_window, model_context_window_with_endpoints,
-    model_input_limit, model_input_limit_with_endpoints, model_output_limit,
-    model_output_limit_with_endpoints, resolve_catalog_spec,
+    extract_response_context_tokens, last_call_usage, model_context_window,
+    model_context_window_with_endpoints, model_input_limit, model_input_limit_with_endpoints,
+    model_output_limit, model_output_limit_with_endpoints, resolve_catalog_spec,
+    supports_prompt_caching,
 };
 pub use chatgpt_auth::{
     CHATGPT_OAUTH_SENTINEL, ChatGptAuthStatus, ChatGptSignInMode, ChatGptSignInPrompt,
@@ -35,7 +36,7 @@ pub use copilot_auth::{
     sign_in_copilot_oauth, sign_out_copilot_oauth,
 };
 pub use credentials::AiCredentials;
-pub use hook::ModelContextHook;
+pub use hook::{ModelContextHook, summarize_tool_definitions};
 pub use image_gen::{
     GeneratedImage, ImageAspectRatio, ImageGenParams, generate_image_with_base_url,
     generate_image_with_provider, select_openrouter_image_model,

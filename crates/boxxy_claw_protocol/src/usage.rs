@@ -4,6 +4,47 @@
 use rig::completion::Usage;
 use serde::{Deserialize, Serialize};
 
+/// How much of a model call's prompt was read from the provider's prompt cache.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptCache {
+    /// All prompt tokens of the call, cached ones included.
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+    /// Whether the model is known to cache prompts, so a miss is worth showing.
+    pub supported: bool,
+}
+
+impl PromptCache {
+    /// `None` when the call reported no prompt tokens. A hit proves that the model caches.
+    #[must_use]
+    pub fn new(prompt_tokens: u64, cached_tokens: u64, supported: bool) -> Option<Self> {
+        (prompt_tokens > 0).then(|| Self {
+            prompt_tokens,
+            cached_tokens: cached_tokens.min(prompt_tokens),
+            supported: supported || cached_tokens > 0,
+        })
+    }
+
+    /// Cached share of the prompt, with one decimal from 99% up so that a nearly full hit
+    /// differs from 100% (matching `OpenCode`).
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "token counts are well within f64's 53-bit mantissa"
+    )]
+    pub fn hit_percent(&self) -> f64 {
+        if self.prompt_tokens == 0 {
+            return 0.0;
+        }
+        let raw = self.cached_tokens as f64 / self.prompt_tokens as f64 * 100.0;
+        if (99.0..100.0).contains(&raw) {
+            (raw * 10.0).floor() / 10.0
+        } else {
+            raw.round()
+        }
+    }
+}
+
 /// Serializable DTO wrapper for LLM completion usage enriched with Boxxy's
 /// per-turn context-window footprint (`context_tokens` and `context_window`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -22,6 +63,9 @@ pub struct UsageWrapper {
     /// Maximum context window of the model that served the turn, if known from the catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    /// Prompt cache use of the final completion call of a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache: Option<PromptCache>,
 }
 
 impl UsageWrapper {
@@ -49,6 +93,7 @@ impl UsageWrapper {
             cost_usd,
             context_tokens: (total > 0).then_some(total),
             context_window: None,
+            prompt_cache: PromptCache::new(input, cached_input_tokens.unwrap_or(0), false),
         }
     }
 
@@ -111,6 +156,9 @@ pub struct SessionUsage {
     /// Number of tool calls executed in the session.
     #[serde(default)]
     pub tools_used: u64,
+    /// Prompt cache use of the latest completion request.
+    #[serde(default)]
+    pub prompt_cache: Option<PromptCache>,
 }
 
 impl SessionUsage {
@@ -143,6 +191,27 @@ impl SessionUsage {
         self.context_tokens
     }
 
+    /// Takes over the prompt cache use of a turn. A model that has cached before still does,
+    /// so a later miss shows as one.
+    pub fn note_prompt_cache(&mut self, usage: &UsageWrapper) {
+        if let Some(mut cache) = usage.prompt_cache {
+            cache.supported |= self.prompt_cache.is_some_and(|c| c.supported);
+            self.prompt_cache = Some(cache);
+        }
+    }
+
+    /// Prompt cache use of the latest request as text, or `None` when the model is not known
+    /// to cache prompts.
+    #[must_use]
+    pub fn cache_label(&self) -> Option<String> {
+        let cache = self.prompt_cache.filter(|c| c.supported)?;
+        Some(if cache.cached_tokens == 0 {
+            "Cold start · 0% cached".to_string()
+        } else {
+            format!("{}% cached", cache.hit_percent())
+        })
+    }
+
     /// Applies a turn's `UsageWrapper` to this session accumulator.
     pub fn record_turn(&mut self, usage: &UsageWrapper) {
         let turn_total = usage.total_tokens();
@@ -151,6 +220,7 @@ impl SessionUsage {
         if ctx > 0 {
             self.context_tokens = ctx;
         }
+        self.note_prompt_cache(usage);
         if let Some(window) = usage.context_window.filter(|&w| w > 0) {
             self.context_window = Some(window);
         }
@@ -274,6 +344,32 @@ mod tests {
         assert_eq!(empty.context_tokens, None);
     }
 
+    #[test]
+    fn prompt_cache_label_follows_the_latest_turn() {
+        let percent = |cached, prompt| {
+            PromptCache::new(prompt, cached, false)
+                .unwrap()
+                .hit_percent()
+        };
+        assert!((percent(13_172, 14_132) - 93.0).abs() < 1e-9);
+        assert!((percent(99_900, 100_000) - 99.9).abs() < 1e-9);
+        assert!((percent(99_999, 100_000) - 99.9).abs() < 1e-9);
+        assert!((percent(200, 100) - 100.0).abs() < 1e-9);
+        assert_eq!(PromptCache::new(0, 0, true), None);
+
+        let turn = |cached| UsageWrapper::from_raw(Some(1_000), Some(10), None, None, cached, None);
+        let mut su = SessionUsage::default();
+        assert_eq!(su.cache_label(), None);
+        su.record_turn(&turn(None));
+        assert_eq!(su.cache_label(), None, "not known to cache");
+        su.record_turn(&turn(Some(900)));
+        assert_eq!(su.cache_label().as_deref(), Some("90% cached"));
+        su.record_side_turn(&turn(Some(100)));
+        assert_eq!(su.cache_label().as_deref(), Some("90% cached"));
+        su.record_turn(&turn(Some(0)));
+        assert_eq!(su.cache_label().as_deref(), Some("Cold start · 0% cached"));
+    }
+
     #[cfg(feature = "rig")]
     #[test]
     fn usage_wrapper_from_rig_usage_handles_values_and_defaults() {
@@ -332,6 +428,7 @@ mod tests {
             cost_usd: Some(0.02),
             context_tokens: Some(1_600),
             context_window: Some(1_048_576),
+            prompt_cache: None,
         });
         assert_eq!(su.total_tokens, 1_600);
         assert_eq!(su.context_tokens, 0);
@@ -347,6 +444,7 @@ mod tests {
             cost_usd: Some(0.05),
             context_tokens: Some(25_236),
             context_window: Some(1_048_576),
+            prompt_cache: None,
         });
 
         assert_eq!(su.total_tokens, 26_836);
@@ -364,6 +462,7 @@ mod tests {
             cost_usd: None,
             context_tokens: Some(26_736),
             context_window: Some(0),
+            prompt_cache: None,
         });
         assert_eq!(su.total_tokens, 28_336);
         assert_eq!(su.context_window, Some(1_048_576));
@@ -378,6 +477,7 @@ mod tests {
             cost_usd: Some(0.01),
             context_tokens: Some(4_200),
             context_window: Some(1_048_576),
+            prompt_cache: None,
         });
         assert_eq!(su.total_tokens, 32_536);
         assert_eq!(su.context_tokens, 26_736);

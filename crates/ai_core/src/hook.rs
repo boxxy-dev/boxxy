@@ -4,10 +4,12 @@ use rig::agent::hook::{
     AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent,
     HookContext,
 };
+use rig::completion::ToolDefinition;
 use rig::wasm_compat::WasmCompatSend;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::future::Future;
+use std::sync::Arc;
 
 const MIN_BLOB_REDACT_LEN: usize = 256;
 const BLOB_PREVIEW_LEN: usize = 32;
@@ -79,6 +81,31 @@ fn append_redacted_run(out: &mut String, run: &str) {
     let _ = write!(out, "{preview}...<[{omitted} chars redacted]>");
 }
 
+/// Lists the tools sent with every request, largest first, with sizes estimated at four
+/// characters per token.
+#[must_use]
+pub fn summarize_tool_definitions(tools: &[Arc<ToolDefinition>]) -> String {
+    let mut sizes: Vec<(&str, usize)> = tools
+        .iter()
+        .map(|tool| {
+            let name = tool.name.as_str();
+            let chars = name.len() + tool.description.len() + tool.parameters.to_string().len();
+            (name, chars.div_ceil(4))
+        })
+        .collect();
+    sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let total: usize = sizes.iter().map(|(_, size)| size).sum();
+    let list: Vec<String> = sizes
+        .iter()
+        .map(|(name, size)| format!("{name} {size}"))
+        .collect();
+    format!(
+        "{} tools, ~{total} tokens: {}",
+        sizes.len(),
+        list.join(", ")
+    )
+}
+
 /// Intercepts LLM completion requests and tool dispatches, logging full payloads to the
 /// `model-context` target strictly when `--debug-context` / `BOXXY_DEBUG_CONTEXT=1` is active.
 ///
@@ -88,6 +115,7 @@ fn append_redacted_run(out: &mut String, run: &str) {
 pub struct ModelContextHook {
     pub preamble: String,
     pub mcp_plan_summary: Option<String>,
+    pub tools_summary: Option<String>,
 }
 
 impl ModelContextHook {
@@ -96,6 +124,7 @@ impl ModelContextHook {
         Self {
             preamble: preamble.into(),
             mcp_plan_summary: None,
+            tools_summary: None,
         }
     }
 
@@ -107,10 +136,20 @@ impl ModelContextHook {
         self
     }
 
+    /// Attaches the [`summarize_tool_definitions`] line printed in `BOXXY_DEBUG_CONTEXT` logs.
+    #[must_use]
+    pub fn with_tools_summary(mut self, summary: Option<String>) -> Self {
+        self.tools_summary = summary;
+        self
+    }
+
     fn format_completion_log(&self, history_dbg: &str, prompt_dbg: &str) -> String {
         let mut out = String::from("\n=== MODEL CONTEXT SEND ===\n");
         if let Some(mcp_plan) = &self.mcp_plan_summary {
             let _ = writeln!(out, "MCP PLAN: {mcp_plan}");
+        }
+        if let Some(tools) = &self.tools_summary {
+            let _ = writeln!(out, "TOOLS: {tools}");
         }
         let _ = write!(
             out,
@@ -172,6 +211,23 @@ impl AgentHook for ModelContextHook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_summary_lists_the_largest_tool_first() {
+        let tool = |name: &str, description: String| {
+            Arc::new(
+                serde_json::from_value::<ToolDefinition>(serde_json::json!({
+                    "name": name, "description": description, "parameters": {}
+                }))
+                .expect("tool definition"),
+            )
+        };
+        let tools = [tool("tiny", String::new()), tool("huge", "x".repeat(34))];
+        assert_eq!(
+            summarize_tool_definitions(&tools),
+            "2 tools, ~12 tokens: huge 10, tiny 2"
+        );
+    }
 
     #[test]
     fn redacts_long_ciphertext_and_base64_blobs_while_preserving_normal_text() {

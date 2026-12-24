@@ -26,6 +26,7 @@ async fn session_persistence_title_clear_and_cross_pane_resume_workflow() {
     // Script a bespoke session title on the background `mock-memory-model` plus a multi-step turn
     // (`file_read` + `sys_shell_exec` + thought + diagnosis) with explicit token counts.
     ws.llm.push_aux_text("Metrics Counter Inspection");
+    ws.llm.set_title_usage(50, 10);
     ws.llm.push_steps([
         MockStep::tool_call("file_read", &json!({ "path": "src/metrics.rs" }))
             .with_usage(1_000, 100),
@@ -69,8 +70,19 @@ async fn session_persistence_title_clear_and_cross_pane_resume_workflow() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
 
-    // Total tokens: (1000+100) + (1200+80) + (1500+220) = 4,100 tokens!
-    assert_eq!(persisted_session.total_tokens, 4_100);
+    // Turn: (1000+100) + (1200+80) + (1500+220) = 4,100 tokens, plus 60 for the title call.
+    assert_eq!(persisted_session.total_tokens, 4_160);
+    pane1
+        .wait_for_next(TIMEOUT, |ev| match ev {
+            ClawEngineEvent::UsageUpdated {
+                total_tokens: 4_160,
+                context_tokens: 1_720,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await
+        .expect("the title call shows in the usage without changing the context size");
     assert!(
         persisted_session.total_cost_usd > 0.0,
         "expected positive catalog-enriched USD cost"
@@ -206,14 +218,14 @@ async fn session_persistence_title_clear_and_cross_pane_resume_workflow() {
 
     let resumed_tokens = pane2
         .wait_for_next(TIMEOUT, |ev| match ev {
-            ClawEngineEvent::Identity { total_tokens, .. } if *total_tokens == 4_100 => {
+            ClawEngineEvent::Identity { total_tokens, .. } if *total_tokens == 4_160 => {
                 Some(*total_tokens)
             }
             _ => None,
         })
         .await
         .expect("Pane 2 Identity reflects persisted total_tokens");
-    assert_eq!(resumed_tokens, 4_100);
+    assert_eq!(resumed_tokens, 4_160);
 
     // Drain `/resume` models banner SystemMessage before testing `/undo`!
     pane2

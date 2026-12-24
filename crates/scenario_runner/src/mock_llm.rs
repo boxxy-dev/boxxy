@@ -429,6 +429,7 @@ struct ServerQueues {
     main_steps: VecDeque<MockStep>,
     btw_steps: VecDeque<MockStep>,
     aux_steps: VecDeque<String>,
+    title_usage: (u64, u64),
     main_requests: Vec<RecordedChatRequest>,
     btw_requests: Vec<RecordedChatRequest>,
     aux_requests: Vec<RecordedChatRequest>,
@@ -493,6 +494,12 @@ impl MockLlmServer {
     /// Enqueues a scripted response specifically for `/btw` side-channel queries (`tool_choice: "none"`).
     pub fn push_btw_step(&self, step: MockStep) {
         self.queues.lock().btw_steps.push_back(step);
+    }
+
+    /// Input and output tokens of session title calls. They are free by default, because they
+    /// finish at any time and would make exact totals in other tests racy.
+    pub fn set_title_usage(&self, input: u64, output: u64) {
+        self.queues.lock().title_usage = (input, output);
     }
 
     /// Enqueues an explicit plain-text response for background auxiliary calls (title / memory flush / wake).
@@ -643,21 +650,23 @@ async fn handle_connection(mut stream: TcpStream, queues: Arc<Mutex<ServerQueues
 
     let req_snapshot = recorded.clone();
     let step = if is_aux_request(&recorded) {
-        let text = {
+        let (text, (input, output)) = {
             let mut q = queues.lock();
             let is_title = recorded
                 .flattened_message_text()
                 .contains("conversation title generator");
             q.aux_requests.push(recorded);
-            q.aux_steps.pop_front().unwrap_or_else(|| {
+            let usage = if is_title { q.title_usage } else { (50, 10) };
+            let text = q.aux_steps.pop_front().unwrap_or_else(|| {
                 if is_title {
                     "Synthetic Session Summary".to_string()
                 } else {
                     "NO_TECHNICAL_CHANGE".to_string()
                 }
-            })
+            });
+            (text, usage)
         };
-        MockStep::text(text).with_usage(50, 10)
+        MockStep::text(text).with_usage(input, output)
     } else if is_btw_request(&recorded) {
         let popped = {
             let mut q = queues.lock();

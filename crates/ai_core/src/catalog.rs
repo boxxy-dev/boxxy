@@ -473,6 +473,43 @@ pub fn extract_response_context_tokens(res: &rig::agent::PromptResponse) -> u64 
     }
 }
 
+/// Usage of the latest completion call that reported any tokens.
+#[must_use]
+pub fn last_call_usage(res: &rig::agent::PromptResponse) -> Option<Usage> {
+    res.completion_calls
+        .iter()
+        .rev()
+        .map(|call| call.usage)
+        .find(|usage| usage_total_tokens(usage) > 0)
+        .or_else(|| (res.completion_calls.len() <= 1).then_some(res.usage))
+}
+
+/// Returns `true` when the catalog prices cached prompt tokens for `provider`'s model.
+///
+/// Local servers and custom endpoints only borrow catalog entries by model name, which says
+/// nothing about their own caching.
+#[must_use]
+pub fn supports_prompt_caching(provider: &Option<ModelProvider>) -> bool {
+    let Some(p) = provider.as_ref() else {
+        return false;
+    };
+    if matches!(
+        p,
+        ModelProvider::Ollama(_)
+            | ModelProvider::LlamaCpp(_)
+            | ModelProvider::OpenAiCompatible { .. }
+    ) {
+        return false;
+    }
+    resolve_catalog_spec(p)
+        .and_then(|spec| spec.pricing.as_ref())
+        .is_some_and(|rates| {
+            [rates.cache_read, rates.cache_write]
+                .into_iter()
+                .any(|rate| valid_rate(rate).is_some_and(|r| r > 0.0))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +568,10 @@ mod tests {
 
         // Picks step 1's 50,500 window rather than step 2's 0 or the cumulative 111,000 total.
         assert_eq!(extract_response_context_tokens(&multi_step), 50_500);
+        assert_eq!(
+            last_call_usage(&multi_step).map(|u| usage_total_tokens(&u)),
+            Some(50_500)
+        );
 
         // When all multi-step calls report 0, does not fall back to the cumulative 111,000 sum.
         let all_zero_multi: rig::agent::PromptResponse = serde_json::from_value(serde_json::json!({
@@ -541,6 +582,7 @@ mod tests {
         }))
         .expect("valid PromptResponse fixture");
         assert_eq!(extract_response_context_tokens(&all_zero_multi), 0);
+        assert!(last_call_usage(&all_zero_multi).is_none());
     }
 
     #[test]

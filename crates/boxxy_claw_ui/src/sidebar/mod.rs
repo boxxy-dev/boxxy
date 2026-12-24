@@ -5,8 +5,8 @@ pub mod past_sessions;
 pub mod tasks;
 
 use boxxy_claw_protocol::{
-    IntervalPhase, IntervalSchedule, ScheduledTask, SessionUsage, TaskStatus, TaskType,
-    format_number_with_commas,
+    IntervalPhase, IntervalSchedule, PromptCache, ScheduledTask, SessionUsage, TaskStatus,
+    TaskType, format_number_with_commas,
 };
 use boxxy_core_widgets::{EditField, SIDEBAR_PORTRAIT_SIZE, SidebarPortraitFrame};
 use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
@@ -427,6 +427,9 @@ fn context_view(state: &ClawSidebarState, tok: &BoxxyTokens) -> El {
     if let Some(percent) = state.usage.context_percent() {
         context = context.child(value_row("Window", &format!("{percent}% used"), tok));
     }
+    if let Some(cached) = state.usage.cache_label() {
+        context = context.child(value_row("Cache", &cached, tok));
+    }
     if let Some(spent) = &state.spent {
         context = context.child(value_row("Spent", spent, tok));
     }
@@ -549,6 +552,7 @@ pub fn demo_sidebar_state(now: DateTime<Utc>) -> ClawSidebarState {
             total_tokens: 68_420,
             cost_usd: 0.14,
             tools_used: 3,
+            prompt_cache: PromptCache::new(24_000, 22_320, true),
         },
         spent: Some("$0.14".to_string()),
         past_sessions: demo_past_sessions(),

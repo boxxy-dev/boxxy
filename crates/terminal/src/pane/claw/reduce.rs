@@ -64,8 +64,10 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             let fresh = total_tokens == 0 && context_tokens == 0 && total_cost_usd == 0.0;
             let usage = &mut pane.claw_mut().usage;
             let tools_used = if fresh { 0 } else { usage.tools_used };
+            let prompt_cache = usage.prompt_cache.filter(|_| !fresh);
             *usage = SessionUsage {
                 tools_used,
+                prompt_cache,
                 ..*usage
             };
             set_usage(
@@ -511,6 +513,18 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
                     )
                 })
                 .count() as u64;
+            // `/clear` restores no rows, but the conversation and its usage go on.
+            if !rows.is_empty() {
+                let usage = &mut pane.claw_mut().usage;
+                usage.prompt_cache = None;
+                for row in &rows {
+                    if let PersistentClawRow::Diagnosis { usage: Some(u), .. }
+                    | PersistentClawRow::Suggested { usage: Some(u), .. } = row
+                    {
+                        usage.note_prompt_cache(u);
+                    }
+                }
+            }
             let mut rows = coalesce_restored_history(rows);
             rows.retain(PersistentClawRow::is_overlay_visible);
             let claw = pane.claw_mut();

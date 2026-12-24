@@ -43,5 +43,6 @@ pub use trace::{
     extract_reasoning_summary, live_reasoning_title, tool_result_to_trace_item,
 };
 pub use usage::{
-    SessionUsage, UsageWrapper, format_currency_amount, format_number_with_commas, format_usd,
+    PromptCache, SessionUsage, UsageWrapper, format_currency_amount, format_number_with_commas,
+    format_usd,
 };

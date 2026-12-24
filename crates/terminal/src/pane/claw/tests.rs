@@ -1,6 +1,6 @@
 use boxxy_claw_protocol::{
     AgentStatus, ClawEngineEvent as Ev, ClawMessage, DiffKind, FileDiff, PersistentClawRow,
-    QueuedPromptSummary, SpawnLocation, TurnTraceItem,
+    QueuedPromptSummary, SpawnLocation, TurnTraceItem, UsageWrapper,
 };
 use boxxy_claw_ui::TimelineAction;
 use boxxy_claw_widget::{
@@ -304,6 +304,37 @@ fn identity_and_status_events_update_the_pane() {
     );
     assert_eq!(pane.session_status, AgentStatus::Sleep);
     assert!(pane.aux.as_ref().unwrap().claw_overlay.msgbar.is_sleep);
+}
+
+#[test]
+fn the_cache_share_survives_clear_and_follows_a_resumed_conversation() {
+    let mut pane = PaneState::new_blank("p1");
+    let answer = |cached| PersistentClawRow::Diagnosis {
+        pane_id: "p".into(),
+        agent_name: Some(NAME.into()),
+        character_id: Some(ID.into()),
+        content: "Done.".into(),
+        trace: Vec::new(),
+        usage: Some(UsageWrapper::from_raw(
+            Some(1_000),
+            Some(10),
+            None,
+            None,
+            cached,
+            None,
+        )),
+    };
+    let label = |pane: &mut PaneState| pane.claw_mut().usage.cache_label();
+
+    reduce(
+        &mut pane,
+        Ev::RestoreHistory(vec![answer(None), answer(Some(900))]),
+    );
+    assert_eq!(label(&mut pane).as_deref(), Some("90% cached"));
+    reduce(&mut pane, Ev::RestoreHistory(Vec::new()));
+    assert_eq!(label(&mut pane).as_deref(), Some("90% cached"));
+    reduce(&mut pane, Ev::RestoreHistory(vec![answer(None)]));
+    assert_eq!(label(&mut pane), None);
 }
 
 #[test]

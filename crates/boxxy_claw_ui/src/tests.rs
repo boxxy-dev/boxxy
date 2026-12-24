@@ -447,6 +447,11 @@ fn claw_sidebar_renders_three_rows_with_multi_round_interval_card() {
     assert!(rt.find(&format!("interval-card-{interval_id}")).is_some());
     assert!(rt.find("claw-sidebar-footer").is_some());
     assert!(rt.find("sb-context-panel").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("93% cached"))
+    );
 
     // Pause multi-round interval card via UI click
     let (px, py) = rt

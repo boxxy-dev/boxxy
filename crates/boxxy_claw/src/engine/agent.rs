@@ -633,11 +633,21 @@ impl ClawAgent {
                 if is_explicit {
                     log::info!(
                         target: "model-context",
-                        "\n=== MODEL RESPONSE ===\n{output}\n======================\n"
+                        "\n=== MODEL RESPONSE ===\n{output}\n\nUSAGE: {} input ({} cached), {} output\n======================\n",
+                        usage.input_tokens.unwrap_or(0),
+                        usage.cached_input_tokens.unwrap_or(0),
+                        usage.output_tokens.unwrap_or(0),
                     );
                 }
 
                 let mut wrapper = boxxy_claw_protocol::UsageWrapper::from(usage);
+                wrapper.prompt_cache = boxxy_ai_core::last_call_usage(&res).and_then(|last| {
+                    boxxy_claw_protocol::PromptCache::new(
+                        last.input_tokens.unwrap_or(0),
+                        last.cached_input_tokens.unwrap_or(0),
+                        boxxy_ai_core::supports_prompt_caching(&self.config.model),
+                    )
+                });
                 if context_tokens > 0 {
                     wrapper.context_tokens = Some(context_tokens);
                 }
@@ -987,6 +997,8 @@ pub async fn create_claw_agent(
         mcp_plan.into_parts(tool_server);
 
     let tool_handle = tool_server.run();
+    let tools_summary = boxxy_sys_utils::env::debug_context()
+        .then(|| boxxy_ai_core::summarize_tool_definitions(tool_handle.snapshot().definitions()));
 
     // --- Load Base Prompt ---
     let mut final_preamble =
@@ -1062,7 +1074,11 @@ pub async fn create_claw_agent(
         .into_agent_builder()
         .preamble(&final_preamble)
         .default_max_turns(100)
-        .add_hook(ModelContextHook::new(&final_preamble).with_mcp_plan_summary(mcp_debug_summary))
+        .add_hook(
+            ModelContextHook::new(&final_preamble)
+                .with_mcp_plan_summary(mcp_debug_summary)
+                .with_tools_summary(tools_summary),
+        )
         .tool_server_handle(tool_handle);
 
     builder = configure_agent_builder(

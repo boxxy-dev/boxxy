@@ -760,6 +760,7 @@ impl ClawSession {
                     settings: (*settings).clone(),
                     db: self.db.clone(),
                     tx_self: self.tx_self.clone(),
+                    tx_ui: self.tx_ui.clone(),
                 };
                 crate::engine::turn::persistence::perform_persistence(p_ctx, self.state.clone())
                     .await;

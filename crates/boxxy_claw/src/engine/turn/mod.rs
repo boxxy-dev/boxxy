@@ -970,6 +970,7 @@ pub fn spawn_turn(
                         settings: (*settings).clone(),
                         db: db.clone(),
                         tx_self: tx_self.clone(),
+                        tx_ui: tx_ui.clone(),
                     };
                     persistence::perform_persistence(p_ctx, state.clone()).await;
                 }
