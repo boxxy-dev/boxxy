@@ -351,6 +351,7 @@ mod tests {
         assert_eq!(normalize_os("\"Fedora Linux\""), "Fedora Linux");
         assert_eq!(normalize_os("CachyOS"), "CachyOS Linux");
         assert_eq!(normalize_os("GNOME"), "Unknown");
+        assert_eq!(normalize_os("linux"), "Unknown");
 
         assert_eq!(normalize_shell("/usr/bin/zsh"), "zsh");
         assert_eq!(normalize_shell("/run/current-system/sw/bin/fish"), "fish");

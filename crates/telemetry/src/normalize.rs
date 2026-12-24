@@ -150,11 +150,14 @@ pub fn normalize_model_name(normalized_provider: &str, raw_model: &str) -> Strin
 }
 
 /// Normalizes an OS name string from `/etc/os-release` or `sysinfo`, stripping quotes
-/// and unifying known distro aliases.
+/// and unifying known distro aliases. A bare `linux` names no distro, so it counts as unknown.
 #[must_use]
 pub fn normalize_os(raw: &str) -> String {
     let cleaned = sanitize_attr_text(raw.trim().trim_matches(['"', '\'']));
-    if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("gnome") {
+    if cleaned.is_empty()
+        || cleaned.eq_ignore_ascii_case("gnome")
+        || cleaned.eq_ignore_ascii_case("linux")
+    {
         "Unknown".to_string()
     } else if cleaned.eq_ignore_ascii_case("cachyos") {
         "CachyOS Linux".to_string()

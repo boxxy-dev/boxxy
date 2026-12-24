@@ -31,8 +31,9 @@ pub use memory::{
     DEFAULT_IDLE_TRIM_DELAY, release_free_memory, schedule_idle_memory_trim, tune_allocator,
 };
 pub use platform::{
-    ProcessFootprint, can_self_update, classify_package_type, detect_package_type, is_flatpak,
-    is_system_managed_path, is_user_managed_path, read_process_footprint,
+    ProcessFootprint, can_self_update, classify_package_type, detect_distro_name,
+    detect_package_type, is_flatpak, is_system_managed_path, is_user_managed_path,
+    read_process_footprint,
 };
 pub use remote::{
     LocationContext, fetch_exchange_rates, fetch_location_context, get_exchange_rate,

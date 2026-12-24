@@ -54,13 +54,17 @@ pub(crate) fn spawn_on_ready_hydration() {
     let settings = Settings::load();
     let theme_label = boxxy_telemetry::resolve_theme_telemetry(&settings.app_theme_id);
     let pkg_type = boxxy_sys_utils::detect_package_type();
-    let shell = std::env::var("SHELL").unwrap_or_default();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
 
     boxxy_sys_utils::runtime().spawn(async move {
-        boxxy_telemetry::init_db().await;
+        let ((), distro, shell) = tokio::join!(
+            boxxy_telemetry::init_db(),
+            tokio::task::spawn_blocking(boxxy_sys_utils::detect_distro_name),
+            preferred_shell(),
+        );
+        let distro = distro.ok().flatten().unwrap_or_default();
         boxxy_telemetry::track_launch(
-            std::env::consts::OS,
+            &distro,
             std::env::consts::ARCH,
             pkg_type,
             env!("CARGO_PKG_VERSION"),
@@ -72,6 +76,24 @@ pub(crate) fn spawn_on_ready_hydration() {
     });
 
     boxxy_sys_utils::memory::schedule_idle_memory_trim(TIER2_GIVE_BACK_UNUSED_DELAY);
+}
+
+/// The user's login shell as the agent sees it on the host. `$SHELL` only stands in for it outside
+/// a Flatpak, where it names the sandbox's shell.
+async fn preferred_shell() -> String {
+    let from_agent = match boxxy_terminal::try_get_agent().await {
+        Ok(agent) => agent.get_preferred_shell().await.ok(),
+        Err(_) => None,
+    };
+    let from_env = || {
+        (!boxxy_sys_utils::is_flatpak())
+            .then(|| std::env::var("SHELL").ok())
+            .flatten()
+    };
+    from_agent
+        .filter(|shell| !shell.trim().is_empty())
+        .or_else(from_env)
+        .unwrap_or_default()
 }
 
 /// Takes over the launches of later Boxxy processes.

@@ -100,6 +100,59 @@ pub fn detect_package_type() -> &'static str {
     )
 }
 
+const HOST_OS_RELEASE_PATHS: &[&str] = &[
+    "/run/host/os-release",
+    "/run/host/etc/os-release",
+    "/run/host/usr/lib/os-release",
+];
+
+const OS_RELEASE_PATHS: &[&str] = &["/etc/os-release", "/usr/lib/os-release"];
+
+/// Reads the distribution name (`"Fedora Linux"`, `"Arch Linux"`, …) from `os-release`.
+///
+/// In a Flatpak only the host's files count, since the sandbox's own file names the runtime.
+/// Returns `None` if no file names a distribution. Reads files, so call it off the UI thread.
+#[must_use]
+pub fn detect_distro_name() -> Option<String> {
+    distro_name_from(if is_flatpak() {
+        HOST_OS_RELEASE_PATHS
+    } else {
+        OS_RELEASE_PATHS
+    })
+}
+
+fn distro_name_from<P: AsRef<Path>>(paths: &[P]) -> Option<String> {
+    paths.iter().find_map(|path| {
+        let content = std::fs::read_to_string(path).ok()?;
+        parse_os_release_name(&content)
+    })
+}
+
+/// Returns `NAME`, or `ID` if there is no name.
+fn parse_os_release_name(content: &str) -> Option<String> {
+    let value_of = |key: &str| {
+        content.lines().find_map(|line| {
+            let raw = line.trim().strip_prefix(key)?.strip_prefix('=')?;
+            let value = unquote_os_release_value(raw);
+            (!value.is_empty()).then_some(value)
+        })
+    };
+    value_of("NAME").or_else(|| value_of("ID"))
+}
+
+fn unquote_os_release_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unquoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| trimmed.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(trimmed);
+    unquoted
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
+        .trim()
+        .to_string()
+}
+
 #[must_use]
 const fn can_self_update_for(
     self_update_compiled_in: bool,
@@ -268,6 +321,45 @@ mod tests {
             classify_package_type(false, true, Some(&standalone_bin)),
             "native"
         );
+    }
+
+    #[test]
+    fn os_release_name_is_parsed_with_id_as_fallback() {
+        let sample = "\
+# Synthetic OS release fixture
+PRETTY_NAME=\"Synthetic Linux 42 (Workstation)\"
+ID=synthetic
+NAME=\"Synthetic Linux\"
+";
+        assert_eq!(
+            parse_os_release_name(sample).as_deref(),
+            Some("Synthetic Linux")
+        );
+        assert_eq!(
+            parse_os_release_name("NAME='Minimal Distro'\nID=minimal\n").as_deref(),
+            Some("Minimal Distro")
+        );
+        assert_eq!(
+            parse_os_release_name("PRETTY_NAME=\"Unnamed\"\nNAME=\"\"\nID=arch\n").as_deref(),
+            Some("arch")
+        );
+        assert_eq!(parse_os_release_name("# comment only\n\n"), None);
+    }
+
+    #[test]
+    fn distro_name_comes_from_the_first_file_that_has_one() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing = tmp.path().join("missing");
+        let nameless = tmp.path().join("nameless");
+        let named = tmp.path().join("named");
+        std::fs::write(&nameless, "VERSION_ID=1\n").unwrap();
+        std::fs::write(&named, "NAME=\"Synthetic Linux\"\n").unwrap();
+
+        assert_eq!(
+            distro_name_from(&[&missing, &nameless, &named]).as_deref(),
+            Some("Synthetic Linux")
+        );
+        assert_eq!(distro_name_from(&[&missing, &nameless]), None);
     }
 
     #[test]
