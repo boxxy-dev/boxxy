@@ -6,7 +6,7 @@ use boxxy_viewer::always_expand_code_blocks;
 use rune::{Color, El, Tx, col, el, row, text};
 
 use super::group::{TraceGroup, exploration_label, group_trace_steps, thoughts_label};
-use crate::timeline::{Disclosure, RowCx, TimelineAction, ViewerPart};
+use crate::timeline::{CommandStatus, Disclosure, RowCx, TimelineAction, ViewerPart};
 
 /// Indent and border of the open steps.
 const RAIL_INDENT: f32 = 18.0;
@@ -172,6 +172,7 @@ impl<F> RowCx<'_, F> {
             label,
             preview,
             failed,
+            command_id,
             ..
         }) = items.get(at)
         else {
@@ -203,13 +204,15 @@ impl<F> RowCx<'_, F> {
                 .items_center()
         };
         let mut out = col().w_full().gap(2.0).child(
-            line.child(self.glyph(glyph, color)).child(
-                text(label)
-                    .shrink()
-                    .truncate()
-                    .font(self.tok.scaled(type_scale::em(0.84, 400.0).mono()))
-                    .color(color),
-            ),
+            line.child(self.glyph(glyph, color))
+                .child(
+                    text(label)
+                        .shrink()
+                        .truncate()
+                        .font(self.tok.scaled(type_scale::em(0.84, 400.0).mono()))
+                        .color(color),
+                )
+                .children(command_id.as_deref().map(|id| self.command_status(id))),
         );
         if let Some(preview) = preview.filter(|_| open) {
             out = out.child(
@@ -231,6 +234,27 @@ impl<F> RowCx<'_, F> {
             );
         }
         out
+    }
+
+    /// How the command that this step left in the background is doing.
+    fn command_status(&self, id: &str) -> El {
+        let quiet = self.tok.window_fg.alpha(0.52);
+        let (label, color) = match self.timeline.command_status(id) {
+            Some(CommandStatus::Running) => ("Running in the background", self.tok.accent),
+            Some(CommandStatus::Ended { label, failed }) => (
+                label.as_str(),
+                if *failed {
+                    self.tok.destructive_text
+                } else {
+                    quiet
+                },
+            ),
+            // From before the agent restarted, or so old that it forgot.
+            None => ("Ran in the background", quiet),
+        };
+        text(format!("· {label}"))
+            .font(self.tok.scaled(type_scale::em(0.84, 400.0)))
+            .color(color)
     }
 
     fn edit_marker(&self, items: &[TurnTraceItem], at: usize) -> Option<El> {

@@ -1324,6 +1324,7 @@ mod tests {
             label: "src/parser.rs".to_string(),
             preview: None,
             failed: false,
+            command_id: None,
         }];
         let active_btw = build_btw_history(
             Some(&in_flight),

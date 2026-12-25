@@ -4,7 +4,7 @@
 use super::ClawApprovalHandler;
 use crate::engine::ClawEnvironment;
 use crate::engine::vibe_guard::{is_read_only_command, is_safe_vibe_command};
-use boxxy_claw_protocol::{CommandInfo, CommandMark, CommandState};
+use boxxy_claw_protocol::{ClawMessage, CommandInfo, CommandMark, CommandState};
 use boxxy_core_toolbox::ApprovalHandler;
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,13 @@ pub struct SysShellOutput {
     pub log_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ShownResult<'a> {
+    command: &'a str,
+    #[serde(flatten)]
+    out: &'a SysShellOutput,
 }
 
 impl SysShellOutput {
@@ -172,6 +179,12 @@ impl SysShellTool {
                 .mark_command(id.clone(), CommandMark::Background)
                 .await?;
             guard.id = None;
+            let tx_self = self.approval.state.lock().await.tx_self.clone();
+            let _ = tx_self
+                .send(ClawMessage::CommandsChanged {
+                    session_id: session_id.clone(),
+                })
+                .await;
             crate::engine::commands::watch(self.env.clone(), id.clone(), session_id);
             let output = self.env.command_output(id, MAX_OUTPUT_BYTES).await?;
             return Ok(SysShellOutput::still_running(info, output));
@@ -242,6 +255,7 @@ impl Tool for SysShellTool {
             .await
             .unwrap_or_else(|| self.current_dir.clone());
 
+        let command = args.command.clone();
         let refusal = self
             .refusal(&args.command, args.explanation.clone(), &base_dir)
             .await;
@@ -252,12 +266,12 @@ impl Tool for SysShellTool {
                 .await
                 .map_err(|e| std::io::Error::other(format!("Environment Error: {e}")))?
         };
-        self.approval
-            .report_tool_result(
-                Self::NAME.to_string(),
-                serde_json::to_string(&out).unwrap_or_default(),
-            )
-            .await;
+        // The model knows its own command, the conversation shows it.
+        let shown = ShownResult {
+            command: &command,
+            out: &out,
+        };
+        self.approval.finish_tool(Self::NAME, &shown).await;
         Ok(out)
     }
 }

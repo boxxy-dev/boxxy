@@ -136,6 +136,8 @@ pub struct SessionState {
     pub read_file_hashes: std::collections::HashMap<String, u64>,
     /// The project's instruction files as last sent to the UI.
     pub project_rules: boxxy_claw_protocol::ProjectRules,
+    /// The background commands as last sent to the UI.
+    pub commands: Vec<boxxy_claw_protocol::CommandInfo>,
     /// Pre-edit file snapshots `(path, previous_content)` captured during the current turn.
     pub current_turn_snapshots: Vec<(String, Option<String>)>,
     /// Pre-edit file snapshots from the most recently completed turn that modified files,
@@ -287,6 +289,7 @@ impl SessionState {
         self.last_snapshot_hash = None;
         self.read_file_hashes.clear();
         self.project_rules = boxxy_claw_protocol::ProjectRules::default();
+        self.commands.clear();
         self.current_turn_snapshots.clear();
         self.last_turn_snapshots.clear();
         self.current_turn_trace.clear();
@@ -460,6 +463,7 @@ impl ClawSession {
                 next_roundtable_turn: None,
                 read_file_hashes: std::collections::HashMap::new(),
                 project_rules: boxxy_claw_protocol::ProjectRules::default(),
+                commands: Vec::new(),
                 current_turn_snapshots: Vec::new(),
                 last_turn_snapshots: Vec::new(),
                 current_turn_trace: Vec::new(),
@@ -673,6 +677,9 @@ impl ClawSession {
                 | ClawMessage::CancelTask { .. }
                 | ClawMessage::TogglePauseTask { .. }
                 | ClawMessage::CancelAllTasks
+                | ClawMessage::CommandsChanged { .. }
+                | ClawMessage::StopCommand { .. }
+                | ClawMessage::DismissCommand { .. }
                 | ClawMessage::BtwQuery { .. }
                 | ClawMessage::CancelBtw { .. }
                 | ClawMessage::RemoveQueuedPrompt { .. }

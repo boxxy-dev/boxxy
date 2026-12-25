@@ -19,6 +19,7 @@ fn history() -> Vec<PersistentClawRow> {
         label: format!("Read src/file{n}.rs"),
         preview: None,
         failed: false,
+        command_id: None,
     };
     (0..ROWS)
         .map(|n| {

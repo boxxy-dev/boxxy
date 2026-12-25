@@ -487,3 +487,129 @@ async fn background_commands_wait_for_approval() {
     assert!(!ws.file_path("started").exists());
     teardown(ws, pane).await;
 }
+
+async fn next_list(pane: &mut PaneDriver, wanted: impl Fn(&[CommandInfo]) -> bool) {
+    pane.wait_for_next(TIMEOUT, |ev| match ev {
+        ClawEngineEvent::CommandsChanged(commands) => wanted(commands).then_some(()),
+        _ => None,
+    })
+    .await
+    .expect("list of commands");
+}
+
+fn lists_since(pane: &PaneDriver, from: usize) -> usize {
+    pane.events_since(from)
+        .iter()
+        .filter(|ev| matches!(ev, ClawEngineEvent::CommandsChanged(_)))
+        .count()
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn the_ui_follows_background_commands_and_controls_them() {
+    let (mut ws, mut pane) = setup("pane-long-ui").await;
+    // A command the character waits for is not listed.
+    let run = |command: &str| {
+        MockStep::tool_call(
+            "sys_shell_exec",
+            &json!({ "command": command, "explanation": "Runs.", "background": true }),
+        )
+    };
+    ws.llm.push_steps([run("true"), MockStep::text("Done.")]);
+    let from = pane.all_events().len();
+    pane.send_query("Quick one.").await.unwrap();
+    pane.wait_for_diagnosis(TIMEOUT).await.unwrap();
+    assert_eq!(lists_since(&pane, from), 0);
+
+    ws.llm.push_steps([
+        run("echo READY; until [ -e go ]; do sleep 0.05; done; echo MORE; sleep 100"),
+        MockStep::text("It runs."),
+    ]);
+    pane.send_query("Serve it.").await.unwrap();
+    next_list(&mut pane, |c| {
+        c.len() == 1 && c[0].is_running() && c[0].last_line == "READY"
+    })
+    .await;
+    let (_, trace) = pane.wait_for_diagnosis(TIMEOUT).await.unwrap();
+    let command = only_command(&ws, pane.session_id()).await;
+    assert!(
+        trace.iter().any(|item| matches!(
+            item,
+            boxxy_claw_protocol::TurnTraceItem::Tool { label, command_id: Some(id), .. }
+                if *id == command.id && label.starts_with("$ echo READY")
+        )),
+        "{trace:?}"
+    );
+
+    // Nothing is sent while there is no new output.
+    let from = pane.all_events().len();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(lists_since(&pane, from), 0);
+    ws.write_file("go", "").await.unwrap();
+    next_list(&mut pane, |c| c[0].last_line == "MORE").await;
+
+    // Another pane that takes the conversation over learns them again.
+    let mut other = ws.spawn_pane("pane-long-ui-2", 1).await.unwrap();
+    other.wait_ready(TIMEOUT).await.unwrap();
+    other
+        .send(ClawMessage::ResumeSession {
+            session_id: pane.session_id().to_string(),
+            character_id: None,
+        })
+        .await
+        .unwrap();
+    next_list(&mut other, |c| c.len() == 1 && c[0].is_running()).await;
+
+    // A command that runs cannot be dismissed, only stopped, and that starts no turn.
+    let requests = ws.llm.main_requests().len();
+    let command_id = command.id.clone();
+    let dismiss = ClawMessage::DismissCommand { command_id };
+    other.send(dismiss.clone()).await.unwrap();
+    other
+        .send(ClawMessage::StopCommand {
+            command_id: command.id.clone(),
+        })
+        .await
+        .unwrap();
+    next_list(&mut other, |c| {
+        c.len() == 1 && c[0].state == CommandState::Stopped
+    })
+    .await;
+    other.send(dismiss).await.unwrap();
+    next_list(&mut other, <[_]>::is_empty).await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(ws.llm.main_requests().len(), requests);
+
+    // The character is still told about it.
+    ws.llm.push_step(MockStep::text("I know."));
+    other.send_query("I stopped it.").await.unwrap();
+    other.wait_for_diagnosis(TIMEOUT).await.unwrap();
+    assert!(last_request(&ws).contains("was stopped after"));
+    other.shutdown().await;
+    teardown(ws, pane).await;
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn a_new_conversation_starts_with_an_empty_list() {
+    let (ws, mut pane) = setup("pane-long-fresh").await;
+    start_build(&ws, &mut pane).await;
+    let from = pane.all_events().len();
+    pane.send(ClawMessage::Initialize).await.unwrap();
+    until("still there", async || {
+        let commands = ws.env.list_commands(pane.session_id().into()).await;
+        commands.unwrap().is_empty()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    let lists: Vec<_> = pane
+        .events_since(from)
+        .into_iter()
+        .filter_map(|ev| match ev {
+            ClawEngineEvent::CommandsChanged(commands) => Some(commands),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lists, [Vec::new()]);
+    teardown(ws, pane).await;
+}

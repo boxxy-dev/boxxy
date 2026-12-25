@@ -268,6 +268,7 @@ impl Default for BootstrapState {
                     label: "cargo test --workspace".into(),
                     preview: None,
                     failed: false,
+                    command_id: None,
                 },
                 boxxy_claw_protocol::TurnTraceItem::Skill {
                     name: "boxxy-self-dev".into(),
@@ -1539,6 +1540,9 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 show_sidebar(s, SidebarScene::MenuOpen);
             }),
             ("sidebar-active", |s| show_sidebar(s, SidebarScene::Active)),
+            ("sidebar-commands", |s| {
+                show_sidebar(s, SidebarScene::Commands);
+            }),
             ("sidebar-incognito", |s| {
                 show_sidebar(s, SidebarScene::Incognito);
             }),

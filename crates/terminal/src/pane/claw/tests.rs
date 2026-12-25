@@ -1256,3 +1256,41 @@ fn project_rules_belong_to_the_session_that_sent_them() {
     reduce(&mut pane, Ev::Evicted);
     assert!(pane.claw_mut().project_rules.files.is_empty());
 }
+
+#[test]
+fn running_commands_show_on_the_badge_and_belong_to_their_session() {
+    let commands = boxxy_claw_ui::demo_commands(std::time::SystemTime::now().into());
+    let badge = |pane: &PaneState| pane.passive_badge.active_tool.clone();
+    let (mut pane, _rx) = active();
+    reduce(&mut pane, Ev::CommandsChanged(commands.clone()));
+    assert_eq!(pane.claw_mut().commands, commands);
+    assert_eq!(badge(&pane).as_deref(), Some("Running 2 commands"));
+    reduce(&mut pane, Ev::CommandsChanged(commands[..2].to_vec()));
+    assert_eq!(badge(&pane).as_deref(), Some("Running a command"));
+
+    // Only a result is left.
+    reduce(&mut pane, Ev::CommandsChanged(commands[..1].to_vec()));
+    assert_eq!(badge(&pane), None);
+
+    // New output does not touch the conversation.
+    reduce(&mut pane, Ev::CommandsChanged(commands.clone()));
+    let version = pane.claw_mut().timeline.version;
+    let mut talking = commands.clone();
+    talking[1].last_line = "more".into();
+    reduce(&mut pane, Ev::CommandsChanged(talking));
+    assert_eq!(pane.claw_mut().timeline.version, version);
+
+    let request = open_request(pane.submit_claw(submission("/resume s2"), false));
+    let (tx, _out) = async_channel::unbounded();
+    pane.claw_opened(request.attempt, ready("s2"), tx);
+    assert!(pane.claw_mut().commands.is_empty() && badge(&pane).is_none());
+
+    reduce(&mut pane, Ev::CommandsChanged(commands.clone()));
+    reduce(&mut pane, Ev::Evicted);
+    assert!(pane.claw_mut().commands.is_empty() && badge(&pane).is_none());
+
+    let (mut pane, _rx) = active();
+    reduce(&mut pane, Ev::CommandsChanged(commands));
+    pane.end_claw_session();
+    assert!(pane.claw_mut().commands.is_empty());
+}

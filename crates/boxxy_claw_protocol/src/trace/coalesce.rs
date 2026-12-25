@@ -145,6 +145,7 @@ impl CoalesceState {
                     label: "Inspected running processes".to_string(),
                     preview: None,
                     failed: false,
+                    command_id: None,
                 };
                 self.push_trace_item(pane_id, agent_name, character_id, item);
             }

@@ -1,10 +1,12 @@
 //! Commands the character left running: telling the conversation when they end, and what the
 //! model reads about them. The commands themselves live in the runner behind `ClawEnvironment`.
 
-use crate::engine::{ClawEnvironment, ClawMessage};
+use crate::engine::session::SessionState;
+use crate::engine::{ClawEngineEvent, ClawEnvironment, ClawMessage};
 use boxxy_claw_protocol::{CommandInfo, CommandMark, CommandState};
 use std::fmt::Write as _;
 use std::sync::Arc;
+use tokio::sync::Mutex;
 
 /// Stays in the history, so it is short. The rest is in the log.
 const REPORT_OUTPUT_BYTES: usize = 4 * 1024;
@@ -22,10 +24,61 @@ pub(crate) fn watch(env: Arc<dyn ClawEnvironment>, id: String, session_id: Strin
         // Without a pane the next turn after `/resume` reports it.
         if let Some(tx) = workspace.get_session_tx(&session_id).await {
             let _ = tx
+                .send(ClawMessage::CommandsChanged {
+                    session_id: session_id.clone(),
+                })
+                .await;
+            let _ = tx
                 .send(ClawMessage::BackgroundCommandEnded { session_id })
                 .await;
         }
     });
+}
+
+/// Sends the user's list of commands if it changed since the last time, or in any case if the
+/// pane has to learn it again. Only the session's own loop calls it, so an older list never
+/// arrives after a newer one.
+pub(crate) async fn announce(
+    env: &dyn ClawEnvironment,
+    session_id: &str,
+    state: &Mutex<SessionState>,
+    tx_ui: &async_channel::Sender<ClawEngineEvent>,
+    always: bool,
+) {
+    let mut commands = env
+        .list_commands(session_id.to_string())
+        .await
+        .unwrap_or_default();
+    commands.retain(|c| c.background && !c.hidden);
+    {
+        let mut state = state.lock().await;
+        if state.is_headless || (!always && state.commands == commands) {
+            return;
+        }
+        state.commands.clone_from(&commands);
+    }
+    let _ = tx_ui.send(ClawEngineEvent::CommandsChanged(commands)).await;
+}
+
+/// Ends a command of this conversation for the user, without making the caller wait.
+pub(crate) async fn stop(env: Arc<dyn ClawEnvironment>, session_id: &str, id: String) {
+    if find(env.as_ref(), session_id, &id).await.is_some() {
+        // `watch` tells the UI when it is gone.
+        tokio::spawn(async move { env.stop_command(id).await });
+    }
+}
+
+/// Takes a finished command off the user's list.
+pub(crate) async fn dismiss(env: &dyn ClawEnvironment, session_id: &str, id: String) {
+    let command = find(env, session_id, &id).await;
+    if command.is_some_and(|c| !c.is_running()) {
+        let _ = env.mark_command(id, CommandMark::Hidden).await;
+    }
+}
+
+async fn find(env: &dyn ClawEnvironment, session_id: &str, id: &str) -> Option<CommandInfo> {
+    let commands = env.list_commands(session_id.to_string()).await.ok()?;
+    commands.into_iter().find(|c| c.id == id)
 }
 
 /// The commands that ended by themselves and that the model does not know about.
@@ -42,6 +95,14 @@ pub(crate) async fn ended_unseen(env: &dyn ClawEnvironment, session_id: &str) ->
 pub(crate) fn stop_all(env: Arc<dyn ClawEnvironment>, session_id: String, forget: bool) {
     tokio::spawn(async move {
         let commands = env.list_commands(session_id).await.unwrap_or_default();
+        if forget {
+            // They must not show up in the next conversation while they end.
+            for command in &commands {
+                let _ = env
+                    .mark_command(command.id.clone(), CommandMark::Hidden)
+                    .await;
+            }
+        }
         futures_util::future::join_all(commands.into_iter().map(|command| {
             let env = env.clone();
             async move {
@@ -79,7 +140,7 @@ impl TurnCommands {
                     out.running,
                     "\n- {}, for {}",
                     describe(command),
-                    duration(command)
+                    command.run_time(chrono::Utc::now())
                 );
             } else if command.needs_report() {
                 let output = env
@@ -91,7 +152,7 @@ impl TurnCommands {
                     "\n{} {} after {}. Output:\n```\n{}\n```",
                     describe(command),
                     outcome(command),
-                    duration(command),
+                    command.run_time(chrono::Utc::now()),
                     output.trim_end()
                 );
                 out.finished_ids.push(command.id.clone());
@@ -141,7 +202,7 @@ pub(crate) fn notice(commands: &[CommandInfo]) -> String {
         .iter()
         .map(|c| {
             let command = short(&c.command);
-            let time = duration(c);
+            let time = c.run_time(chrono::Utc::now());
             match c.exit_code {
                 Some(0) => format!("✅ `{command}` finished after {time}"),
                 Some(code) => format!("❌ `{command}` failed after {time} (exit code {code})"),
@@ -167,16 +228,6 @@ fn short(command: &str) -> String {
     out
 }
 
-fn duration(command: &CommandInfo) -> String {
-    let end = command.finished_at.unwrap_or_else(chrono::Utc::now);
-    let secs = (end - command.started_at).num_seconds().max(0);
-    match (secs / 3600, secs / 60 % 60, secs % 60) {
-        (0, 0, s) => format!("{s}s"),
-        (0, m, s) => format!("{m}m {s}s"),
-        (h, m, _) => format!("{h}h {m}m"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +249,7 @@ mod tests {
             last_line: String::new(),
             background: true,
             reported: false,
+            hidden: false,
         };
         assert_eq!(
             notice(&[

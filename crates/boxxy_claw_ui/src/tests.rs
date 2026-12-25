@@ -61,6 +61,7 @@ fn tool(category: TraceCategory, label: &str) -> TurnTraceItem {
         label: label.into(),
         preview: Some("output".into()),
         failed: false,
+        command_id: None,
     }
 }
 
@@ -586,4 +587,108 @@ fn project_rules_show_only_when_there_are_some_and_open_on_click() {
     let (list, mcp) = (rect("sb-rules-scroll"), rect("sb-mcp-panel"));
     assert!(list[3] <= 96.5, "{list:?}");
     assert!(mcp[1] + mcp[3] <= 760.5, "{mcp:?}");
+}
+
+#[test]
+fn background_commands_fit_and_leave_the_rest_of_the_sidebar_in_place() {
+    let now = Utc::now();
+    let demo = demo_commands(now);
+    let with = |commands: Vec<boxxy_claw_protocol::CommandInfo>| {
+        let mut state = demo_sidebar_state(now);
+        state.commands = commands;
+        state
+    };
+    let shows = |rt: &Runtime<(ClawSidebarState, Vec<String>)>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(text))
+    };
+    let rect = |rt: &Runtime<(ClawSidebarState, Vec<String>)>, key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("{key}")).rect
+    };
+
+    let none = show_sidebar(with(Vec::new()), 290.0);
+    assert!(none.find("sb-commands-panel").is_none());
+    let footer = rect(&none, "claw-sidebar-footer");
+
+    let one = show_sidebar(with(vec![demo[1].clone()]), 290.0);
+    assert!(shows(&one, "Running Commands") && shows(&one, "npm run dev"));
+    assert!(shows(&one, "1h 10m") && shows(&one, "GET /index.html 200 in 14ms"));
+
+    let ended = show_sidebar(with(vec![demo[0].clone()]), 290.0);
+    assert!(shows(&ended, "Finished Commands"));
+    assert!(shows(&ended, "Failed after 1m 35s (exit code 101)"));
+
+    let eight = (0..8)
+        .map(|n| boxxy_claw_protocol::CommandInfo {
+            id: format!("many-{n}"),
+            command: "a-very-long-command --with=options ".repeat(20),
+            last_line: "x".repeat(200),
+            ..demo[2].clone()
+        })
+        .collect();
+    let rt = show_sidebar(with(eight), 200.0);
+    let card = rect(&rt, "sb-command-many-0");
+    let stop = rect(&rt, "sb-command-stop-many-0");
+    assert!(card[0] >= 0.0 && card[0] + card[2] <= 200.5, "{card:?}");
+    assert!(stop[0] + stop[2] <= card[0] + card[2], "{stop:?}");
+    assert!(card[3] < 60.0, "one line each: {card:?}");
+    let narrow = rect(
+        &show_sidebar(with(Vec::new()), 200.0),
+        "claw-sidebar-footer",
+    );
+    assert_eq!(rect(&rt, "claw-sidebar-footer"), narrow);
+    assert_eq!(rect(&one, "claw-sidebar-footer"), footer);
+
+    let mut private = with(demo);
+    private.agent.as_mut().expect("agent").incognito = true;
+    let private = show_sidebar(private, 290.0);
+    assert!(private.find("sb-commands-panel").is_none());
+}
+
+#[test]
+fn a_step_follows_the_command_it_left_in_the_background() {
+    let demo = demo_commands(Utc::now());
+    let step = TurnTraceItem::Tool {
+        tool_name: "sys_shell_exec".into(),
+        category: TraceCategory::Command,
+        label: "$ npm run dev".into(),
+        preview: None,
+        failed: false,
+        command_id: Some(demo[1].id.clone()),
+    };
+    let mut timeline = ConversationTimelineState::new(mii());
+    timeline.push_row(answer("It runs.", vec![step]));
+    let row = timeline.full_rows[0].id.key();
+    let mut rt = show(timeline);
+    click(&mut rt, &format!("{row}-trace"));
+    let shows = |rt: &Runtime<Shared>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains(text)))
+    };
+    let set = |rt: &mut Runtime<Shared>, commands: &[boxxy_claw_protocol::CommandInfo]| {
+        rt.update(|s, _| Rc::make_mut(s).set_commands(commands));
+        settle(rt);
+    };
+    assert!(shows(&rt, "Ran in the background"));
+
+    set(&mut rt, &demo[1..2]);
+    assert!(shows(&rt, "Running in the background"));
+    // New output is not a reason to build the conversation again.
+    let mut talking = demo[1].clone();
+    talking.last_line = "GET /other".into();
+    assert!(!rt.state.commands_differ(&[talking]));
+
+    let mut ended = demo[1].clone();
+    ended.state = boxxy_claw_protocol::CommandState::Exited;
+    ended.exit_code = Some(1);
+    ended.finished_at = Some(ended.started_at + chrono::TimeDelta::seconds(5));
+    set(&mut rt, &[ended]);
+    assert!(shows(&rt, "Failed after 5s (exit code 1)"));
+    // The result stays when the user dismisses the command.
+    set(&mut rt, &[]);
+    assert!(shows(&rt, "Failed after 5s (exit code 1)"));
 }

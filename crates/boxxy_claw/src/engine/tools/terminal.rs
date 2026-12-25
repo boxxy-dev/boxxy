@@ -250,6 +250,7 @@ impl Tool for TerminalCommandTool {
                 label: short_cmd,
                 preview,
                 failed: !out.success,
+                command_id: None,
             };
             self.state
                 .lock()

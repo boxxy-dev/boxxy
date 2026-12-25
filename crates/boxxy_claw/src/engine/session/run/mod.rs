@@ -38,6 +38,7 @@ impl ClawSession {
                 }
                 _ = task_interval.tick() => {
                     self.tick_scheduled_tasks(&ctx).await;
+                    self.tick_commands(&ctx).await;
                 }
             }
         }
@@ -394,6 +395,7 @@ impl ClawSession {
                     ctx.past_sessions.push(past_session);
                 }
                 ctx.stopped_by_user = false;
+                self.announce_commands(ctx, true).await;
             }
             ClawMessage::Initialize => {
                 if !self.state.lock().await.adopted_from_companion {
@@ -403,6 +405,10 @@ impl ClawSession {
                         self.session_id.clone(),
                         true,
                     );
+                    if !self.state.lock().await.commands.is_empty() {
+                        self.send_ui(ClawEngineEvent::CommandsChanged(Vec::new()))
+                            .await;
+                    }
                 }
                 ctx.stopped_by_user = false;
                 self.handle_initialize(&ctx.current_dir).await;
@@ -889,8 +895,27 @@ impl ClawSession {
                 self.handle_background_command_ended(ctx, &session_ctx, session_id)
                     .await;
             }
+            ClawMessage::CommandsChanged { session_id } => {
+                if session_id == self.session_id
+                    && ctx
+                        .workspace
+                        .pane_has_session(&self.pane_id, &session_id)
+                        .await
+                {
+                    self.announce_commands(ctx, false).await;
+                }
+            }
+            ClawMessage::StopCommand { command_id } => {
+                crate::engine::commands::stop(ctx.env.clone(), &self.session_id, command_id).await;
+            }
+            ClawMessage::DismissCommand { command_id } => {
+                crate::engine::commands::dismiss(ctx.env.as_ref(), &self.session_id, command_id)
+                    .await;
+                self.announce_commands(ctx, false).await;
+            }
             ClawMessage::RebindPane { new_pane_id } => {
                 self.handle_rebind_pane(ctx, new_pane_id).await;
+                self.announce_commands(ctx, true).await;
             }
             ClawMessage::BtwQuery {
                 request_id,

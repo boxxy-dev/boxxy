@@ -204,6 +204,7 @@ impl Jobs {
                 last_line: String::new(),
                 background: false,
                 reported: false,
+                hidden: false,
             }),
             recent: Mutex::default(),
             finished: watch::Sender::new(false),
@@ -288,6 +289,7 @@ impl Jobs {
         match mark {
             CommandMark::Background => info.background = true,
             CommandMark::Reported => info.reported = true,
+            CommandMark::Hidden => info.hidden = true,
             CommandMark::Dismissed => {
                 if info.is_running() {
                     anyhow::bail!("`{id}` is still running");

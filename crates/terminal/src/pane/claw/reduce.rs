@@ -552,6 +552,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
                 &pane_id,
                 "Agent was EVICTED because the session was resumed in another pane.",
             );
+            pane.set_claw_commands(Vec::new());
             pane.is_vibe = false;
             let _ = pane.reset_btw();
             let overlay = pane.overlay_mut();
@@ -622,6 +623,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
         }
         ClawEngineEvent::TaskStatusChanged { tasks, .. } => pane.claw_mut().tasks = tasks,
         ClawEngineEvent::ProjectRulesChanged(rules) => pane.claw_mut().project_rules = rules,
+        ClawEngineEvent::CommandsChanged(commands) => pane.set_claw_commands(commands),
         ClawEngineEvent::TaskCompleted {
             agent_name,
             character_id,

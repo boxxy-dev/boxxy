@@ -24,6 +24,7 @@ use rune_kit::Kit;
 
 pub use copy::format_exchange_for_copy;
 pub use follow::timeline_scroll_key;
+pub(crate) use state::CommandStatus;
 pub use state::{
     ConversationTimelineState, Disclosure, LiveTurnState, QueuedPromptRow, QueuedRowStatus, RowId,
     TimelineAction, TimelineEffect, TimelineRow, ViewerPart,

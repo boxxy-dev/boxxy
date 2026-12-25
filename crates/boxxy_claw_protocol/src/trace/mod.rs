@@ -46,6 +46,9 @@ pub enum TurnTraceItem {
         preview: Option<String>,
         #[serde(default)]
         failed: bool,
+        /// The command went on in the background under this id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command_id: Option<String>,
     },
     /// Completed or auto-approved file write / edit carrying a native `FileDiff`.
     Edit {
@@ -296,6 +299,7 @@ mod tests {
                 label: "Read src/module.rs".to_string(),
                 preview: None,
                 failed: false,
+                command_id: None,
             },
             TurnTraceItem::Tool {
                 tool_name: "file_read".to_string(),
@@ -303,6 +307,7 @@ mod tests {
                 label: "Read src/parser.rs".to_string(),
                 preview: None,
                 failed: false,
+                command_id: None,
             },
             TurnTraceItem::Edit {
                 diff,
@@ -314,6 +319,7 @@ mod tests {
                 label: "$ cargo test".to_string(),
                 preview: None,
                 failed: false,
+                command_id: None,
             },
             TurnTraceItem::Tool {
                 tool_name: "grep_search".to_string(),
@@ -321,6 +327,7 @@ mod tests {
                 label: "Searched file contents".to_string(),
                 preview: None,
                 failed: false,
+                command_id: None,
             },
         ];
 

@@ -560,6 +560,7 @@ mod tests {
             last_line: String::new(),
             background: false,
             reported: false,
+            hidden: false,
         }
     }
 

@@ -412,6 +412,7 @@ impl PaneState {
             outbox,
             _guard: guard,
         });
+        self.set_claw_commands(Vec::new());
         self.set_claw_active(true);
         self.overlay_mut().has_session = true;
     }
@@ -494,6 +495,9 @@ impl PaneState {
         let claw = self.claw_mut();
         claw.session = previous.map_or(ClawSession::None, ClawSession::Active);
         claw.ignoring_aborted_turn = false;
+        if !has_session {
+            self.set_claw_commands(Vec::new());
+        }
         self.settle_claw_turn();
         let has_rows = self.claw_timeline().is_some();
         let overlay = self.overlay_mut();

@@ -323,6 +323,7 @@ pub fn tool_result_to_trace_item(tool_name: &str, result_json: &str) -> Option<T
             label: format!("{} failed", tool_name.replace('_', " ")),
             preview,
             failed: true,
+            command_id: None,
         });
     }
 
@@ -368,12 +369,18 @@ pub fn tool_result_to_trace_item(tool_name: &str, result_json: &str) -> Option<T
     };
 
     let (label, preview) = extract_readable_result_summary(tool_name, trimmed, parsed.as_ref());
+    // `sys_shell_exec` names an id only for a command it left running.
+    let command_id = parsed
+        .as_ref()
+        .filter(|_| tool_name == "sys_shell_exec")
+        .and_then(|v| v.get("id")?.as_str().map(str::to_string));
     Some(TurnTraceItem::Tool {
         tool_name: tool_name.to_string(),
         category,
         label,
         preview,
         failed,
+        command_id,
     })
 }
 
@@ -432,6 +439,31 @@ mod tests {
     }
 
     #[test]
+    fn a_command_left_running_keeps_its_id() {
+        let id_of = |tool: &str, json: &str| match tool_result_to_trace_item(tool, json) {
+            Some(TurnTraceItem::Tool {
+                label, command_id, ..
+            }) => (label, command_id),
+            other => panic!("expected Tool, got {other:?}"),
+        };
+        assert_eq!(
+            id_of(
+                "sys_shell_exec",
+                r#"{"command":"make all","output":"cc","id":"cmd-1","log_path":"/l"}"#
+            ),
+            ("$ make all".to_string(), Some("cmd-1".to_string()))
+        );
+        assert_eq!(
+            id_of(
+                "sys_shell_exec",
+                r#"{"command":"make","output":"","exit_code":0}"#
+            )
+            .1,
+            None
+        );
+    }
+
+    #[test]
     fn generate_image_trace_summarizes_prompt_path_and_errors() {
         let ok_json = r#"{"success":true,"path":"/tmp/synthetic/cube.png","prompt":"A geometric blue cube","model":"gemini-3.1-flash-image","markdown":"![A geometric blue cube](/tmp/synthetic/cube.png)"}"#;
         let item = tool_result_to_trace_item("generate_image", ok_json).unwrap();
@@ -443,6 +475,7 @@ mod tests {
                 label: "Generated image: A geometric blue cube".to_string(),
                 preview: Some("/tmp/synthetic/cube.png (gemini-3.1-flash-image)".to_string()),
                 failed: false,
+                command_id: None,
             }
         );
 
@@ -457,6 +490,7 @@ mod tests {
                 label: "Image generation failed".to_string(),
                 preview: Some("Reference images are not supported by this provider".to_string()),
                 failed: true,
+                command_id: None,
             }
         );
 
@@ -471,6 +505,7 @@ mod tests {
                 label: "Prepared character assets: sora-dev".to_string(),
                 preview: Some("/tmp/synthetic/sora-dev".to_string()),
                 failed: false,
+                command_id: None,
             }
         );
 
@@ -491,6 +526,7 @@ mod tests {
                 label: "Searched MCP tools".to_string(),
                 preview: Some("blender::get_scene_info (26 total)".to_string()),
                 failed: false,
+                command_id: None,
             })
         );
     }

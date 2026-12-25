@@ -17,9 +17,9 @@ use boxxy_claw_ui::character_style::{
     Speaker, cached_avatar, cached_portrait, character_images_revision, format_relative_age,
 };
 use boxxy_claw_ui::{
-    McpServerRow, OtherCharacter, PastSessionAction, PastSessionItem, SidebarAction, SidebarAgent,
-    SidebarModels, TaskAction, has_running_task, prettify_character_name,
-    resolve_character_display_name,
+    CommandAction, McpServerRow, OtherCharacter, PastSessionAction, PastSessionItem, SidebarAction,
+    SidebarAgent, SidebarModels, TaskAction, has_running_command, has_running_task,
+    prettify_character_name, resolve_character_display_name,
 };
 use boxxy_db::Db;
 use boxxy_db::models::Session;
@@ -33,7 +33,7 @@ use crate::claw_completion::SessionOwner;
 use crate::live::LiveSession;
 use crate::live_claw::ClawUpdate;
 
-/// Counts down the reminders in the sidebar.
+/// Counts down the reminders and counts up the running commands in the sidebar.
 const WAKE_SIDEBAR_TASKS: WakeKey = WakeKey::new(0xB0CC_0603);
 
 /// Results of the sidebar's background work.
@@ -116,7 +116,8 @@ impl LiveSession {
         let sync = &mut *self.sidebar.borrow_mut();
         let ticking = is_visible(&win)
             && win.claw_sidebar.agent.is_some()
-            && has_running_task(&win.claw_sidebar.tasks);
+            && (has_running_task(&win.claw_sidebar.tasks)
+                || has_running_command(&win.claw_sidebar.commands));
         if !ticking {
             if sync.tick_due.take().is_some() {
                 tx.cancel_wake(WAKE_SIDEBAR_TASKS);
@@ -190,6 +191,11 @@ impl LiveSession {
                 state.tasks = tasks.to_vec();
                 changed = true;
             }
+            let commands = claw.map_or(&[][..], |c| &c.commands);
+            if state.commands != commands {
+                state.commands = commands.to_vec();
+                changed = true;
+            }
             let rules = claw
                 .map(|c| &c.project_rules)
                 .filter(|_| sources.settings.use_project_instructions);
@@ -212,6 +218,7 @@ impl LiveSession {
             }
         } else {
             state.tasks.clear();
+            state.commands.clear();
             let registry = (sources.catalog.clone(), sources.claims.clone());
             let unread = sync.listed.as_ref().is_none_or(|(catalog, claims)| {
                 !Arc::ptr_eq(catalog, &registry.0) || !Arc::ptr_eq(claims, &registry.1)
@@ -275,6 +282,15 @@ impl LiveSession {
                     TaskAction::TogglePause(id) => ClawMessage::TogglePauseTask { task_id: id },
                     TaskAction::Dismiss(id) => ClawMessage::CancelTask { task_id: id },
                     TaskAction::DismissAll => ClawMessage::CancelAllTasks,
+                };
+                if let Some(pane_id) = self.active_pane_id() {
+                    self.run_claw_effect(&pane_id, ClawEffect::Post(msg), tx);
+                }
+            }
+            SidebarAction::Command(action) => {
+                let msg = match action {
+                    CommandAction::Stop(id) => ClawMessage::StopCommand { command_id: id },
+                    CommandAction::Dismiss(id) => ClawMessage::DismissCommand { command_id: id },
                 };
                 if let Some(pane_id) = self.active_pane_id() {
                     self.run_claw_effect(&pane_id, ClawEffect::Post(msg), tx);

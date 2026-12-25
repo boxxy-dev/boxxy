@@ -342,6 +342,7 @@ pub(crate) fn show_every_row(s: &mut BootstrapState, open: bool) {
         label: label.into(),
         preview: None,
         failed: false,
+        command_id: None,
     };
     let trace = vec![
         TurnTraceItem::Skill {
@@ -361,6 +362,7 @@ pub(crate) fn show_every_row(s: &mut BootstrapState, open: bool) {
             label: "$ cargo test -p parser".into(),
             preview: Some("test result: ok. 12 passed".into()),
             failed: false,
+            command_id: None,
         },
         TurnTraceItem::Tool {
             tool_name: "sys_shell_exec".into(),
@@ -368,10 +370,27 @@ pub(crate) fn show_every_row(s: &mut BootstrapState, open: bool) {
             label: "$ cargo clippy".into(),
             preview: Some("error: unused variable".into()),
             failed: true,
+            command_id: None,
         },
         TurnTraceItem::Edit {
             diff: diff.clone(),
             auto_approved: true,
+        },
+        TurnTraceItem::Tool {
+            tool_name: "sys_shell_exec".into(),
+            category: TraceCategory::Command,
+            label: "$ npm run dev".into(),
+            preview: Some("listening on port 5173".into()),
+            failed: false,
+            command_id: Some("cmd-2".into()),
+        },
+        TurnTraceItem::Tool {
+            tool_name: "sys_shell_exec".into(),
+            category: TraceCategory::Command,
+            label: "$ cargo clippy --all-targets".into(),
+            preview: None,
+            failed: false,
+            command_id: Some("cmd-1".into()),
         },
     ];
     let (agent_name, character_id) = agent("Levi", "levi-kujo");
@@ -436,6 +455,7 @@ pub(crate) fn show_every_row(s: &mut BootstrapState, open: bool) {
     for row in rows {
         timeline.push_row(row);
     }
+    timeline.set_commands(&boxxy_claw_ui::demo_commands(chrono::Utc::now()));
     timeline
         .ensure_live_turn("Niko Una", "niko-una")
         .active_status = Some("Running tests…".into());

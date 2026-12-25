@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use boxxy_claw_protocol::{FileDiff, PersistentClawRow, TurnTraceItem};
+use boxxy_claw_protocol::{CommandInfo, FileDiff, PersistentClawRow, TurnTraceItem};
 use boxxy_viewer::{
     ContentBlock, LinkSafetyPolicy, StructuredViewerState, ViewerAction, ViewerEffect, ViewerUi,
     always_expand_code_blocks,
@@ -79,6 +79,13 @@ pub struct LiveTurnState {
     pub trace: Vec<TurnTraceItem>,
 }
 
+/// What a step says about the command it left in the background.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CommandStatus {
+    Running,
+    Ended { label: String, failed: bool },
+}
+
 /// A part of a row that opens and closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Disclosure {
@@ -141,6 +148,7 @@ pub struct ConversationTimelineState {
     pub far_from_end: bool,
     pub(crate) typing: Option<Typing>,
     pub(crate) copied: CopyTicks,
+    commands: HashMap<String, CommandStatus>,
     open: HashSet<(RowId, Disclosure)>,
     viewers: HashMap<(RowId, ViewerPart), ViewerUi>,
     /// Counts what the reader changed in a row, as the row itself does not change.
@@ -207,6 +215,61 @@ impl ConversationTimelineState {
     pub(crate) fn touch(&mut self, row: RowId) {
         *self.touched.entry(row).or_default() += 1;
         self.version += 1;
+    }
+
+    /// What the steps would say with this list of commands, if that differs from now. A result
+    /// stays when its command leaves the list.
+    fn new_command_status(
+        &self,
+        commands: &[CommandInfo],
+    ) -> Option<HashMap<String, CommandStatus>> {
+        let mut status = self.commands.clone();
+        status.retain(|_, s| *s != CommandStatus::Running);
+        for command in commands {
+            let now = command
+                .result_label()
+                .map_or(CommandStatus::Running, |label| CommandStatus::Ended {
+                    label,
+                    failed: command.failed(),
+                });
+            status.insert(command.id.clone(), now);
+        }
+        (status != self.commands).then_some(status)
+    }
+
+    /// Whether [`Self::set_commands`] would change a step. New output does not.
+    #[must_use]
+    pub fn commands_differ(&self, commands: &[CommandInfo]) -> bool {
+        self.new_command_status(commands).is_some()
+    }
+
+    /// Updates the steps that left a command in the background.
+    pub fn set_commands(&mut self, commands: &[CommandInfo]) {
+        let Some(status) = self.new_command_status(commands) else {
+            return;
+        };
+        let old = std::mem::replace(&mut self.commands, status);
+        let changed = |item: &TurnTraceItem| match item {
+            TurnTraceItem::Tool {
+                command_id: Some(id),
+                ..
+            } => old.get(id) != self.commands.get(id),
+            _ => false,
+        };
+        let rows: Vec<RowId> = self
+            .full_rows
+            .iter()
+            .filter(|row| row.data.trace().iter().any(changed))
+            .map(|row| row.id)
+            .collect();
+        for row in rows {
+            self.touch(row);
+        }
+        self.version += 1;
+    }
+
+    pub(crate) fn command_status(&self, id: &str) -> Option<&CommandStatus> {
+        self.commands.get(id)
     }
 
     /// Forgets what the reader did in rows that no longer exist.

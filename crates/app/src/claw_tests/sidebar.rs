@@ -1,6 +1,6 @@
 //! The Claw sidebar, its past conversations and reminders, notices, and the shortcuts around it.
 
-use boxxy_claw_ui::demo_sidebar_state;
+use boxxy_claw_ui::{demo_commands, demo_sidebar_state};
 use boxxy_db::Db;
 use boxxy_db::store::Store;
 use boxxy_settings::Settings;
@@ -318,6 +318,50 @@ fn the_sidebar_agrees_with_the_drawer_and_controls_reminders() {
     h.key(Key::Enter, PLAIN);
     h.wait_until("conversations are listed", |h| h.has("past-open-s5"));
     assert!(!h.has("claw-sidebar-hero") && !h.has("sb-context-panel"));
+}
+
+#[test]
+fn running_commands_are_stopped_and_dismissed_and_tick_only_while_seen() {
+    let _serial = serial();
+    let mut h = past_harness("claw-sidebar-commands");
+    h.press("past-open-s1");
+    let sent = h.ready();
+    let commands = demo_commands(Utc::now());
+    h.event(ClawEngineEvent::CommandsChanged(commands.clone()));
+    h.press("sb-command-stop-cmd-2");
+    h.press("sb-command-x-cmd-1");
+    let sent: Vec<_> = std::iter::from_fn(|| sent.try_recv().ok())
+        .filter_map(|out| match out {
+            Outgoing::Message(msg) => Some(msg),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(
+            &sent[..],
+            [
+                ClawMessage::StopCommand { command_id: stopped },
+                ClawMessage::DismissCommand { command_id: dismissed },
+            ] if stopped == "cmd-2" && dismissed == "cmd-1"
+        ),
+        "{sent:?}"
+    );
+
+    let ticking = |h: &Harness| h.rt.state.live.sidebar.borrow().tick_due.is_some();
+    assert!(ticking(&h));
+    h.rt.state.live.window.borrow_mut().sidebar_open = false;
+    h.wait(0.5);
+    assert!(!ticking(&h));
+    h.open_sidebar();
+    assert!(ticking(&h));
+
+    // With only a result left there is nothing to redraw.
+    h.event(ClawEngineEvent::CommandsChanged(vec![commands[0].clone()]));
+    assert!(h.shows("Finished Commands") && !ticking(&h));
+    let live = h.rt.state.live.clone();
+    h.rt.update(|_, tx| assert!(!live.sync_claw_sidebar(100.0, tx)));
+    h.event(ClawEngineEvent::CommandsChanged(Vec::new()));
+    assert!(!h.has("sb-commands-panel"));
 }
 
 #[test]

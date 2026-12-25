@@ -6,7 +6,7 @@ use boxxy_bookmarks::{
 };
 use boxxy_claw_protocol::characters::{CharacterClaim, HolderKind, update_caches};
 use boxxy_claw_protocol::{ClawEngineEvent, SessionUsage};
-use boxxy_claw_ui::{PastSessionAction, SidebarAction, demo_sidebar_state};
+use boxxy_claw_ui::{PastSessionAction, SidebarAction, demo_commands, demo_sidebar_state};
 use boxxy_db::models::Session;
 use boxxy_store::{StoreAction, StoreOpenRequest, StoreTab};
 use boxxy_terminal::{PickerSources, reduce};
@@ -24,6 +24,7 @@ pub(crate) enum SidebarScene {
     /// The menu with its name field and its characters open.
     MenuOpen,
     Active,
+    Commands,
     Incognito,
 }
 
@@ -91,7 +92,10 @@ pub(crate) fn show_sidebar(s: &mut BootstrapState, scene: SidebarScene) {
         else {
             return;
         };
-        if matches!(scene, SidebarScene::Active | SidebarScene::Incognito) {
+        if matches!(
+            scene,
+            SidebarScene::Active | SidebarScene::Commands | SidebarScene::Incognito
+        ) {
             let _ = reduce(
                 pane,
                 ClawEngineEvent::Identity {
@@ -111,6 +115,9 @@ pub(crate) fn show_sidebar(s: &mut BootstrapState, scene: SidebarScene) {
             let demo = demo_sidebar_state(Utc::now());
             pane.claw_mut().tasks = demo.tasks;
             pane.claw_mut().project_rules = demo.project_rules;
+            if scene == SidebarScene::Commands {
+                pane.set_claw_commands(demo_commands(Utc::now()));
+            }
             pane.claw_mut().usage = SessionUsage {
                 total_tokens: 68_420,
                 ..demo.usage

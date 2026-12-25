@@ -1,17 +1,19 @@
 //! The window's Claw sidebar: who the active pane talks to and its reminders, or past
 //! conversations when there is none, above the models, context and MCP servers in use.
 
+pub mod commands;
 pub mod past_sessions;
 mod rules;
 pub mod tasks;
 
 use boxxy_claw_protocol::{
-    IntervalPhase, IntervalSchedule, ProjectRuleFile, ProjectRules, PromptCache, ScheduledTask,
-    SessionUsage, TaskStatus, TaskType, format_number_with_commas,
+    CommandInfo, IntervalPhase, IntervalSchedule, ProjectRuleFile, ProjectRules, PromptCache,
+    ScheduledTask, SessionUsage, TaskStatus, TaskType, format_number_with_commas,
 };
 use boxxy_core_widgets::{EditField, SIDEBAR_PORTRAIT_SIZE, SidebarPortraitFrame};
 use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
 use chrono::{DateTime, TimeDelta, Utc};
+use commands::{CommandAction, commands_view};
 use past_sessions::{
     OtherCharacter, PastSessionAction, PastSessionItem, SessionMenu, SessionUse,
     past_sessions_view, session_menu_view,
@@ -34,6 +36,7 @@ pub enum SidebarAction {
     /// Open an instruction file, by its full path.
     OpenProjectRule(String),
     Task(TaskAction),
+    Command(CommandAction),
     PastSession(PastSessionAction),
 }
 
@@ -73,6 +76,8 @@ pub struct ClawSidebarState {
     pub agent: Option<SidebarAgent>,
     pub memories: u64,
     pub tasks: Vec<ScheduledTask>,
+    /// Commands in the background, oldest first.
+    pub commands: Vec<CommandInfo>,
     pub usage: SessionUsage,
     pub project_rules: ProjectRules,
     /// What the conversation has cost, or `None` while it is free.
@@ -96,7 +101,12 @@ impl ClawSidebarState {
             SidebarAction::Task(TaskAction::Dismiss(id)) => self.tasks.retain(|t| t.id != id),
             SidebarAction::Task(TaskAction::DismissAll) => self.tasks.clear(),
             SidebarAction::PastSession(action) => self.apply_past_session(action),
-            SidebarAction::OpenModelSelection
+            SidebarAction::Command(CommandAction::Dismiss(id)) => {
+                self.commands.retain(|c| c.id != id);
+            }
+            // The list changes once the command is gone.
+            SidebarAction::Command(CommandAction::Stop(_))
+            | SidebarAction::OpenModelSelection
             | SidebarAction::OpenDreamsModelSelection
             | SidebarAction::OpenMcpSettings
             | SidebarAction::OpenProjectRule(_) => {}
@@ -170,9 +180,12 @@ pub fn claw_sidebar_view<S: 'static>(
         root = root.child(if agent.incognito {
             el().grow(1.0)
         } else {
+            let commands = (!state.commands.is_empty())
+                .then(|| commands_view(&state.commands, now, &tok, on_action.clone()));
             tasks_section_view(
                 &agent.speaker.name,
                 &state.tasks,
+                commands,
                 now,
                 &tok,
                 move |s, a, tx| on_task(s, SidebarAction::Task(a), tx),
@@ -558,6 +571,7 @@ pub fn demo_sidebar_state(now: DateTime<Utc>) -> ClawSidebarState {
             ),
             task("Check nightly CI build status", 180, None),
         ],
+        commands: Vec::new(),
         usage: SessionUsage {
             context_tokens: 24_800,
             context_window: Some(200_000),

@@ -16,6 +16,7 @@ mod tests;
 pub use character_style::{prettify_character_name, resolve_character_display_name};
 pub use sidebar::{
     ClawSidebarState, McpServerRow, SidebarAction, SidebarAgent, SidebarModels, claw_sidebar_view,
+    commands::{CommandAction, demo_commands, has_running_command},
     demo_sidebar_state, past_session_menu_view,
     past_sessions::{OtherCharacter, PastSessionAction, PastSessionItem, SessionMenu, SessionUse},
     tasks::{TaskAction, has_running_task},

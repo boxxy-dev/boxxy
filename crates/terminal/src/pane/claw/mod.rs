@@ -29,7 +29,9 @@ pub use session::{ClawPrompt, ClawSession};
 
 use std::rc::Rc;
 
-use boxxy_claw_protocol::{ClawMessage, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation};
+use boxxy_claw_protocol::{
+    ClawMessage, CommandInfo, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation,
+};
 use boxxy_claw_ui::ConversationTimelineState;
 use boxxy_claw_ui::character_style::Speaker;
 use boxxy_claw_widget::{BtwState, ComposerDraft, OverlayState, Proposal, TerminalOverlayState};
@@ -147,6 +149,8 @@ pub struct ClawPaneState {
     pub usage: SessionUsage,
     pub tasks: Vec<ScheduledTask>,
     pub project_rules: ProjectRules,
+    /// Commands in the background. Change it with `PaneState::set_claw_commands`.
+    pub commands: Vec<CommandInfo>,
     /// Set after a cancel, until the engine confirms: late events must not revive the turn.
     ignoring_aborted_turn: bool,
     sent: Vec<SentDraft>,
@@ -170,6 +174,7 @@ impl ClawPaneState {
             usage: SessionUsage::default(),
             tasks: Vec::new(),
             project_rules: ProjectRules::default(),
+            commands: Vec::new(),
             ignoring_aborted_turn: false,
             sent: Vec::new(),
             intent: None,
@@ -323,6 +328,24 @@ impl PaneState {
         })
     }
 
+    /// Takes over the list of background commands, also for the steps that started them.
+    pub fn set_claw_commands(&mut self, commands: Vec<CommandInfo>) {
+        let claw = self.claw_mut();
+        if claw.timeline.commands_differ(&commands) {
+            Rc::make_mut(&mut claw.timeline).set_commands(&commands);
+        }
+        claw.commands = commands;
+        self.sync_claw_badge();
+    }
+
+    /// How many commands of the conversation run in the background.
+    #[must_use]
+    pub fn running_claw_commands(&self) -> usize {
+        self.claw
+            .as_ref()
+            .map_or(0, |c| c.commands.iter().filter(|c| c.is_running()).count())
+    }
+
     fn settle_claw_turn(&mut self) {
         let id = self.id.clone();
         self.timeline_mut().settle_live_turn(&id);
@@ -340,6 +363,11 @@ impl PaneState {
                 i.active_tool
                     .clone()
                     .unwrap_or_else(|| "Thinking…".to_string())
+            })
+            .or_else(|| match self.running_claw_commands() {
+                0 => None,
+                1 => Some("Running a command".to_string()),
+                n => Some(format!("Running {n} commands")),
             });
     }
 }

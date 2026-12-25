@@ -350,6 +350,31 @@ impl ClawSession {
         ));
     }
 
+    pub(super) async fn announce_commands(&self, ctx: &RunContext, always: bool) {
+        crate::engine::commands::announce(
+            ctx.env.as_ref(),
+            &self.session_id,
+            &self.state,
+            &self.tx_ui,
+            always,
+        )
+        .await;
+    }
+
+    /// New output of running commands. Without any there is nothing to look up.
+    pub(super) async fn tick_commands(&self, ctx: &RunContext) {
+        let running = {
+            let state_lock = self.state.lock().await;
+            state_lock
+                .commands
+                .iter()
+                .any(boxxy_claw_protocol::CommandInfo::is_running)
+        };
+        if running {
+            self.announce_commands(ctx, false).await;
+        }
+    }
+
     /// The pane is gone, and nobody else has the conversations it left behind with `/resume`.
     pub(super) async fn stop_commands_of_past_sessions(&self, ctx: &mut RunContext) {
         for session_id in std::mem::take(&mut ctx.past_sessions) {

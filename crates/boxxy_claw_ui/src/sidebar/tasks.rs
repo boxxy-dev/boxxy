@@ -43,9 +43,11 @@ pub fn has_running_task(tasks: &[ScheduledTask]) -> bool {
 }
 
 /// The middle of the sidebar. `character_name` may be asked for reminders when there are none.
+/// `above` scrolls together with the reminders, so that neither pushes the other away.
 pub(super) fn tasks_section_view<S: 'static>(
     character_name: &str,
     tasks: &[ScheduledTask],
+    above: Option<El>,
     now: DateTime<Utc>,
     tok: &BoxxyTokens,
     on_action: impl Fn(&mut S, TaskAction, &mut Tx) + Clone + 'static,
@@ -56,9 +58,23 @@ pub(super) fn tasks_section_view<S: 'static>(
         .grow(1.0)
         .min_h(0.0)
         .gap(6.0);
+    let scrolled = |content: El| {
+        col()
+            .key("tasks-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(content)
+            .boxxy_scroll_bar(tok)
+    };
     let pending = pending_tasks(tasks, now);
     if pending.is_empty() {
-        return section.child(empty_card(character_name, tok));
+        let empty = empty_card(character_name, tok);
+        return section.child(match above {
+            Some(above) => scrolled(col().w_full().gap(8.0).pb(4.0).child(above).child(empty)),
+            None => empty,
+        });
     }
 
     let mut header = row()
@@ -99,19 +115,19 @@ pub(super) fn tasks_section_view<S: 'static>(
             Some(iv) => interval_card(task, iv, now, tok, on_action.clone()),
             None => single_card(task, now, tok, on_action.clone()),
         }));
-    section.child(header).child(
-        col()
-            .key("tasks-scroll")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec::default())
-            .child(list)
-            .boxxy_scroll_bar(tok),
-    )
+    match above {
+        Some(above) => section.child(scrolled(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(above)
+                .child(col().w_full().gap(6.0).child(header).child(list)),
+        )),
+        None => section.child(header).child(scrolled(list)),
+    }
 }
 
-fn card_frame(el: El, tok: &BoxxyTokens) -> El {
+pub(super) fn card_frame(el: El, tok: &BoxxyTokens) -> El {
     el.w_full()
         .radius(8.0)
         .fill(tok.panel(tok.card_bg, tok.sidebar_bg))
@@ -157,7 +173,7 @@ fn caption(label: impl Into<String>, tok: &BoxxyTokens) -> El {
 }
 
 /// A round button that only shows its circle under the pointer.
-fn card_button(key: String, icon: &str, label: &'static str, tok: &BoxxyTokens) -> El {
+pub(super) fn card_button(key: String, icon: &str, label: &'static str, tok: &BoxxyTokens) -> El {
     el().key(key)
         .role("button")
         .label(label)

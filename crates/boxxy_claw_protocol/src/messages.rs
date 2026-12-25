@@ -1,7 +1,7 @@
 //! Bidirectional IPC envelopes between the GTK UI (`ClawMessage`) and the Claw Engine (`ClawEngineEvent`).
 
 use crate::{
-    AgentStatus, ClawEvent, FileDiff, PersistentClawRow, ProjectRules, ScheduledTask,
+    AgentStatus, ClawEvent, CommandInfo, FileDiff, PersistentClawRow, ProjectRules, ScheduledTask,
     SpawnLocation, TransitionRequest, TurnTraceItem, UsageWrapper,
 };
 use serde::{Deserialize, Serialize};
@@ -153,6 +153,18 @@ pub enum ClawMessage {
     /// A command of `sys_shell_exec` that nobody waited for has ended.
     BackgroundCommandEnded {
         session_id: String,
+    },
+    /// A command went to the background or ended, so the UI needs a new list.
+    CommandsChanged {
+        session_id: String,
+    },
+    /// The user ends a command that runs in the background.
+    StopCommand {
+        command_id: String,
+    },
+    /// The user takes a finished command off the list.
+    DismissCommand {
+        command_id: String,
     },
     TaskCompletedEvent {
         task_id: Uuid,
@@ -420,6 +432,9 @@ pub enum ClawEngineEvent {
     },
     /// The project's instruction files in use changed, or a pane has to learn them again.
     ProjectRulesChanged(ProjectRules),
+    /// The commands in the background, oldest first, with the finished ones the user has not
+    /// dismissed.
+    CommandsChanged(Vec<CommandInfo>),
     RestoreHistory(Vec<PersistentClawRow>),
     Evicted,
     TaskCompleted {
@@ -516,6 +531,7 @@ impl ClawEngineEvent {
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
             | Self::ProjectRulesChanged(_)
+            | Self::CommandsChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
             | Self::QueueUpdated { .. }
@@ -566,6 +582,7 @@ impl ClawEngineEvent {
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
             | Self::ProjectRulesChanged(_)
+            | Self::CommandsChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
             | Self::QueueUpdated { .. }
