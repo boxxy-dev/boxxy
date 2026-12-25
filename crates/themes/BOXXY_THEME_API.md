@@ -127,6 +127,7 @@ In `Boxxy Dark` (and by default in community themes), `popover_bg` (`#2e2e32`) m
 | `ink_border` | The theme's `ink_border` | Opaque hairline, `window_bg` with 18% `window_fg` |
 | `border_width` / `thin_border` | `2.0` / `1.5` | `1.0` / `1.0` |
 | `chrome_border` (lines below header bars and beside sidebars) | `2.0` | `0.0` |
+| `tab_gap` (between the tabs of a window) | `4.0` | `8.0`, since no outlines add to it |
 | `control_border` (buttons, tabs, switches, pills) | `ink_border` | None |
 | `panel_border` (lists, cards) | `ink_border` | None |
 | `panel(fill, below)` (fill of lists and cards) | `fill` | `fill`, `window_bg`, `card_bg` or a tint of `below`: the first that shows on `below` |

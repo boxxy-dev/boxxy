@@ -21,7 +21,6 @@ use crate::tab_title::ResolvedTabTitle;
 pub const TAB_MAX_WIDTH: f32 = 250.0;
 pub const TAB_MIN_WIDTH: f32 = 120.0;
 pub const TAB_HEIGHT: f32 = 34.0;
-pub const TAB_GAP: f32 = 4.0;
 pub const TAB_ADD_BTN_SIZE: f32 = 30.0;
 /// Key of the horizontal viewport that scrolls once tabs reach [`TAB_MIN_WIDTH`].
 pub const TAB_SCROLL_KEY: &str = "boxxy-tab-scroll";
@@ -127,12 +126,12 @@ pub struct TabBarState {
 impl TabBarState {
     /// Computes the dynamic width of each tab (`250..=120 pt`) before horizontal scroll engages.
     #[must_use]
-    pub fn compute_tab_width(available_width: f32, tab_count: usize) -> f32 {
+    pub fn compute_tab_width(available_width: f32, tab_count: usize, gap: f32) -> f32 {
         if tab_count == 0 {
             return TAB_MAX_WIDTH;
         }
-        let reserve_add = TAB_ADD_BTN_SIZE + TAB_GAP * 2.0;
-        let gaps = (tab_count.saturating_sub(1) as f32) * TAB_GAP;
+        let reserve_add = TAB_ADD_BTN_SIZE + gap * 2.0;
+        let gaps = (tab_count.saturating_sub(1) as f32) * gap;
         let usable = (available_width - reserve_add - gaps).max(TAB_MIN_WIDTH);
         (usable / tab_count as f32).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
     }
@@ -140,8 +139,8 @@ impl TabBarState {
     /// The place of a dragged tab whose left edge is at `left`: it changes where that edge passes
     /// the middle of a neighbor.
     #[must_use]
-    pub fn slot_at(left: f32, tab_width: f32, slots: usize) -> usize {
-        let steps = (left / (tab_width + TAB_GAP)).round().max(0.0);
+    pub fn slot_at(left: f32, tab_width: f32, slots: usize, gap: f32) -> usize {
+        let steps = (left / (tab_width + gap)).round().max(0.0);
         (steps as usize).min(slots.saturating_sub(1))
     }
 
@@ -178,11 +177,11 @@ where
     let dragged_outside = bar_state.is_dragged_outside();
     let places = tabs.len() + usize::from(bar_state.incoming.is_some());
     let shown = places - usize::from(dragged_outside);
-    let tab_w = TabBarState::compute_tab_width(available_width, shown);
+    let tab_w = TabBarState::compute_tab_width(available_width, shown, tok.tab_gap);
 
-    let tabs_w = (shown as f32 * (tab_w + TAB_GAP) - TAB_GAP).max(0.0);
+    let tabs_w = (shown as f32 * (tab_w + tok.tab_gap) - tok.tab_gap).max(0.0);
     let viewport_w = tabs_w
-        .min(available_width - TAB_ADD_BTN_SIZE - TAB_GAP * 2.0)
+        .min(available_width - TAB_ADD_BTN_SIZE - tok.tab_gap * 2.0)
         .max(0.0);
     let making_room = bar_state.drag.is_some() || bar_state.incoming.is_some();
 
@@ -190,7 +189,7 @@ where
         .key("boxxy-tab-strip")
         .w(tabs_w)
         .h(TAB_HEIGHT)
-        .gap(TAB_GAP)
+        .gap(tok.tab_gap)
         .items_center();
 
     for (idx, (meta, resolved)) in tabs.iter().enumerate() {
@@ -340,6 +339,7 @@ where
         window_id: window_id.to_string(),
         tabs: tabs.len(),
         available_width,
+        gap: tok.tab_gap,
         current: match &bar_state.drag {
             Some(drag) if !drag.outside => tabs.iter().position(|(m, _)| m.id == drag.tab_id),
             _ => bar_state.incoming,
@@ -373,7 +373,7 @@ where
         .grow(1.0)
         .min_w(0.0)
         .h(TAB_HEIGHT)
-        .gap(TAB_GAP)
+        .gap(tok.tab_gap)
         .items_center()
         .label("Tab Bar")
         .child(
@@ -497,6 +497,7 @@ struct TabTarget {
     window_id: String,
     tabs: usize,
     available_width: f32,
+    gap: f32,
     /// The place that the dragged tab has now.
     current: Option<usize>,
 }
@@ -509,9 +510,9 @@ impl TabTarget {
         let Some(point) = point else {
             return slots - 1;
         };
-        let width = TabBarState::compute_tab_width(self.available_width, slots);
+        let width = TabBarState::compute_tab_width(self.available_width, slots, self.gap);
         let grab = tx.active_app_drag().map_or(0.0, |d| d.grab_offset()[0]);
-        TabBarState::slot_at(point.x - grab.min(width), width, slots)
+        TabBarState::slot_at(point.x - grab.min(width), width, slots, self.gap)
     }
 
     /// Lets `target` take tabs. Only in the strip does the pointer say where they go.

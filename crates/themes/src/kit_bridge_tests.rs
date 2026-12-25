@@ -439,6 +439,8 @@ fn the_soft_style_changes_shapes_but_not_colors() {
         assert_eq!(b.hover_fg, b.card_fg);
 
         assert_eq!((a.chrome_border, b.chrome_border), (a.border_width, 0.0));
+        // The fills of the tabs are equally far apart.
+        assert_eq!(a.tab_gap + 2.0 * a.border_width, b.tab_gap);
         assert_eq!((a.control_border, a.control_bg), (a.ink_border, a.card_bg));
         assert_eq!(b.control_border, Color::TRANSPARENT);
         // Without an outline, only the fill sets a button apart from what is below it.

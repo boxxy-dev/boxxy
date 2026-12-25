@@ -217,11 +217,15 @@ where
         } else {
             nav_row = nav_row
                 .fill(Color::TRANSPARENT)
+                .border(tok.border_width, Color::TRANSPARENT)
+                .hover_group()
                 .hover_fill(tok.surface_hover)
+                .hover_border(tok.control_border)
                 .child(
                     text(cat.title())
                         .font(type_scale::BODY)
                         .color(tok.sidebar_fg)
+                        .group_color(tok.hover_fg)
                         .shrink(),
                 );
         }

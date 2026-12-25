@@ -82,9 +82,8 @@ pub use store_bridge::{
     store_modal_overlay_view,
 };
 pub use tab_bar::{
-    TAB_ADD_BTN_SIZE, TAB_GAP, TAB_HEIGHT, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_SCROLL_KEY,
-    TEAR_OFF_DISTANCE, TabBarAction, TabBarState, TabDragPayload, TabDragState, TabMeta,
-    tab_bar_view,
+    TAB_ADD_BTN_SIZE, TAB_HEIGHT, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_SCROLL_KEY, TEAR_OFF_DISTANCE,
+    TabBarAction, TabBarState, TabDragPayload, TabDragState, TabMeta, tab_bar_view,
 };
 pub use tab_bell::{TabBell, deserves_bell};
 pub use tab_menu::{TabColor, TabContextMenuState, TabMenuPlace, tab_context_menu_view};

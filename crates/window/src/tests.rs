@@ -105,10 +105,10 @@ fn smart_tab_naming_disambiguates_collisions_and_preserves_full_path_tooltip() {
 
 #[test]
 fn tabs_share_the_strip_and_a_dragged_one_swaps_at_the_middle_of_its_neighbor() {
-    assert!((TabBarState::compute_tab_width(900.0, 2) - TAB_MAX_WIDTH).abs() < 0.01);
-    assert!((TabBarState::compute_tab_width(500.0, 12) - TAB_MIN_WIDTH).abs() < 0.01);
+    assert!((TabBarState::compute_tab_width(900.0, 2, 4.0) - TAB_MAX_WIDTH).abs() < 0.01);
+    assert!((TabBarState::compute_tab_width(500.0, 12, 4.0) - TAB_MIN_WIDTH).abs() < 0.01);
 
-    let slot = |left| TabBarState::slot_at(left, 160.0, 3);
+    let slot = |left| TabBarState::slot_at(left, 160.0, 3, 4.0);
     assert_eq!(slot(-40.0), 0);
     assert_eq!(slot(81.0), 0);
     assert_eq!(slot(83.0), 1);

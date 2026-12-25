@@ -154,6 +154,8 @@ pub struct BoxxyTokens {
     pub thin_border: f32,
     /// Width of the `ink_border` lines below header bars and beside sidebars (`0.0` when soft).
     pub chrome_border: f32,
+    /// Space between the tabs of a window (`4.0 pt` tactile, `8.0 pt` soft).
+    pub tab_gap: f32,
     /// Outline of buttons, tabs, switches and pills: `ink_border` when tactile, none when soft.
     pub control_border: Color,
     /// Outline of lists and cards: `ink_border` when tactile, none when soft. Their fill comes from
@@ -363,6 +365,7 @@ impl BoxxyTokens {
             border_width: look.border_width,
             thin_border: look.thin_border,
             chrome_border: look.chrome_border,
+            tab_gap: look.tab_gap,
             control_border: look.control_border,
             panel_border: look.panel_border,
             control_bg: look.control_bg,
