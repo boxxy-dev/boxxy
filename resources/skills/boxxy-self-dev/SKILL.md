@@ -109,7 +109,7 @@ If dependencies are missing, detect the user's Linux distribution (`/etc/os-rele
     NEVER run plain `cargo run -p boxxy-app` or `cargo run -p boxxy-agent` without `--dev` (plain runs collide with or stop the user's running Stable Boxxy!). Always use the workspace `--dev` aliases, ideally in two companion split panes (`spawn_agent(location="vertical")`):
    - **With user's seeded settings (`~/.config/boxxy-terminal-dev/`, separate SQLite DB):**
      ```bash
-     # Pane 1 (isolated dev daemon + optional context logs):
+     # Pane 1 (isolated dev daemon + optional context logs, `full` for whole requests):
      BOXXY_DEBUG_CONTEXT=1 cargo dev-agent
 
      # Pane 2 (isolated dev window — shows warning `dev` tag in the headerbar):

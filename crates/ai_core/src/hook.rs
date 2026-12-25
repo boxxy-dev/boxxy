@@ -1,10 +1,12 @@
 //! Zero-overhead `AgentHook` for opt-in `BOXXY_DEBUG_CONTEXT` observability.
 
+use crate::context_log::{self, ContextLog};
+use parking_lot::Mutex;
 use rig::agent::hook::{
     AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent,
-    HookContext,
+    HookContext, ModelTurnAction, ModelTurnFinished,
 };
-use rig::completion::ToolDefinition;
+use rig::completion::{Message, ToolDefinition};
 use rig::wasm_compat::WasmCompatSend;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -20,7 +22,7 @@ const fn is_base64_blob_byte(b: u8) -> bool {
 
 /// Collapses contiguous base64 / ciphertext runs (`>= 256` bytes, such as `OpenAI` Responses
 /// `encrypted_content` tokens or inline base64 image buffers) into a compact preview.
-fn redact_debug_blobs(input: &str) -> Cow<'_, str> {
+pub(crate) fn redact_debug_blobs(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
     let mut i = 0;
     let mut first_blob: Option<(usize, usize)> = None;
@@ -106,8 +108,9 @@ pub fn summarize_tool_definitions(tools: &[Arc<ToolDefinition>]) -> String {
     )
 }
 
-/// Intercepts LLM completion requests and tool dispatches, logging full payloads to the
-/// `model-context` target strictly when `--debug-context` / `BOXXY_DEBUG_CONTEXT=1` is active.
+/// Intercepts LLM completion requests, their usage and tool dispatches, logging them to the
+/// `model-context` target strictly when `--debug-context` / `BOXXY_DEBUG_CONTEXT` is active: only
+/// what is new in each request with `1`, whole requests with `full`.
 ///
 /// When context debugging is disabled (the default), both hook callbacks perform **zero**
 /// message, history, or string clones.
@@ -116,6 +119,8 @@ pub struct ModelContextHook {
     pub preamble: String,
     pub mcp_plan_summary: Option<String>,
     pub tools_summary: Option<String>,
+    conversation: Option<String>,
+    log: Arc<Mutex<ContextLog>>,
 }
 
 impl ModelContextHook {
@@ -125,7 +130,20 @@ impl ModelContextHook {
             preamble: preamble.into(),
             mcp_plan_summary: None,
             tools_summary: None,
+            conversation: None,
+            log: Arc::default(),
         }
+    }
+
+    /// Names the conversation in the logs, and shares what they already show of it with the other
+    /// agents of the same `key`.
+    #[must_use]
+    pub fn with_conversation(mut self, key: String) -> Self {
+        if boxxy_sys_utils::env::debug_context() {
+            self.log = context_log::conversation(&key);
+        }
+        self.conversation = Some(key);
+        self
     }
 
     /// Attaches an optional one-line MCP catalog plan summary (e.g.
@@ -141,6 +159,24 @@ impl ModelContextHook {
     pub fn with_tools_summary(mut self, summary: Option<String>) -> Self {
         self.tools_summary = summary;
         self
+    }
+
+    fn label(&self, turn: usize) -> String {
+        match &self.conversation {
+            Some(key) => format!("{key}, request {turn}"),
+            None => format!("request {turn}"),
+        }
+    }
+
+    fn tools_header(&self) -> String {
+        let mut out = Vec::new();
+        out.extend(
+            self.mcp_plan_summary
+                .iter()
+                .map(|s| format!("MCP PLAN: {s}")),
+        );
+        out.extend(self.tools_summary.iter().map(|s| format!("TOOLS: {s}")));
+        out.join("\n")
     }
 
     fn format_completion_log(&self, history_dbg: &str, prompt_dbg: &str) -> String {
@@ -171,6 +207,22 @@ impl AgentHook for ModelContextHook {
         // Format synchronously from borrowed slices only when explicitly enabled so standard
         // turns never clone `self.preamble`, `event.prompt`, or `event.history`.
         let formatted_log = boxxy_sys_utils::env::debug_context().then(|| {
+            if !boxxy_sys_utils::env::debug_context_full() {
+                let messages: Vec<&Message> = event
+                    .history
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain([event.prompt])
+                    .collect();
+                let request =
+                    self.log
+                        .lock()
+                        .request(&self.preamble, &self.tools_header(), &messages);
+                return format!(
+                    "\n=== MODEL CONTEXT SEND ({}) ===\n{request}==========================\n",
+                    self.label(event.turn)
+                );
+            }
             let history_dbg = format!("{:#?}", event.history);
             let prompt_dbg = format!("{:#?}", event.prompt);
             self.format_completion_log(&history_dbg, &prompt_dbg)
@@ -182,6 +234,25 @@ impl AgentHook for ModelContextHook {
             }
             CompletionCallAction::Continue
         }
+    }
+
+    fn on_model_turn_finished(
+        &self,
+        _ctx: &HookContext,
+        event: ModelTurnFinished<'_>,
+    ) -> impl Future<Output = ModelTurnAction> + WasmCompatSend {
+        if boxxy_sys_utils::env::debug_context() {
+            let count = |n: Option<u64>| n.map_or_else(|| "?".to_string(), |n| n.to_string());
+            log::info!(
+                target: "model-context",
+                "USAGE ({}): {} input ({} cached), {} output",
+                self.label(event.turn),
+                count(event.usage.input_tokens),
+                count(event.usage.cached_input_tokens),
+                count(event.usage.output_tokens),
+            );
+        }
+        async { ModelTurnAction::Continue }
     }
 
     fn on_dispatch(

@@ -4,6 +4,7 @@
 mod agent;
 mod catalog;
 mod chatgpt_auth;
+mod context_log;
 mod copilot_auth;
 mod credentials;
 mod hook;

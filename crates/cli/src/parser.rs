@@ -138,7 +138,7 @@ pub struct DevFlags {
     #[arg(long, global = true, value_name = "ABS_PATH")]
     pub config_dir: Option<PathBuf>,
 
-    /// Log full LLM system prompts, history, and tool payloads on `model-context`.
+    /// Log what each LLM request adds on `model-context` (`BOXXY_DEBUG_CONTEXT=full` logs all of it).
     #[arg(long, global = true)]
     pub debug_context: bool,
 }

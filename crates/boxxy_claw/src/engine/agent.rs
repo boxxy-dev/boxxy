@@ -633,7 +633,7 @@ impl ClawAgent {
                 if is_explicit {
                     log::info!(
                         target: "model-context",
-                        "\n=== MODEL RESPONSE ===\n{output}\n\nUSAGE: {} input ({} cached), {} output\n======================\n",
+                        "\n=== MODEL RESPONSE ===\n{output}\n\nUSAGE OF ALL REQUESTS: {} input ({} cached), {} output\n======================\n",
                         usage.input_tokens.unwrap_or(0),
                         usage.cached_input_tokens.unwrap_or(0),
                         usage.output_tokens.unwrap_or(0),
@@ -1085,6 +1085,10 @@ pub async fn create_claw_agent(
         .default_max_turns(100)
         .add_hook(
             ModelContextHook::new(&final_preamble)
+                .with_conversation(format!(
+                    "{} {model_name}",
+                    session_id.get(..8).unwrap_or(&session_id)
+                ))
                 .with_mcp_plan_summary(mcp_debug_summary)
                 .with_tools_summary(tools_summary),
         )

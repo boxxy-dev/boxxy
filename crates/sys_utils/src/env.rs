@@ -138,8 +138,8 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         name: "BOXXY_DEBUG_CONTEXT",
         category: EnvCategory::Diagnostics,
         cli_flag: Some("--debug-context"),
-        value_hint: "0|1",
-        summary: "Log full LLM system prompts, history, and tool payloads on `model-context`.",
+        value_hint: "0|1|full",
+        summary: "Log what each LLM request adds on `model-context`, or the whole request with `full`.",
         secret: false,
         propagate_raw_to_daemon: false,
         scrub_from_child_pty: true,
@@ -511,10 +511,20 @@ pub fn env_falsy(var_name: &str) -> bool {
         == Some(false)
 }
 
-/// Returns `true` when verbose LLM context logging is enabled (`--debug-context` or `BOXXY_DEBUG_CONTEXT=1`).
+/// Returns `true` when LLM context logging is enabled (`--debug-context`, `BOXXY_DEBUG_CONTEXT=1`
+/// or `BOXXY_DEBUG_CONTEXT=full`).
 #[must_use]
 pub fn debug_context() -> bool {
-    crate::dev_mode::cli_debug_context() || env_truthy("BOXXY_DEBUG_CONTEXT")
+    crate::dev_mode::cli_debug_context()
+        || env_truthy("BOXXY_DEBUG_CONTEXT")
+        || debug_context_full()
+}
+
+/// Returns `true` when every request is logged whole (`BOXXY_DEBUG_CONTEXT=full`), not only what
+/// is new in it.
+#[must_use]
+pub fn debug_context_full() -> bool {
+    std::env::var("BOXXY_DEBUG_CONTEXT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("full"))
 }
 
 /// Returns `true` if a `BOXXY_SHELL_INTEGRATION` value explicitly disables shell shims.
@@ -662,7 +672,8 @@ pub fn scrub_child_pty_env(env: &mut Vec<(String, String)>) {
 pub fn daemon_spawn_env(expected_config_dir: &Path) -> Vec<(&'static str, String)> {
     let mut out = Vec::with_capacity(6);
     if debug_context() {
-        out.push(("BOXXY_DEBUG_CONTEXT", "1".to_string()));
+        let mode = if debug_context_full() { "full" } else { "1" };
+        out.push(("BOXXY_DEBUG_CONTEXT", mode.to_string()));
     }
     let (slug, ephemeral) = crate::dev_mode::resolve_instance_and_ephemeral();
     if let Some(slug) = slug {
@@ -825,6 +836,10 @@ mod tests {
 
         let spawned = daemon_spawn_env(&cfg);
         assert!(spawned.contains(&("BOXXY_DEBUG_CONTEXT", "1".to_string())));
+        assert!(!debug_context_full());
+        guard.set_extra_var("BOXXY_DEBUG_CONTEXT", "full");
+        assert!(debug_context() && debug_context_full());
+        assert!(daemon_spawn_env(&cfg).contains(&("BOXXY_DEBUG_CONTEXT", "full".to_string())));
         assert!(spawned.contains(&("BOXXY_INSTANCE", "dev".to_string())));
         assert!(spawned.contains(&("BOXXY_EPHEMERAL", "1".to_string())));
         assert!(spawned.contains(&(
