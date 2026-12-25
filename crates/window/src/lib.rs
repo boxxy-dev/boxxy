@@ -24,6 +24,7 @@ pub mod tab_menu;
 pub mod tab_title;
 pub mod toast_view;
 pub mod update_dialog;
+mod welcome_style;
 pub mod whats_new;
 pub mod whats_new_dialog;
 pub mod whats_new_view;
@@ -95,8 +96,9 @@ pub use toast_view::{asset_updates_toast_view, toast_region_view};
 pub use update_dialog::{UpdateAction, UpdateOffer, update_dialog_view};
 pub use whats_new::{
     ChangelogSummary, CommitEntry, CompareError, ContributorInfo, WHATS_NEW_PENDING_FILENAME,
-    WhatsNewRange, fetch_changelog_summary, fetch_contributor_avatars, load_cached_summary,
-    load_last_range, parse_simulate_update_range, save_last_summary, take_pending_range,
+    WhatsNewRange, fetch_changelog_summary, fetch_contributor_avatars, has_run_before,
+    load_cached_summary, load_last_range, parse_simulate_update_range, save_last_summary,
+    take_pending_range,
 };
 pub use whats_new_dialog::{
     ClawReader, WhatsNewAction, WhatsNewDialogState, WhatsNewEffect, demo_whats_new_state,

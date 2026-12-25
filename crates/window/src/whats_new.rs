@@ -213,6 +213,13 @@ fn simulated_range() -> Option<WhatsNewRange> {
     parse_simulate_update_range(&boxxy_sys_utils::env::simulate_update_raw()?)
 }
 
+/// Whether Boxxy was started with this config directory before. [`take_pending_range`] notes that it
+/// was, so ask first. Dev instances leave no note.
+#[must_use]
+pub fn has_run_before(config_dir: &Path) -> bool {
+    config_dir.join(LAST_SEEN_FILENAME).exists()
+}
+
 /// The commits that an update has brought since the last start. Every update is returned once.
 #[must_use]
 pub fn take_pending_range(config_dir: &Path, running_commit: &str) -> Option<WhatsNewRange> {

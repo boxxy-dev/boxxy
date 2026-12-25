@@ -286,6 +286,29 @@ impl BoxxyTokens {
         }
     }
 
+    /// The fill of a popover in a small picture of a theme. Nothing is blurred in one, so glass
+    /// only lets the colors behind it through.
+    #[must_use]
+    pub fn preview_popover(&self) -> Color {
+        match self.style {
+            ThemeStyle::Tactile | ThemeStyle::Soft => self.popover_bg,
+            ThemeStyle::Glass => self.popover_bg.alpha(0.6),
+        }
+    }
+
+    /// The top and bottom color of the sidebar in a small picture of a theme. Glass has some of the
+    /// desktop shine through, for which the theme's own colors stand in.
+    #[must_use]
+    pub fn preview_sidebar(&self) -> (Color, Color) {
+        match self.style {
+            ThemeStyle::Tactile | ThemeStyle::Soft => (self.sidebar_bg, self.sidebar_bg),
+            ThemeStyle::Glass => (
+                self.sidebar_bg.mix(self.secondary, 0.45),
+                self.sidebar_bg.mix(self.highlight, 0.30),
+            ),
+        }
+    }
+
     /// The hover color of a control filled with `fill` whose text stays `fg`.
     #[must_use]
     pub fn hover_on(&self, fill: Color, fg: Color) -> Color {

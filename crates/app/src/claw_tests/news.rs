@@ -1,5 +1,6 @@
 //! What's New and Boxxy News in a window: what is loaded, typed and handed on.
 
+use boxxy_settings::InterfaceStyle;
 use boxxy_window::{
     ClawReader, WhatsNewAction, WindowAction, demo_boxxy_news_state, demo_whats_new_state,
 };
@@ -222,4 +223,36 @@ fn the_agent_and_a_broken_model_are_heard() {
     boxxy_settings::Settings::update(|s| *s = (*before).clone());
     h.wait(0.5);
     assert!(!h.shows(&reason));
+}
+
+#[test]
+fn the_first_start_offers_the_styles_and_applies_the_picked_one() {
+    let _serial = serial();
+    let mut h = Harness::with_size("welcome-style", (1000.0, 720.0));
+    let style = || boxxy_settings::Settings::load().interface_style;
+    let welcome = |h: &Harness| h.rt.state.live.window.borrow().welcome_dialog.open;
+    let _ = boxxy_settings::Settings::update(|s| s.interface_style = InterfaceStyle::Theme);
+    h.news(NewsUpdate::FirstStart);
+    assert!(welcome(&h));
+
+    h.click("welcome-lets-go-btn");
+    h.wait(0.5);
+    assert!(h.shows("Pick Your Style"));
+    assert!(h.rt.find("welcome-lets-go-btn").is_none(), "slid out");
+    h.click("welcome-style-soft");
+    assert_eq!(style(), InterfaceStyle::Soft);
+    h.click("welcome-style-glass");
+    assert_eq!(style(), InterfaceStyle::Glass);
+    // Boxxy's own themes are tactile, and another theme may still bring its own style.
+    h.click("welcome-style-tactile");
+    assert_eq!(style(), InterfaceStyle::Theme);
+    assert!(welcome(&h), "trying styles keeps it open");
+    h.click("welcome-start-btn");
+    assert!(!welcome(&h));
+
+    h.window_action(WindowAction::OpenWelcome);
+    assert!(h.rt.find("welcome-lets-go-btn").is_some(), "starts over");
+    h.key(Key::Escape, PLAIN);
+    assert!(!welcome(&h));
+    h.assert_pty_silent();
 }

@@ -11,13 +11,16 @@ use boxxy_claw_protocol::characters::has_available_character;
 use boxxy_claw_protocol::{
     DaemonNotification, DaemonNotificationAction, DaemonNotificationLevel, DaemonNotificationTarget,
 };
-use boxxy_settings::{ModelConfigState, Settings};
+use boxxy_settings::{InterfaceStyle, ModelConfigState, Settings, take_first_boot_pending};
+use boxxy_themes::ThemeStyle;
+use boxxy_themes::app_theme::resolve_effective_app_theme;
 use boxxy_viewer::ViewerEffect;
 use boxxy_window::{
     BoxxyNewsAction, BoxxyNewsEffect, ChangelogSummary, ClawReader, CompareError, ContributorInfo,
-    TabBarAction, ToastAction, ToastExitReason, ToastKind, WhatsNewEffect, WhatsNewRange,
-    WindowAction, fetch_changelog_summary, fetch_contributor_avatars, load_cached_summary,
-    load_dialog_art, load_last_range, save_last_summary, take_pending_range,
+    TabBarAction, ToastAction, ToastExitReason, ToastKind, WelcomeAction, WhatsNewEffect,
+    WhatsNewRange, WindowAction, fetch_changelog_summary, fetch_contributor_avatars,
+    has_run_before, load_cached_summary, load_dialog_art, load_last_range, save_last_summary,
+    take_pending_range,
 };
 use rune::{Pixels, Tx};
 use tokio::sync::broadcast::error::RecvError;
@@ -37,6 +40,8 @@ pub(crate) enum NewsUpdate {
         range: WhatsNewRange,
         cached: Option<ChangelogSummary>,
     },
+    /// Boxxy starts for the first time.
+    FirstStart,
     /// Boxxy was updated since its last start.
     Updated {
         range: WhatsNewRange,
@@ -58,7 +63,7 @@ pub(crate) enum NewsJob {
     MarkRead(String),
     /// The toast about this article was closed.
     MarkDismissed(String),
-    /// Finds out whether Boxxy was updated since its last start.
+    /// Finds out whether this is the first start, or Boxxy was updated since the last one.
     FindUpdate,
     OpenWhatsNew,
     /// `fallback` allows other commits when GitHub does not know these.
@@ -181,7 +186,16 @@ impl LiveSession {
                 runtime.spawn_blocking(move || {
                     let config_dir = boxxy_sys_utils::get_config_dir();
                     let running = boxxy_cli::actions::version::git_hash();
-                    if let Some(range) = take_pending_range(&config_dir, running) {
+                    // Older versions left the note about the first start behind.
+                    let ran_before = has_run_before(&config_dir);
+                    let first_start = take_first_boot_pending() && !ran_before;
+                    let updated = take_pending_range(&config_dir, running);
+                    if first_start {
+                        // Scenes and tests show only what they are about.
+                        if !cfg!(test) && !crate::harness::is_harness_run() {
+                            send(NewsUpdate::FirstStart);
+                        }
+                    } else if let Some(range) = updated {
                         let cached = load_cached_summary(&config_dir, &range);
                         send(NewsUpdate::Updated { range, cached });
                     }
@@ -214,7 +228,7 @@ impl LiveSession {
         }
     }
 
-    /// Opens What's New if Boxxy was updated since its last start.
+    /// Opens the Welcome dialog on the first start, and What's New after an update.
     pub(crate) fn show_update(&self) {
         if self.is_main {
             self.run_news_job(NewsJob::FindUpdate);
@@ -263,6 +277,24 @@ impl LiveSession {
         true
     }
 
+    /// Uses `style` from now on. If the theme has it anyway, the setting keeps following the theme,
+    /// so that other themes can still bring their own.
+    fn pick_style(&self, style: ThemeStyle) {
+        let dark = self.is_dark();
+        let _ = Settings::update(|s| {
+            let theme = resolve_effective_app_theme(&s.app_theme_id, s.follow_system_scheme, dark);
+            s.interface_style = if theme.style == style {
+                InterfaceStyle::Theme
+            } else {
+                match style {
+                    ThemeStyle::Tactile => InterfaceStyle::Tactile,
+                    ThemeStyle::Soft => InterfaceStyle::Soft,
+                    ThemeStyle::Glass => InterfaceStyle::Glass,
+                }
+            };
+        });
+    }
+
     /// Takes the actions of both dialogs. Gives back any other action.
     pub(crate) fn take_news_action(&self, action: WindowAction) -> Option<WindowAction> {
         match action {
@@ -280,6 +312,7 @@ impl LiveSession {
                     _ => {}
                 }
             }
+            WindowAction::Welcome(WelcomeAction::PickStyle(style)) => self.pick_style(style),
             WindowAction::OpenBoxxyNews
             | WindowAction::Toast(ToastAction::OpenNewsArticle { .. }) => {
                 if !matches!(action, WindowAction::OpenBoxxyNews) {
@@ -374,6 +407,11 @@ impl LiveSession {
             NewsUpdate::Refreshed { offline } => {
                 let news = &mut self.window.borrow_mut().boxxy_news_dialog;
                 news.refreshed(offline);
+            }
+            NewsUpdate::FirstStart => {
+                self.window
+                    .borrow_mut()
+                    .apply_action(WindowAction::OpenWelcome);
             }
             NewsUpdate::Updated { range, cached } => {
                 self.window
@@ -481,6 +519,8 @@ impl LiveSession {
             win.boxxy_news_dialog.press_escape();
         } else if win.whats_new_dialog.open {
             win.whats_new_dialog.press_escape();
+        } else if win.welcome_dialog.open {
+            win.welcome_dialog.close();
         } else {
             return false;
         }

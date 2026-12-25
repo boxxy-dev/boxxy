@@ -1702,6 +1702,12 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 s.scene = AppScene::WelcomeDialog;
                 s.welcome_demo.borrow_mut().open();
             }),
+            ("welcome-style", |s| {
+                s.scene = AppScene::WelcomeDialog;
+                let mut welcome = s.welcome_demo.borrow_mut();
+                welcome.open();
+                welcome.apply(boxxy_window::WelcomeAction::ChooseStyle);
+            }),
             ("whats-new-dialog", |s| {
                 s.scene = AppScene::WhatsNewDialog;
                 s.whats_new_demo = boxxy_window::demo_whats_new_state();

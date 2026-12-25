@@ -2,20 +2,23 @@
 //! - Lazy-initialized low-latency WAV playback for `resources/sounds/timer.wav` and `task.wav`
 //! - First-boot 4:3 full-bleed chromeless `WelcomeDialog` (`840×630`, `win.welcome`) playing
 //!   `resources/videos/welcome.mp4` via `rune_media_av::Player` + zero-copy `NativeSurface`,
-//!   with floating **Play again** and **Let's Go** controls, `Escape` dismissal, and instant
-//!   decoder teardown on close.
+//!   with floating **Play again** and **Let's Go** controls. The latter pauses the video and slides
+//!   on to the styles (`welcome_style.rs`).
 
 #![forbid(unsafe_code)]
 
 use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
-use rune::{El, SurfaceFit, col, el, row, text};
+use boxxy_themes::{BoxxyChrome, Surface, ThemeStyle, boxxy_tokens, type_scale};
+use rune::{Curve, Easing, Edge, El, SurfaceFit, Transition, col, el, row, text};
 use rune_kit::Kit;
 use rune_media_av::{MediaStream, Player};
 use std::sync::Arc;
 
+use crate::welcome_style::style_page;
+
 /// Canonical 4:3 full-bleed Welcome Dialog width (`840 pt`).
 pub const WELCOME_DIALOG_WIDTH: f32 = 840.0;
+const PAGE_SLIDE: Curve = Curve::tween(0.35, Easing::cubic(0.215, 0.61, 0.355, 1.0));
 /// Canonical 4:3 full-bleed Welcome Dialog height (`630 pt`).
 pub const WELCOME_DIALOG_HEIGHT: f32 = 630.0;
 
@@ -85,6 +88,10 @@ impl SoundCuePlayer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WelcomeAction {
     PlayAgain,
+    /// Leaves the animation for the page with the styles.
+    ChooseStyle,
+    /// The host saves it in the settings.
+    PickStyle(ThemeStyle),
     Dismiss,
 }
 
@@ -93,6 +100,8 @@ pub enum WelcomeAction {
 pub struct WelcomeDialogState {
     pub open: bool,
     pub play_count: u32,
+    /// The page with the styles shows in place of the animation.
+    pub choosing_style: bool,
     player: Option<Player>,
 }
 
@@ -102,6 +111,7 @@ impl WelcomeDialogState {
         Self {
             open: false,
             play_count: 0,
+            choosing_style: false,
             player: None,
         }
     }
@@ -109,6 +119,7 @@ impl WelcomeDialogState {
     /// Opens the Welcome dialog and starts `resources/videos/welcome.mp4` via `rune-media-av`.
     pub fn open(&mut self) {
         self.open = true;
+        self.choosing_style = false;
         self.play_count += 1;
         let bytes: Arc<[u8]> = Arc::from(WELCOME_MP4_BYTES);
         let player = Player::stream(MediaStream::from_bytes(bytes, "video/mp4", "mp4"));
@@ -144,6 +155,14 @@ impl WelcomeDialogState {
     pub fn apply(&mut self, action: WelcomeAction) {
         match action {
             WelcomeAction::PlayAgain => self.play_again(),
+            WelcomeAction::ChooseStyle => {
+                self.choosing_style = true;
+                // It still shows while it slides out, so the player stays until the dialog closes.
+                if let Some(ref p) = self.player {
+                    p.pause();
+                }
+            }
+            WelcomeAction::PickStyle(_) => {}
             WelcomeAction::Dismiss => self.close(),
         }
     }
@@ -166,9 +185,57 @@ pub fn welcome_dialog_view<S: 'static>(
     let dlg_w = WELCOME_DIALOG_WIDTH.min((window_w - 32.0).max(400.0));
     let dlg_h = (dlg_w * 0.75).min((window_h - 32.0).max(300.0));
 
+    let cb_scrim = on_action.clone();
+    let size = (dlg_w, dlg_h);
+    let (key, side, page) = if state.choosing_style {
+        let page = style_page(size, kit, on_action);
+        ("welcome-slide-style", Edge::Trailing, page)
+    } else {
+        let page = animation_page(state, size, kit, on_action);
+        ("welcome-slide-animation", Edge::Leading, page)
+    };
+    // The first page comes with the dialog and does not slide.
+    let pages = el().key("welcome-pages").size(dlg_w, dlg_h).mount_whole();
+    let card = el()
+        .key("welcome-dialog-card")
+        .size(dlg_w, dlg_h)
+        .surface(&tok, Surface::Dialog)
+        .child(
+            pages.child(
+                page.key(key)
+                    .absolute(0.0, 0.0)
+                    .size(dlg_w, dlg_h)
+                    .transition(Transition::move_edge(side).fade_last(0.01))
+                    .transition_motion(PAGE_SLIDE, PAGE_SLIDE),
+            ),
+        );
+
+    Some(
+        el().key("welcome-dialog-backdrop")
+            .absolute(0.0, 0.0)
+            .size(window_w, window_h)
+            .dialog_layer(&tok)
+            .center()
+            .on_press(move |s: &mut S| cb_scrim(s, WelcomeAction::Dismiss))
+            .child(
+                card.radius(14.0)
+                    .clip_rounded(14.0)
+                    // Keeps clicks between the controls from reaching the backdrop.
+                    .on_press(|_: &mut S| {})
+                    .focusable(false),
+            ),
+    )
+}
+
+fn animation_page<S: 'static>(
+    state: &WelcomeDialogState,
+    (dlg_w, dlg_h): (f32, f32),
+    kit: &Kit,
+    on_action: impl Fn(&mut S, WelcomeAction) + Clone + 'static,
+) -> El {
+    let tok = boxxy_tokens(kit);
     let cb_replay = on_action.clone();
-    let cb_go = on_action.clone();
-    let cb_scrim = on_action;
+    let cb_go = on_action;
 
     let video_stage = if let Some(ref player) = state.player {
         el().key("welcome-video-surface")
@@ -207,28 +274,8 @@ pub fn welcome_dialog_view<S: 'static>(
             PillCtaButton::new("welcome-lets-go-btn", "Let's Go")
                 .tone(TactileTone::Suggested)
                 .build(kit)
-                .on_press(move |s: &mut S| cb_go(s, WelcomeAction::Dismiss)),
+                .on_press(move |s: &mut S| cb_go(s, WelcomeAction::ChooseStyle)),
         );
 
-    let card = el()
-        .key("welcome-dialog-card")
-        .size(dlg_w, dlg_h)
-        .surface(&tok, Surface::DialogFrame)
-        .radius(14.0)
-        .clip_rounded(14.0)
-        // Keeps clicks between the controls from reaching the backdrop.
-        .on_press(|_: &mut S| {})
-        .focusable(false)
-        .child(video_stage)
-        .child(floating_controls);
-
-    Some(
-        el().key("welcome-dialog-backdrop")
-            .absolute(0.0, 0.0)
-            .size(window_w, window_h)
-            .dialog_layer(&tok)
-            .center()
-            .on_press(move |s: &mut S| cb_scrim(s, WelcomeAction::Dismiss))
-            .child(card),
-    )
+    el().child(video_stage).child(floating_controls)
 }

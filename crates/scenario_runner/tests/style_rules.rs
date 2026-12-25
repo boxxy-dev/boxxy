@@ -95,7 +95,8 @@ const RULES: &[Rule] = &[
         pattern: "tok.style",
         advice: "ask for what differs, like `tok.bare_header_buttons()`, and decide it in \
                  `themes/src/style_tokens.rs`",
-        allowed: &[],
+        // Marks the style in use among all of them.
+        allowed: &[("window/src/welcome_style.rs", 1)],
     },
     Rule {
         pattern: "==ThemeStyle::",

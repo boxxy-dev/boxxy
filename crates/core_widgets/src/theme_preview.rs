@@ -16,6 +16,7 @@ pub struct ThemeMiniPreview<'a> {
     style: ThemeStyle,
     width: Option<f32>,
     height: f32,
+    popover_width: Option<f32>,
 }
 
 impl<'a> ThemeMiniPreview<'a> {
@@ -27,6 +28,7 @@ impl<'a> ThemeMiniPreview<'a> {
             style: ThemeStyle::default(),
             width: None,
             height: 148.0,
+            popover_width: None,
         }
     }
 
@@ -51,19 +53,24 @@ impl<'a> ThemeMiniPreview<'a> {
         self
     }
 
+    /// Sets the width of the popover, which otherwise suits a preview of about 400 points.
+    #[must_use]
+    pub const fn popover_width(mut self, width: f32) -> Self {
+        self.popover_width = Some(width);
+        self
+    }
+
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn build(self) -> El {
         let colors = self.colors;
         let window_bg = parse_rune_color(&colors.window_bg, Color::srgb(0x1d1d20));
         let window_fg = parse_rune_color(&colors.window_fg, Color::WHITE);
-        let sidebar_bg = parse_rune_color(&colors.sidebar_bg, window_bg);
         let sidebar_fg = parse_rune_color(&colors.sidebar_fg, window_fg);
         let card_bg = parse_rune_color(&colors.card_bg, window_bg);
         let card_fg = parse_rune_color(&colors.card_fg, window_fg);
         let header_bg = parse_rune_color(&colors.headerbar_bg, window_bg);
         let header_fg = parse_rune_color(&colors.headerbar_fg, window_fg);
-        let popover_bg = parse_rune_color(&colors.popover_bg, sidebar_bg);
         let popover_fg = parse_rune_color(&colors.popover_fg, sidebar_fg);
         let accent = parse_rune_color(&colors.accent, Color::srgb(0x7ec868));
         let accent_fg = parse_rune_color(&colors.accent_fg, Color::BLACK);
@@ -74,6 +81,7 @@ impl<'a> ThemeMiniPreview<'a> {
         let tok = BoxxyTokens::for_preview(self.style, colors);
         let (ink, control_ink, control_bg) = (tok.ink_border, tok.control_border, tok.control_bg);
         let (panel_ink, panel_bg) = (tok.panel_border, tok.panel(card_bg, window_bg));
+        let (sidebar_top, sidebar_bottom) = tok.preview_sidebar();
         let chrome_line = tok.chrome_border;
         let bare_buttons = tok.bare_header_buttons();
         let outline = |width: f32| tok.preview_outline(width);
@@ -158,7 +166,7 @@ impl<'a> ThemeMiniPreview<'a> {
             .min_w(44.0)
             .max_w(140.0)
             .h_full()
-            .fill(sidebar_bg)
+            .gradient(sidebar_top, sidebar_bottom)
             .px(if compact { 5.0 } else { 8.0 })
             .pt(8.0)
             .pb(8.0)
@@ -225,13 +233,15 @@ impl<'a> ThemeMiniPreview<'a> {
                 col()
                     .key(format!("{}-popover", self.key))
                     .pin(None, Some(14.0), Some(10.0), None)
-                    .w(if self.width.is_some_and(|w| w < 400.0) {
-                        72.0
-                    } else {
-                        108.0
-                    })
+                    .w(self.popover_width.unwrap_or_else(|| {
+                        if self.width.is_some_and(|w| w < 400.0) {
+                            72.0
+                        } else {
+                            108.0
+                        }
+                    }))
                     .h(54.0)
-                    .fill(popover_bg)
+                    .fill(tok.preview_popover())
                     .border(outline(1.8), ink)
                     .radius(7.0)
                     .box_shadow(lift(3.0, 3.5))

@@ -495,6 +495,84 @@ fn welcome_dialog_closes_only_from_a_click_beside_it() {
 }
 
 #[test]
+fn the_welcome_styles_slide_in_where_the_video_was() {
+    let mut welcome = WelcomeDialogState::new();
+    welcome.open();
+    let mut rt = Runtime::new(
+        welcome,
+        |s: &WelcomeDialogState, _| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+            welcome_dialog_view(s, 1100.0, 800.0, &kit, |s: &mut WelcomeDialogState, act| {
+                s.apply(act);
+            })
+            .unwrap_or_else(rune::el)
+        },
+        (1100.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    let at = |rt: &mut Runtime<WelcomeDialogState>, frames: usize, key: &str| {
+        for _ in 0..frames {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.find(key).map(|(x, _)| x)
+    };
+    let card = at(&mut rt, 60, "welcome-dialog-card").expect("card");
+    let (x, y) = rt.find("welcome-lets-go-btn").expect("button");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    let early = at(&mut rt, 4, "welcome-styles").expect("sliding");
+    let later = at(&mut rt, 4, "welcome-styles").expect("sliding");
+    let there = at(&mut rt, 60, "welcome-styles").expect("there");
+    assert!(early > later && later > there, "{early} {later} {there}");
+    assert!((there - card).abs() < 1.0, "{there} in {card}");
+    assert_eq!(rt.find("welcome-dialog-card").expect("card").0, card);
+    assert!(rt.find("welcome-lets-go-btn").is_none());
+}
+
+#[test]
+fn the_welcome_styles_fit_into_small_windows() {
+    for (w, h) in [(1100.0, 800.0), (1000.0, 360.0), (440.0, 500.0)] {
+        let mut welcome = WelcomeDialogState::new();
+        welcome.open();
+        welcome.apply(WelcomeAction::ChooseStyle);
+        let mut rt = Runtime::new(
+            welcome,
+            |s: &WelcomeDialogState, cx| {
+                let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+                let [_, _, w, h] = cx.visible_viewport();
+                welcome_dialog_view(s, w, h, &kit, |s: &mut WelcomeDialogState, act| {
+                    s.apply(act);
+                })
+                .unwrap_or_else(rune::el)
+            },
+            (w, h),
+            Env::new(true, 1.0),
+        );
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+            found.unwrap_or_else(|| panic!("no {key}")).rect
+        };
+        for key in ["welcome-dialog-card", "welcome-start-btn"] {
+            let [x, y, width, height] = rect(key);
+            assert!(
+                x >= 0.0 && y >= 0.0 && x + width <= w && y + height <= h,
+                "{key} in {w}x{h}: {:?}",
+                [x, y, width, height]
+            );
+        }
+        let (tactile, glass) = (rect("welcome-style-tactile"), rect("welcome-style-glass"));
+        assert!(tactile[2] > 150.0, "{tactile:?}");
+        assert_eq!(tactile[1] == glass[1], w > 700.0, "side by side in {w}");
+        rt.click("welcome-start-btn");
+        assert!(!rt.state.open);
+    }
+}
+
+#[test]
 fn window_button_layout_parses_gnome_kde_and_left_handed_layouts() {
     use crate::{WindowButtonLayout, WindowControlButton};
 

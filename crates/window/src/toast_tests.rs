@@ -110,7 +110,9 @@ fn each_update_is_taken_once() {
     std::fs::create_dir_all(&install).expect("install");
     let take = |running| take_update_in(&dir, &install, running);
     assert_eq!(take("unknown"), None);
+    assert!(!crate::whats_new::has_run_before(&dir));
     assert_eq!(take("aaaaaaa1111"), None, "the first start ever");
+    assert!(crate::whats_new::has_run_before(&dir));
     assert_eq!(take("aaaaaaa1111"), None);
     assert_eq!(
         take("bbbbbbb2222"),
