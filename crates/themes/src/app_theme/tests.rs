@@ -492,3 +492,21 @@ fn status_colors_are_optional_validated_and_overridable() {
     let report = validate_theme_package_dir(&dir.path().join("bad"));
     assert!(report.error.is_some_and(|e| e.contains("[status].danger")));
 }
+
+#[test]
+fn style_is_optional_overridable_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    write_package(dir.path(), "slate", "dark", "slate", "");
+    let pkg = dir.path().join("slate");
+    let style = || load_theme_package_dir(&pkg, "slate").unwrap().style;
+    assert_eq!(style(), ThemeStyle::Tactile);
+
+    fs::write(pkg.join("custom.toml"), "style = \"soft\"\n").unwrap();
+    assert_eq!(style(), ThemeStyle::Soft);
+
+    fs::write(pkg.join("custom.toml"), "style = \"glass\"\n").unwrap();
+    assert_eq!(style(), ThemeStyle::Tactile);
+    let report = validate_theme_package_dir(&pkg);
+    assert_eq!(report.error, None);
+    assert!(report.warnings.iter().any(|w| w.contains("'glass'")));
+}

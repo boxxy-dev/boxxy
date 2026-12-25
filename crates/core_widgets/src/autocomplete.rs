@@ -322,7 +322,12 @@ impl<'a> AutocompletePopover<'a> {
                 return row.on_press(|_: &mut S, tx: &mut Tx| tx.live_only());
             }
             let handler = on_select.clone();
-            row.hover_fill(tok.surface_hover)
+            let hover = if idx == self.state.selected_idx {
+                tok.hover_on(tok.accent, tok.accent_fg)
+            } else {
+                tok.surface_hover
+            };
+            row.hover_fill(hover)
                 .on_press(move |s: &mut S, tx: &mut Tx| handler(s, idx, tx))
         });
         let scroll_key = autocomplete_scroll_key(&self.key);
@@ -387,7 +392,7 @@ fn item_row(item: &AutocompleteItem, selected: bool, tok: &BoxxyTokens) -> El {
             el().size(28.0, 28.0)
                 .radius(14.0)
                 .clip_rounded(14.0)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.ink_border)
                 .pixels(avatar),
         );
     } else if let Some(icon) = item.icon {
@@ -442,7 +447,7 @@ fn item_row(item: &AutocompleteItem, selected: bool, tok: &BoxxyTokens) -> El {
                 .py(2.0)
                 .radius(5.0)
                 .fill(badge_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.ink_border)
                 .child(
                     text(badge.as_str())
                         .font(type_scale::em(0.9, 700.0))

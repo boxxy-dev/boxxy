@@ -168,7 +168,7 @@ pub fn media_preview_card(
                 .h(pic_h)
                 .radius(6.0)
                 .fill(tok.window_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.ink_border)
                 .items_center()
                 .justify_center()
                 .child(

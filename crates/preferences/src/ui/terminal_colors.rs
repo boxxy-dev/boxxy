@@ -36,7 +36,7 @@ fn palette_dots(palette_name: &str, tok: &BoxxyTokens) -> Option<El> {
             el().size(14.0, 14.0)
                 .radius(7.0)
                 .fill(parse_rune_color(hex, tok.card_bg))
-                .border(1.5, tok.ink_border),
+                .border(tok.thin_border, tok.ink_border),
         );
     }
     Some(dots)

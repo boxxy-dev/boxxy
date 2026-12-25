@@ -5,9 +5,6 @@ use rune_kit::ScrollBar;
 
 use crate::kit_bridge::BoxxyTokens;
 
-/// `--boxxy-radius-xs`, the corner radius of scroll bar thumbs and troughs.
-const SCROLLBAR_RADIUS: f32 = 2.0;
-
 /// `AdwFloatingSheet`: sheets open from this scale on a spring of this stiffness and damping.
 const DIALOG_SCALE: f32 = 0.8;
 const DIALOG_STIFFNESS: f32 = 500.0;
@@ -39,14 +36,15 @@ impl BoxxyChrome for El {
     #[track_caller]
     fn boxxy_scroll_bar(self, tok: &BoxxyTokens) -> El {
         let (rest, ink) = (tok.ink_border.alpha(0.55), tok.ink_border);
+        let radius = tok.scrollbar_radius;
         // `ScrollBarStyle` has no radius or thumb border, so they are set on the built bar.
         self.scroll_bar_styled(tok.overlay_scrollbar())
             .bind_path(move |_, bind| {
                 for bar in &mut bind.children {
                     if has_key(bar, "scroll-bar") {
                         let track = std::mem::replace(bar, el());
-                        *bar = track.radius(SCROLLBAR_RADIUS).hover_group();
-                        square_thumb(bar, rest, ink);
+                        *bar = track.radius(radius).hover_group();
+                        shape_thumb(bar, radius, rest, ink);
                     }
                 }
             })
@@ -78,16 +76,13 @@ fn has_key(e: &El, key: &str) -> bool {
     e.key.to_string_opt().as_deref() == Some(key)
 }
 
-fn square_thumb(parent: &mut El, rest: rune::Color, ink: rune::Color) {
+fn shape_thumb(parent: &mut El, radius: f32, rest: rune::Color, ink: rune::Color) {
     for child in &mut parent.children {
         if has_key(child, "thumb") {
             let thumb = std::mem::replace(child, el());
-            *child = thumb
-                .radius(SCROLLBAR_RADIUS)
-                .border(1.0, rest)
-                .group_border(ink);
+            *child = thumb.radius(radius).border(1.0, rest).group_border(ink);
         } else {
-            square_thumb(child, rest, ink);
+            shape_thumb(child, radius, rest, ink);
         }
     }
 }

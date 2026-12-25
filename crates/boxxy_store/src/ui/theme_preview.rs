@@ -6,7 +6,7 @@
 use boxxy_core_widgets::ColorDot;
 pub use boxxy_core_widgets::{ThemeMiniPreview, theme_mini_preview};
 use boxxy_themes::app_theme::AppThemeColors;
-use boxxy_themes::{boxxy_tokens, hard_shadow, parse_rune_color, type_scale};
+use boxxy_themes::{boxxy_tokens, parse_rune_color, type_scale};
 use rune::{Anim, El, Spring, Tx, TxHandler, row, text};
 use rune_kit::Kit;
 
@@ -58,14 +58,14 @@ pub fn theme_token_swatch_grid<S: 'static>(
             .py(4.0)
             .gap(6.0)
             .items_center()
-            .fill(tok.window_bg)
-            .hover_fill(tok.surface_hover)
-            .border(1.5, tok.ink_border)
+            .fill(tok.panel(tok.window_bg, tok.window_bg))
+            .hover_fill(tok.hover_on(tok.panel(tok.window_bg, tok.window_bg), tok.card_fg))
+            .border(tok.thin_border, tok.control_border)
             .radius(9.0)
-            .box_shadow(hard_shadow(1.5, 2.0, tok.shadow))
+            .box_shadow(tok.lift(1.5, 2.0))
             .motion(Spring::NONE)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
-            .press_offset(1.0, 1.0)
+            .press_offset(tok.press_shift, tok.press_shift)
             .on_press(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
                 tx.copy(hex_owned.as_str());
                 cb(s, token_id, hex_owned.clone());

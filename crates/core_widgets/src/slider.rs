@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use boxxy_themes::{boxxy_tokens, hard_shadow};
+use boxxy_themes::boxxy_tokens;
 use rune::{Color, El, el, row};
 use rune_kit::Kit;
 use rune_kit::headless::Slider;
@@ -34,7 +34,7 @@ pub fn tactile_slider<S: 'static>(
             .h(8.0)
             .radius(4.0)
             .fill(fill)
-            .border(1.5, tok.ink_border.alpha(0.75))
+            .border(tok.thin_border, tok.ink_border.alpha(0.75))
     };
 
     let mut visual = row().w(TRACK_W).h(THUMB.1).items_center();
@@ -47,7 +47,7 @@ pub fn tactile_slider<S: 'static>(
             .radius(6.0)
             .fill(tok.card_fg)
             .border(tok.border_width, tok.ink_border)
-            .box_shadow(hard_shadow(1.5, 2.0, tok.shadow)),
+            .box_shadow(tok.lift(1.5, 2.0)),
     );
     if right_w >= 2.0 {
         visual = visual.child(bar("right", right_w, tok.window_bg));

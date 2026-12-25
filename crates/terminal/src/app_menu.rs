@@ -107,7 +107,7 @@ fn linked_menu_strip(key: String, mt: f32, mb: f32, segments: Vec<El>, tok: &Box
         .h(34.0)
         .radius(7.0)
         .clip_rounded(7.0)
-        .fill(tok.card_bg);
+        .fill(tok.control_bg);
 
     let count = segments.len();
     for (idx, seg) in segments.into_iter().enumerate() {
@@ -124,8 +124,8 @@ fn linked_menu_strip(key: String, mt: f32, mb: f32, segments: Vec<El>, tok: &Box
         .px(tok.border_width)
         .py(tok.border_width)
         .radius(9.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.control_bg)
+        .border(tok.border_width, tok.control_border)
         .box_shadow(tok.shadow_control)
         .child(inner)
 }
@@ -151,7 +151,7 @@ where
 
     let mut label_el = text(label).shrink().font(type_scale::BODY).color(fg);
     if enabled {
-        label_el = label_el.group_color(tok.accent_fg);
+        label_el = label_el.group_color(tok.hover_fg);
     }
 
     let mut seg = row()
@@ -164,14 +164,14 @@ where
         .role("menuitem")
         .label(label)
         .focusable(enabled)
-        .fill(tok.card_bg)
+        .fill(tok.control_bg)
         .child(label_el);
 
     if enabled {
         seg = seg
             .hover_group()
-            .hover_fill(tok.accent)
-            .press_fill(tok.accent)
+            .hover_fill(tok.menu_hover_on(tok.control_bg, tok.card_fg))
+            .press_fill(tok.menu_hover_on(tok.control_bg, tok.card_fg))
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx));
@@ -202,7 +202,7 @@ where
 
     let mut ic = boxxy_gpa::icon_el(icon_name, 16.0, fg);
     if enabled {
-        ic = ic.group_color(tok.accent_fg);
+        ic = ic.group_color(tok.hover_fg);
     }
 
     let mut seg = el()
@@ -214,14 +214,14 @@ where
         .role("menuitem")
         .label(a11y_label)
         .focusable(enabled)
-        .fill(tok.card_bg)
+        .fill(tok.control_bg)
         .child(ic);
 
     if enabled {
         seg = seg
             .hover_group()
-            .hover_fill(tok.accent)
-            .press_fill(tok.accent)
+            .hover_fill(tok.menu_hover_on(tok.control_bg, tok.card_fg))
+            .press_fill(tok.menu_hover_on(tok.control_bg, tok.card_fg))
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx));
@@ -254,7 +254,7 @@ where
     let section_separator = |k: &str| {
         el().key(k)
             .w_full()
-            .h(1.5)
+            .h(tok.thin_border)
             .my(3.0)
             .mx(6.0)
             .fill(tok.ink_border.alpha(0.35))
@@ -276,9 +276,9 @@ where
             .fill(Color::TRANSPARENT)
             .border(tok.border_width, Color::TRANSPARENT)
             .hover_group()
-            .hover_fill(tok.accent)
+            .hover_fill(tok.menu_hover)
             .hover_border(tok.ink_border)
-            .press_fill(tok.accent)
+            .press_fill(tok.menu_hover)
             .press_border(tok.ink_border)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
@@ -287,7 +287,7 @@ where
                     .shrink()
                     .font(type_scale::BODY)
                     .color(tok.popover_fg)
-                    .group_color(tok.accent_fg),
+                    .group_color(tok.hover_fg),
             )
             .on_press(move |s: &mut S, tx: &mut Tx| cb(s, action.clone(), tx))
     };

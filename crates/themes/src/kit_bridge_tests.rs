@@ -421,3 +421,138 @@ fn a_themes_status_colors_replace_boxxys_with_readable_text() {
     assert_eq!(tok.warning_bg, own.warning_bg);
     assert_eq!(tok.success_text, own.success_text);
 }
+
+#[test]
+fn the_soft_style_changes_shapes_but_not_colors() {
+    for theme in ["boxxy-dark", "boxxy-light"] {
+        let own = build_boxxy_kit(theme, false, None, false);
+        let soft = build_boxxy_kit_styled(theme, false, None, Some(ThemeStyle::Soft), false);
+        let (a, b) = (boxxy_tokens(&own), boxxy_tokens(&soft));
+        assert_eq!(a.style, ThemeStyle::Tactile);
+        assert_eq!(b.style, ThemeStyle::Soft);
+        assert_eq!((a.window_bg, a.card_bg), (b.window_bg, b.card_bg));
+        assert_eq!((a.accent, a.accent_fg), (b.accent, b.accent_fg));
+
+        assert_eq!((b.border_width, b.press_shift), (1.0, 0.0));
+        assert_eq!(b.ink_border.a, 1.0);
+        assert_eq!(b.hover_fg, b.card_fg);
+
+        assert_eq!((a.chrome_border, b.chrome_border), (a.border_width, 0.0));
+        assert_eq!((a.control_border, a.control_bg), (a.ink_border, a.card_bg));
+        assert_eq!(b.control_border, Color::TRANSPARENT);
+        // Without an outline, only the fill sets a button apart from what is below it.
+        for below in [b.window_bg, b.card_bg, b.popover_bg, b.surface_hover] {
+            assert_ne!(b.control_bg, below);
+        }
+        assert!(b.shadow_popover.blur > 0.0 && b.shadow_popover.x == 0.0);
+        assert_eq!(soft.metrics.popover.unwrap().border_width, 1.0);
+
+        assert_eq!(a.hover_on(a.accent, a.accent_fg), a.surface_hover);
+        assert_ne!(b.hover_on(b.accent, b.accent_fg), b.surface_hover);
+    }
+}
+
+#[test]
+fn soft_panels_always_stand_out_from_what_is_below_them() {
+    let gap = |a: Color, b: Color| {
+        let gap = |a, b| (rune::theme::srgb_encode(a) - rune::theme::srgb_encode(b)).abs();
+        gap(a.r, b.r).max(gap(a.g, b.g)).max(gap(a.b, b.b))
+    };
+    for theme in ["boxxy-dark", "boxxy-light"] {
+        let kit = build_boxxy_kit_styled(theme, false, None, Some(ThemeStyle::Soft), false);
+        let tok = boxxy_tokens(&kit);
+        assert_eq!(tok.panel_border, Color::TRANSPARENT);
+        for below in [tok.window_bg, tok.popover_bg, tok.sidebar_bg, tok.card_bg] {
+            for fill in [tok.card_bg, tok.window_bg] {
+                let panel = tok.panel(fill, below);
+                assert!(gap(panel, below) > 0.04, "{theme}: {panel:?} on {below:?}");
+                assert_ne!(panel, tok.control_bg);
+            }
+        }
+
+        let own = build_boxxy_kit(theme, false, None, false);
+        let own = boxxy_tokens(&own);
+        assert_eq!(own.panel(own.card_bg, own.window_bg), own.card_bg);
+        assert_eq!(own.panel_border, own.ink_border);
+    }
+}
+
+#[test]
+fn the_soft_header_bar_continues_the_terminal_with_readable_text() {
+    let kit = |style| build_boxxy_kit_styled("boxxy-dark", false, None, Some(style), true);
+    let soft = kit(ThemeStyle::Soft);
+    let soft = boxxy_tokens(&soft);
+
+    let dark = soft.with_header_like(c("#262427"));
+    assert_eq!(dark.headerbar_bg, c("#262427"));
+    assert_eq!(dark.headerbar_fg, soft.headerbar_fg);
+    let light = soft.with_header_like(c("#fdf6e3"));
+    assert_eq!(light.headerbar_fg, Color::BLACK);
+
+    let tactile = kit(ThemeStyle::Tactile);
+    let tactile = boxxy_tokens(&tactile);
+    let same = tactile.with_header_like(c("#fdf6e3"));
+    assert_eq!(same.headerbar_bg, tactile.headerbar_bg);
+}
+
+#[test]
+fn soft_text_fields_have_an_outline_only_with_focus() {
+    for theme in ["boxxy-dark", "boxxy-light"] {
+        let kit = build_boxxy_kit_styled(theme, false, None, Some(ThemeStyle::Soft), false);
+        let tok = boxxy_tokens(&kit);
+        assert_eq!(tok.field_border(false), Color::TRANSPARENT);
+        assert_eq!(tok.field_border(true), tok.accent);
+        assert_eq!(tok.field_border_or(tok.ink_border, true), tok.accent);
+        assert_eq!(tok.outline(tok.ink_border), Color::TRANSPARENT);
+        for below in [tok.window_bg, tok.popover_bg, tok.sidebar_bg, tok.card_bg] {
+            assert_ne!(tok.field(tok.card_bg, below), below);
+        }
+
+        let own = build_boxxy_kit_styled(theme, false, None, Some(ThemeStyle::Tactile), false);
+        let own = boxxy_tokens(&own);
+        assert_eq!(own.field(own.card_bg, own.window_bg), own.card_bg);
+        assert_eq!(own.field_border(false), own.ink_border);
+        assert_eq!(own.field_border(true), own.accent);
+        assert_eq!(own.field_border_or(own.ink_border, true), own.ink_border);
+    }
+}
+
+#[test]
+fn soft_buttons_show_on_every_surface_of_themes_with_similar_grays() {
+    let gap = |a: Color, b: Color| {
+        let gap = |a, b| (rune::theme::srgb_encode(a) - rune::theme::srgb_encode(b)).abs();
+        gap(a.r, b.r).max(gap(a.g, b.g)).max(gap(a.b, b.b))
+    };
+    // Window, sidebar, card and popup of Adwaita Light, Yaru Light, Breeze Light and Adwaita Dark.
+    for [window, sidebar, card, popover] in [
+        ["#f3f3f5", "#ebebed", "#ffffff", "#ffffff"],
+        ["#fafafa", "#f2f2f2", "#ffffff", "#f2f2f2"],
+        ["#eff0f1", "#e3e5e7", "#fcfcfc", "#e3e5e7"],
+        ["#222226", "#2e2e32", "#343437", "#36363a"],
+    ] {
+        let is_dark = window == "#222226";
+        let mut def = builtin_app_themes()
+            .into_iter()
+            .find(|def| def.is_dark == is_dark)
+            .unwrap();
+        def.style = ThemeStyle::Soft;
+        def.colors.window_bg = window.to_string();
+        def.colors.sidebar_bg = sidebar.to_string();
+        def.colors.card_bg = card.to_string();
+        def.colors.popover_bg = popover.to_string();
+        let kit = build_boxxy_kit_for_definition(&def, None);
+        let tok = boxxy_tokens(&kit);
+        for below in [tok.window_bg, tok.sidebar_bg, tok.card_bg, tok.popover_bg] {
+            let (card, inset) = (
+                tok.panel(tok.card_bg, below),
+                tok.panel(tok.window_bg, below),
+            );
+            for surface in [below, card, inset] {
+                assert!(
+                    gap(tok.control_bg, surface) >= 0.04,
+                    "{window}: {surface:?}"
+                );
+            }
+        }
+    }
+}

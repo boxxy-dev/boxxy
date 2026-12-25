@@ -194,14 +194,14 @@ impl<S: 'static> ColorSwatchPicker<S> {
         let border_col = if highlighted {
             tok.accent
         } else {
-            tok.ink_border
+            tok.control_border
         };
         let fill_col = if self.filled {
             swatch_color
         } else if self.state.open && !self.disabled {
             tok.surface_hover
         } else {
-            tok.card_bg
+            tok.control_bg
         };
 
         let mut trigger = el()
@@ -236,12 +236,15 @@ impl<S: 'static> ColorSwatchPicker<S> {
                     swatch_color.mix(Color::BLACK, 0.18),
                 )
             } else {
-                (tok.surface_hover, tok.accent)
+                (
+                    tok.hover_on(tok.control_bg, tok.card_fg),
+                    tok.press_on(tok.control_bg, tok.card_fg),
+                )
             };
             trigger = trigger
                 .hover_fill(hover)
                 .press_fill(press)
-                .press_offset(1.0, 1.0)
+                .press_offset(tok.press_shift, tok.press_shift)
                 .on_press(move |s: &mut S| {
                     let st = toggle_access(s);
                     st.open = !st.open;

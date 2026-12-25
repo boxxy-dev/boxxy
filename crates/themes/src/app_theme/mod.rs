@@ -7,6 +7,7 @@ pub mod community;
 pub mod diagnostics;
 pub mod oklch;
 pub mod schema;
+pub mod style;
 
 pub use colors::{
     ACCENT_PRESETS, AppThemeColors, AppThemeDefinition, ThemeStatusColors, builtin_app_themes,
@@ -28,6 +29,7 @@ pub use schema::{
     ThemePairingMeta, is_reserved_theme_slug, is_valid_semver, is_valid_theme_slug,
     load_theme_package_dir, parse_uuid_v4, validate_theme_relative_path,
 };
+pub use style::ThemeStyle;
 
 /// The dark and the light theme that Follow System switches between: the chosen theme and its
 /// partner when both are in `community`, and otherwise `None` for Boxxy's own two.

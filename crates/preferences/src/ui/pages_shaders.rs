@@ -160,7 +160,7 @@ fn chips<S: 'static>(
                 .hover_fill(hover)
                 .border(tok.border_width, tok.ink_border)
                 .box_shadow(tok.shadow_control)
-                .press_offset(1.0, 1.0)
+                .press_offset(tok.press_shift, tok.press_shift)
                 .hover_motion(Anim::INSTANT, Anim::INSTANT)
                 .press_motion(Anim::INSTANT, Anim::INSTANT)
                 .on_press(move |s: &mut S| on_pick(s, index))

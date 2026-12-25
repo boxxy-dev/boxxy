@@ -10,7 +10,6 @@ use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, Key, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Kit, TextInput};
 
-pub(super) const THIN_BORDER: f32 = 1.5;
 pub(super) const LIST_WIDTH: f32 = 300.0;
 
 /// The words, keys and actions in which the tabs differ.
@@ -34,8 +33,8 @@ pub(super) fn card(tok: &BoxxyTokens) -> El {
     col()
         .min_h(0.0)
         .radius(10.0)
-        .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.popover_bg))
+        .border(tok.thin_border, tok.panel_border)
 }
 
 pub(super) fn loading_card(tab: &TabParts, tok: &BoxxyTokens) -> El {
@@ -151,8 +150,8 @@ pub(super) fn status_filter<S: 'static>(
         .gap(2.0)
         .items_center()
         .radius(9.0)
-        .fill(tok.window_bg)
-        .border(tok.border_width, tok.ink_border);
+        .fill(tok.trough)
+        .border(tok.border_width, tok.control_border);
     for (status, help) in [
         StatusFilter::All,
         StatusFilter::Installed,
@@ -187,7 +186,7 @@ pub(super) fn status_filter<S: 'static>(
         toggle = if active {
             toggle
                 .fill(tok.accent)
-                .border(THIN_BORDER, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .box_shadow(tok.shadow_entry)
         } else {
             toggle.hover_fill(tok.accent.alpha(0.16))
@@ -254,11 +253,8 @@ pub(super) fn search_bar<S: 'static>(
         .px(9.0)
         .items_center()
         .radius(9.0)
-        .fill(tok.card_bg)
-        .border(
-            tok.border_width,
-            if focused { tok.accent } else { tok.ink_border },
-        )
+        .fill(tok.field(tok.card_bg, tok.popover_bg))
+        .border(tok.border_width, tok.field_border(focused))
         .box_shadow(tok.shadow_entry)
         .child(boxxy_gpa::icon_el(
             "boxxy-edit-find-symbolic",
@@ -313,14 +309,15 @@ pub(super) fn row_badge(
     };
     if busy {
         return Some(
-            pill("…", 800.0, tok.accent, tok.accent_fg).border(THIN_BORDER, tok.ink_border),
+            pill("…", 800.0, tok.accent, tok.accent_fg).border(tok.thin_border, tok.control_border),
         );
     }
     match state {
         LocalInstallState::NotInstalled | LocalInstallState::Incompatible { .. } => None,
-        LocalInstallState::Installed { .. } if in_use => {
-            Some(pill(word, 800.0, tok.accent, tok.accent_fg).border(THIN_BORDER, tok.ink_border))
-        }
+        LocalInstallState::Installed { .. } if in_use => Some(
+            pill(word, 800.0, tok.accent, tok.accent_fg)
+                .border(tok.thin_border, tok.control_border),
+        ),
         LocalInstallState::Installed { .. } => Some(
             pill(
                 word,
@@ -328,11 +325,11 @@ pub(super) fn row_badge(
                 tok.popover_fg.alpha(0.1),
                 tok.popover_fg.alpha(0.9),
             )
-            .border(1.0, tok.ink_border.alpha(0.6)),
+            .border(1.0, tok.outline(tok.ink_border.alpha(0.6))),
         ),
         LocalInstallState::UpdateAvailable { .. } => Some(
             pill("Update", 800.0, tok.highlight, tok.highlight_fg)
-                .border(THIN_BORDER, tok.ink_border),
+                .border(tok.thin_border, tok.control_border),
         ),
     }
 }
@@ -343,7 +340,7 @@ pub(super) fn tag_pill(label: &str, tok: &BoxxyTokens) -> El {
         .py(1.0)
         .radius(9999.0)
         .fill(tok.secondary)
-        .border(THIN_BORDER, tok.ink_border)
+        .border(tok.thin_border, tok.control_border)
         .child(
             text(label)
                 .shrink()

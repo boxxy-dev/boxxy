@@ -155,6 +155,26 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         scrub_from_child_pty: true,
     },
     EnvVarSpec {
+        name: "BOXXY_STYLE",
+        category: EnvCategory::Diagnostics,
+        cli_flag: None,
+        value_hint: "tactile|soft",
+        summary: "Draw the app and every `--scene` in this style instead of the chosen one.",
+        secret: false,
+        propagate_raw_to_daemon: false,
+        scrub_from_child_pty: true,
+    },
+    EnvVarSpec {
+        name: "BOXXY_THEME",
+        category: EnvCategory::Diagnostics,
+        cli_flag: None,
+        value_hint: "<ID>",
+        summary: "Use this app theme, such as `boxxy-light`, instead of the chosen one.",
+        secret: false,
+        propagate_raw_to_daemon: false,
+        scrub_from_child_pty: true,
+    },
+    EnvVarSpec {
         name: "BOXXY_TELEMETRY_ENDPOINT",
         category: EnvCategory::Diagnostics,
         cli_flag: None,
@@ -517,6 +537,18 @@ fn non_empty_trimmed_env(var_name: &str) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
+}
+
+/// Returns the `BOXXY_STYLE` name if set and non-empty.
+#[must_use]
+pub fn style_override() -> Option<String> {
+    non_empty_trimmed_env("BOXXY_STYLE")
+}
+
+/// Returns the `BOXXY_THEME` id if set and non-empty.
+#[must_use]
+pub fn theme_override() -> Option<String> {
+    non_empty_trimmed_env("BOXXY_THEME")
 }
 
 /// Returns the raw `BOXXY_SIMULATE_UPDATE` string if set and non-empty.

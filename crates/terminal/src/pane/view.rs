@@ -90,12 +90,7 @@ where
         if stage1_bg_mark.is_some() || stage2_full_mark.is_some() || stage1_cursor_mark.is_some() {
             let mut stage = el().key(format!("{key}-shader-stage")).size(pane_w, pane_h);
             if let Some(bg_mark) = stage1_bg_mark {
-                let snap = pane.view.render_state.load();
-                let base_bg = pane
-                    .view
-                    .palette
-                    .resolved_background(snap.custom_colors.as_deref());
-                stage = stage.fill(base_bg).child(
+                stage = stage.fill(pane.background()).child(
                     effect(bg_mark)
                         .key(format!("{key}-fx-bg"))
                         .absolute(0.0, 0.0)
@@ -654,7 +649,7 @@ where
                 .items_center()
                 .radius(8.0)
                 .fill(tok.popover_bg.alpha(0.92))
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.ink_border)
                 .child(el().size(8.0, 8.0).radius(4.0).fill(dot_color))
                 .child(
                     text(label)
@@ -706,7 +701,7 @@ where
         .items_center()
         .radius(999.0)
         .fill(tok.destructive_bg)
-        .border(tok.border_width, tok.ink_border)
+        .border(tok.border_width, tok.control_border)
         .box_shadow(tok.shadow_control)
         .child(boxxy_gpa::icon_el(
             "boxxy-dialog-warning-symbolic",

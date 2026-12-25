@@ -7,7 +7,7 @@ use boxxy_claw_ui::{SidebarAction, past_session_menu_view};
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
 use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
-use boxxy_themes::{boxxy_tokens, type_scale};
+use boxxy_themes::{ThemeStyle, boxxy_tokens, type_scale};
 use rune::{Color, Edge, El, Spring, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -85,6 +85,21 @@ where
     W: Fn(&mut S, WindowAction, &mut Tx) + Clone + 'static,
 {
     let tok = boxxy_tokens(kit);
+    // The header bar of the soft style continues the terminal, or the Claw drawer over it.
+    let below_header = (tok.style == ThemeStyle::Soft)
+        .then(|| win.active_tab()?.terminal.active_pane())
+        .flatten();
+    let drawer_shown = below_header.is_some_and(PaneState::is_claw_drawer_visible);
+    let header_kit = below_header.map(|pane| {
+        let below = if drawer_shown {
+            tok.window_bg
+        } else {
+            pane.background()
+        };
+        kit.clone().with_ext(tok.with_header_like(below))
+    });
+    let header_kit = header_kit.as_ref().unwrap_or(kit);
+    let header_tok = boxxy_tokens(header_kit);
     let w = width.max(320.0);
     let h = height.max(240.0);
     let resolved = win.resolved_titles();
@@ -97,10 +112,10 @@ where
 
     let show_header = win.is_headerbar_visible();
     let sidebar_open = win.sidebar_open;
-    let docked_max_w = w - tok.border_width - CONTENT_MIN_WIDTH;
+    let docked_max_w = w - tok.chrome_border - CONTENT_MIN_WIDTH;
     let docked_w = fit_sidebar_width(win.sidebar_width, docked_max_w);
     let content_w = if sidebar_open {
-        (w - docked_w - tok.border_width).max(120.0)
+        (w - docked_w - tok.chrome_border).max(120.0)
     } else {
         w
     };
@@ -132,6 +147,7 @@ where
         "boxxy-dock-left-symbolic",
         "Toggle Sidebar",
     )
+    .in_header(header_tok.headerbar_fg)
     .build(kit)
     .keyboard_focus_only()
     .on_press(move |s: &mut S| on_sidebar(s, WindowAction::ToggleSidebar));
@@ -159,7 +175,7 @@ where
         win.active_tab_idx,
         tab_bar_avail,
         &win.tab_bar,
-        kit,
+        header_kit,
         move |s: &mut S, act| {
             if let TabBarAction::OpenContextMenu { tab_id, .. } = &act {
                 fill(s, tab_id);
@@ -175,6 +191,7 @@ where
         "boxxy-tab-overview-symbolic",
         "Tabs Overview",
     )
+    .in_header(header_tok.headerbar_fg)
     .selected(win.tab_overview.open)
     .build(kit)
     .keyboard_focus_only()
@@ -211,15 +228,15 @@ where
             "hdr-window-controls",
             &win.window_buttons.trailing,
             win.is_maximized,
-            kit,
+            header_kit,
             on_window_cmd.clone(),
         ));
     }
 
-    let header_bg = if win.glass_tint.is_some() {
+    let header_bg = if win.glass_tint.is_some() && !drawer_shown {
         Color::TRANSPARENT
     } else {
-        tok.headerbar_bg
+        header_tok.headerbar_bg
     };
     let mut headerbar = row()
         .key("boxxy-headerbar")
@@ -235,7 +252,7 @@ where
             "hdr-window-controls-leading",
             &win.window_buttons.leading,
             win.is_maximized,
-            kit,
+            header_kit,
             on_window_cmd.clone(),
         ));
     }
@@ -247,7 +264,7 @@ where
         .child(right_controls);
 
     let header_occupied = if show_header {
-        HEADERBAR_HEIGHT + tok.border_width
+        HEADERBAR_HEIGHT + tok.chrome_border
     } else {
         0.0
     };
@@ -304,7 +321,7 @@ where
             .w_full()
             .fill(header_bg)
             .child(headerbar)
-            .child(el().w_full().h(tok.border_width).fill(tok.ink_border));
+            .child(el().w_full().h(tok.chrome_border).fill(tok.ink_border));
         content_col = content_col.child(header_flight(header, &tab.meta.id, TabPlace::Window));
     }
     content_col = content_col.child(body_row);
@@ -328,7 +345,7 @@ where
             ));
         let separator = el()
             .key("sidebar-separator")
-            .w(tok.border_width)
+            .w(tok.chrome_border)
             .h_full()
             .fill(tok.ink_border);
         layout = layout.child(
@@ -357,7 +374,7 @@ where
             h,
             docked_w,
             docked_max_w,
-            tok.border_width,
+            tok.chrome_border,
             on_action.clone(),
         ));
     }

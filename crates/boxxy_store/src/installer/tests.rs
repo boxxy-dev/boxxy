@@ -227,6 +227,7 @@ fn build_synthetic_theme_package(
         display_name: "Slate Ocean".to_string(),
         name: "Slate Ocean".to_string(),
         mode: "dark".to_string(),
+        style: None,
         description: description.to_string(),
         version: version.to_string(),
         package_sha256: pkg_sha,

@@ -76,7 +76,7 @@ where
     };
 
     let info = &offer.info;
-    let mut list = BoxedList::new("update-details");
+    let mut list = BoxedList::new("update-details").below(tok.popover_bg);
     for (name, value) in [
         ("Current version", info.current_commit.clone()),
         ("New version", info.new_commit.clone()),

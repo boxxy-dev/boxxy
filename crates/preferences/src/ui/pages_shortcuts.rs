@@ -118,15 +118,8 @@ where
         .gap(8.0)
         .items_center()
         .radius(kit.radius.lg)
-        .fill(tok.card_bg)
-        .border(
-            tok.border_width,
-            if edit.focused {
-                tok.accent
-            } else {
-                tok.ink_border
-            },
-        )
+        .fill(tok.field(tok.card_bg, tok.window_bg))
+        .border(tok.border_width, tok.field_border(edit.focused))
         .box_shadow(tok.shadow_entry)
         .child(boxxy_gpa::icon_el(
             "boxxy-edit-find-symbolic",
@@ -230,7 +223,7 @@ pub(super) fn pill(tok: &BoxxyTokens) -> El {
         .py(3.0)
         .radius(6.0)
         .fill(tok.window_bg)
-        .border(1.5, tok.ink_border.alpha(0.72))
+        .border(tok.thin_border, tok.ink_border.alpha(0.72))
 }
 
 fn chord_pill(chord: Chord, tok: &BoxxyTokens) -> El {
@@ -296,7 +289,7 @@ fn key_pills(id: ShortcutId, km: &CompiledKeymap, tok: &BoxxyTokens) -> El {
                 .center()
                 .radius(9999.0)
                 .fill(tok.highlight)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .help(format!("Overrides {}", names.join(", ")))
                 .child(boxxy_gpa::icon_el(
                     "boxxy-vibe-symbolic",

@@ -85,7 +85,7 @@ pub fn claw_thinking_pill_view<S: 'static>(
                 .center()
                 .radius(12.0)
                 .hover_fill(tok.surface_hover)
-                .press_fill(tok.accent)
+                .press_fill(tok.surface_press)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, IndicatorAction::CancelThinking, tx);
                 })

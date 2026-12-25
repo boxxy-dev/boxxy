@@ -354,7 +354,7 @@ impl<S: 'static> BoxedEntryRow<S> {
                 "Edit",
                 edit_ic,
                 tok.surface_hover,
-                tok.accent,
+                tok.surface_press,
                 self.disabled,
                 move |s: &mut S, tx: &mut Tx| {
                     if let Some(ref cb) = edit_hook {
@@ -692,7 +692,7 @@ impl<S: 'static> BoxedPasswordRow<S> {
                 "Edit",
                 edit_ic,
                 tok.surface_hover,
-                tok.accent,
+                tok.surface_press,
                 self.disabled,
                 move |s: &mut S, tx: &mut Tx| {
                     if let Some(ref cb) = edit_hook {
@@ -719,7 +719,7 @@ impl<S: 'static> BoxedPasswordRow<S> {
             eye_label,
             icon(eye_glyph, 15.0).color(tok.card_fg.alpha(0.85)),
             tok.surface_hover,
-            tok.accent,
+            tok.surface_press,
             self.disabled,
             move |s: &mut S, tx: &mut Tx| {
                 reveal_cb(s, tx);

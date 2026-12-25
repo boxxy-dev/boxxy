@@ -5,7 +5,7 @@
 
 use crate::ui::controls::{
     confirm_modal, pref_card, pref_group_with_desc, pref_group_with_header, pref_icon_button,
-    pref_nav_row, pref_row_container, pref_row_labels, pref_switch_row,
+    pref_nav_row, pref_row_container, pref_row_labels, pref_segmented_row, pref_switch_row,
 };
 use crate::ui::page::{PrefPage, PrefRow};
 use crate::ui::{
@@ -13,6 +13,7 @@ use crate::ui::{
     PreferencesLiveControls, PreferencesUiState,
 };
 use boxxy_core_widgets::{ColorDot, ColorSwatchPicker, TactileButton, TactileTone, labeled_row};
+use boxxy_settings::InterfaceStyle;
 use boxxy_themes::app_theme::{
     ACCENT_PRESETS, AppThemeColors, builtin_app_themes, system_theme_pair,
 };
@@ -69,13 +70,13 @@ pub(super) fn build_badge_pill(label: &str, secondary_tone: bool, tok: &BoxxyTok
     let (fill, fg) = if secondary_tone {
         (tok.secondary, tok.secondary_fg)
     } else {
-        (tok.window_bg, tok.card_fg)
+        (tok.trough, tok.card_fg)
     };
     el().px(7.0)
         .py(1.5)
         .radius(5.0)
         .fill(fill)
-        .border(1.5, tok.ink_border)
+        .border(tok.thin_border, tok.control_border)
         .center()
         .child(
             text(label)
@@ -256,8 +257,34 @@ where
 
     let official = pref_group_with_desc(
         "Boxxy Official Themes",
-        Some("Official playful themes with crisp ink borders and tactile controls."),
+        Some("Boxxy's own playful themes, with tactile or soft controls."),
         official_rows,
+    );
+
+    // ── Controls style, for every theme ───────────────────────────────────────
+    let styles = [
+        ("From Theme", InterfaceStyle::Theme),
+        ("Tactile", InterfaceStyle::Tactile),
+        ("Soft", InterfaceStyle::Soft),
+    ];
+    let on_style = on_action.clone();
+    let style = pref_card(
+        "pref-boxed-interface-style",
+        vec![
+            pref_segmented_row(
+                "pref-interface-style",
+                "Style",
+                Some(
+                    "Tactile has ink outlines and hard shadows. Soft has thin outlines and gentle shadows.",
+                ),
+                &styles.map(|(label, style)| (label, s.interface_style == style)),
+                kit,
+                move |st: &mut S, idx| {
+                    on_style(st, PreferencesAction::SetInterfaceStyle(styles[idx].1));
+                },
+            )
+            .keywords("borders shadows flat look appearance"),
+        ],
     );
 
     // ── 2. Accent Color Group ─────────────────────────────────────────────────
@@ -497,6 +524,7 @@ where
 
     PrefPage::new(22.0)
         .child(official)
+        .child(style)
         .child(accent)
         .child(community)
         .child(terminal_colors_link)

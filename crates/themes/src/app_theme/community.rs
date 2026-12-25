@@ -6,6 +6,7 @@ pub use super::diagnostics::diagnose_themes_dir;
 use super::schema::{
     CUSTOM_THEME_OVERRIDES_FILE, RawThemeColorsToml, is_reserved_theme_slug, load_theme_package_dir,
 };
+use super::style::ThemeStyle;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -74,6 +75,7 @@ partner_theme = "cotton-night"           # optional: the same theme in the other
 id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05" # fresh UUIDv4
 name = "Cotton Candy"
 mode = "light" # "light" or "dark"
+style = "tactile" # optional: "tactile" (ink outlines, hard shadows) or "soft" (hairlines, blurred shadows)
 
 [colors]
 # Required (5 fields)
@@ -348,6 +350,7 @@ pub fn parse_community_theme_toml(slug: &str, content: &str) -> Option<AppThemeD
         authors,
         description,
         is_dark,
+        style: ThemeStyle::default(),
         is_builtin: false,
         is_v2_package: false,
         schema_version: 1,

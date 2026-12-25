@@ -164,8 +164,8 @@ where
                 .py(12.0)
                 .gap(6.0)
                 .radius(kit.radius.lg)
-                .fill(tok.window_bg)
-                .border(RECESSED_CARD_BORDER, tok.ink_border)
+                .fill(tok.panel(tok.window_bg, tok.popover_bg))
+                .border(tok.thin_border, tok.panel_border)
                 .border_layout()
                 .child(
                     row()
@@ -312,8 +312,8 @@ where
                     .h_full()
                     .min_h(0.0)
                     .radius(kit.radius.lg)
-                    .fill(tok.window_bg)
-                    .border(RECESSED_CARD_BORDER, tok.ink_border)
+                    .fill(tok.panel(tok.window_bg, tok.popover_bg))
+                    .border(tok.thin_border, tok.panel_border)
                     .border_layout()
                     .child(
                         col()
@@ -452,8 +452,8 @@ where
                         .h_full()
                         .min_h(0.0)
                         .radius(kit.radius.lg)
-                        .fill(tok.window_bg)
-                        .border(RECESSED_CARD_BORDER, tok.ink_border)
+                        .fill(tok.panel(tok.window_bg, tok.popover_bg))
+                        .border(tok.thin_border, tok.panel_border)
                         .border_layout()
                         .child(
                             col()
@@ -541,7 +541,11 @@ where
                                 .shrink(),
                         ),
                 )
-                .child(el().w_full().h(1.5).fill(tok.ink_border.alpha(0.55)))
+                .child(
+                    el().w_full()
+                        .h(tok.thin_border)
+                        .fill(tok.ink_border.alpha(0.55)),
+                )
                 .child(switch_row(
                     "model-dreams-use-default",
                     "Use default character model",
@@ -559,8 +563,8 @@ where
                 .grow(1.0)
                 .min_h(0.0)
                 .radius(kit.radius.lg)
-                .fill(tok.window_bg)
-                .border(RECESSED_CARD_BORDER, tok.ink_border)
+                .fill(tok.panel(tok.window_bg, tok.popover_bg))
+                .border(tok.thin_border, tok.panel_border)
                 .border_layout()
                 .child(
                     col()

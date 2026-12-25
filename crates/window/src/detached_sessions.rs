@@ -132,7 +132,7 @@ pub fn background_shells_pill(
             .press_fill(hover)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.control_border)
             .child(
                 row()
                     .gap(5.0)
@@ -180,7 +180,7 @@ where
             .child(text(label).font(type_scale::HEADING).color(color))
     };
 
-    let mut list = BoxedList::new("bg-shells-list");
+    let mut list = BoxedList::new("bg-shells-list").below(tok.popover_bg);
     for shell in &state.sessions {
         let pid = shell.pid;
         let (title, subtitle) = background_shell_text(shell);

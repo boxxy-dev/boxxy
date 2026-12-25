@@ -7,23 +7,25 @@ pub mod backgrounds;
 pub mod chrome;
 pub mod kit_bridge;
 pub mod palettes;
+mod style_tokens;
 pub mod type_scale;
 
 // Backward-compatible module alias.
 pub use kit_bridge as rune_kit_bridge;
 
-pub use app_theme::{effective_app_theme_id, resolve_effective_app_theme};
+pub use app_theme::{ThemeStyle, effective_app_theme_id, resolve_effective_app_theme};
 pub use backgrounds::{copy_background_image, delete_background_image};
 pub use chrome::BoxxyChrome;
 pub use kit_bridge::{
     BOXXY_BORDER_WIDTH, BOXXY_SCROLLBAR_END_INSET, BoxxyTokens, boxxy_tokens, build_boxxy_kit,
-    build_boxxy_kit_for_definition, clear_kit_cache, hard_shadow, kit_with_text_scale, mix_srgb,
-    parse_rune_color,
+    build_boxxy_kit_for_definition, build_boxxy_kit_styled, clear_kit_cache, hard_shadow,
+    kit_with_text_scale, mix_srgb, parse_rune_color,
 };
 pub use palettes::{
     Palette, PaletteVariantStatic, ParsedPalette, ParsedPaletteStatic, filter_palettes,
     list_palettes, load_palette,
 };
+pub use style_tokens::{soft_control_bg, soft_hairline, soft_panel, soft_shadow};
 
 #[cfg(test)]
 mod tests;

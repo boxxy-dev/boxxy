@@ -149,7 +149,7 @@ where
     };
     let (heading, body, terminate) = state.scope.dialog_copy();
 
-    let mut list = BoxedList::new("close-dialog-items");
+    let mut list = BoxedList::new("close-dialog-items").below(tok.popover_bg);
     for (idx, item) in state.items.iter().enumerate() {
         list = list.row(
             col()

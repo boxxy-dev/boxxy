@@ -180,7 +180,7 @@ fn session_row<S: 'static>(
 ) -> El {
     let busy = matches!(item.in_use, SessionUse::Busy { .. });
     // The open menu keeps its row highlighted.
-    let on_row = |c: Color| if menu_open { tok.accent_fg } else { c };
+    let on_row = |c: Color| if menu_open { tok.hover_fg } else { c };
 
     let mut meta = row()
         .w_full()
@@ -198,18 +198,18 @@ fn session_row<S: 'static>(
                 .truncate()
                 .font(type_scale::CAPTION)
                 .color(on_row(tok.sidebar_fg.alpha(0.55)))
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         );
     if item.pinned {
         meta = meta.child(
             boxxy_gpa::icon_el("boxxy-view-pin-symbolic", 14.0, on_row(tok.accent))
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         );
     }
     if matches!(item.in_use, SessionUse::Active { .. }) {
         meta = meta.child(
             boxxy_gpa::icon_el("boxxy-vibe-symbolic", 14.0, on_row(tok.success_text))
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         );
     }
 
@@ -228,7 +228,7 @@ fn session_row<S: 'static>(
                 .truncate()
                 .font(type_scale::BODY)
                 .color(on_row(tok.sidebar_fg))
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         )
         .child(meta);
     if let Some(help) = item.help() {
@@ -274,7 +274,7 @@ fn session_row<S: 'static>(
             if menu_open {
                 tok.window_fg
             } else {
-                tok.accent_fg
+                tok.hover_fg
             },
         )
         .group_color(tok.window_fg),
@@ -294,7 +294,7 @@ fn session_row<S: 'static>(
                 .h_full()
                 .radius(10.0)
                 .fill(tok.surface_hover)
-                .border(tok.border_width, tok.ink_border)
+                .border(tok.border_width, tok.control_border)
                 .box_shadow(tok.shadow_control)
                 .group_opacity(shown(0.0), 1.0),
         )

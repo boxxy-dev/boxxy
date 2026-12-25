@@ -264,7 +264,7 @@ impl<S: 'static> ViewCx<'_, S> {
             .center()
             .fill(tok.card_bg)
             .hover_fill(tok.surface_hover)
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.ink_border)
             .group_opacity(0.0, 1.0)
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 let at = tx
@@ -291,7 +291,7 @@ impl<S: 'static> ViewCx<'_, S> {
             .radius(22.0)
             .center()
             .fill(tok.card_bg.alpha(0.88))
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.ink_border)
             .child(glyph)
     }
 }

@@ -234,11 +234,7 @@ where
     };
 
     let on_focus = on_action.clone();
-    let border_col = if state.focused {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let border_col = tok.field_border(state.focused);
     let mut input_row = row()
         .key(format!("{key_prefix}-input-box"))
         .w(240.0)
@@ -247,7 +243,7 @@ where
         .gap(6.0)
         .items_center()
         .radius(6.0)
-        .fill(tok.window_bg)
+        .fill(tok.field(tok.window_bg, tok.popover_bg))
         .border(tok.border_width, border_col)
         .on_press(move |s: &mut S, tx: &mut Tx| on_focus(s, SearchBarAction::FocusInput, tx))
         .child(boxxy_gpa::gpa_el(
@@ -340,8 +336,8 @@ where
                 .gap(8.0)
                 .items_center()
                 .radius(6.0)
-                .fill(if active { tok.accent } else { tok.card_bg })
-                .border(1.5, tok.ink_border)
+                .fill(if active { tok.accent } else { tok.control_bg })
+                .border(tok.thin_border, tok.control_border)
                 .child(option_check(active, tok.accent_fg))
                 .child(
                     text(label)

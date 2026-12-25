@@ -103,7 +103,7 @@ pub(crate) fn dialog_scroll(key: String, max_h: f32, content: El, tok: &BoxxyTok
 }
 
 pub(crate) fn divider(tok: &BoxxyTokens) -> El {
-    el().w_full().h(tok.border_width).fill(tok.ink_border)
+    el().w_full().h(tok.chrome_border).fill(tok.ink_border)
 }
 
 pub(crate) fn hero_badge(label: &str, tok: &BoxxyTokens) -> El {
@@ -114,7 +114,7 @@ pub(crate) fn hero_badge(label: &str, tok: &BoxxyTokens) -> El {
         .py(3.0)
         .radius(9999.0)
         .fill(tok.highlight)
-        .border(1.5, tok.ink_border)
+        .border(tok.thin_border, tok.control_border)
         .box_shadow(tok.shadow_control)
         .child(boxxy_gpa::icon_el(
             "boxxy-up-arrow-in-a-star-symbolic",

@@ -3,7 +3,9 @@
 
 #![deny(unsafe_code)]
 
-use boxxy_themes::{boxxy_tokens, build_boxxy_kit, parse_rune_color, type_scale};
+use boxxy_themes::{
+    ThemeStyle, boxxy_tokens, build_boxxy_kit, build_boxxy_kit_styled, parse_rune_color, type_scale,
+};
 use rune::{Cx, El, Playground, Story, TextEdit, col, row, text};
 use rune_kit::{ComboboxOption, ComboboxState, SelectOption, SelectState, root};
 use rune_register::{collect, register, slice};
@@ -444,13 +446,13 @@ pub fn sample_autocomplete_state() -> AutocompleteState {
 }
 
 /// Renders a complete Boxxy Core Widgets gallery in either `Boxxy Dark` (`dark = true`) or
-/// `Boxxy Light` (`dark = false`) for headless `--snap` visual verification.
+/// `Boxxy Light` (`dark = false`), drawn in `style`, for headless `--snap` visual verification.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn widget_gallery_view<S: 'static>(dark: bool) -> El {
+pub fn widget_gallery_view<S: 'static>(dark: bool, style: ThemeStyle) -> El {
     let theme_id = if dark { "boxxy-dark" } else { "boxxy-light" };
     let def = boxxy_themes::app_theme::resolve_app_theme(theme_id);
-    let kit = build_boxxy_kit(theme_id, false, None, dark);
+    let kit = build_boxxy_kit_styled(theme_id, false, None, Some(style), dark);
     let tok = boxxy_tokens(&kit);
     let ac = sample_autocomplete_state();
 
@@ -558,6 +560,7 @@ pub fn widget_gallery_view<S: 'static>(dark: bool) -> El {
         .gap(12.0)
         .child(
             ThemeMiniPreview::new("gal-theme-preview", &def.colors)
+                .style(style)
                 .size(340.0, 140.0)
                 .build(),
         )

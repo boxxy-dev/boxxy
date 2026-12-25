@@ -505,6 +505,10 @@ impl PreferencesUiState {
                 self.settings.custom_accent_color = hex;
                 None
             }
+            PreferencesAction::SetInterfaceStyle(style) => {
+                self.settings.interface_style = style;
+                None
+            }
             PreferencesAction::SelectTerminalPalette(name) => {
                 self.settings.theme = name;
                 None

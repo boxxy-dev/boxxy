@@ -300,6 +300,7 @@ where
         "boxxy-edit-find-symbolic",
         "Search Tabs",
     )
+    .in_header(tok.window_fg)
     .selected(overview.search_open || !overview.search_query.is_empty())
     .build(kit)
     .keyboard_focus_only()
@@ -340,6 +341,7 @@ where
             "boxxy-window-close-symbolic",
             "Close Tabs Overview",
         )
+        .in_header(tok.window_fg)
         .build(kit)
         .keyboard_focus_only()
         .on_press(move |s: &mut S| on_dismiss(s, TabOverviewAction::Dismiss)),
@@ -387,8 +389,11 @@ where
                     .gap(8.0)
                     .items_center()
                     .radius(8.0)
-                    .fill(tok.card_bg)
-                    .border(tok.border_width, tok.ink_border)
+                    .fill(tok.field(tok.card_bg, tok.window_bg))
+                    .border(
+                        tok.border_width,
+                        tok.field_border_or(tok.ink_border, search.is_some_and(|f| f.edit.focused)),
+                    )
                     .box_shadow(tok.shadow_control)
                     .child(boxxy_gpa::gpa_el(
                         "boxxy-edit-find-symbolic",
@@ -552,13 +557,13 @@ where
                                 &meta.id,
                                 TabPlace::Card,
                             ))
-                            .child(el().w_full().h(1.5).fill(tok.ink_border))
+                            .child(el().w_full().h(tok.thin_border).fill(tok.ink_border))
                             .child(tab_flight(
                                 preview(orig_idx, preview_w),
                                 &meta.id,
                                 TabPlace::Card,
                             ))
-                            .child(el().w_full().h(1.5).fill(tok.ink_border))
+                            .child(el().w_full().h(tok.thin_border).fill(tok.ink_border))
                             .child(info.footer(&tok)),
                     );
 

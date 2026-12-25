@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyTokens, ThemeStyle, boxxy_tokens, type_scale};
 use rune::{Anim, Color, Curve, Easing, El, Spring, col, el, row, text};
 use rune_kit::Kit;
 
@@ -56,21 +56,28 @@ pub enum TactileSize {
 impl TactileTone {
     fn colors(self, tok: &BoxxyTokens, selected: bool) -> (Color, Color, Color, Color) {
         if selected && self != Self::Flat {
-            return (tok.accent, tok.accent_fg, tok.accent, tok.accent);
+            return if tok.style == ThemeStyle::Soft {
+                toned(tok, tok.accent, tok.accent_fg)
+            } else {
+                (tok.accent, tok.accent_fg, tok.accent, tok.accent)
+            };
         }
         match self {
-            Self::Default => (tok.card_bg, tok.card_fg, tok.surface_hover, tok.accent),
-            Self::Suggested => (tok.accent, tok.accent_fg, tok.surface_hover, tok.accent),
+            Self::Destructive if tok.style == ThemeStyle::Soft => {
+                toned(tok, tok.destructive_bg, tok.destructive_fg)
+            }
+            Self::Default => toned(tok, tok.control_bg, tok.card_fg),
+            Self::Suggested => toned(tok, tok.accent, tok.accent_fg),
             Self::Secondary => (
                 tok.secondary,
                 tok.secondary_fg,
-                tok.surface_hover,
+                tok.hover_on(tok.secondary, tok.secondary_fg),
                 tok.secondary,
             ),
             Self::Highlight => (
                 tok.highlight,
                 tok.highlight_fg,
-                tok.surface_hover,
+                tok.hover_on(tok.highlight, tok.highlight_fg),
                 tok.highlight,
             ),
             Self::Destructive => (
@@ -83,10 +90,15 @@ impl TactileTone {
                 Color::TRANSPARENT,
                 tok.card_fg,
                 tok.surface_hover,
-                tok.accent,
+                tok.surface_press,
             ),
         }
     }
+}
+
+/// Fill, text, hover and press colors of a control filled with `fill`.
+fn toned(tok: &BoxxyTokens, fill: Color, fg: Color) -> (Color, Color, Color, Color) {
+    (fill, fg, tok.hover_on(fill, fg), tok.press_on(fill, fg))
 }
 
 /// Tactile neo-brutalist button with `2pt` `ink_border`, `(2,3)` hard offset shadow,
@@ -103,6 +115,7 @@ pub struct TactileButton {
     selected: bool,
     disabled: bool,
     shadowless: bool,
+    header_fg: Option<Color>,
 }
 
 impl TactileButton {
@@ -119,6 +132,7 @@ impl TactileButton {
             selected: false,
             disabled: false,
             shadowless: false,
+            header_fg: None,
         }
     }
 
@@ -140,6 +154,7 @@ impl TactileButton {
             selected: false,
             disabled: false,
             shadowless: false,
+            header_fg: None,
         }
     }
 
@@ -207,6 +222,13 @@ impl TactileButton {
         self
     }
 
+    /// For a button in a header bar whose text is `fg`. The soft style then only fills it on hover.
+    #[must_use]
+    pub const fn in_header(mut self, fg: Color) -> Self {
+        self.header_fg = Some(fg);
+        self
+    }
+
     #[must_use]
     pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
         self.a11y_label = Some(label.into());
@@ -217,8 +239,19 @@ impl TactileButton {
     #[must_use]
     pub fn build(self, kit: &Kit) -> El {
         let tok = boxxy_tokens(kit);
-        let (fill, fg, hover_fill, press_fill) = self.tone.colors(&tok, self.selected);
-        let is_flat = self.tone == TactileTone::Flat;
+        let bare_fg = self.header_fg.filter(|_| {
+            tok.style == ThemeStyle::Soft && self.tone == TactileTone::Default && !self.selected
+        });
+        let (fill, fg, hover_fill, press_fill) = match bare_fg {
+            Some(fg) => (
+                Color::TRANSPARENT,
+                fg,
+                tok.bare_hover(fg),
+                tok.bare_press(fg),
+            ),
+            None => self.tone.colors(&tok, self.selected),
+        };
+        let is_flat = self.tone == TactileTone::Flat || bare_fg.is_some();
 
         let mut content = if self.size == TactileSize::Switcher {
             col().w_full().min_w(0.0).items_center().center().gap(2.0)
@@ -273,7 +306,7 @@ impl TactileButton {
         };
 
         if !is_flat {
-            btn = btn.border(tok.border_width, tok.ink_border);
+            btn = btn.border(tok.border_width, tok.control_border);
             if !self.shadowless {
                 btn = btn.box_shadow(tok.shadow_control);
             }
@@ -284,7 +317,7 @@ impl TactileButton {
         } else {
             btn = btn.hover_fill(hover_fill).press_fill(press_fill);
             if !is_flat && !self.shadowless {
-                btn = btn.press_offset(1.0, 1.0);
+                btn = btn.press_offset(tok.press_shift, tok.press_shift);
             }
         }
 
@@ -364,7 +397,7 @@ impl PillCtaButton {
             .py(6.0)
             .radius(kit.radius.lg)
             .fill(fill)
-            .border(tok.border_width, tok.ink_border)
+            .border(tok.border_width, tok.control_border)
             .box_shadow(tok.shadow_card)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)
@@ -376,7 +409,7 @@ impl PillCtaButton {
             btn = btn
                 .hover_fill(hover_fill)
                 .press_fill(press_fill)
-                .press_offset(1.0, 1.0);
+                .press_offset(tok.press_shift, tok.press_shift);
         }
 
         btn
@@ -421,7 +454,7 @@ impl LinkedStrip {
         let (fill, fg) = if active {
             (tok.accent, tok.accent_fg)
         } else {
-            (tok.card_bg, tok.card_fg)
+            (tok.control_bg, tok.card_fg)
         };
         let label_str = label.into();
         let mut inner = row().items_center().center().gap(5.0);
@@ -445,8 +478,8 @@ impl LinkedStrip {
             .px(12.0)
             .py(5.0)
             .fill(fill)
-            .hover_fill(tok.surface_hover)
-            .press_fill(tok.accent)
+            .hover_fill(tok.hover_on(fill, fg))
+            .press_fill(tok.press_on(fill, fg))
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .child(inner);
         self.segment(seg)
@@ -470,8 +503,8 @@ impl LinkedStrip {
             .key(self.key)
             .items_center()
             .radius(kit.radius.md)
-            .fill(tok.card_bg)
-            .border(tok.border_width, tok.ink_border)
+            .fill(tok.control_bg)
+            .border(tok.border_width, tok.control_border)
             .border_layout()
             .box_shadow(tok.shadow_control)
             .child(inner)
@@ -483,6 +516,7 @@ impl LinkedStrip {
 #[derive(Default)]
 pub struct BoxedList {
     key: String,
+    below: Option<Color>,
     rows: Vec<El>,
 }
 
@@ -491,8 +525,16 @@ impl BoxedList {
     pub fn new(key: impl Into<String>) -> Self {
         Self {
             key: key.into(),
+            below: None,
             rows: Vec::new(),
         }
+    }
+
+    /// The background the list is on, if it is not `window_bg`.
+    #[must_use]
+    pub const fn below(mut self, color: Color) -> Self {
+        self.below = Some(color);
+        self
     }
 
     #[must_use]
@@ -519,7 +561,7 @@ impl BoxedList {
         for (idx, item) in self.rows.into_iter().enumerate() {
             inner = inner.child(item);
             if idx + 1 < count {
-                inner = inner.child(el().w_full().h(1.5).fill(groove));
+                inner = inner.child(el().w_full().h(tok.thin_border).fill(groove));
             }
         }
 
@@ -527,8 +569,8 @@ impl BoxedList {
             .key(self.key)
             .w_full()
             .radius(kit.radius.md)
-            .fill(tok.card_bg)
-            .border(tok.border_width, tok.ink_border)
+            .fill(tok.panel(tok.card_bg, self.below.unwrap_or(tok.window_bg)))
+            .border(tok.border_width, tok.panel_border)
             .border_layout()
             .box_shadow(tok.shadow_control)
             .child(inner)
@@ -638,15 +680,11 @@ impl BoxxySwitch {
     #[must_use]
     pub fn build(self, kit: &Kit) -> El {
         let tok = boxxy_tokens(kit);
-        let track_fill = if self.value {
-            tok.accent
-        } else {
-            tok.window_bg
-        };
+        let track_fill = if self.value { tok.accent } else { tok.trough };
         let track_hover = if self.value {
             tok.accent
         } else {
-            tok.window_bg.mix(tok.accent, 0.16)
+            tok.trough.mix(tok.accent, 0.16)
         };
         let knob_fill = if self.value {
             tok.window_bg
@@ -658,7 +696,7 @@ impl BoxxySwitch {
             .size(18.0, 18.0)
             .radius(9999.0)
             .fill(knob_fill)
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.control_border)
             .motion(SWITCH_COLOR_SPRING)
             .frame_motion(SWITCH_SLIDE);
 
@@ -675,7 +713,7 @@ impl BoxxySwitch {
             .radius(9999.0)
             .items_center()
             .fill(track_fill)
-            .border(tok.border_width, tok.ink_border)
+            .border(tok.border_width, tok.control_border)
             .border_layout()
             .motion(SWITCH_COLOR_SPRING)
             .frame_motion(Anim::INSTANT)

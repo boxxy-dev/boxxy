@@ -54,7 +54,7 @@ fn build_dropdown_trigger(kit: &Kit, spec: TriggerVisualSpec<'_>) -> El {
     } else if spec.flat {
         Color::TRANSPARENT
     } else {
-        tok.card_bg
+        tok.control_bg
     };
     let fg = if active {
         tok.accent_fg
@@ -124,7 +124,7 @@ fn build_dropdown_trigger(kit: &Kit, spec: TriggerVisualSpec<'_>) -> El {
 
     if !spec.flat {
         btn = btn
-            .border(tok.border_width, tok.ink_border)
+            .border(tok.border_width, tok.control_border)
             .box_shadow(tok.shadow_control);
     }
 
@@ -139,10 +139,18 @@ fn build_dropdown_trigger(kit: &Kit, spec: TriggerVisualSpec<'_>) -> El {
     } else if active {
         btn = btn.hover_fill(tok.accent).press_fill(tok.accent);
     } else {
+        let (hover, press) = if spec.flat {
+            (tok.surface_hover, tok.surface_press)
+        } else {
+            (
+                tok.hover_on(fill, tok.card_fg),
+                tok.press_on(fill, tok.card_fg),
+            )
+        };
         btn = btn
-            .hover_fill(tok.surface_hover)
-            .press_fill(tok.accent)
-            .press_offset(1.0, 1.0);
+            .hover_fill(hover)
+            .press_fill(press)
+            .press_offset(tok.press_shift, tok.press_shift);
     }
 
     btn

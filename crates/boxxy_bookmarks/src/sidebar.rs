@@ -390,15 +390,8 @@ fn search_bar<S: 'static>(
         .px(9.0)
         .items_center()
         .radius(kit.radius.md)
-        .fill(tok.card_bg)
-        .border(
-            tok.border_width,
-            if field.edit.focused {
-                tok.accent
-            } else {
-                tok.ink_border
-            },
-        )
+        .fill(tok.field(tok.card_bg, tok.sidebar_bg))
+        .border(tok.border_width, tok.field_border(field.edit.focused))
         .box_shadow(tok.shadow_entry)
         .child(boxxy_gpa::icon_el(
             "boxxy-edit-find-symbolic",
@@ -515,7 +508,7 @@ fn bookmark_row<S: 'static>(
     let dragged = state.drag.is_some_and(|d| d.id == id);
     // The open menu keeps its row highlighted.
     let lit = menu_open || dragged;
-    let on_row = |c: Color| if lit { tok.accent_fg } else { c };
+    let on_row = |c: Color| if lit { tok.hover_fg } else { c };
     let missing = entry.script.is_none();
 
     let icon = if missing {
@@ -536,7 +529,7 @@ fn bookmark_row<S: 'static>(
         .items_center()
         .role("button")
         .label(format!("Run {}", entry.bookmark.name))
-        .child(icon.group_color(tok.accent_fg))
+        .child(icon.group_color(tok.hover_fg))
         .child(
             text(entry.bookmark.name.clone())
                 .grow(1.0)
@@ -545,7 +538,7 @@ fn bookmark_row<S: 'static>(
                 .truncate()
                 .font(type_scale::BODY)
                 .color(on_row(tok.sidebar_fg))
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         );
     if entry.placeholder_count > 0 {
         let count = entry.placeholder_count;
@@ -555,7 +548,7 @@ fn bookmark_row<S: 'static>(
                 .py(1.0)
                 .radius(4.0)
                 .fill(tok.card_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .help(format!(
                     "{count} template variable{}",
                     if count == 1 { "" } else { "s" }
@@ -606,7 +599,7 @@ fn bookmark_row<S: 'static>(
             if menu_open {
                 tok.window_fg
             } else {
-                tok.accent_fg
+                tok.hover_fg
             },
         )
         .group_color(tok.window_fg),
@@ -627,7 +620,7 @@ fn bookmark_row<S: 'static>(
                 .h_full()
                 .radius(10.0)
                 .fill(tok.surface_hover)
-                .border(tok.border_width, tok.ink_border)
+                .border(tok.border_width, tok.control_border)
                 .box_shadow(tok.shadow_control)
                 .group_opacity(shown(0.0), 1.0),
         )
@@ -636,7 +629,7 @@ fn bookmark_row<S: 'static>(
             id,
             space,
             on_row(tok.sidebar_fg.alpha(0.55)),
-            tok.accent_fg,
+            tok.hover_fg,
             on_action,
         ))
         .child(body)

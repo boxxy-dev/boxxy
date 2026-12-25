@@ -4,7 +4,7 @@ use std::rc::Rc;
 use boxxy_agent::ipc::pty::DetachedSessionInfo;
 use boxxy_settings::PaneMoveHandleMode;
 use boxxy_terminal::{CloseFate, Direction, PaneState};
-use boxxy_themes::build_boxxy_kit;
+use boxxy_themes::{ThemeStyle, boxxy_tokens, build_boxxy_kit, build_boxxy_kit_styled};
 use rune::{App, AppSpec, Cx, Env, Runtime};
 
 use crate::*;
@@ -988,4 +988,61 @@ fn a_split_divider_follows_the_pointer_and_resets_on_double_click() {
     }
     frame(&mut rt);
     assert_eq!(element_rect(&rt, &key)[0], x);
+}
+
+#[test]
+fn the_soft_header_bar_matches_the_terminal_or_the_claw_drawer_over_it() {
+    type State = (RefCell<AppWindowState>, rune_kit::Kit);
+    fn view((win, kit): &State, cx: &mut Cx<State>) -> rune::El {
+        let scale = cx.env().scale;
+        let act = |s: &mut State, act| {
+            s.0.borrow_mut().apply_action(act);
+        };
+        app_window_view(&mut win.borrow_mut(), 1040.0, 600.0, scale, kit, act)
+    }
+    fn header(rt: &Runtime<State>) -> rune::Color {
+        let all = rt.elements();
+        let is_header = |key: &str| key.ends_with("window-header");
+        let header = all.iter().find(|e| e.key.as_deref().is_some_and(is_header));
+        header.expect("header bar").fill
+    }
+    let terminal = rune::Color::srgb(0x26_2427);
+    for style in [ThemeStyle::Soft, ThemeStyle::Tactile] {
+        let kit = build_boxxy_kit_styled("boxxy-light", false, None, Some(style), false);
+        let tok = boxxy_tokens(&kit).into_owned();
+        let mut win = demo_window_state();
+        for pane in win.tabs[win.active_tab_idx].terminal.panes.values_mut() {
+            pane.view.palette.background = terminal;
+        }
+        let env = Env::new(true, 1.0);
+        let mut rt = Runtime::new((RefCell::new(win), kit), view, (1040.0, 600.0), env);
+        rt.frame(0.0);
+        let soft = style == ThemeStyle::Soft;
+        let expected = if soft { terminal } else { tok.headerbar_bg };
+        assert_eq!(header(&rt), expected);
+
+        let show_drawer = |rt: &mut Runtime<State>, show: bool| {
+            rt.update(|s: &mut State, _| {
+                let mut win = s.0.borrow_mut();
+                let pane = win.active_tab_mut().unwrap().terminal.active_pane_mut();
+                let pane = pane.unwrap();
+                if show {
+                    pane.reveal_claw_drawer();
+                } else {
+                    pane.close_claw_drawer();
+                }
+            });
+            rt.frame(1.0);
+        };
+        show_drawer(&mut rt, true);
+        let expected = if soft {
+            tok.window_bg
+        } else {
+            tok.headerbar_bg
+        };
+        assert_eq!(header(&rt), expected);
+        show_drawer(&mut rt, false);
+        let expected = if soft { terminal } else { tok.headerbar_bg };
+        assert_eq!(header(&rt), expected);
+    }
 }

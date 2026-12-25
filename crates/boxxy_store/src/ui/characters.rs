@@ -9,8 +9,8 @@ use crate::schema::CharacterCatalogItem;
 use crate::ui::character_detail::character_detail;
 use crate::ui::character_state::{CatalogLoad, CharactersState, STANDALONE_UNIVERSE};
 use crate::ui::parts::{
-    LIST_WIDTH, THIN_BORDER, TabParts, card, failed_card, loading_card, notice_banner, row_badge,
-    search_bar, status_filter,
+    LIST_WIDTH, TabParts, card, failed_card, loading_card, notice_banner, row_badge, search_bar,
+    status_filter,
 };
 use crate::ui::{StatusFilter, StoreAction, StoreDialogState};
 use boxxy_core_widgets::{BoxxySelect, EditField};
@@ -265,9 +265,9 @@ fn character_row<S: 'static>(
         );
     line = if selected {
         line.fill(tok.accent.alpha(0.14))
-            .border(THIN_BORDER, tok.accent)
+            .border(tok.thin_border, tok.accent)
     } else {
-        line.border(THIN_BORDER, Color::TRANSPARENT)
+        line.border(tok.thin_border, Color::TRANSPARENT)
             .hover_fill(tok.card_bg)
     };
     let busy = chars.busy.contains(&item.slug);

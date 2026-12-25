@@ -142,11 +142,7 @@ pub(super) fn generate_popover<S: 'static>(
         let on_action = on_action.clone();
         move |s: &mut S, tx: &mut Tx| on_action(s, action, tx)
     };
-    let border = if generator.prompt.focused {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let border = tok.field_border(generator.prompt.focused);
     let prompt = text_input(&generator.prompt, type_scale::BODY)
         .key(PROMPT_KEY)
         .label("What the script should do")
@@ -198,7 +194,7 @@ pub(super) fn generate_popover<S: 'static>(
                 .w_full()
                 .h(PROMPT_HEIGHT)
                 .radius(kit.radius.md)
-                .fill(tok.card_bg)
+                .fill(tok.field(tok.card_bg, tok.popover_bg))
                 .border(tok.border_width, border)
                 .child(
                     col()

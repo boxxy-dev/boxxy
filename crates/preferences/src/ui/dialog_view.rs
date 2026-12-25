@@ -167,8 +167,11 @@ where
         .py(4.0)
         .items_center()
         .radius(9.0)
-        .fill(tok.window_bg)
-        .border(1.5, tok.accent)
+        .fill(tok.field(tok.window_bg, tok.sidebar_bg))
+        .border(
+            tok.thin_border,
+            tok.field_border_or(tok.accent, controls.search_edit.focused),
+        )
         .box_shadow(tok.shadow_entry)
         .child(search_inner);
 
@@ -203,7 +206,7 @@ where
         if active {
             nav_row = nav_row
                 .fill(tok.accent)
-                .border(tok.border_width, tok.ink_border)
+                .border(tok.border_width, tok.control_border)
                 .box_shadow(tok.shadow_control)
                 .child(
                     text(cat.title())
@@ -292,6 +295,7 @@ where
             TactileButton::new("pref-subpage-back", bl)
                 .icon("boxxy-left-symbolic")
                 .a11y_label(format!("Back to {bl}"))
+                .in_header(tok.headerbar_fg)
                 .build(kit)
                 .on_press(move |s: &mut S| {
                     on_back(s, PreferencesAction::SetSubpage(PreferencesSubpage::None));
@@ -304,6 +308,7 @@ where
     let on_close = on_action.clone();
     let right_slot = row().w(slot_width).items_center().justify_end().child(
         TactileButton::header_icon("pref-close-btn", "boxxy-window-close-symbolic", "Close")
+            .in_header(tok.headerbar_fg)
             .build(kit)
             .on_press(move |s: &mut S| on_close(s, PreferencesAction::Close)),
     );
@@ -374,7 +379,7 @@ where
         .min_h(0.0)
         .fill(tok.window_bg)
         .child(content_header)
-        .child(el().w_full().h(tok.border_width).fill(tok.ink_border))
+        .child(el().w_full().h(tok.chrome_border).fill(tok.ink_border))
         .child(subpage_slider(
             state,
             clamped_body,
@@ -388,7 +393,7 @@ where
         .min_h(0.0)
         .clip_rounded(10.0)
         .child(sidebar)
-        .child(el().w(tok.border_width).h_full().fill(tok.ink_border))
+        .child(el().w(tok.chrome_border).h_full().fill(tok.ink_border))
         .child(content_pane);
 
     let dialog = el()

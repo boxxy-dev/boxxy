@@ -5,7 +5,7 @@
 
 use crate::installer::format_byte_size;
 use crate::schema::{LocalInstallState, SkillCatalogItem, format_changed_aspects};
-use crate::ui::parts::{Question, THIN_BORDER, card, question_view, tag_pill};
+use crate::ui::parts::{Question, card, question_view, tag_pill};
 use crate::ui::skill_state::{SkillQuestion, SkillsState};
 use crate::ui::skills::category_icon;
 use crate::ui::{StoreAction, StoreDialogState};
@@ -91,7 +91,7 @@ fn identity(item: &SkillCatalogItem, tok: &BoxxyTokens) -> El {
                 .py(2.0)
                 .radius(9999.0)
                 .fill(tok.highlight)
-                .border(THIN_BORDER, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .help("Injects on every agent turn while enabled")
                 .child(
                     text("Pinned")
@@ -268,8 +268,8 @@ fn action_bar<S: 'static>(
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.window_bg))
+        .border(tok.thin_border, tok.panel_border)
         .child(primary);
     if let Some(label) = actions.toggle {
         bar = bar.child(
@@ -376,8 +376,8 @@ fn about(item: &SkillCatalogItem, tok: &BoxxyTokens) -> Vec<El> {
                 .px(12.0)
                 .py(10.0)
                 .radius(8.0)
-                .fill(tok.window_bg)
-                .border(THIN_BORDER, tok.ink_border)
+                .fill(tok.panel(tok.window_bg, tok.window_bg))
+                .border(tok.thin_border, tok.panel_border)
                 .child(
                     paragraph("store-skill-instructions", preview).font(
                         type_scale::em(0.86, 400.0)
@@ -399,8 +399,8 @@ fn agent_description(words: El, tok: &BoxxyTokens) -> El {
         .gap(2.0)
         .radius(9.0)
         .clip_rounded(9.0)
-        .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.window_bg))
+        .border(tok.thin_border, tok.panel_border)
         .child(
             el().pin(Some(0.0), Some(0.0), None, Some(0.0))
                 .w(4.0)
@@ -420,7 +420,7 @@ fn trigger_chip(trigger: &str, tok: &BoxxyTokens) -> El {
         .py(3.0)
         .radius(7.0)
         .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border.alpha(0.72))
+        .border(tok.thin_border, tok.ink_border.alpha(0.72))
         .child(
             text(trigger)
                 .shrink()

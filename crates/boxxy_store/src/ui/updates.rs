@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use crate::installer::format_byte_size;
-use crate::ui::parts::{Question, THIN_BORDER, card, question_view};
+use crate::ui::parts::{Question, card, question_view};
 use crate::ui::themes::dots;
 use crate::ui::update_state::{UpdateCounts, UpdatePicture, UpdateRow, UpdateStage, UpdatesState};
 use crate::ui::{StoreAction, StoreDialogState};
@@ -206,8 +206,8 @@ fn group(category: AssetCategory, rows: impl Iterator<Item = El>, tok: &BoxxyTok
     let mut list = col()
         .w_full()
         .radius(10.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.panel(tok.card_bg, tok.popover_bg))
+        .border(tok.border_width, tok.panel_border)
         .box_shadow(tok.shadow_control);
     for (index, row) in rows.enumerate() {
         if index > 0 {
@@ -377,7 +377,7 @@ fn update_row<S: 'static>(
         line = line.child(
             badge("Locally modified", 800.0, tok.warning_bg, tok.warning_fg)
                 .key(format!("store-update-local-edit-{id}"))
-                .border(THIN_BORDER, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .help(help),
         );
     }
@@ -412,7 +412,7 @@ fn update_row<S: 'static>(
             tok.card_fg.alpha(0.1),
             tok.card_fg.alpha(0.9),
         )
-        .border(1.0, tok.ink_border.alpha(0.6)),
+        .border(1.0, tok.outline(tok.ink_border.alpha(0.6))),
         stage => {
             let label = if matches!(stage, UpdateStage::Failed(_)) {
                 "Retry"

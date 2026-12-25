@@ -3,8 +3,8 @@ use crate::seed::{
     BOXXY_THEME_CREATOR_SLUG,
 };
 use crate::types::{
-    ColorScheme, Currency, CursorShape, ImagePreviewTrigger, PaneMoveHandleMode, PerShaderConfig,
-    UserProfile,
+    ColorScheme, Currency, CursorShape, ImagePreviewTrigger, InterfaceStyle, PaneMoveHandleMode,
+    PerShaderConfig, UserProfile,
 };
 use crate::vibe::{VibeValidationContext, normalize_vibe_dir_path, validate_normalized_vibe_dir};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,8 @@ pub struct Settings {
     pub follow_system_scheme: bool,
     #[serde(default)]
     pub custom_accent_color: Option<String>,
+    #[serde(default)]
+    pub interface_style: InterfaceStyle,
     pub opacity: f64,
     pub frosted_glass: bool,
     pub background_image_path: Option<String>,
@@ -197,6 +199,7 @@ impl Default for Settings {
             app_theme_id: default_app_theme_id(),
             follow_system_scheme: false,
             custom_accent_color: None,
+            interface_style: InterfaceStyle::Theme,
             opacity: 1.0,
             frosted_glass: false,
             background_image_path: None,
@@ -364,6 +367,7 @@ impl Settings {
         probe
             .custom_accent_color
             .clone_from(&next.custom_accent_color);
+        probe.interface_style = next.interface_style;
         probe.color_scheme = next.color_scheme;
         probe.smart_tab_naming = next.smart_tab_naming;
         probe.hide_headerbar = next.hide_headerbar;

@@ -230,8 +230,8 @@ fn font_list<S: 'static>(
         .min_h(0.0)
         .radius(8.0)
         .clip_rounded(8.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.panel(tok.card_bg, tok.popover_bg))
+        .border(tok.border_width, tok.panel_border)
         .border_layout();
     if state.shown.is_empty() {
         let message = if state.families.is_none() {
@@ -336,8 +336,11 @@ pub fn font_chooser_view<S: 'static>(
             .gap(6.0)
             .items_center()
             .radius(8.0)
-            .fill(tok.window_bg)
-            .border(tok.border_width, tok.ink_border)
+            .fill(tok.field(tok.window_bg, tok.popover_bg))
+            .border(
+                tok.border_width,
+                tok.field_border_or(tok.ink_border, controls.font_search.focused),
+            )
             .child(boxxy_gpa::icon_el(
                 "boxxy-edit-find-symbolic",
                 14.0,
@@ -388,8 +391,8 @@ pub fn font_chooser_view<S: 'static>(
         .items_center()
         .clip_rounded(8.0)
         .radius(8.0)
-        .fill(tok.window_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.popover_bg))
+        .border(tok.border_width, tok.panel_border)
         .child(
             text(SAMPLE)
                 .shrink()

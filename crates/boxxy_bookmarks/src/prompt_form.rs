@@ -107,7 +107,7 @@ pub fn bookmark_prompt_view<S: 'static>(
                         .py(3.0)
                         .radius(5.0)
                         .fill(tok.highlight_subtle)
-                        .border(1.5, tok.ink_border)
+                        .border(tok.thin_border, tok.control_border)
                         .child(
                             text(format!("{{{{{{{var}}}}}}}"))
                                 .font(type_scale::HEADING)
@@ -120,8 +120,11 @@ pub fn bookmark_prompt_view<S: 'static>(
                         .px(8.0)
                         .py(5.0)
                         .radius(6.0)
-                        .fill(tok.card_bg)
-                        .border(tok.border_width, tok.ink_border)
+                        .fill(tok.field(tok.card_bg, tok.popover_bg))
+                        .border(
+                            tok.border_width,
+                            tok.field_border_or(tok.ink_border, ed.focused),
+                        )
                         .child(
                             text_input(&ed, type_scale::BODY)
                                 .key(format!("bm-prompt-field-{var}"))

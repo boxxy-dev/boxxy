@@ -205,18 +205,18 @@ where
         let is_pane_drop_hover = bar_state.pane_drag_hover_tab.as_deref() == Some(meta.id.as_str());
 
         let (bg, fg, border_col) = if is_pane_drop_hover {
-            (tok.secondary, tok.secondary_fg, tok.ink_border)
+            (tok.secondary, tok.secondary_fg, tok.control_border)
         } else if is_active {
-            (tok.accent, tok.accent_fg, tok.ink_border)
+            (tok.accent, tok.accent_fg, tok.control_border)
         } else {
-            (tok.card_bg, tok.card_fg, tok.ink_border)
+            (tok.control_bg, tok.card_fg, tok.control_border)
         };
         // A dragged tab passes over the others without meaning them.
         let plain_hover = is_active || making_room;
         let hover_fg = if plain_hover || is_pane_drop_hover {
             fg
         } else {
-            tok.accent_fg
+            tok.hover_fg
         };
         let tab_id_close = meta.id.clone();
         let on_close = on_action.clone();
@@ -251,7 +251,11 @@ where
             .role("tab")
             .label(resolved.title.clone())
             .hover_group()
-            .hover_fill(if plain_hover { bg } else { tok.surface_hover })
+            .hover_fill(if plain_hover {
+                bg
+            } else {
+                tok.hover_on(bg, fg)
+            })
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .keyboard_focus_only()
             .on_press(move |s: &mut S| on_sel(s, TabBarAction::SelectTab(idx)))
@@ -303,7 +307,7 @@ where
                     let colors = TabColors {
                         bg: tok.accent,
                         fg: tok.accent_fg,
-                        border: tok.ink_border,
+                        border: tok.control_border,
                         hover_fg: tok.accent_fg,
                     };
                     let close = el().size(CLOSE_SIZE, CLOSE_SIZE).center();

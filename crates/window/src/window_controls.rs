@@ -10,6 +10,7 @@
 use std::sync::OnceLock;
 
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
+use boxxy_themes::boxxy_tokens;
 use rune::{El, Tx, row};
 use rune_kit::Kit;
 
@@ -189,12 +190,14 @@ where
     S: 'static,
     F: Fn(&mut S, WindowAction, &mut Tx) + Clone + 'static,
 {
+    let tok = boxxy_tokens(kit);
     let mut r = row().key(key).gap(6.0).items_center();
     for &btn in buttons {
         let cb = on_action.clone();
         let el_btn = match btn {
             WindowControlButton::Minimize => {
                 TactileButton::header_icon("win-min", "boxxy-minus-symbolic", "Minimize Window")
+                    .in_header(tok.headerbar_fg)
                     .build(kit)
                     .on_press(move |s: &mut S, tx: &mut Tx| cb(s, WindowAction::MinimizeWindow, tx))
             }
@@ -205,6 +208,7 @@ where
                     ("boxxy-view-fullscreen-symbolic", "Maximize Window")
                 };
                 TactileButton::header_icon("win-max", icon, label)
+                    .in_header(tok.headerbar_fg)
                     .build(kit)
                     .on_press(move |s: &mut S, tx: &mut Tx| cb(s, WindowAction::MaximizeWindow, tx))
             }
@@ -213,6 +217,7 @@ where
                 "boxxy-window-close-symbolic",
                 "Close Window",
             )
+            .in_header(tok.headerbar_fg)
             .build(kit)
             .on_press(move |s: &mut S, tx: &mut Tx| cb(s, WindowAction::RequestCloseWindow, tx)),
         };

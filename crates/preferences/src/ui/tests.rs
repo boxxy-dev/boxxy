@@ -1,4 +1,5 @@
 use super::*;
+use boxxy_settings::InterfaceStyle;
 use boxxy_themes::app_theme::{AppThemeColors, AppThemeDefinition, builtin_app_themes};
 use boxxy_themes::build_boxxy_kit;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, el};
@@ -13,6 +14,7 @@ fn synthetic_light_community_theme() -> AppThemeDefinition {
         authors: vec!["nukeop".to_string()],
         description: "Soft pastels in baby pink and sky blue.".to_string(),
         is_dark: false,
+        style: boxxy_themes::ThemeStyle::Tactile,
         is_builtin: false,
         is_v2_package: true,
         schema_version: 2,
@@ -1305,6 +1307,7 @@ fn the_agent_hears_of_permissions_but_not_of_looks() {
     let looks = Settings {
         font_size: old.font_size + 1,
         opacity: 0.5,
+        interface_style: InterfaceStyle::Soft,
         ..old.clone()
     };
     assert!(!old.differs_for_agent(&looks));
@@ -1482,4 +1485,15 @@ fn a_page_keeps_its_scroll_position_while_a_subpage_is_open() {
     click(&mut rt, "pref-cat-skills", 1.0);
     click(&mut rt, "pref-cat-mcp", 1.0);
     assert_eq!(offset(&rt), 0.0);
+}
+
+#[test]
+fn the_style_of_controls_can_be_chosen_for_every_theme() {
+    let mut host = PreferencesDialogHost::new();
+    host.open(Settings::default(), Some("themes"), Vec::new());
+    let st = host.inner.as_ref().unwrap();
+    assert_eq!(st.settings.interface_style, InterfaceStyle::Theme);
+    let _ = host.apply_action(PreferencesAction::SetInterfaceStyle(InterfaceStyle::Soft));
+    let st = host.inner.as_ref().unwrap();
+    assert_eq!(st.settings.interface_style, InterfaceStyle::Soft);
 }

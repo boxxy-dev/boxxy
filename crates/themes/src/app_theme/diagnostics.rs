@@ -9,6 +9,7 @@ use super::schema::{
     is_reserved_theme_slug, is_valid_semver, is_valid_theme_slug, parse_uuid_v4,
     validate_theme_relative_path,
 };
+use super::style::ThemeStyle;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -344,6 +345,14 @@ pub fn validate_theme_package_dir(dir: &Path) -> ThemeDirDiagnostic {
         );
     }
 
+    let style_warning = |file: &str, style: Option<&str>| {
+        let unknown = style.filter(|s| ThemeStyle::from_name(s).is_none())?;
+        Some(format!(
+            "{slug}: unknown style '{unknown}' in {file} ('tactile' or 'soft'); it is ignored"
+        ))
+    };
+    warnings.extend(style_warning("THEME.toml", theme_doc.style.as_deref()));
+
     if let Err(hex_err) = theme_doc
         .colors
         .validate_provided_hex(&theme_path.display().to_string())
@@ -446,6 +455,7 @@ pub fn validate_theme_package_dir(dir: &Path) -> ThemeDirDiagnostic {
                 );
             }
         }
+        warnings.extend(style_warning("custom.toml", custom.style.as_deref()));
         if let Some(ref status) = custom.status {
             if let Err(err) = status.validate_provided_hex(&custom_path.display().to_string()) {
                 return fail(schema_version, uuid, warnings, err);

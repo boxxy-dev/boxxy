@@ -14,7 +14,7 @@ use boxxy_preferences::{PreferencesLiveControls, preferences_dialog_view_with_co
 use boxxy_settings::Settings;
 use boxxy_store::{StoreAction, StoreOpenRequest};
 use boxxy_terminal::{AppMenuAction, PaneAction, TabAction};
-use boxxy_themes::{boxxy_tokens, build_boxxy_kit};
+use boxxy_themes::{ThemeStyle, boxxy_tokens, build_boxxy_kit_styled};
 use boxxy_viewer::{MediaHost, media_host_view};
 use boxxy_window::{ToastAction, WindowAction, app_window_view_with_tx};
 use rune::{Cx, El, Tx, WindowBackdrop, el};
@@ -197,10 +197,14 @@ impl LiveSession {
         self.media_open.set(media.is_open());
         let get_live_media = get_live.clone();
         let settings = Settings::load();
-        let kit = build_boxxy_kit(
+        let kit = build_boxxy_kit_styled(
             &settings.app_theme_id,
             settings.follow_system_scheme,
             settings.custom_accent_color.as_deref(),
+            settings
+                .interface_style
+                .style_name()
+                .and_then(ThemeStyle::from_name),
             cx.system_dark(),
         );
         let is_dark = boxxy_tokens(&kit).is_dark;

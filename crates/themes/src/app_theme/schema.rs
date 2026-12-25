@@ -3,6 +3,7 @@
 
 use super::colors::{AppThemeColors, AppThemeDefinition, ThemeStatusColors};
 use super::oklch::{contrast_fg_for_hex, is_hex_dark, sanitize_hex_color};
+use super::style::ThemeStyle;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -176,6 +177,9 @@ pub struct ThemeDocToml {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// `"tactile"` (default) or `"soft"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
     pub colors: RawThemeColorsToml,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<RawThemeStatusToml>,
@@ -188,6 +192,8 @@ pub struct ThemeCustomOverrides {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<RawThemeColorsToml>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,6 +537,9 @@ pub fn load_theme_package_dir(dir: &Path, slug: &str) -> Result<AppThemeDefiniti
         if let Some(mode_ov) = custom.mode.filter(|s| !s.trim().is_empty()) {
             theme_doc.mode = Some(mode_ov);
         }
+        if custom.style.is_some() {
+            theme_doc.style = custom.style;
+        }
         if let Some(ref color_ov) = custom.colors {
             theme_doc.colors.apply_overrides(color_ov);
         }
@@ -607,6 +616,11 @@ pub fn load_theme_package_dir(dir: &Path, slug: &str) -> Result<AppThemeDefiniti
         authors,
         description,
         is_dark,
+        style: theme_doc
+            .style
+            .as_deref()
+            .and_then(ThemeStyle::from_name)
+            .unwrap_or_default(),
         is_builtin: false,
         is_v2_package: true,
         schema_version: manifest.schema_version,

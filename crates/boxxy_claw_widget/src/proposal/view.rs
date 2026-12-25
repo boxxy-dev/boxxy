@@ -140,8 +140,11 @@ pub(crate) fn proposal_card_view<S: 'static>(
             .px(8.0)
             .py(5.0)
             .radius(6.0)
-            .fill(tok.window_bg)
-            .border(1.0, tok.ink_border.alpha(0.4))
+            .fill(tok.field(tok.window_bg, tok.card_bg))
+            .border(
+                1.0,
+                tok.field_border_or(tok.ink_border.alpha(0.4), binding.proposal.focused),
+            )
             .child(auto_grow(field, 1, MAX_FIELD_LINES)),
     )
 }

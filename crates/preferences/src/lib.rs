@@ -16,10 +16,14 @@ pub use ui::{
 /// [`Settings`] and OS dark/light preference.
 #[must_use]
 pub fn build_boxxy_kit(settings: &Settings, system_dark: bool) -> rune_kit::Kit {
-    boxxy_themes::build_boxxy_kit(
+    boxxy_themes::build_boxxy_kit_styled(
         &settings.app_theme_id,
         settings.follow_system_scheme,
         settings.custom_accent_color.as_deref(),
+        settings
+            .interface_style
+            .style_name()
+            .and_then(boxxy_themes::ThemeStyle::from_name),
         system_dark,
     )
 }

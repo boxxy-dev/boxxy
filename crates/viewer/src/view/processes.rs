@@ -87,7 +87,7 @@ pub fn process_table(key: String, result_json: &str, kit: &Kit) -> El {
                         .color(tok.sidebar_fg),
                 ),
         )
-        .child(el().w_full().h(1.5).fill(tok.ink_border));
+        .child(el().w_full().h(tok.thin_border).fill(tok.ink_border));
 
     let wrap_card = |content: El| {
         col()

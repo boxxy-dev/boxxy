@@ -241,6 +241,7 @@ pub fn msgbar_view<S: 'static>(
     }
 
     let bar_key = format!("msgbar-row-{pane_id}");
+    let field_bg = tok.field(tok.card_bg, tok.window_bg);
     let mut bar = row()
         .key(bar_key.clone())
         .w_full()
@@ -249,15 +250,18 @@ pub fn msgbar_view<S: 'static>(
         .gap(8.0)
         .items_center()
         .radius(10.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(field_bg)
+        .border(
+            tok.border_width,
+            tok.field_border_or(tok.ink_border, edit.focused),
+        )
         .box_shadow(tok.shadow_control)
         .child(attach_btn)
         .child(input_el)
         .child(badges);
     if state.drop_hover {
         bar = bar
-            .fill(tok.card_bg.mix(tok.accent, 0.12))
+            .fill(field_bg.mix(tok.accent, 0.12))
             .border(tok.border_width, tok.accent);
     }
 

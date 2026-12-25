@@ -301,11 +301,7 @@ pub fn bookmark_editor_view<S: 'static>(
         .child(text(title).font(type_scale::HEADING).color(tok.popover_fg));
 
     let name_access = access.clone();
-    let name_border = if state.name.focused {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let name_border = tok.field_border(state.name.focused);
     let name_bar = row()
         .w_full()
         .h(NAME_HEIGHT)
@@ -324,7 +320,7 @@ pub fn bookmark_editor_view<S: 'static>(
                 .px(10.0)
                 .py(7.0)
                 .radius(kit.radius.md)
-                .fill(tok.card_bg)
+                .fill(tok.field(tok.card_bg, tok.popover_bg))
                 .border(tok.border_width, name_border)
                 .child(
                     text_input(&state.name, type_scale::BODY)

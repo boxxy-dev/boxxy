@@ -186,8 +186,8 @@ fn range_pill<S: 'static>(
         .min_h(28.0)
         .px(10.0)
         .radius(8.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.control_bg)
+        .border(tok.border_width, tok.control_border)
         .box_shadow(tok.shadow_control)
         .child(
             text(label)
@@ -210,7 +210,7 @@ fn range_pill<S: 'static>(
     .press_on_return()
     .hover_fill(tok.surface_hover)
     .hover_border(tok.accent)
-    .press_offset(1.0, 1.0)
+    .press_offset(tok.press_shift, tok.press_shift)
     .on_press(move |s: &mut S| on_action(s, WhatsNewAction::EditRange))
 }
 
@@ -241,18 +241,14 @@ fn range_fields<S: 'static>(
             .build(kit)
             .key(key)
             .w_full();
-        let border = if field.edit.focused {
-            tok.accent
-        } else {
-            tok.ink_border
-        };
+        let border = tok.field_border(field.edit.focused);
         row()
             .w(112.0)
             .min_h(28.0)
             .px(8.0)
             .items_center()
             .radius(7.0)
-            .fill(tok.card_bg)
+            .fill(tok.field(tok.card_bg, tok.popover_bg))
             .border(tok.border_width, border)
             .child(input)
     };
@@ -367,8 +363,8 @@ fn stats_row<S: 'static>(
             .py(10.0)
             .gap(6.0)
             .radius(10.0)
-            .fill(tok.card_bg)
-            .border(tok.border_width, tok.ink_border)
+            .fill(tok.panel(tok.card_bg, tok.popover_bg))
+            .border(tok.border_width, tok.panel_border)
             .box_shadow(tok.shadow_control)
             .child(row().h(24.0).items_center().child(value))
             .child(caption)
@@ -381,7 +377,7 @@ fn stats_row<S: 'static>(
             .focusable(true)
             .press_on_return()
             .hover_fill(tok.surface_hover)
-            .press_offset(1.0, 1.0)
+            .press_offset(tok.press_shift, tok.press_shift)
             .on_press(move |s: &mut S| on_action(s, WhatsNewAction::OpenUrl(url.clone())))
     };
 

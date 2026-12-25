@@ -272,6 +272,9 @@ pub struct ThemeCatalogItem {
     #[serde(default)]
     pub name: String,
     pub mode: String,
+    /// `"tactile"` or `"soft"`, as in `THEME.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
     #[serde(default)]
     pub description: String,
     pub version: String,
@@ -322,6 +325,14 @@ impl ThemeCatalogItem {
     #[must_use]
     pub fn is_dark(&self) -> bool {
         !self.mode.trim().eq_ignore_ascii_case("light")
+    }
+
+    #[must_use]
+    pub fn theme_style(&self) -> boxxy_themes::ThemeStyle {
+        self.style
+            .as_deref()
+            .and_then(boxxy_themes::ThemeStyle::from_name)
+            .unwrap_or_default()
     }
 
     /// Returns a hex-sanitized copy of `colors`, falling back to built-in `Boxxy Dark` / `Boxxy Light`

@@ -219,7 +219,7 @@ impl Category {
             .radius(12.0)
             .center()
             .fill(self.fill)
-            .border(tok.border_width, tok.ink_border)
+            .border(tok.border_width, tok.control_border)
             .child(boxxy_gpa::icon_el(self.icon, 20.0, self.fg))
     }
 }
@@ -229,7 +229,7 @@ fn sticker(label: &str, fill: Color, fg: Color, tok: &BoxxyTokens) -> El {
         .py(2.0)
         .radius(9999.0)
         .fill(fill)
-        .border(1.5, tok.ink_border)
+        .border(tok.thin_border, tok.control_border)
         .child(
             text(label)
                 .font(type_scale::em(0.68, 800.0).tracking(0.5))
@@ -448,6 +448,7 @@ fn article_card<S: 'static>(
         article.title.clone()
     };
     let (on_action, id) = (on_action.clone(), article.id.clone());
+    let panel = tok.panel(tok.card_bg, tok.popover_bg);
     row()
         .key(format!("boxxy-news-item-{}", article.slug))
         .role("button")
@@ -461,11 +462,11 @@ fn article_card<S: 'static>(
         .px(14.0)
         .py(13.0)
         .radius(12.0)
-        .fill(tok.card_bg)
-        .hover_fill(tok.surface_hover)
-        .border(tok.border_width, tok.ink_border)
+        .fill(panel)
+        .hover_fill(tok.hover_on(panel, tok.card_fg))
+        .border(tok.border_width, tok.panel_border)
         .box_shadow(tok.shadow_control)
-        .press_offset(1.0, 1.0)
+        .press_offset(tok.press_shift, tok.press_shift)
         .on_press(move |s: &mut S| on_action(s, BoxxyNewsAction::SelectArticle(id.clone())))
         .child(category.tile(tok))
         .child(

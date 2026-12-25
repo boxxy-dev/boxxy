@@ -8,7 +8,9 @@ use crate::ui::pages_characters::{CharacterAction, CharacterJob};
 use crate::ui::pages_shaders::ShaderAction;
 use crate::ui::shortcut_recorder::ShortcutAction;
 use boxxy_keybindings::ShortcutId;
-use boxxy_settings::{Currency, CursorShape, ImagePreviewTrigger, PaneMoveHandleMode};
+use boxxy_settings::{
+    Currency, CursorShape, ImagePreviewTrigger, InterfaceStyle, PaneMoveHandleMode,
+};
 
 /// Canonical 13 top-level categories in `Preferences`, aligned 1-to-1 with Command Palette `pref.*`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -221,6 +223,7 @@ pub enum PreferencesAction {
     SelectAppTheme(String),
     ToggleFollowSystemScheme,
     SetCustomAccent(Option<String>),
+    SetInterfaceStyle(InterfaceStyle),
     PromptRemoveCommunityTheme {
         slug: String,
         name: String,

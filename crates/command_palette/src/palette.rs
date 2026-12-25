@@ -310,8 +310,13 @@ impl CommandPaletteState {
 /// One keycap per key of `chord`.
 fn keycaps(chord: Chord, selected: bool, tok: &BoxxyTokens) -> El {
     let (lit_fill, lit_border) = (tok.ink_border.alpha(0.12), tok.ink_border.alpha(0.35));
+    let lit_fg = if selected {
+        tok.accent_fg
+    } else {
+        tok.hover_fg
+    };
     let (fill, border, fg) = if selected {
-        (lit_fill, lit_border, tok.accent_fg)
+        (lit_fill, lit_border, lit_fg)
     } else {
         (tok.card_bg, tok.ink_border.alpha(0.45), tok.card_fg)
     };
@@ -326,13 +331,13 @@ fn keycaps(chord: Chord, selected: bool, tok: &BoxxyTokens) -> El {
                 .radius(6.0)
                 .fill(fill)
                 .group_fill(lit_fill)
-                .border(1.5, border)
+                .border(tok.thin_border, border)
                 .group_border(lit_border)
                 .child(
                     text(key)
                         .font(type_scale::em(0.85, 400.0))
                         .color(fg)
-                        .group_color(tok.accent_fg),
+                        .group_color(lit_fg),
                 )
         }))
 }
@@ -355,17 +360,18 @@ fn render_palette_row<S: 'static>(
     } else {
         face.fill(tok.surface_hover).group_opacity(0.0, 1.0)
     };
+    let lit_fg = if selected {
+        tok.accent_fg
+    } else {
+        tok.hover_fg
+    };
     let label = |content: &str, font: TextStyle, fg, lit: f32| {
         text(content.to_string())
             .font(font)
             .shrink()
             .truncate()
-            .color(if selected {
-                tok.accent_fg.alpha(lit)
-            } else {
-                fg
-            })
-            .group_color(tok.accent_fg.alpha(lit))
+            .color(if selected { lit_fg.alpha(lit) } else { fg })
+            .group_color(lit_fg.alpha(lit))
     };
 
     let key = item.row_key();

@@ -118,6 +118,38 @@ In `Boxxy Dark` (and by default in community themes), `popover_bg` (`#2e2e32`) m
 
 ---
 
+### Styles: Tactile and Soft
+
+`ThemeStyle` decides shapes, never colors. A theme asks for one with `style`, and **Preferences → Themes → Style** (`Settings::interface_style`) replaces it for every theme. The tables in this document give the tactile values. `crates/themes/src/style_tokens.rs` holds both:
+
+| Token | Tactile | Soft |
+| :--- | :--- | :--- |
+| `ink_border` | The theme's `ink_border` | Opaque hairline, `window_bg` with 18% `window_fg` |
+| `border_width` / `thin_border` | `2.0` / `1.5` | `1.0` / `1.0` |
+| `chrome_border` (lines below header bars and beside sidebars) | `2.0` | `0.0` |
+| `control_border` (buttons, tabs, switches, pills) | `ink_border` | None |
+| `panel_border` (lists, cards) | `ink_border` | None |
+| `panel(fill, below)` (fill of lists and cards) | `fill` | `fill`, `window_bg`, `card_bg` or a tint of `below`: the first that shows on `below` |
+| `field(fill, below)` (fill of text fields) | `fill` | `below` with 12% white, 8% black in light themes |
+| `field_border(focused)` | `ink_border`, `accent` with focus | None, `accent` with focus |
+| Main window's header bar | `headerbar_bg` | Background of the active terminal pane, or `window_bg` while its Claw drawer is open (`with_header_like`) |
+| `control_bg` (buttons, tabs) | `card_bg` | `card_bg` with 14% `card_fg`, 11% in light themes; more if that would not show on one of the theme's surfaces |
+| `TactileButton::in_header(fg)` | Like any button | Icon only, filled on hover |
+| `trough` (switches, segmented controls) | `window_bg` | `control_bg` |
+| `shadow_*`, `lift(x, y)` | Hard offset shadows | Blurred, faint shadows; none on entries and menu rows |
+| `press_shift` | `1.0` | `0.0` |
+| `surface_hover` / `surface_press` | Accent mix / `accent` | `card_bg` with 10% (7% in light themes) / 18% `card_fg` |
+| `menu_hover` | `accent` | `surface_hover` |
+| `hover_fg` | `accent_fg` | `card_fg` |
+| `hover_on(fill, fg)` / `press_on(fill, fg)` | `surface_hover` / `accent` | `fill` with 10% / 18% `fg` |
+| `Kit::radius` | `2 / 4 / 8 / 10 / 12` | `4 / 6 / 9 / 12 / 15` |
+
+Widgets must use these tokens instead of fixed numbers. Popups, dialogs, and the code and media cards of the viewer keep `ink_border` in both styles; text fields use `field()` with `field_border()` (`field_border_or` where the tactile outline ignores focus); lists and other cards use `panel_border` with `panel()`, naming the background they are on (`BoxedList::below`); anything filled that can be pressed uses `control_border`, together with `control_bg` unless it has a color of its own. `control_border` can be transparent, so never call `.alpha()` on it. Text on `surface_hover` or `menu_hover` uses `hover_fg`, not `accent_fg`; `accent_fg` is only for text on a solid `accent`.
+
+`BOXXY_STYLE=soft` and `BOXXY_THEME=<id>` replace the chosen style and theme in the app and in every `--scene`. `crates/scenario_runner/tests/style_rules.rs` finds fixed borders, hard shadows and accent hovers in UI code.
+
+---
+
 ## 4. Visual Hierarchy: Shadow vs. Non-Shadow Decision Matrix
 
 Boxxy distinguishes between **floating tactile controls** (which cast a crisp zero-blur `hard_shadow(x, y, tok.shadow)` and physically depress via `.press_offset(1.0, 1.0)` with `tok.shadow_control_pressed` when clicked) and **flush strip/inline controls** (which use crisp `2.0 pt` `tok.ink_border` outlines with no drop shadow).
@@ -205,6 +237,7 @@ partner_theme = "cotton-night"                # Optional slug of the same theme 
 id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05"   # Stable UUIDv4 (required in Boxxy Store)
 name = "Cotton Candy"
 mode = "light"                                # "light" or "dark"
+style = "tactile"                             # Optional: "tactile" (default) or "soft"
 
 [colors]
 # --- REQUIRED (5 fields) ---
@@ -239,6 +272,7 @@ success = "#2ec27e"
 # <slug>/custom.toml (Optional user-local overrides — preserved across Store updates & excluded from package_sha256)
 name = "My Cotton Candy"
 mode = "light"
+style = "soft"
 
 [colors]
 # Merged onto THEME.toml [colors] BEFORE running the 18-token derivation chain
@@ -250,7 +284,8 @@ danger = "#c01c28"
 
 - **`partner_theme`:** While `follow_system_scheme` is on, `system_theme_pair()` lets the chosen theme and its partner follow the system when both are installed and have opposite modes. Otherwise Boxxy Dark and Boxxy Light do.
 - **`[status]`:** Sets `destructive_*`, `warning_*` and `success_*` in `BoxxyTokens`. Text on the color comes from `contrast_fg_for_hex`, text in the color from `readable_color_on_surface`.
-- Both came with Boxxy 2.0. The GTK app (1.x) ignores them, so `schema_version` stays 2.
+- **`style`:** How controls are drawn, see [Styles](#styles-tactile-and-soft). An unknown value means `tactile`, and `+doctor` warns about it.
+- All three came with Boxxy 2.0. The GTK app (1.x) ignores them, so `schema_version` stays 2.
 
 ### 6.3 Automatic 5 → 18 Surface & Foreground Derivation Chain
 

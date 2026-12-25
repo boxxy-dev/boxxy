@@ -57,7 +57,7 @@ use boxxy_shaders::{
 };
 use boxxy_spotlight::{SpotlightAction, SpotlightRequest};
 use boxxy_themes::{
-    BoxxyChrome, BoxxyTokens,
+    BoxxyChrome, BoxxyTokens, ThemeStyle,
     app_theme::{AppThemeColors, AppThemeDefinition},
     boxxy_tokens, build_boxxy_kit, build_boxxy_kit_for_definition, type_scale,
 };
@@ -129,6 +129,7 @@ fn community_pastel_fixture() -> AppThemeDefinition {
         authors: vec!["Community".to_string()],
         description: "Soft pastels in baby pink, sky blue, and lemon candy.".to_string(),
         is_dark: false,
+        style: ThemeStyle::Tactile,
         is_builtin: false,
         is_v2_package: true,
         schema_version: 2,
@@ -173,6 +174,7 @@ enum AppScene {
     Theme(ShowcaseTheme),
     IconSheet,
     WidgetsDark,
+    WidgetsSoft { dark: bool },
     WidgetsLight,
     TerminalGrid,
     ShaderCrt,
@@ -641,10 +643,22 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
         AppScene::Theme(theme) => theme,
         AppScene::IconSheet => return view_icon_sheet(cx),
         AppScene::WidgetsDark => {
-            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(true);
+            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(
+                true,
+                ThemeStyle::Tactile,
+            );
+        }
+        AppScene::WidgetsSoft { dark } => {
+            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(
+                dark,
+                ThemeStyle::Soft,
+            );
         }
         AppScene::WidgetsLight => {
-            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(false);
+            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(
+                false,
+                ThemeStyle::Tactile,
+            );
         }
         AppScene::TerminalGrid => return view_terminal_grid(state, cx),
         AppScene::ShaderCrt => {
@@ -881,7 +895,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
                         .py(12.0)
                         .child(timeline_el),
                 )
-                .child(el().w(tok.border_width).h_full().fill(tok.ink_border))
+                .child(el().w(tok.chrome_border).h_full().fill(tok.ink_border))
                 .child(el().w(290.0).h_full().min_h(0.0).child(sidebar_el));
         }
         AppScene::CommandPalette { dark } => {
@@ -1348,14 +1362,14 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
         .min_h(0.0)
         .fill(tok.window_bg)
         .child(header)
-        .child(el().w_full().h(tok.border_width).fill(tok.ink_border))
+        .child(el().w_full().h(tok.chrome_border).fill(tok.ink_border))
         .child(
             row()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .child(sidebar)
-                .child(el().w(tok.border_width).h_full().fill(tok.ink_border))
+                .child(el().w(tok.chrome_border).h_full().fill(tok.ink_border))
                 .child(content),
         )
 }
@@ -1394,6 +1408,12 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             }),
             ("widgets-light", |s| {
                 s.scene = AppScene::WidgetsLight;
+            }),
+            ("widgets-soft-dark", |s| {
+                s.scene = AppScene::WidgetsSoft { dark: true };
+            }),
+            ("widgets-soft-light", |s| {
+                s.scene = AppScene::WidgetsSoft { dark: false };
             }),
             ("terminal-grid", |s| {
                 s.scene = AppScene::TerminalGrid;

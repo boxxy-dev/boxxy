@@ -211,8 +211,8 @@ fn smart_switch<S: 'static>(
         });
     pref_row_container(labeled_row(labels, switch))
         .radius(kit.radius.lg)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.panel(tok.card_bg, tok.window_bg))
+        .border(tok.border_width, tok.panel_border)
 }
 
 /// The other actions that `chord` belongs to.

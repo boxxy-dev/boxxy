@@ -30,6 +30,7 @@ fn community_theme_fixture() -> AppThemeDefinition {
         authors: vec!["Community".to_string()],
         description: "Soft pastel light community theme.".to_string(),
         is_dark: false,
+        style: boxxy_themes::ThemeStyle::Tactile,
         is_builtin: false,
         is_v2_package: true,
         schema_version: 2,

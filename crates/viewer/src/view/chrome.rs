@@ -23,7 +23,7 @@ pub(super) fn card(key: String, tok: &BoxxyTokens, content: El) -> El {
 }
 
 pub(super) fn rule(tok: &BoxxyTokens) -> El {
-    el().w_full().h(1.5).fill(tok.ink_border)
+    el().w_full().h(tok.thin_border).fill(tok.ink_border)
 }
 
 /// A small bordered button with a word on it.
@@ -53,9 +53,9 @@ fn frame(key: String, label: &str, tok: &BoxxyTokens) -> El {
         .py(2.0)
         .center()
         .radius(5.0)
-        .fill(tok.card_bg)
-        .hover_fill(tok.surface_hover)
-        .border(1.5, tok.ink_border)
+        .fill(tok.control_bg)
+        .hover_fill(tok.hover_on(tok.control_bg, tok.card_fg))
+        .border(tok.thin_border, tok.control_border)
 }
 
 impl<S: 'static> ViewCx<'_, S> {

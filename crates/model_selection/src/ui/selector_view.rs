@@ -25,7 +25,7 @@ fn live_status_pill(status: &LiveDiscoveryStatus, tok: &BoxxyTokens) -> Option<E
                 .py(1.5)
                 .radius(5.0)
                 .fill(tok.secondary_subtle)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .border_layout()
                 .child(
                     text("Discovering…")
@@ -38,7 +38,7 @@ fn live_status_pill(status: &LiveDiscoveryStatus, tok: &BoxxyTokens) -> Option<E
                 .py(1.5)
                 .radius(5.0)
                 .fill(tok.secondary_subtle)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .border_layout()
                 .child(
                     text(format!("{n} live"))
@@ -51,7 +51,7 @@ fn live_status_pill(status: &LiveDiscoveryStatus, tok: &BoxxyTokens) -> Option<E
                 .py(1.5)
                 .radius(5.0)
                 .fill(tok.warning_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .border_layout()
                 .child(
                     text("Offline")
@@ -81,11 +81,7 @@ where
     S: 'static,
     L: for<'a> Fn(&'a mut S) -> &'a mut SingleModelSelectorState + Clone + 'static,
 {
-    let border_col = if edit.focused && sensitive {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let border_col = tok.field_border(edit.focused && sensitive);
 
     let inner = if let Some(lens) = lens_opt {
         let edit_lens = lens.clone();
@@ -123,7 +119,7 @@ where
         .px(2.0)
         .items_center()
         .radius(kit.radius.md)
-        .fill(tok.card_bg)
+        .fill(tok.field(tok.card_bg, tok.panel(tok.window_bg, tok.popover_bg)))
         .border(tok.border_width, border_col)
         .border_layout()
         .box_shadow(tok.shadow_entry)

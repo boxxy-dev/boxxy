@@ -358,7 +358,7 @@ fn picture_view(card: &CharacterCardModel, selected: bool, tint: Color, tok: &Bo
                 .radius(12.0)
                 .center()
                 .fill(tok.accent)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .child(boxxy_gpa::icon_el(
                     "boxxy-object-select-symbolic",
                     14.0,

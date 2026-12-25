@@ -10,7 +10,8 @@ use boxxy_claw_ui::character_style::{cached_avatar, resolve_character_display_na
 use boxxy_core_widgets::{TactileButton, TactileTone};
 use boxxy_settings::Settings;
 use boxxy_themes::{
-    BoxxyChrome, BoxxyTokens, boxxy_tokens, build_boxxy_kit, parse_rune_color, type_scale,
+    BoxxyChrome, BoxxyTokens, ThemeStyle, boxxy_tokens, build_boxxy_kit_styled, parse_rune_color,
+    type_scale,
 };
 use rune::{Color, Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
@@ -40,10 +41,14 @@ struct Card<'a> {
 
 pub(crate) fn view(s: &Spotlight, cx: &mut Cx<Spotlight>) -> El {
     let settings = Settings::load();
-    let kit = build_boxxy_kit(
+    let kit = build_boxxy_kit_styled(
         &settings.app_theme_id,
         settings.follow_system_scheme,
         settings.custom_accent_color.as_deref(),
+        settings
+            .interface_style
+            .style_name()
+            .and_then(ThemeStyle::from_name),
         cx.system_dark(),
     );
     let tok = boxxy_tokens(&kit);

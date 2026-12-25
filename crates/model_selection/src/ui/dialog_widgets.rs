@@ -4,7 +4,7 @@ use crate::ui::dialog::OverrideBadgeState;
 use boxxy_core_widgets::{BoxxySwitch, PortraitImageCache};
 use boxxy_models::CharacterModelTarget;
 use boxxy_themes::app_theme::is_hex_dark;
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, hard_shadow, parse_rune_color, type_scale};
+use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
 use rune::{Color, El, TextStyle, col, el, row, text};
 use rune_kit::Kit;
 
@@ -88,7 +88,7 @@ pub(super) fn override_badge_pill(state: OverrideBadgeState, tok: &BoxxyTokens) 
             .py(2.0)
             .radius(9999.0)
             .fill(tok.popover_fg.alpha(0.10))
-            .border(1.0, tok.ink_border.alpha(0.60))
+            .border(1.0, tok.outline(tok.ink_border.alpha(0.60)))
             .border_layout()
             .child(
                 text("Default")
@@ -100,9 +100,9 @@ pub(super) fn override_badge_pill(state: OverrideBadgeState, tok: &BoxxyTokens) 
             .py(2.0)
             .radius(9999.0)
             .fill(tok.accent)
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.control_border)
             .border_layout()
-            .box_shadow(hard_shadow(1.0, 1.5, tok.shadow))
+            .box_shadow(tok.lift(1.0, 1.5))
             .child(
                 text("Custom")
                     .font(type_scale::em(0.74, 800.0))
@@ -113,9 +113,9 @@ pub(super) fn override_badge_pill(state: OverrideBadgeState, tok: &BoxxyTokens) 
             .py(2.0)
             .radius(9999.0)
             .fill(tok.warning_bg)
-            .border(1.5, tok.ink_border)
+            .border(tok.thin_border, tok.control_border)
             .border_layout()
-            .box_shadow(hard_shadow(1.0, 1.5, tok.shadow))
+            .box_shadow(tok.lift(1.0, 1.5))
             .child(
                 text("Broken")
                     .font(type_scale::em(0.74, 800.0))

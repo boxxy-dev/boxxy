@@ -74,7 +74,7 @@ pub(super) fn tasks_section_view<S: 'static>(
             el().px(7.0)
                 .radius(999.0)
                 .fill(tok.accent)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .child(
                     text(pending.len().to_string())
                         .font(type_scale::em(0.74, 700.0))
@@ -114,8 +114,8 @@ pub(super) fn tasks_section_view<S: 'static>(
 fn card_frame(el: El, tok: &BoxxyTokens) -> El {
     el.w_full()
         .radius(8.0)
-        .fill(tok.card_bg)
-        .border(tok.border_width, tok.ink_border)
+        .fill(tok.panel(tok.card_bg, tok.sidebar_bg))
+        .border(tok.border_width, tok.panel_border)
 }
 
 fn empty_card(character_name: &str, tok: &BoxxyTokens) -> El {
@@ -225,7 +225,7 @@ fn single_card<S: 'static>(
                 .py(1.0)
                 .radius(5.0)
                 .fill(tok.secondary)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .child(
                     text(kind)
                         .font(type_scale::em(0.72, 700.0))
@@ -345,7 +345,7 @@ fn interval_card<S: 'static>(
                 .mr(4.0)
                 .radius(6.0)
                 .fill(pill_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
                 .child(text(pill).font(type_scale::em(0.72, 800.0)).color(pill_fg)),
         )
         .child(pause_button(
@@ -448,6 +448,11 @@ fn cadence(iv: &IntervalSchedule, unit: &str, paused: bool) -> String {
     }
 }
 
+/// The track of what fills up on a task's card.
+fn track_bg(tok: &BoxxyTokens) -> Color {
+    tok.panel(tok.trough, tok.panel(tok.card_bg, tok.sidebar_bg))
+}
+
 fn round_pips(iv: &IntervalSchedule, paused: bool, tok: &BoxxyTokens) -> El {
     // During a break the finished round counts as done and the next one is waiting.
     let (current, width, color) = match iv.phase {
@@ -466,12 +471,12 @@ fn round_pips(iv: &IntervalSchedule, paused: bool, tok: &BoxxyTokens) -> El {
             let (width, fill) = match round.cmp(&current) {
                 std::cmp::Ordering::Less => (9.0, tok.accent),
                 std::cmp::Ordering::Equal => current_look,
-                std::cmp::Ordering::Greater => (9.0, tok.window_bg),
+                std::cmp::Ordering::Greater => (9.0, track_bg(tok)),
             };
             el().size(width, 9.0)
                 .radius(4.5)
                 .fill(fill)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.control_border)
         }))
 }
 
@@ -484,8 +489,8 @@ fn progress_bar(fraction: f32, color: Color, tok: &BoxxyTokens) -> El {
         .h(9.0)
         .radius(4.5)
         .clip_rounded(4.5)
-        .fill(tok.window_bg)
-        .border(1.5, tok.ink_border)
+        .fill(track_bg(tok))
+        .border(tok.thin_border, tok.control_border)
         .child(el().w(0.0).grow(fraction).h_full().fill(color))
         .child(el().w(0.0).grow(1.0 - fraction))
 }

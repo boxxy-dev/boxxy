@@ -80,7 +80,7 @@ impl EditableAvatar {
                 .center()
                 .radius(BADGE * 0.5)
                 .fill(tok.card_bg)
-                .border(1.5, tok.ink_border)
+                .border(tok.thin_border, tok.ink_border)
                 .hover_motion(Anim::INSTANT, Anim::INSTANT)
                 .group_motion(Anim::INSTANT, Anim::INSTANT)
         };

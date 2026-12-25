@@ -7,7 +7,7 @@ pub use boxxy_core_widgets::row_labels as pref_row_labels;
 use boxxy_core_widgets::{
     BoxedList, BoxxySwitch, PillCtaButton, TactileButton, TactileTone, labeled_row, tactile_slider,
 };
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, hard_shadow, type_scale};
+use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, Tx, TxHandler, col, el, row, text};
 use rune_kit::Kit;
 
@@ -175,7 +175,7 @@ pub fn color_well(color: Color, kit: &Kit) -> El {
         .items_center()
         .justify_center()
         .fill(tok.window_bg)
-        .border(1.5, tok.ink_border)
+        .border(tok.thin_border, tok.control_border)
         .child(
             el().size(14.0, 14.0)
                 .radius(9999.0)
@@ -364,7 +364,11 @@ pub fn pref_icon_button(
             tok.destructive_bg.alpha(0.30),
         )
     } else {
-        (tok.card_fg.alpha(0.82), tok.surface_hover, tok.accent)
+        (
+            tok.card_fg.alpha(0.82),
+            tok.surface_hover,
+            tok.surface_press,
+        )
     };
     el().key(key)
         .role("button")
@@ -447,8 +451,8 @@ pub fn pref_segmented_row<S: 'static>(
         .px(3.0)
         .py(3.0)
         .radius(9.0)
-        .fill(tok.window_bg)
-        .border(tok.border_width, tok.ink_border);
+        .fill(tok.trough)
+        .border(tok.border_width, tok.control_border);
 
     for (idx, (label, active)) in options.iter().enumerate() {
         let cb = on_pick.clone();
@@ -469,8 +473,8 @@ pub fn pref_segmented_row<S: 'static>(
         if *active {
             seg = seg
                 .fill(tok.accent)
-                .border(1.5, tok.ink_border)
-                .box_shadow(hard_shadow(1.0, 1.5, tok.shadow))
+                .border(tok.thin_border, tok.control_border)
+                .box_shadow(tok.lift(1.0, 1.5))
                 .child(
                     text(*label)
                         .font(type_scale::HEADING)
@@ -536,8 +540,8 @@ pub fn pref_info_row(title: &str, subtitle: Option<&str>, trailing: &str, kit: &
             el().px(9.0)
                 .py(3.0)
                 .radius(6.0)
-                .fill(tok.window_bg)
-                .border(1.5, tok.ink_border)
+                .fill(tok.trough)
+                .border(tok.thin_border, tok.control_border)
                 .child(
                     text(trailing)
                         .font(type_scale::em(1.0 / 1.2, 600.0))

@@ -247,7 +247,7 @@ impl PortraitBanner {
                     .py(2.0)
                     .radius(5.0)
                     .fill(tok.highlight)
-                    .border(1.5, tok.ink_border)
+                    .border(tok.thin_border, tok.control_border)
                     .child(
                         text(badge_text.as_str())
                             .font(type_scale::em(0.70, 700.0))

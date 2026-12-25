@@ -4,8 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use boxxy_themes::app_theme::AppThemeColors;
-use boxxy_themes::{hard_shadow, parse_rune_color};
+use boxxy_themes::app_theme::{AppThemeColors, ThemeStyle};
+use boxxy_themes::{
+    hard_shadow, parse_rune_color, soft_control_bg, soft_hairline, soft_panel, soft_shadow,
+};
 use rune::{Color, El, col, el, row, spacer};
 
 /// Builder for a zero-image vector Boxxy window theme preview mockup.
@@ -13,6 +15,7 @@ use rune::{Color, El, col, el, row, spacer};
 pub struct ThemeMiniPreview<'a> {
     key: String,
     colors: &'a AppThemeColors,
+    style: ThemeStyle,
     width: Option<f32>,
     height: f32,
 }
@@ -23,9 +26,16 @@ impl<'a> ThemeMiniPreview<'a> {
         Self {
             key: key.into(),
             colors,
+            style: ThemeStyle::default(),
             width: None,
             height: 148.0,
         }
+    }
+
+    #[must_use]
+    pub const fn style(mut self, style: ThemeStyle) -> Self {
+        self.style = style;
+        self
     }
 
     /// Sets an explicit fixed `(width, height)` in points (when `width` is unset, fills parent width).
@@ -63,8 +73,44 @@ impl<'a> ThemeMiniPreview<'a> {
         let secondary_fg = parse_rune_color(&colors.secondary_fg, Color::BLACK);
         let highlight = parse_rune_color(&colors.highlight, Color::srgb(0xf5b971));
         let highlight_fg = parse_rune_color(&colors.highlight_fg, Color::BLACK);
-        let ink = parse_rune_color(&colors.ink_border, Color::BLACK);
         let shadow_col = parse_rune_color(&colors.shadow, Color::BLACK);
+        let soft = self.style == ThemeStyle::Soft;
+        let ink = if soft {
+            soft_hairline(window_bg, window_fg)
+        } else {
+            parse_rune_color(&colors.ink_border, Color::BLACK)
+        };
+        // Soft buttons have a fill of their own instead of an outline.
+        let (control_ink, control_bg) = if soft {
+            let is_dark = window_bg.luminance() < window_fg.luminance();
+            (
+                Color::TRANSPARENT,
+                soft_control_bg(
+                    [card_bg, window_bg, sidebar_bg, popover_bg],
+                    card_fg,
+                    is_dark,
+                ),
+            )
+        } else {
+            (ink, card_bg)
+        };
+        let (panel_ink, panel_bg) = if soft {
+            (
+                Color::TRANSPARENT,
+                soft_panel(card_bg, window_bg, [window_bg, card_bg]),
+            )
+        } else {
+            (ink, card_bg)
+        };
+        let chrome_line = if soft { 0.0 } else { 2.0 };
+        let outline = |width: f32| if soft { 1.0 } else { width };
+        let lift = |x: f32, y: f32| {
+            if soft {
+                soft_shadow(y * 0.5, y * 2.0, shadow_col.alpha(0.2))
+            } else {
+                hard_shadow(x, y, shadow_col)
+            }
+        };
 
         let compact = self.height < 110.0;
         let hdr_h = if compact { 20.0 } else { 28.0 };
@@ -75,7 +121,7 @@ impl<'a> ThemeMiniPreview<'a> {
                 .h(h)
                 .radius(radius)
                 .fill(fill)
-                .border(1.5, ink)
+                .border(outline(1.5), control_ink)
                 .items_center()
                 .justify_center()
                 .child(el().w_frac(bar).h(3.0).radius(1.5).fill(fg));
@@ -84,17 +130,21 @@ impl<'a> ThemeMiniPreview<'a> {
                 None => frame.w_full(),
             }
         };
-        let lifted = hard_shadow(1.5, 2.0, shadow_col);
+        let lifted = lift(1.5, 2.0);
         let line = |w: f32, h: f32, color: Color| el().w_frac(w).h(h).radius(h * 0.5).fill(color);
 
         // 1. Header bar: sidebar button, an active and an inactive tab, window buttons.
         let (tab_w, tab_h) = if compact { (40.0, 12.0) } else { (106.0, 18.0) };
         let window_button = || {
+            if soft {
+                let icon = el().size(6.0, 6.0).radius(2.0).fill(header_fg.alpha(0.80));
+                return el().size(15.0, 15.0).center().child(icon);
+            }
             el().size(15.0, 15.0)
                 .radius(4.5)
-                .fill(card_bg)
-                .border(1.5, ink)
-                .box_shadow(hard_shadow(1.0, 1.5, shadow_col))
+                .fill(control_bg)
+                .border(outline(1.5), control_ink)
+                .box_shadow(lift(1.0, 1.5))
         };
         let tab = |fill, fg, bar| {
             el().w(tab_w)
@@ -109,15 +159,30 @@ impl<'a> ThemeMiniPreview<'a> {
             .gap(5.0)
             .items_center();
         if !compact {
+            let (sidebar_button, lifted) = if soft {
+                (
+                    Color::TRANSPARENT,
+                    soft_shadow(0.0, 0.0, Color::TRANSPARENT),
+                )
+            } else {
+                (control_bg, lift(1.5, 1.5))
+            };
             header = header.child(
-                labeled(Some(17.0), 16.0, 5.0, card_bg, header_fg.alpha(0.80), 0.55)
-                    .box_shadow(hard_shadow(1.5, 1.5, shadow_col))
-                    .mr(4.0),
+                labeled(
+                    Some(17.0),
+                    16.0,
+                    5.0,
+                    sidebar_button,
+                    header_fg.alpha(0.80),
+                    0.55,
+                )
+                .box_shadow(lifted)
+                .mr(4.0),
             );
         }
         header = header
             .child(tab(accent, accent_fg.alpha(0.85), 0.70))
-            .child(tab(card_bg, card_fg.alpha(0.55), 0.66))
+            .child(tab(control_bg, card_fg.alpha(0.55), 0.66))
             .child(spacer());
         if !compact {
             header = header.child(window_button()).child(window_button());
@@ -162,10 +227,10 @@ impl<'a> ThemeMiniPreview<'a> {
         let main_card = col()
             .w_frac(if compact { 1.0 } else { 0.72 })
             .h_full()
-            .fill(card_bg)
-            .border(2.0, ink)
+            .fill(panel_bg)
+            .border(outline(2.0), panel_ink)
             .radius(8.0)
-            .box_shadow(hard_shadow(2.5, 3.0, shadow_col))
+            .box_shadow(lift(2.5, 3.0))
             .px(if compact { 6.0 } else { 11.0 })
             .py(if compact { 6.0 } else { 11.0 })
             .gap(if compact { 3.0 } else { 5.0 })
@@ -203,24 +268,24 @@ impl<'a> ThemeMiniPreview<'a> {
                     })
                     .h(54.0)
                     .fill(popover_bg)
-                    .border(1.8, ink)
+                    .border(outline(1.8), ink)
                     .radius(7.0)
-                    .box_shadow(hard_shadow(3.0, 3.5, shadow_col))
+                    .box_shadow(lift(3.0, 3.5))
                     .px(6.0)
                     .pt(6.0)
                     .gap(4.0)
                     .child(
                         el().w_full()
                             .h(14.0)
-                            .fill(card_bg)
-                            .border(1.2, ink)
+                            .fill(control_bg)
+                            .border(outline(1.2), control_ink)
                             .radius(4.0),
                     )
                     .child(
                         el().w_full()
                             .h(12.0)
                             .fill(accent)
-                            .border(1.2, ink)
+                            .border(outline(1.2), control_ink)
                             .radius(4.0),
                     )
                     .child(line(0.88, 3.0, popover_fg.alpha(0.65))),
@@ -232,24 +297,24 @@ impl<'a> ThemeMiniPreview<'a> {
             .a11y_hidden()
             .h(self.height)
             .fill(window_bg)
-            .border(2.0, ink)
+            .border(outline(2.0), ink)
             .border_layout()
             .radius(10.0)
-            .box_shadow(hard_shadow(4.0, 5.0, shadow_col))
+            .box_shadow(lift(4.0, 5.0))
             .child(
                 col()
                     .w_full()
                     .h_full()
                     .clip_rounded(8.0)
                     .child(header)
-                    .child(el().w_full().h(2.0).fill(ink))
+                    .child(el().w_full().h(chrome_line).fill(ink))
                     .child(
                         row()
                             .grow(1.0)
                             .min_h(0.0)
                             .w_full()
                             .child(sidebar)
-                            .child(el().w(2.0).h_full().fill(ink))
+                            .child(el().w(chrome_line).h_full().fill(ink))
                             .child(main_stage),
                     ),
             );

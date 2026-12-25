@@ -8,8 +8,8 @@ use std::rc::Rc;
 use crate::schema::ThemeCatalogItem;
 use crate::ui::character_state::CatalogLoad;
 use crate::ui::parts::{
-    LIST_WIDTH, THIN_BORDER, TabParts, card, failed_card, loading_card, notice_banner, row_badge,
-    search_bar, status_filter,
+    LIST_WIDTH, TabParts, card, failed_card, loading_card, notice_banner, row_badge, search_bar,
+    status_filter,
 };
 use crate::ui::theme_detail::theme_detail;
 use crate::ui::theme_state::ThemesState;
@@ -271,9 +271,9 @@ fn theme_row<S: 'static>(
         );
     line = if selected {
         line.fill(tok.accent.alpha(0.14))
-            .border(THIN_BORDER, tok.accent)
+            .border(tok.thin_border, tok.accent)
     } else {
-        line.border(THIN_BORDER, Color::TRANSPARENT)
+        line.border(tok.thin_border, Color::TRANSPARENT)
             .hover_fill(tok.card_bg)
     };
     let active = themes.is_active(&item.slug);

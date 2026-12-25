@@ -1,5 +1,5 @@
 use crate::app_state::APP_STATE_CACHE;
-use crate::{AppState, Settings, validate_vibe_trusted_dir};
+use crate::{AppState, InterfaceStyle, Settings, validate_vibe_trusted_dir};
 use serial_test::serial;
 use std::fs;
 use std::sync::Arc;
@@ -153,4 +153,25 @@ fn an_unreadable_file_is_left_alone() {
 
     assert_eq!(Settings::read_from(&path).install_id, None);
     assert_eq!(fs::read_to_string(&path).unwrap(), "{ \"app_theme_id\": ");
+}
+
+#[test]
+fn an_unknown_interface_style_follows_the_theme() {
+    let style = |json: &str| Settings::from_json_migrated(json).unwrap().interface_style;
+    assert_eq!(style("{}"), InterfaceStyle::Theme);
+    assert_eq!(
+        style(r#"{ "interface_style": "soft" }"#),
+        InterfaceStyle::Soft
+    );
+    assert_eq!(
+        style(r#"{ "interface_style": "glass" }"#),
+        InterfaceStyle::Theme
+    );
+
+    let saved = Settings {
+        interface_style: InterfaceStyle::Theme,
+        ..Settings::default()
+    };
+    let json = serde_json::to_string(&saved).unwrap();
+    assert!(json.contains(r#""interface_style":"theme""#));
 }

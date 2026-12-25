@@ -1,6 +1,7 @@
 use super::oklch::{
     contrast_fg_for_hex, is_hex_dark, readable_color_on_surface, sanitize_hex_color,
 };
+use super::style::ThemeStyle;
 use serde::{Deserialize, Serialize};
 
 /// Resolved color tokens for a Boxxy app theme (built-in or community).
@@ -167,6 +168,7 @@ pub struct AppThemeDefinition {
     pub authors: Vec<String>,
     pub description: String,
     pub is_dark: bool,
+    pub style: ThemeStyle,
     pub is_builtin: bool,
     /// `true` when loaded from a Themes v2 `<slug>/{manifest.toml,THEME.toml}` package folder.
     pub is_v2_package: bool,
@@ -207,6 +209,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
                 "Carbon dark surfaces with peanut green accents, sky cyan tags, and warm solar highlights."
                     .to_string(),
             is_dark: true,
+            style: ThemeStyle::Tactile,
             is_builtin: true,
             is_v2_package: false,
             schema_version: 2,
@@ -252,6 +255,7 @@ pub fn builtin_app_themes() -> Vec<AppThemeDefinition> {
                 "Crisp comic-book ink outlines on warm mint paper with cyan, iris lavender, and tangerine."
                     .to_string(),
             is_dark: false,
+            style: ThemeStyle::Tactile,
             is_builtin: true,
             is_v2_package: false,
             schema_version: 2,

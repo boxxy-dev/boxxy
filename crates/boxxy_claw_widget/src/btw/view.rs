@@ -209,7 +209,7 @@ impl<F> DialogCx<'_, F> {
             .py(2.0)
             .radius(5.0)
             .fill(self.tok.secondary)
-            .border(1.5, self.tok.ink_border)
+            .border(self.tok.thin_border, self.tok.ink_border)
             .child(
                 text("BTW")
                     .font(type_scale::CAPTION_HEADING)
@@ -315,18 +315,14 @@ impl<F> DialogCx<'_, F> {
             .on_submit(send(|| AskEvent::Submit));
         let field = with_mentions(field, edit, tok);
         let frame_key = format!("btw-frame-{pane_id}");
-        let border = if edit.focused {
-            tok.accent
-        } else {
-            tok.ink_border
-        };
+        let border = tok.field_border(edit.focused);
         page = page.child(
             el().key(frame_key.clone())
                 .w_full()
                 .px(14.0)
                 .py(12.0)
                 .radius(12.0)
-                .fill(tok.window_bg)
+                .fill(tok.field(tok.window_bg, tok.popover_bg))
                 .border(tok.border_width, border)
                 .child(auto_grow(field, ASK_LINES.0, ASK_LINES.1)),
         );
@@ -383,8 +379,8 @@ impl<F> DialogCx<'_, F> {
             .py(14.0)
             .gap(10.0)
             .radius(12.0)
-            .fill(tok.window_bg)
-            .border(tok.border_width, tok.ink_border)
+            .fill(tok.panel(tok.window_bg, tok.popover_bg))
+            .border(tok.border_width, tok.panel_border)
             .child(
                 col()
                     .key("btw-question")

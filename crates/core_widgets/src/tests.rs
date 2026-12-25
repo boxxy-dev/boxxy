@@ -1,5 +1,8 @@
-use boxxy_themes::{boxxy_tokens, build_boxxy_kit};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col};
+use boxxy_themes::{
+    BoxxyTokens, ThemeStyle, boxxy_tokens, build_boxxy_kit, build_boxxy_kit_styled,
+};
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col};
+use rune_kit::Kit;
 
 use super::*;
 
@@ -900,4 +903,32 @@ fn portrait_cache_loads_from_a_thread_without_a_tokio_context() {
     rx.recv_timeout(std::time::Duration::from_secs(10))
         .expect("avatar decode reports ready");
     assert!(cache.get_cached(&path).is_some());
+}
+
+#[test]
+fn header_buttons_have_no_fill_at_rest_in_the_soft_style() {
+    type State = (Kit, bool);
+    fn view((kit, selected): &State, _: &mut Cx<State>) -> El {
+        let button = TactileButton::header_icon("btn", "boxxy-plus-symbolic", "Add")
+            .in_header(boxxy_tokens(kit).headerbar_fg)
+            .selected(*selected)
+            .build(kit);
+        col().child(button)
+    }
+    fn fill(style: ThemeStyle, selected: bool) -> (Color, BoxxyTokens) {
+        let kit = build_boxxy_kit_styled("boxxy-dark", false, None, Some(style), true);
+        let tok = boxxy_tokens(&kit).into_owned();
+        let env = Env::new(true, 1.0);
+        let mut rt = Runtime::new((kit, selected), view, (200.0, 100.0), env);
+        rt.frame(0.0);
+        let all = rt.elements();
+        let button = all.iter().find(|e| e.key.as_deref() == Some("btn"));
+        (button.unwrap().fill, tok)
+    }
+    let (soft, _) = fill(ThemeStyle::Soft, false);
+    assert_eq!(soft.a, 0.0);
+    let (selected, tok) = fill(ThemeStyle::Soft, true);
+    assert_eq!(selected, tok.accent);
+    let (tactile, tok) = fill(ThemeStyle::Tactile, false);
+    assert_eq!(tactile, tok.card_bg);
 }

@@ -5,7 +5,7 @@
 
 use crate::installer::format_byte_size;
 use crate::schema::{LocalInstallState, ThemeCatalogItem, format_changed_aspects};
-use crate::ui::parts::{Question, THIN_BORDER, card, question_view, tag_pill};
+use crate::ui::parts::{Question, card, question_view, tag_pill};
 use crate::ui::theme_preview::{ThemeMiniPreview, theme_token_swatch_grid};
 use crate::ui::theme_state::{ThemeQuestion, ThemesState};
 use crate::ui::themes::dots;
@@ -40,6 +40,7 @@ pub(super) fn theme_detail<S: 'static>(
         .gap(12.0)
         .child(
             ThemeMiniPreview::new(format!("store-theme-hero-{}", item.slug), &colors)
+                .style(item.theme_style())
                 .height(PREVIEW_HEIGHT)
                 .build(),
         )
@@ -311,8 +312,8 @@ fn action_bar<S: 'static>(
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.window_bg))
+        .border(tok.thin_border, tok.panel_border)
         .child(primary);
     if actions.install_only {
         bar = bar.child(
@@ -438,8 +439,8 @@ fn companion_bar(key: &'static str, label: String, button: El, tok: &BoxxyTokens
         .items_center()
         .radius(8.0)
         .clip_rounded(8.0)
-        .fill(tok.window_bg)
-        .border(THIN_BORDER, tok.ink_border)
+        .fill(tok.panel(tok.window_bg, tok.window_bg))
+        .border(tok.thin_border, tok.panel_border)
         .child(
             el().pin(Some(0.0), Some(0.0), None, Some(0.0))
                 .w(3.0)

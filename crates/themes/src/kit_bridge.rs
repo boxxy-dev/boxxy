@@ -9,19 +9,21 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use boxxy_sys_utils::env;
 use parking_lot::Mutex;
 use rune::{Anim, Color, Shadow, TextStyle, hex};
 use rune_kit::{
     CheckboxColors, DialogMetrics, FieldMetrics, Kit, KitExt, MenuMetrics, PaletteFocus,
-    PaletteSeed, PopoverMetrics, PopupBackdrop, PopupRowMetrics, Radius, ScrollBarStyle,
-    StateColors, SwitchLook,
+    PaletteSeed, PopoverMetrics, PopupBackdrop, PopupRowMetrics, ScrollBarStyle, StateColors,
+    SwitchLook,
 };
 
 use crate::app_theme::{
-    AppThemeColors, AppThemeDefinition, builtin_app_themes, community_theme_revision,
+    AppThemeColors, AppThemeDefinition, ThemeStyle, builtin_app_themes, community_theme_revision,
     contrast_fg_for_hex, readable_color_on_surface, resolve_effective_app_theme,
     sanitize_hex_color,
 };
+use crate::style_tokens::{StyleColors, StyleTokens, style_radius};
 use crate::type_scale;
 
 /// Standard neo-brutalist crisp ink border width in logical points (`2.0 pt`).
@@ -115,8 +117,15 @@ pub struct BoxxyTokens {
     pub search_match_bg: Color,
     /// Foreground text color on `search_match_bg` (aliases `card_fg`).
     pub search_match_fg: Color,
-    /// Vibrant tactile hover fill (`mix_srgb(card_bg, accent, 0.82)`), paired with `accent_fg`.
+    /// Hover fill, paired with `hover_fg`: vibrant when tactile (`mix_srgb(card_bg, accent, 0.82)`),
+    /// a faint tint of `card_bg` when soft.
     pub surface_hover: Color,
+    /// Pressed fill of what hovers with `surface_hover`.
+    pub surface_press: Color,
+    /// Hover fill of right-click menu items: `accent` when tactile, `surface_hover` when soft.
+    pub menu_hover: Color,
+    /// Text and icons on `surface_hover` and `menu_hover`.
+    pub hover_fg: Color,
 
     // -----------------------------------------------------------------------
     // Semantic status colors (hybrid-theme aware via `card_is_dark`)
@@ -132,10 +141,27 @@ pub struct BoxxyTokens {
     pub success_text: Color,
 
     // -----------------------------------------------------------------------
-    // Neo-brutalist geometry & hard-edge offset shadows
+    // Geometry & shadows of the theme's style (sizes below are the tactile ones)
     // -----------------------------------------------------------------------
-    /// Crisp neo-brutalist outline width (`2.0 pt`).
+    pub style: ThemeStyle,
+    /// Outline width (`2.0 pt` tactile, `1.0 pt` soft).
     pub border_width: f32,
+    /// Outline width of small parts and dividers (`1.5 pt` tactile, `1.0 pt` soft).
+    pub thin_border: f32,
+    /// Width of the `ink_border` lines below header bars and beside sidebars (`0.0` when soft).
+    pub chrome_border: f32,
+    /// Outline of buttons, tabs, switches and pills: `ink_border` when tactile, none when soft.
+    pub control_border: Color,
+    /// Outline of lists and cards: `ink_border` when tactile, none when soft. Their fill comes from
+    /// [`Self::panel`].
+    pub panel_border: Color,
+    /// Fill of buttons and tabs: `card_bg` when tactile, a tint of it that stands out without an
+    /// outline when soft.
+    pub control_bg: Color,
+    /// Track of switches and segmented controls.
+    pub trough: Color,
+    /// How far a pressed control moves right and down (`0.0` when soft).
+    pub press_shift: f32,
     /// Standard tactile control shadow (`(2.0, 3.0)`).
     pub shadow_control: Shadow,
     /// Active pressed tactile depression shadow (`(1.0, 1.0)`).
@@ -154,6 +180,7 @@ pub struct BoxxyTokens {
     // -----------------------------------------------------------------------
     // Squared inset scrollbar style
     // -----------------------------------------------------------------------
+    pub scrollbar_radius: f32,
     /// Rest / scrolling scrollbar thumb color (`window_fg @ 42%` dark, `ink_border @ 45%` light).
     pub scrollbar_thumb_rest: Color,
     /// Vertical overlay scrollbar style (`6 pt` scrolling / `12 pt` accent hover, `5 pt` end inset).
@@ -204,7 +231,22 @@ impl BoxxyTokens {
         let highlight_subtle = highlight.alpha(0.22);
         let search_match_bg = highlight.alpha(0.32);
         let search_match_fg = card_fg;
-        let surface_hover = mix_srgb(card_bg, accent, 0.82);
+        let look = StyleTokens::new(
+            def.style,
+            &StyleColors {
+                is_dark: def.is_dark,
+                window_bg,
+                window_fg,
+                card_bg,
+                card_fg,
+                sidebar_bg,
+                popover_bg,
+                accent,
+                accent_fg,
+                ink_border,
+                shadow,
+            },
+        );
 
         let destructive_bg = if def.is_dark {
             parse_rune_color("#c01c28", Color::srgb(0xc01c28))
@@ -256,11 +298,7 @@ impl BoxxyTokens {
         let [success_bg, success_fg, success_text] =
             status(&def.status.success, [success_bg, success_fg, success_text]);
 
-        let scrollbar_thumb_rest = if def.is_dark {
-            window_fg.alpha(0.42)
-        } else {
-            ink_border.alpha(0.45)
-        };
+        let scrollbar_thumb_rest = look.scrollbar_thumb;
         let scrollbar_style = ScrollBarStyle::neutral(def.is_dark)
             .thumb(scrollbar_thumb_rest)
             .thumb_hover(accent)
@@ -294,7 +332,7 @@ impl BoxxyTokens {
             secondary_fg,
             highlight,
             highlight_fg,
-            ink_border,
+            ink_border: look.ink_border,
             shadow,
             secondary_readable,
             secondary_subtle,
@@ -302,7 +340,10 @@ impl BoxxyTokens {
             highlight_subtle,
             search_match_bg,
             search_match_fg,
-            surface_hover,
+            surface_hover: look.surface_hover,
+            surface_press: look.surface_press,
+            menu_hover: look.menu_hover,
+            hover_fg: look.hover_fg,
             destructive_bg,
             destructive_fg,
             destructive_text,
@@ -312,14 +353,23 @@ impl BoxxyTokens {
             success_bg,
             success_fg,
             success_text,
-            border_width: BOXXY_BORDER_WIDTH,
-            shadow_control: hard_shadow(2.0, 3.0, shadow),
-            shadow_control_pressed: hard_shadow(1.0, 1.0, shadow),
-            shadow_card: hard_shadow(3.0, 4.0, shadow),
-            shadow_pill_hover: hard_shadow(4.0, 5.0, shadow),
-            shadow_popover: hard_shadow(4.0, 5.0, shadow),
-            shadow_entry: hard_shadow(2.0, 2.0, shadow),
-            shadow_menu_hover: hard_shadow(2.0, 2.0, shadow),
+            style: def.style,
+            border_width: look.border_width,
+            thin_border: look.thin_border,
+            chrome_border: look.chrome_border,
+            control_border: look.control_border,
+            panel_border: look.panel_border,
+            control_bg: look.control_bg,
+            trough: look.trough,
+            press_shift: look.press_shift,
+            shadow_control: look.shadow_control,
+            shadow_control_pressed: look.shadow_control_pressed,
+            shadow_card: look.shadow_card,
+            shadow_pill_hover: look.shadow_pill_hover,
+            shadow_popover: look.shadow_popover,
+            shadow_entry: look.shadow_entry,
+            shadow_menu_hover: look.shadow_menu_hover,
+            scrollbar_radius: look.scrollbar_radius,
             scrollbar_thumb_rest,
             scrollbar_style,
         }
@@ -457,7 +507,7 @@ pub fn build_boxxy_kit_for_definition(
     kit.c.std_border = tok.ink_border;
 
     kit.c.hover = tok.surface_hover;
-    kit.c.pressed = tok.accent;
+    kit.c.pressed = tok.surface_press;
 
     kit.c.success = StateColors {
         bg: tok.success_bg.alpha(0.18),
@@ -494,14 +544,7 @@ pub fn build_boxxy_kit_for_definition(
     kit.elevation.md = vec![tok.shadow_popover];
     kit.elevation = kit.elevation.with_input(vec![tok.shadow_entry]);
 
-    // Boxxy boxy-rounded corner radii (`2 / 4 / 8 / 10 / 12 pt`).
-    kit.radius = Radius {
-        xs: 2.0,
-        sm: 4.0,
-        md: 8.0,
-        lg: 10.0,
-        xl: 12.0,
-    };
+    kit.radius = style_radius(tok.style);
 
     // Stock `rune_kit` controls (text fields, combobox search, tooltips) follow Boxxy's text sizes.
     kit.ty.ui.size = type_scale::BODY.size;
@@ -516,16 +559,16 @@ pub fn build_boxxy_kit_for_definition(
     // Zero-lag tactile hover transitions (`Anim::INSTANT` single source of truth).
     kit.motion = kit.motion.hover_motion(Anim::INSTANT, Anim::INSTANT);
 
-    // Neo-brutalist `rune_kit` component metrics (`2.0 pt` `ink_border`, `popover_bg`, flat switches).
+    // Neo-brutalist `rune_kit` component metrics (`ink_border` outlines, `popover_bg`, flat switches).
     kit.metrics.popover = Some(PopoverMetrics {
-        border_width: BOXXY_BORDER_WIDTH,
+        border_width: tok.border_width,
         border_color: Some(tok.ink_border),
         ..PopoverMetrics::kit(&kit)
     });
     kit.metrics.dialog = Some(DialogMetrics {
         radius: kit.radius.xl,
         fill: Some(tok.popover_bg),
-        border_width: BOXXY_BORDER_WIDTH,
+        border_width: tok.border_width,
         border_color: Some(tok.ink_border),
         ..DialogMetrics::kit(&kit)
     });
@@ -548,19 +591,19 @@ pub fn build_boxxy_kit_for_definition(
         mark: tok.accent_fg,
         unchecked_fill: Some(tok.window_bg),
         unchecked_border: Some(tok.ink_border),
-        border_width: BOXXY_BORDER_WIDTH,
+        border_width: tok.border_width,
         ..CheckboxColors::kit(&kit)
     });
     kit.metrics.switch_look = Some(SwitchLook {
         sheen: false,
         knob_depth: false,
-        track_border: BOXXY_BORDER_WIDTH,
+        track_border: tok.border_width,
         track_border_off: tok.ink_border,
         track_border_on: tok.ink_border,
     });
     kit.metrics.menu = Some(MenuMetrics {
-        border_width: BOXXY_BORDER_WIDTH,
-        standard_inner_border: BOXXY_BORDER_WIDTH,
+        border_width: tok.border_width,
+        standard_inner_border: tok.border_width,
         border_color: Some(tok.ink_border),
         fill: Some(tok.popover_bg),
         ..MenuMetrics::kit(&kit)
@@ -579,6 +622,7 @@ struct KitCacheKey {
     theme_id: String,
     /// Whether the system is dark, while following it.
     system_dark: Option<bool>,
+    style: Option<ThemeStyle>,
     accent: Option<String>,
     revision: u64,
 }
@@ -610,11 +654,40 @@ pub fn build_boxxy_kit(
     custom_accent_color: Option<&str>,
     system_dark: bool,
 ) -> Kit {
+    build_boxxy_kit_styled(
+        app_theme_id,
+        follow_system_scheme,
+        custom_accent_color,
+        None,
+        system_dark,
+    )
+}
+
+/// `$BOXXY_THEME` and `$BOXXY_STYLE`, for looking at any screen in any theme and style.
+static OVERRIDES: LazyLock<(Option<String>, Option<ThemeStyle>)> = LazyLock::new(|| {
+    let style = env::style_override().and_then(|name| ThemeStyle::from_name(&name));
+    (env::theme_override(), style)
+});
+
+/// [`build_boxxy_kit`] drawn in `style` instead of the theme's own one.
+#[must_use]
+pub fn build_boxxy_kit_styled(
+    app_theme_id: &str,
+    follow_system_scheme: bool,
+    custom_accent_color: Option<&str>,
+    style: Option<ThemeStyle>,
+    system_dark: bool,
+) -> Kit {
+    let (forced_theme, forced_style) = &*OVERRIDES;
+    let style = forced_style.or(style);
+    let follow_system_scheme = follow_system_scheme && forced_theme.is_none();
+    let app_theme_id = forced_theme.as_deref().unwrap_or(app_theme_id);
     let sanitized_accent = custom_accent_color.and_then(sanitize_hex_color);
     let revision = community_theme_revision();
     let key = KitCacheKey {
         theme_id: app_theme_id.trim().to_string(),
         system_dark: follow_system_scheme.then_some(system_dark),
+        style,
         accent: sanitized_accent.clone(),
         revision,
     };
@@ -630,7 +703,10 @@ pub fn build_boxxy_kit(
         }
     }
 
-    let def = resolve_effective_app_theme(app_theme_id, follow_system_scheme, system_dark);
+    let mut def = resolve_effective_app_theme(app_theme_id, follow_system_scheme, system_dark);
+    if let Some(style) = style {
+        def.style = style;
+    }
     let built = build_boxxy_kit_for_definition(&def, sanitized_accent.as_deref());
 
     {

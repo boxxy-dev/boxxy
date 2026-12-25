@@ -91,7 +91,7 @@ pub fn menu_item(
         .children(match lead {
             MenuLead::None => None,
             MenuLead::Icon(name) => {
-                Some(boxxy_gpa::icon_el(name, 16.0, color).group_color(tok.accent_fg))
+                Some(boxxy_gpa::icon_el(name, 16.0, color).group_color(tok.hover_fg))
             }
             MenuLead::Picture(picture) => Some(picture),
         })
@@ -101,7 +101,7 @@ pub fn menu_item(
                 .truncate()
                 .font(type_scale::BODY)
                 .color(color)
-                .group_color(tok.accent_fg),
+                .group_color(tok.hover_fg),
         )
 }
 
@@ -159,11 +159,7 @@ pub fn rename_row<S: 'static>(
         }
     };
     let access = field.access.clone();
-    let border = if field.edit.focused {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let border = tok.field_border(field.edit.focused);
     row()
         .w_full()
         .px(4.0)
@@ -177,7 +173,7 @@ pub fn rename_row<S: 'static>(
                 .px(10.0)
                 .py(6.0)
                 .radius(kit.radius.md)
-                .fill(tok.card_bg)
+                .fill(tok.field(tok.card_bg, tok.popover_bg))
                 .border(tok.border_width, border)
                 .child(
                     text_input(field.edit, type_scale::BODY)

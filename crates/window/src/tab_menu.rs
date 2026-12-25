@@ -179,7 +179,7 @@ where
         list = list
             .child(
                 el().w_full()
-                    .h(1.5)
+                    .h(tok.thin_border)
                     .my(4.0)
                     .fill(tok.ink_border.alpha(0.35)),
             )
@@ -217,11 +217,7 @@ where
     F: Fn(&mut S, TabBarAction, &mut Tx) + Clone + 'static,
 {
     let tok = boxxy_tokens(kit);
-    let border = if field.edit.focused {
-        tok.accent
-    } else {
-        tok.ink_border
-    };
+    let border = tok.field_border(field.edit.focused);
     let save = {
         let (access, on_action, id) =
             (field.access.clone(), on_action.clone(), tab.meta.id.clone());
@@ -242,7 +238,7 @@ where
         .gap(4.0)
         .items_center()
         .radius(kit.radius.md)
-        .fill(tok.card_bg)
+        .fill(tok.field(tok.card_bg, tok.popover_bg))
         .border(tok.border_width, border)
         .child(
             text_input(field.edit, type_scale::BODY)
@@ -275,7 +271,7 @@ where
                 .hover_motion(Anim::INSTANT, Anim::INSTANT)
                 .child(
                     boxxy_gpa::icon_el("boxxy-edit-clear-symbolic", 14.0, tok.card_fg)
-                        .group_color(tok.accent_fg),
+                        .group_color(tok.hover_fg),
                 )
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     *access(s) = TextEdit::new("");

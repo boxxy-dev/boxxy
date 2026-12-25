@@ -43,6 +43,31 @@ impl fmt::Display for ImagePreviewTrigger {
     }
 }
 
+// --- Interface Style ---
+/// How controls are drawn, on top of any app theme.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceStyle {
+    Tactile,
+    Soft,
+    /// The style the theme asks for. Also what an unknown value means.
+    #[default]
+    #[serde(other)]
+    Theme,
+}
+
+impl InterfaceStyle {
+    /// The name of the style in place of the theme's own one.
+    #[must_use]
+    pub const fn style_name(self) -> Option<&'static str> {
+        match self {
+            Self::Theme => None,
+            Self::Tactile => Some("tactile"),
+            Self::Soft => Some("soft"),
+        }
+    }
+}
+
 // --- Pane Move Handle ---
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]

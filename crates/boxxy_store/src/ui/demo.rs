@@ -124,6 +124,7 @@ pub fn demo_store_state(initial_tab: StoreTab) -> StoreDialogState {
             display_name: "Slate Ocean".to_string(),
             name: "Slate Ocean".to_string(),
             mode: "dark".to_string(),
+            style: None,
             description: "Deep slate surfaces paired with cyan accent and solar highlight."
                 .to_string(),
             version: "1.1.0".to_string(),
@@ -172,6 +173,7 @@ pub fn demo_store_state(initial_tab: StoreTab) -> StoreDialogState {
             display_name: "Cotton Candy".to_string(),
             name: "Cotton Candy".to_string(),
             mode: "light".to_string(),
+            style: None,
             description: "Playful pastel pink, sky blue, and lemon candy light theme.".to_string(),
             version: "1.0.0".to_string(),
             package_sha256: "d".repeat(64),

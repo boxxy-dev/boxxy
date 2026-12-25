@@ -1176,6 +1176,14 @@ impl PaneState {
         }
     }
 
+    /// The color behind the text, which programs can change (`OSC 11`).
+    #[must_use]
+    pub fn background(&self) -> Color {
+        let snap = self.view.render_state.load();
+        let palette = &self.view.palette;
+        palette.resolved_background(snap.custom_colors.as_deref())
+    }
+
     /// Applies live Boxxy [`Settings`] (font, size, cell scales, padding, ANSI palette,
     /// opacity, cursor shape/color/blinking, `show_vte_grid`, `DECSET 2031` color-scheme
     /// notifications, and Stage 1/2 shader configuration) onto this pane.
