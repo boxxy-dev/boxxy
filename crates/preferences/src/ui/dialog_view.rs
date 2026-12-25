@@ -477,6 +477,8 @@ where
     Some(
         kit_root(overlay, layer)
             .key("pref-dialog-layer")
+            // Keeps the mouse away from the window behind. The host closes the dialog on Escape.
+            .modal_trap()
             .dialog_motion(),
     )
 }

@@ -209,6 +209,70 @@ fn dialogs_zoom_in_over_a_dimmed_window_and_zoom_out() {
 }
 
 #[test]
+fn the_window_behind_a_dialog_takes_no_mouse_input() {
+    let _serial = serial();
+    for (dialog, card) in [
+        ("preferences", "pref-dialog-card"),
+        ("models", "model-selector-dialog"),
+    ] {
+        let mut h = Harness::with_size("dialog-behind", (1400.0, 800.0));
+        h.rt.state.live.window.borrow_mut().pty_persistence = false;
+        let ([x, y, w, height], _) = h.element("win-close").expect("close button");
+        let close = (x + w / 2.0, y + height / 2.0);
+        h.rt.pointer_move(60.0, 400.0);
+        h.frame();
+        let over_terminal = h.rt.cursor();
+        h.rt.update(|s, _| {
+            let live = s.live.clone();
+            if dialog == "preferences" {
+                live.open_preferences_category(Some("themes"), &mut s.live_prefs_controls, true);
+            } else {
+                live.open_model_selection(&mut s.live_model_selector, None, false);
+            }
+        });
+        h.wait(0.6);
+        assert!(h.element(card).is_some(), "{dialog}");
+
+        h.right_click(60.0, 400.0);
+        assert!(h.menu().is_none(), "{dialog}: context menu");
+
+        h.rt.pointer_move(61.0, 401.0);
+        h.frame();
+        assert_ne!(h.rt.cursor(), over_terminal, "{dialog}: hover");
+
+        if dialog == "preferences" {
+            h.rt.pointer_down(60.0, 400.0);
+            h.rt.pointer_move(150.0, 500.0);
+            h.frame();
+            h.rt.pointer_up(150.0, 500.0);
+            h.frame();
+            let selected = {
+                let win = h.rt.state.live.window.borrow();
+                let pane = win.pane(&h.pane_id()).expect("pane");
+                pane.has_copyable_selection()
+            };
+            assert!(!selected, "selection");
+
+            h.rt.pointer_down(close.0, close.1);
+            h.rt.pointer_up(close.0, close.1);
+            h.frame();
+            assert!(h.shell_jobs.borrow().is_empty(), "close button");
+            assert!(h.element(card).is_some(), "a click beside it keeps it open");
+
+            // What is in the dialog still works, and Escape closes it.
+            h.rt.click("pref-cat-advanced");
+            h.wait(0.3);
+            assert!(h.rt.find("pref-page-advanced").is_some());
+            h.key(Key::Escape, PLAIN);
+            h.wait(0.5);
+            assert!(h.element(card).is_none());
+            h.right_click(60.0, 400.0);
+            assert!(h.menu().is_some(), "the terminal takes clicks again");
+        }
+    }
+}
+
+#[test]
 fn without_a_header_bar_it_opens_and_closes_the_sidebar() {
     let _serial = serial();
     let mut h = Harness::with_size("menu-sidebar", SIZE);
