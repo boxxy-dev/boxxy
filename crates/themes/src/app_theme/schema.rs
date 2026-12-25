@@ -177,7 +177,7 @@ pub struct ThemeDocToml {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    /// `"tactile"` (default) or `"soft"`.
+    /// `"tactile"` (default), `"soft"` or `"glass"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     pub colors: RawThemeColorsToml,

@@ -5,7 +5,7 @@
 
 use boxxy_core_widgets::{BoxedList, TactileButton, TactileTone};
 use boxxy_terminal::CloseFate;
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Align, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -226,9 +226,7 @@ pub(crate) fn dialog_card(
         .py(22.0)
         .gap(16.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .label(heading)
         .child(
             text(heading)

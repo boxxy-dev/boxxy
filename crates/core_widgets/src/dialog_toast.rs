@@ -1,6 +1,6 @@
 //! A short message at the bottom of a dialog, which covers the window's own messages.
 
-use boxxy_themes::{BoxxyTokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, type_scale};
 use rune::{El, el, row, text};
 
 const MIN_SECS: f64 = 3.0;
@@ -58,9 +58,7 @@ impl DialogToast {
                     .px(16.0)
                     .py(9.0)
                     .radius(8.0)
-                    .fill(tok.popover_bg)
-                    .border(tok.border_width, tok.ink_border)
-                    .box_shadow(tok.shadow_popover)
+                    .surface(tok, Surface::Popup)
                     .child(
                         text(self.text.as_str())
                             .shrink()

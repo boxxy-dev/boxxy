@@ -14,7 +14,9 @@ use boxxy_preferences::{PreferencesLiveControls, preferences_dialog_view_with_co
 use boxxy_settings::Settings;
 use boxxy_store::{StoreAction, StoreOpenRequest};
 use boxxy_terminal::{AppMenuAction, PaneAction, TabAction};
-use boxxy_themes::{ThemeStyle, boxxy_tokens, build_boxxy_kit_styled};
+use boxxy_themes::{
+    ThemeStyle, boxxy_tokens, build_boxxy_kit_styled, kit_over_desktop, kit_with_blur,
+};
 use boxxy_viewer::{MediaHost, media_host_view};
 use boxxy_window::{ToastAction, WindowAction, app_window_view_with_tx};
 use rune::{Cx, El, Tx, WindowBackdrop, el};
@@ -207,7 +209,13 @@ impl LiveSession {
                 .and_then(ThemeStyle::from_name),
             cx.system_dark(),
         );
-        let is_dark = boxxy_tokens(&kit).is_dark;
+        let desktop_blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+        let kit = kit_with_blur(kit, cx.blur_allowed());
+        let kit = kit_over_desktop(kit, desktop_blur && cx.blur_allowed());
+        let (is_dark, over_desktop) = {
+            let tok = boxxy_tokens(&kit);
+            (tok.is_dark, tok.over_desktop)
+        };
         let [_, _, vw, vh] = cx.visible_viewport();
         let w = if vw > 1.0 { vw } else { 1040.0 };
         let h = if vh > 1.0 { vh } else { 680.0 };
@@ -215,8 +223,8 @@ impl LiveSession {
         *self.last_viewport.borrow_mut() = (w, h, scale);
         self.sync_settings_if_changed(&settings, is_dark);
         self.sync_glass(WindowGlass {
-            see_through: is_glass(&settings),
-            can_blur: cx.window_backdrop_supported(WindowBackdrop::Blur),
+            see_through: over_desktop || is_glass(&settings),
+            can_blur: desktop_blur,
         });
 
         let get_w = get_live.clone();

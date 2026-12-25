@@ -1007,7 +1007,7 @@ fn the_soft_header_bar_matches_the_terminal_or_the_claw_drawer_over_it() {
         header.expect("header bar").fill
     }
     let terminal = rune::Color::srgb(0x26_2427);
-    for style in [ThemeStyle::Soft, ThemeStyle::Tactile] {
+    for style in [ThemeStyle::Soft, ThemeStyle::Glass, ThemeStyle::Tactile] {
         let kit = build_boxxy_kit_styled("boxxy-light", false, None, Some(style), false);
         let tok = boxxy_tokens(&kit).into_owned();
         let mut win = demo_window_state();
@@ -1017,8 +1017,12 @@ fn the_soft_header_bar_matches_the_terminal_or_the_claw_drawer_over_it() {
         let env = Env::new(true, 1.0);
         let mut rt = Runtime::new((RefCell::new(win), kit), view, (1040.0, 600.0), env);
         rt.frame(0.0);
-        let soft = style == ThemeStyle::Soft;
-        let expected = if soft { terminal } else { tok.headerbar_bg };
+        let continues = style != ThemeStyle::Tactile;
+        let expected = if continues {
+            terminal
+        } else {
+            tok.headerbar_bg
+        };
         assert_eq!(header(&rt), expected);
 
         let show_drawer = |rt: &mut Runtime<State>, show: bool| {
@@ -1035,14 +1039,18 @@ fn the_soft_header_bar_matches_the_terminal_or_the_claw_drawer_over_it() {
             rt.frame(1.0);
         };
         show_drawer(&mut rt, true);
-        let expected = if soft {
+        let expected = if continues {
             tok.window_bg
         } else {
             tok.headerbar_bg
         };
         assert_eq!(header(&rt), expected);
         show_drawer(&mut rt, false);
-        let expected = if soft { terminal } else { tok.headerbar_bg };
+        let expected = if continues {
+            terminal
+        } else {
+            tok.headerbar_bg
+        };
         assert_eq!(header(&rt), expected);
     }
 }

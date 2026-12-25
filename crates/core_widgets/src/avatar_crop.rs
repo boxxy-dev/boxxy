@@ -10,7 +10,7 @@ use boxxy_assets::image::{
     AvatarOutput, AvatarSource, MIN_AVATAR_DIMENSION, RegionCrop, crop_avatar_source,
 };
 use boxxy_assets::user::{get_user_avatar_path, get_user_dir};
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, Tx, WheelEvent, col, el, row, text,
 };
@@ -344,9 +344,7 @@ impl<'a> AvatarCropDialog<'a> {
             .py(18.0)
             .gap(12.0)
             .radius(kit.radius.xl)
-            .fill(tok.popover_bg)
-            .border(tok.border_width, tok.ink_border)
-            .box_shadow(tok.shadow_popover)
+            .surface(&tok, Surface::Dialog)
             .child(
                 text("Crop Your Picture")
                     .font(type_scale::TITLE_2)

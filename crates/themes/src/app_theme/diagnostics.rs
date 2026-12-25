@@ -348,7 +348,7 @@ pub fn validate_theme_package_dir(dir: &Path) -> ThemeDirDiagnostic {
     let style_warning = |file: &str, style: Option<&str>| {
         let unknown = style.filter(|s| ThemeStyle::from_name(s).is_none())?;
         Some(format!(
-            "{slug}: unknown style '{unknown}' in {file} ('tactile' or 'soft'); it is ignored"
+            "{slug}: unknown style '{unknown}' in {file} ('tactile', 'soft' or 'glass'); it is ignored"
         ))
     };
     warnings.extend(style_warning("THEME.toml", theme_doc.style.as_deref()));

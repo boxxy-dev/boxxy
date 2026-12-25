@@ -8,7 +8,7 @@
 #![forbid(unsafe_code)]
 
 use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{El, SurfaceFit, col, el, row, text};
 use rune_kit::Kit;
 use rune_media_av::{MediaStream, Player};
@@ -213,11 +213,9 @@ pub fn welcome_dialog_view<S: 'static>(
     let card = el()
         .key("welcome-dialog-card")
         .size(dlg_w, dlg_h)
-        .fill(tok.window_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::DialogFrame)
         .radius(14.0)
         .clip_rounded(14.0)
-        .box_shadow(tok.shadow_popover)
         // Keeps clicks between the controls from reaching the backdrop.
         .on_press(|_: &mut S| {})
         .focusable(false)

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use boxxy_core_widgets::{BoxxySwitch, TactileButton, TactileTone, tactile_slider};
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use parking_lot::Mutex;
 use rune::{
     Anim, Color, El, Family, GrowthSpec, Key, KeyEvent, KeyHandler, ScrollSpec, TextStyle, Tx, col,
@@ -485,9 +485,7 @@ pub fn font_chooser_view<S: 'static>(
         .py(14.0)
         .gap(12.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         // Keeps clicks between the controls from reaching the backdrop.
         .on_press(|_: &mut S| {})
         .focusable(false)

@@ -165,6 +165,10 @@ fn an_unknown_interface_style_follows_the_theme() {
     );
     assert_eq!(
         style(r#"{ "interface_style": "glass" }"#),
+        InterfaceStyle::Glass
+    );
+    assert_eq!(
+        style(r#"{ "interface_style": "paper" }"#),
         InterfaceStyle::Theme
     );
 

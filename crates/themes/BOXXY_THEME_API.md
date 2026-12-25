@@ -118,9 +118,9 @@ In `Boxxy Dark` (and by default in community themes), `popover_bg` (`#2e2e32`) m
 
 ---
 
-### Styles: Tactile and Soft
+### Styles: Tactile, Soft and Glass
 
-`ThemeStyle` decides shapes, never colors. A theme asks for one with `style`, and **Preferences → Themes → Style** (`Settings::interface_style`) replaces it for every theme. The tables in this document give the tactile values. `crates/themes/src/style_tokens.rs` holds both:
+`ThemeStyle` decides shapes, never colors. A theme asks for one with `style`, and **Preferences → Themes → Style** (`Settings::interface_style`) replaces it for every theme. The tables in this document give the tactile values. `crates/themes/src/style_tokens.rs` holds them all. This table has Tactile and Soft; Glass is described below it:
 
 | Token | Tactile | Soft |
 | :--- | :--- | :--- |
@@ -144,9 +144,25 @@ In `Boxxy Dark` (and by default in community themes), `popover_bg` (`#2e2e32`) m
 | `hover_on(fill, fg)` / `press_on(fill, fg)` | `surface_hover` / `accent` | `fill` with 10% / 18% `fg` |
 | `Kit::radius` | `2 / 4 / 8 / 10 / 12` | `4 / 6 / 9 / 12 / 15` |
 
-Widgets must use these tokens instead of fixed numbers. Popups, dialogs, and the code and media cards of the viewer keep `ink_border` in both styles; text fields use `field()` with `field_border()` (`field_border_or` where the tactile outline ignores focus); lists and other cards use `panel_border` with `panel()`, naming the background they are on (`BoxedList::below`); anything filled that can be pressed uses `control_border`, together with `control_bg` unless it has a color of its own. `control_border` can be transparent, so never call `.alpha()` on it. Text on `surface_hover` or `menu_hover` uses `hover_fg`, not `accent_fg`; `accent_fg` is only for text on a solid `accent`.
+**Glass** starts from Soft and changes this:
 
-`BOXXY_STYLE=soft` and `BOXXY_THEME=<id>` replace the chosen style and theme in the app and in every `--scene`. `crates/scenario_runner/tests/style_rules.rs` finds fixed borders, hard shadows and accent hovers in UI code.
+It follows Apple's guidelines for Liquid Glass as macOS 27 has it: glass is for navigation and controls above the content, never for the content itself, and glass doesn't lie on glass.
+
+- **See-through fills:** `control_bg`, `trough`, `panel()` and `field()` are Soft's colors with some transparency. `see_through()` picks it: a fixed value for dark and for light colors, or more where the text could fall below a contrast of 4.5 over white or black. The theme's own colors stay opaque.
+- **Edges:** only raised parts have one, with light at the top and shade at the bottom: `.edge(width, tok.control_edge())`. Lists, cards and text fields have none, as in Soft.
+- **Popups, toasts, floating buttons and dialogs** blur what is behind them. A dialog with a sidebar is a `Surface::DialogFrame`, which only blurs, with a `DialogSidebar` and a `DialogContent` in it.
+- **Fading:** nothing can blur past a parent that fades. So a glass dialog and its scrim appear on their own, which `.surface()` and `.dialog_scrim()` see to. Every dialog has to be a `Surface::Dialog` or `DialogFrame`, and a popup must not be put into a layer that fades.
+- **The desktop:** `kit_over_desktop(kit, true)` makes the main window's sidebar see-through. The window is transparent then, so each region paints its own background. The terminal stays solid unless Frosted Glass is on, as in the other styles. Only the compositor's blur makes the sidebar readable, so without it the sidebar is solid too.
+- **Without blur** (software rendering, or the system asks for less transparency), `kit_with_blur(kit, cx.blur_allowed())` makes everything solid.
+- **Header bar:** continues the terminal and has buttons that are only icons, as in Soft. `Kit::radius` is `5 / 8 / 12 / 15 / 18`.
+
+Snapshots can't show the desktop. The scenes `glass-window-dark`, `glass-window-light`, `glass-dialog-dark` and `glass-dialog-light` paint one.
+
+Widgets must use these tokens instead of fixed numbers. Popups, dialogs, and the code and media cards of the viewer keep `ink_border` (glass popups have a lit edge instead); text fields use `field()` with `field_border()` (`field_border_or` where the tactile outline ignores focus); lists and other cards use `panel_border` with `panel()`, naming the background they are on (`BoxedList::below`); anything filled that can be pressed uses `control_border`, together with `control_bg` unless it has a color of its own. `control_border` can be transparent, so never call `.alpha()` on it. Text on `surface_hover` or `menu_hover` uses `hover_fg`, not `accent_fg`; `accent_fg` is only for text on a solid `accent`.
+
+Sidebars, header bars, popups, dialogs, toasts and floating buttons are drawn with `.surface(&tok, Surface::Popup)` and so on, which sets fill, outline and shadow together (`crates/themes/src/surface.rs`). Widgets never check `tok.style`; what differs between styles has a named token or method.
+
+`BOXXY_STYLE=soft` (or `glass`, `tactile`) and `BOXXY_THEME=<id>` replace the chosen style and theme in the app and in every `--scene`. `crates/scenario_runner/tests/style_rules.rs` finds fixed borders, hard shadows, accent hovers, style checks and directly filled surfaces in UI code.
 
 ---
 
@@ -237,7 +253,7 @@ partner_theme = "cotton-night"                # Optional slug of the same theme 
 id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05"   # Stable UUIDv4 (required in Boxxy Store)
 name = "Cotton Candy"
 mode = "light"                                # "light" or "dark"
-style = "tactile"                             # Optional: "tactile" (default) or "soft"
+style = "tactile"                             # Optional: "tactile" (default), "soft" or "glass"
 
 [colors]
 # --- REQUIRED (5 fields) ---
@@ -284,7 +300,7 @@ danger = "#c01c28"
 
 - **`partner_theme`:** While `follow_system_scheme` is on, `system_theme_pair()` lets the chosen theme and its partner follow the system when both are installed and have opposite modes. Otherwise Boxxy Dark and Boxxy Light do.
 - **`[status]`:** Sets `destructive_*`, `warning_*` and `success_*` in `BoxxyTokens`. Text on the color comes from `contrast_fg_for_hex`, text in the color from `readable_color_on_surface`.
-- **`style`:** How controls are drawn, see [Styles](#styles-tactile-and-soft). An unknown value means `tactile`, and `+doctor` warns about it.
+- **`style`:** How controls are drawn, see [Styles](#styles-tactile-soft-and-glass). An unknown value means `tactile`, and `+doctor` warns about it.
 - All three came with Boxxy 2.0. The GTK app (1.x) ignores them, so `schema_version` stays 2.
 
 ### 6.3 Automatic 5 → 18 Surface & Foreground Derivation Chain

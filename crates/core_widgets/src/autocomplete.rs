@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use boxxy_themes::app_theme::contrast_fg_for_hex;
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, parse_rune_color, type_scale};
 use rune::{Align, Anim, Color, El, Key, Pixels, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -340,9 +340,7 @@ impl<'a> AutocompletePopover<'a> {
             .py(6.0)
             .min_h(0.0)
             .radius(kit.radius.md)
-            .fill(tok.popover_bg)
-            .border(tok.border_width, tok.ink_border)
-            .box_shadow(tok.shadow_popover)
+            .surface(&tok, Surface::Popup)
             .preserve_focus_on_press(true)
             .child(
                 col()

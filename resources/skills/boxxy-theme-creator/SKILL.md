@@ -53,7 +53,7 @@ Generate a fresh random UUIDv4 for `id` (e.g. via `uuidgen` or Python `uuid.uuid
 id = "9b2f7e4a-6c1d-4e38-9a5b-2c3d4e5f6a7b"
 name = "Ghibli Meadow"
 mode = "light" # MUST be "light" or "dark"
-style = "tactile" # Optional: "tactile" (default: ink outlines, hard shadows, accent hovers) or "soft" (thin outlines, blurred shadows, quiet hovers; `ink_border` is then derived)
+style = "tactile" # Optional: "tactile" (default: ink outlines, hard shadows, accent hovers), "soft" (thin outlines, blurred shadows, quiet hovers; `ink_border` is then derived) or "glass" (like soft, with see-through controls and popups that blur what is behind)
 
 [colors]
 # --- Surfaces & Typography ---

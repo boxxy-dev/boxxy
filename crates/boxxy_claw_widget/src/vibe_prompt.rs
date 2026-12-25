@@ -1,7 +1,7 @@
 //! Asks before Vibe Mode first runs in a folder, or says why it cannot.
 
 use boxxy_core_widgets::{TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -72,9 +72,7 @@ pub fn vibe_prompt_view<S: 'static>(
         .py(16.0)
         .gap(12.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .child(
             text(prompt.heading())
                 .w_full()

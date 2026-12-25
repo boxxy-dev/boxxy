@@ -50,6 +50,7 @@ impl fmt::Display for ImagePreviewTrigger {
 pub enum InterfaceStyle {
     Tactile,
     Soft,
+    Glass,
     /// The style the theme asks for. Also what an unknown value means.
     #[default]
     #[serde(other)]
@@ -64,6 +65,7 @@ impl InterfaceStyle {
             Self::Theme => None,
             Self::Tactile => Some("tactile"),
             Self::Soft => Some("soft"),
+            Self::Glass => Some("glass"),
         }
     }
 }

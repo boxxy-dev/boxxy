@@ -75,7 +75,7 @@ partner_theme = "cotton-night"           # optional: the same theme in the other
 id = "a1b4c720-8e3f-4d19-9c2a-5f6e7d8c9b05" # fresh UUIDv4
 name = "Cotton Candy"
 mode = "light" # "light" or "dark"
-style = "tactile" # optional: "tactile" (ink outlines, hard shadows) or "soft" (hairlines, blurred shadows)
+style = "tactile" # optional: "tactile" (ink outlines, hard shadows), "soft" (hairlines, blurred shadows) or "glass" (see-through, lit edges)
 
 [colors]
 # Required (5 fields)

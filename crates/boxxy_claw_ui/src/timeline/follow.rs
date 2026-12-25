@@ -2,7 +2,7 @@
 //!
 //! Rune's `stick_bottom` follows the end until the reader scrolls up, and again once they return.
 
-use boxxy_themes::{BoxxyTokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, type_scale};
 use rune::{Cursor, El, Transition, Tx, col, row, text};
 
 /// Closer to the end than this, the way back is not worth a button.
@@ -36,10 +36,8 @@ pub(crate) fn jump_to_latest<S: 'static>(scroll_key: String, tok: &BoxxyTokens) 
                 .gap(6.0)
                 .items_center()
                 .radius(999.0)
-                .fill(tok.popover_bg)
+                .surface(tok, Surface::FloatingButton)
                 .hover_fill(tok.surface_hover)
-                .border(tok.border_width, tok.ink_border)
-                .box_shadow(tok.shadow_control)
                 .transition(Transition::opacity())
                 .on_press(move |_: &mut S, tx: &mut Tx| {
                     tx.scroll_to_bottom(scroll_key.as_str());

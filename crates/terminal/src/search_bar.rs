@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use boxxy_core_widgets::{TactileButton, TactileTone, option_check};
-use boxxy_themes::{boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -307,9 +307,7 @@ where
         .gap(6.0)
         .items_center()
         .radius(10.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .label("Terminal Search Bar")
         .child(input_row)
         .child(prev_btn)
@@ -354,9 +352,7 @@ where
             .py(8.0)
             .gap(4.0)
             .radius(8.0)
-            .fill(tok.popover_bg)
-            .border(tok.border_width, tok.ink_border)
-            .box_shadow(tok.shadow_popover)
+            .surface(&tok, Surface::Popup)
             .child(
                 opt_row(
                     &format!("{key_prefix}-opt-case"),

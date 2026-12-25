@@ -7,7 +7,7 @@ pub use boxxy_core_widgets::row_labels as pref_row_labels;
 use boxxy_core_widgets::{
     BoxedList, BoxxySwitch, PillCtaButton, TactileButton, TactileTone, labeled_row, tactile_slider,
 };
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, Tx, TxHandler, col, el, row, text};
 use rune_kit::Kit;
 
@@ -433,6 +433,7 @@ pub fn pref_combo_row<S: 'static>(
 }
 
 /// Multi-option segmented toggle group row matching `toggle-group:not(.flat)` in `boxxy/inputs.css`.
+/// The options need much of the width, so the subtitle is below them.
 #[must_use]
 pub fn pref_segmented_row<S: 'static>(
     key: &str,
@@ -496,12 +497,22 @@ pub fn pref_segmented_row<S: 'static>(
         group = group.child(seg);
     }
 
+    let mut content = col()
+        .w_full()
+        .gap(6.0)
+        .child(labeled_row(pref_row_labels(title, None, kit), group));
+    if let Some(subtitle) = subtitle {
+        content = content.child(
+            text(subtitle)
+                .font(type_scale::SUBTITLE)
+                .color(tok.card_fg.alpha(0.60))
+                .shrink()
+                .wrap(),
+        );
+    }
+
     options.iter().fold(
-        PrefRow::labeled(
-            pref_row_container(labeled_row(pref_row_labels(title, subtitle, kit), group)),
-            title,
-            subtitle,
-        ),
+        PrefRow::labeled(pref_row_container(content), title, subtitle),
         |row, (label, _)| row.keywords(label),
     )
 }
@@ -583,9 +594,7 @@ pub fn confirm_modal<S: 'static>(
         .py(18.0)
         .gap(12.0)
         .radius(kit.radius.xl)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         // Keeps clicks between the controls from reaching the backdrop.
         .on_press(|_: &mut S| {})
         .focusable(false)

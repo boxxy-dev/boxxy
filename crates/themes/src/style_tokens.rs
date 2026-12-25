@@ -1,11 +1,14 @@
 //! What [`ThemeStyle`] decides: outlines, shadows, corners, and hover and press colors.
 
+// A new style must not fall into the branch of another one.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use rune::theme::{srgb_decode, srgb_encode};
 use rune::{Color, Shadow};
 use rune_kit::Radius;
 
-use crate::app_theme::ThemeStyle;
-use crate::kit_bridge::{BOXXY_BORDER_WIDTH, BoxxyTokens, hard_shadow, mix_srgb};
+use crate::app_theme::{AppThemeColors, AppThemeDefinition, ThemeStyle, builtin_app_themes};
+use crate::kit_bridge::{BOXXY_BORDER_WIDTH, BoxxyTokens, hard_shadow, mix_srgb, parse_rune_color};
 
 const HAIRLINE: f32 = 0.18;
 const SOFT_HOVER: f32 = 0.10;
@@ -25,6 +28,25 @@ const SOFT_FIELD: (f32, f32) = (0.12, 0.08);
 /// The smallest difference that shows without an outline, in one sRGB channel.
 const MIN_PANEL_GAP: f32 = 0.045;
 const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+/// How opaque glass is where its text allows it, see [`see_through`]. For dark and light themes:
+/// light glass turns gray over a dark terminal unless it is milkier.
+pub(crate) const GLASS_POPUP: (f32, f32) = (0.60, 0.82);
+/// Sidebars, over the desktop or the blurred window behind a dialog.
+pub(crate) const GLASS_SIDEBAR: (f32, f32) = (0.55, 0.70);
+/// Dialogs have more text than menus.
+pub(crate) const GLASS_DIALOG: (f32, f32) = (0.76, 0.93);
+/// The part of a dialog beside its sidebar.
+pub(crate) const GLASS_CONTENT: (f32, f32) = (0.84, 0.94);
+const GLASS_CONTROL: (f32, f32) = (0.66, 0.82);
+const GLASS_PANEL: (f32, f32) = (0.55, 0.70);
+const SEE_THROUGH_STEP: f32 = 0.02;
+/// Light on the upper edge of glass, and shade on its lower one: of controls, and of the larger
+/// popups and dialogs.
+const GLASS_CONTROL_LIGHT: (f32, f32) = (0.20, 0.80);
+const GLASS_CONTROL_SHADE: (f32, f32) = (0.10, 0.08);
+const GLASS_LIGHT: (f32, f32) = (0.34, 0.95);
+const GLASS_SHADE: (f32, f32) = (0.40, 0.16);
 
 /// The theme colors that styles build on.
 pub(crate) struct StyleColors {
@@ -71,6 +93,7 @@ impl StyleTokens {
         match style {
             ThemeStyle::Tactile => Self::tactile(c),
             ThemeStyle::Soft => Self::soft(c),
+            ThemeStyle::Glass => Self::glass(c),
         }
     }
 
@@ -143,13 +166,132 @@ impl StyleTokens {
     }
 }
 
+impl StyleTokens {
+    /// [`Self::soft`], with see-through controls that a lit edge sets apart. Lists, cards and
+    /// text fields are content, which has no edge.
+    fn glass(c: &StyleColors) -> Self {
+        let soft = Self::soft(c);
+        let control_bg = see_through(soft.control_bg, c.card_fg, GLASS_CONTROL);
+        let strength = if c.is_dark { 1.8 } else { 1.0 };
+        Self {
+            control_bg,
+            trough: control_bg,
+            shadow_popover: soft_shadow(8.0, 28.0, c.shadow.alpha(0.24 * strength)),
+            ..soft
+        }
+    }
+}
+
 impl BoxxyTokens {
+    /// The top and bottom color of the edge of a raised control, whose top may catch the light.
+    #[must_use]
+    pub fn control_edge(&self) -> (Color, Color) {
+        match self.style {
+            ThemeStyle::Tactile | ThemeStyle::Soft => (self.control_border, self.control_border),
+            ThemeStyle::Glass => self.glass_edge(GLASS_CONTROL_LIGHT, GLASS_CONTROL_SHADE),
+        }
+    }
+
+    /// The same for popups and dialogs of glass.
+    pub(crate) fn large_glass_edge(&self) -> (Color, Color) {
+        self.glass_edge(GLASS_LIGHT, GLASS_SHADE)
+    }
+
+    fn glass_edge(&self, light: (f32, f32), shade: (f32, f32)) -> (Color, Color) {
+        let pick = |(dark, light)| if self.is_dark { dark } else { light };
+        (
+            Color::WHITE.alpha(pick(light)),
+            Color::BLACK.alpha(pick(shade)),
+        )
+    }
+
+    /// Whether the sidebar shows the blurred desktop, where the compositor can blur.
+    #[must_use]
+    pub const fn wants_desktop(&self) -> bool {
+        match self.style {
+            ThemeStyle::Tactile | ThemeStyle::Soft => false,
+            ThemeStyle::Glass => true,
+        }
+    }
+
+    /// Whether dialogs blur what is behind them. Then the dialog and what dims the window appear
+    /// on their own: while a parent of theirs fades, they can't blur past it.
+    pub(crate) const fn blurs_dialogs(&self) -> bool {
+        match self.style {
+            ThemeStyle::Tactile | ThemeStyle::Soft => false,
+            ThemeStyle::Glass => self.can_blur,
+        }
+    }
+
+    /// Whether the main window's header bar has the color of the terminal below it.
+    #[must_use]
+    pub const fn header_continues_terminal(&self) -> bool {
+        match self.style {
+            ThemeStyle::Tactile => false,
+            ThemeStyle::Soft | ThemeStyle::Glass => true,
+        }
+    }
+
+    /// Whether buttons in header bars are only an icon until they are pointed at.
+    #[must_use]
+    pub const fn bare_header_buttons(&self) -> bool {
+        match self.style {
+            ThemeStyle::Tactile => false,
+            ThemeStyle::Soft | ThemeStyle::Glass => true,
+        }
+    }
+
+    /// Hover and pressed colors of a control that already has a strong color, such as a selected
+    /// or a destructive button.
+    #[must_use]
+    pub fn solid_hover_press(&self, fill: Color, fg: Color) -> (Color, Color) {
+        match self.style {
+            ThemeStyle::Tactile => (fill, fill),
+            ThemeStyle::Soft | ThemeStyle::Glass => {
+                (self.hover_on(fill, fg), self.press_on(fill, fg))
+            }
+        }
+    }
+
+    /// Tokens for a small picture of a theme with these `colors`.
+    #[must_use]
+    pub fn for_preview(style: ThemeStyle, colors: &AppThemeColors) -> Self {
+        let window_bg = parse_rune_color(&colors.window_bg, Color::BLACK);
+        let window_fg = parse_rune_color(&colors.window_fg, Color::WHITE);
+        let def = AppThemeDefinition {
+            style,
+            is_dark: window_bg.luminance() < window_fg.luminance(),
+            ..builtin_app_themes().swap_remove(0)
+        };
+        Self::from_theme(&def, colors)
+    }
+
+    /// An outline in a small picture of a theme, `width` being the tactile one.
+    #[must_use]
+    pub const fn preview_outline(&self, width: f32) -> f32 {
+        match self.style {
+            ThemeStyle::Tactile => width,
+            ThemeStyle::Soft | ThemeStyle::Glass => 1.0,
+        }
+    }
+
+    /// A shadow in a small picture of a theme, `x` and `y` being its tactile offset.
+    #[must_use]
+    pub fn preview_lift(&self, x: f32, y: f32) -> Shadow {
+        match self.style {
+            ThemeStyle::Tactile => hard_shadow(x, y, self.shadow),
+            ThemeStyle::Soft | ThemeStyle::Glass => {
+                soft_shadow(y * 0.5, y * 2.0, self.shadow.alpha(0.2))
+            }
+        }
+    }
+
     /// The hover color of a control filled with `fill` whose text stays `fg`.
     #[must_use]
     pub fn hover_on(&self, fill: Color, fg: Color) -> Color {
         match self.style {
             ThemeStyle::Tactile => self.surface_hover,
-            ThemeStyle::Soft => tint(fill, fg, SOFT_HOVER),
+            ThemeStyle::Soft | ThemeStyle::Glass => tint(fill, fg, SOFT_HOVER),
         }
     }
 
@@ -158,7 +300,7 @@ impl BoxxyTokens {
     pub fn menu_hover_on(&self, fill: Color, fg: Color) -> Color {
         match self.style {
             ThemeStyle::Tactile => self.menu_hover,
-            ThemeStyle::Soft => tint(fill, fg, SOFT_HOVER),
+            ThemeStyle::Soft | ThemeStyle::Glass => tint(fill, fg, SOFT_HOVER),
         }
     }
 
@@ -167,7 +309,7 @@ impl BoxxyTokens {
     pub fn press_on(&self, fill: Color, fg: Color) -> Color {
         match self.style {
             ThemeStyle::Tactile => self.accent,
-            ThemeStyle::Soft => tint(fill, fg, SOFT_PRESS),
+            ThemeStyle::Soft | ThemeStyle::Glass => tint(fill, fg, SOFT_PRESS),
         }
     }
 
@@ -190,6 +332,10 @@ impl BoxxyTokens {
         match self.style {
             ThemeStyle::Tactile => fill,
             ThemeStyle::Soft => soft_panel(fill, below, [self.window_bg, self.card_bg]),
+            ThemeStyle::Glass => {
+                let solid = soft_panel(fill, below, [self.window_bg, self.card_bg]);
+                see_through(solid, self.card_fg, GLASS_PANEL)
+            }
         }
     }
 
@@ -197,8 +343,9 @@ impl BoxxyTokens {
     #[must_use]
     pub fn field(&self, fill: Color, below: Color) -> Color {
         match self.style {
-            ThemeStyle::Soft if is_dark(fill) == is_dark(below) => away(below, SOFT_FIELD),
-            _ => fill,
+            ThemeStyle::Tactile => fill,
+            ThemeStyle::Soft => soft_field(fill, below),
+            ThemeStyle::Glass => see_through(soft_field(fill, below), self.card_fg, GLASS_PANEL),
         }
     }
 
@@ -217,8 +364,14 @@ impl BoxxyTokens {
     #[must_use]
     pub fn field_border_or(&self, tactile: Color, focused: bool) -> Color {
         match self.style {
-            ThemeStyle::Soft if focused => self.accent,
-            _ => self.outline(tactile),
+            ThemeStyle::Tactile => tactile,
+            ThemeStyle::Soft | ThemeStyle::Glass => {
+                if focused {
+                    self.accent
+                } else {
+                    Color::TRANSPARENT
+                }
+            }
         }
     }
 
@@ -227,16 +380,16 @@ impl BoxxyTokens {
     pub const fn outline(&self, tactile: Color) -> Color {
         match self.style {
             ThemeStyle::Tactile => tactile,
-            ThemeStyle::Soft => Color::TRANSPARENT,
+            ThemeStyle::Soft | ThemeStyle::Glass => Color::TRANSPARENT,
         }
     }
 
-    /// These tokens for a header bar that continues what is below it, the terminal. Only the soft
-    /// style does that.
+    /// These tokens for a header bar that continues what is below it, the terminal. Does
+    /// nothing unless [`Self::header_continues_terminal`].
     #[must_use]
     pub fn with_header_like(&self, below: Color) -> Self {
         let mut tok = self.clone();
-        if self.style == ThemeStyle::Soft {
+        if self.header_continues_terminal() {
             tok.headerbar_bg = below;
             if contrast(self.headerbar_fg, below) < MIN_TEXT_CONTRAST {
                 tok.headerbar_fg = if contrast(Color::WHITE, below) > contrast(Color::BLACK, below)
@@ -255,7 +408,7 @@ impl BoxxyTokens {
     pub const fn lift(&self, x: f32, y: f32) -> Shadow {
         match self.style {
             ThemeStyle::Tactile => hard_shadow(x, y, self.shadow),
-            ThemeStyle::Soft => self.shadow_control,
+            ThemeStyle::Soft | ThemeStyle::Glass => self.shadow_control,
         }
     }
 }
@@ -276,19 +429,24 @@ pub(crate) const fn style_radius(style: ThemeStyle) -> Radius {
             lg: 12.0,
             xl: 15.0,
         },
+        ThemeStyle::Glass => Radius {
+            xs: 5.0,
+            sm: 8.0,
+            md: 12.0,
+            lg: 15.0,
+            xl: 18.0,
+        },
     }
 }
 
 /// The outline of the soft style. It is opaque, so that `alpha` still only ever fades it.
-#[must_use]
-pub fn soft_hairline(window_bg: Color, window_fg: Color) -> Color {
+fn soft_hairline(window_bg: Color, window_fg: Color) -> Color {
     tint(window_bg, window_fg, HAIRLINE)
 }
 
 /// The fill of buttons in the soft style, which have no outline: a tint of the card color, strong
 /// enough to show on each of the `surfaces` (card, window, sidebar, popup) and on lists there.
-#[must_use]
-pub fn soft_control_bg(surfaces: [Color; 4], card_fg: Color, is_dark: bool) -> Color {
+fn soft_control_bg(surfaces: [Color; 4], card_fg: Color, is_dark: bool) -> Color {
     let [card_bg, window_bg, ..] = surfaces;
     let shows = |color: Color| {
         surfaces.into_iter().all(|below| {
@@ -313,8 +471,7 @@ fn gap(a: Color, b: Color) -> f32 {
 }
 
 /// [`BoxxyTokens::panel`] of the soft style, with `others` to try before a tint of `below`.
-#[must_use]
-pub fn soft_panel(fill: Color, below: Color, others: [Color; 2]) -> Color {
+fn soft_panel(fill: Color, below: Color, others: [Color; 2]) -> Color {
     let differs = |color: Color| gap(color, below) >= MIN_PANEL_GAP;
     let fits = |color: &Color| differs(*color) && is_dark(*color) == is_dark(fill);
     if differs(fill) {
@@ -324,6 +481,33 @@ pub fn soft_panel(fill: Color, below: Color, others: [Color; 2]) -> Color {
     } else {
         away(below, SOFT_PANEL)
     }
+}
+
+/// [`BoxxyTokens::field`] of the soft style.
+fn soft_field(fill: Color, below: Color) -> Color {
+    if is_dark(fill) == is_dark(below) {
+        away(below, SOFT_FIELD)
+    } else {
+        fill
+    }
+}
+
+/// `color` with `alpha` or, where `fg` on it could become hard to read, more. That is measured over
+/// white and black, so it holds for whatever is behind, but text never has to be easier to read
+/// than on the solid color.
+#[must_use]
+pub(crate) fn see_through(color: Color, fg: Color, (dark, light): (f32, f32)) -> Color {
+    let wanted = MIN_TEXT_CONTRAST.min(contrast(fg, color));
+    let readable = |alpha: f32| {
+        [Color::WHITE, Color::BLACK]
+            .into_iter()
+            .all(|behind| contrast(fg, tint(behind, color.alpha(1.0), alpha)) >= wanted)
+    };
+    let mut alpha = if is_dark(color) { dark } else { light };
+    while alpha < 1.0 && !readable(alpha) {
+        alpha += SEE_THROUGH_STEP;
+    }
+    color.alpha(alpha.min(1.0))
 }
 
 fn is_dark(color: Color) -> bool {
@@ -344,8 +528,7 @@ fn contrast(a: Color, b: Color) -> f32 {
     a.max(b) / a.min(b)
 }
 
-#[must_use]
-pub const fn soft_shadow(y: f32, blur: f32, color: Color) -> Shadow {
+const fn soft_shadow(y: f32, blur: f32, color: Color) -> Shadow {
     Shadow {
         x: 0.0,
         y,

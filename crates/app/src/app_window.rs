@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use boxxy_settings::{AppState, Settings};
 use boxxy_shaders::BoxxyShaderCompositor;
-use rune::{App, AppSpec, CpuFirst, WindowSpec};
+use rune::{App, AppSpec, BlurPolicy, CpuFirst, WindowSpec};
 
 use crate::live::LiveSession;
 use crate::system_font::{InterfaceFont, MONO_FAMILIES};
@@ -75,8 +75,9 @@ pub(crate) fn with_hooks(app: App<BootstrapState>) -> App<BootstrapState> {
             .controls(false)
             .own_frame(true),
     )
-    .transparent(live_appearance::is_glass(&Settings::load()))
+    .transparent(live_appearance::starts_see_through(&Settings::load()))
     .cpu_first(CpuFirst::Auto)
+    .blur_policy(BlurPolicy::Auto)
     .on_window_geometry(|s: &mut BootstrapState, geometry, _tx| {
         let mut snapshot = s.live.window_snapshot.get();
         snapshot.record(geometry);

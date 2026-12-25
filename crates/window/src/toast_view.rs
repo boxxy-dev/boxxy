@@ -6,7 +6,7 @@ use boxxy_claw_protocol::DaemonNotificationLevel;
 use boxxy_claw_ui::character_style::{resolve_speaker, round_avatar};
 use boxxy_core_widgets::{TactileButton, TactileTone};
 use boxxy_themes::app_theme::readable_color_on_surface;
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, parse_rune_color, type_scale};
 use rune::{Color, Edge, El, Transition, col, el, row, text};
 use rune_kit::Kit;
 
@@ -131,9 +131,7 @@ fn toast_card<S: 'static>(
         .py(7.0)
         .min_h(48.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_card)
+        .surface(&tok, Surface::Toast)
         .child(content)
         .children(action)
         .child(close);

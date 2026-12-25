@@ -1,7 +1,7 @@
 //! "Generate with AI": the popover that asks what the script should do, and its answer.
 
 use boxxy_core_widgets::{TactileButton, TactileTone, boxxy_spinner};
-use boxxy_themes::{boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{
     Align, El, ScrollSpec, Side, TextEdit, Tx, col, edit_access_opt, el, row, text, text_input,
 };
@@ -174,9 +174,7 @@ pub(super) fn generate_popover<S: 'static>(
         .py(14.0)
         .gap(10.0)
         .radius(kit.radius.md)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .child(
             text("Generate Script with AI")
                 .font(type_scale::HEADING)

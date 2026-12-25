@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use boxxy_assets::image::{ThumbnailSpec, generate_thumbnail};
 use boxxy_preferences::{FontFamily, load_font_families};
-use boxxy_settings::Settings;
+use boxxy_settings::{InterfaceStyle, Settings};
 use boxxy_window::{AppWindowState, TabColor};
 use rune::{FileDialogOptions, Pixels, Tx, WindowBackdrop};
 
@@ -40,6 +40,11 @@ pub(crate) struct WindowGlass {
 
 pub(crate) fn is_glass(settings: &Settings) -> bool {
     settings.frosted_glass && settings.opacity < 1.0
+}
+
+/// Whether the first window should be see-through from the start, which avoids a change later.
+pub(crate) fn starts_see_through(settings: &Settings) -> bool {
+    is_glass(settings) || settings.interface_style == InterfaceStyle::Glass
 }
 
 /// A random color among those the fewest tabs have.

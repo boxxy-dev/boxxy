@@ -10,6 +10,7 @@ mod claw_files;
 mod claw_host;
 mod claw_scene;
 mod claw_zoom;
+mod glass_scene;
 mod harness;
 mod keys;
 mod live;
@@ -57,7 +58,7 @@ use boxxy_shaders::{
 };
 use boxxy_spotlight::{SpotlightAction, SpotlightRequest};
 use boxxy_themes::{
-    BoxxyChrome, BoxxyTokens, ThemeStyle,
+    BoxxyChrome, BoxxyTokens, Surface, ThemeStyle,
     app_theme::{AppThemeColors, AppThemeDefinition},
     boxxy_tokens, build_boxxy_kit, build_boxxy_kit_for_definition, type_scale,
 };
@@ -175,6 +176,7 @@ enum AppScene {
     IconSheet,
     WidgetsDark,
     WidgetsSoft { dark: bool },
+    WidgetsGlass { dark: bool },
     WidgetsLight,
     TerminalGrid,
     ShaderCrt,
@@ -186,6 +188,7 @@ enum AppScene {
     TabOverview,
     ChromelessSidebar,
     FrostedGlass,
+    GlassWindow { dark: bool, dialog: bool },
     CloseDialog,
     UpdateDialog,
     UpdateRestart,
@@ -654,6 +657,12 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
                 ThemeStyle::Soft,
             );
         }
+        AppScene::WidgetsGlass { dark } => {
+            return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(
+                dark,
+                ThemeStyle::Glass,
+            );
+        }
         AppScene::WidgetsLight => {
             return boxxy_core_widgets::widget_gallery_view::<BootstrapState>(
                 false,
@@ -787,6 +796,9 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
                     }
                 },
             );
+        }
+        AppScene::GlassWindow { dark, dialog } => {
+            return glass_scene::view(state, cx.env().scale, dark, dialog);
         }
         AppScene::ViewerSplit | AppScene::ViewerCompact => {
             let kit = ShowcaseTheme::BoxxyDark.build_kit(cx.system_dark());
@@ -1125,7 +1137,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
         .items_center()
         .justify_between()
         .gap(12.0)
-        .fill(tok.headerbar_bg)
+        .surface(&tok, Surface::Header)
         .child(
             row()
                 .items_center()
@@ -1173,7 +1185,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
         .px(12.0)
         .py(12.0)
         .gap(8.0)
-        .fill(tok.sidebar_bg)
+        .surface(&tok, Surface::Sidebar)
         .child(
             text("SIDEBAR SURFACE")
                 .font(type_scale::CAPTION_HEADING)
@@ -1318,9 +1330,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
         .justify_between()
         .gap(10.0)
         .radius(kit.radius.md)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .child(
             text("Popover / Dialog Surface (popover_bg == sidebar_bg)")
                 .shrink()
@@ -1415,6 +1425,12 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             ("widgets-soft-light", |s| {
                 s.scene = AppScene::WidgetsSoft { dark: false };
             }),
+            ("widgets-glass-dark", |s| {
+                s.scene = AppScene::WidgetsGlass { dark: true };
+            }),
+            ("widgets-glass-light", |s| {
+                s.scene = AppScene::WidgetsGlass { dark: false };
+            }),
             ("terminal-grid", |s| {
                 s.scene = AppScene::TerminalGrid;
             }),
@@ -1445,6 +1461,10 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             ("frosted-glass", |s| {
                 s.scene = AppScene::FrostedGlass;
             }),
+            ("glass-window-dark", |s| glass_scene::show(s, true, false)),
+            ("glass-window-light", |s| glass_scene::show(s, false, false)),
+            ("glass-dialog-dark", |s| glass_scene::show(s, true, true)),
+            ("glass-dialog-light", |s| glass_scene::show(s, false, true)),
             ("close-dialog", |s| {
                 s.scene = AppScene::CloseDialog;
             }),

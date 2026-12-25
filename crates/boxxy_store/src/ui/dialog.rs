@@ -17,7 +17,7 @@ use crate::ui::themes::themes_tab_view;
 use crate::ui::updates::{batch_button, footer_hint, update_question_view, updates_tab_view};
 use crate::ui::{StoreAction, StoreDialogState, StoreTab};
 use boxxy_core_widgets::{EditField, PillCtaButton, TactileButton, TactileTone, kit_root};
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{Anim, El, col, el, row, text};
 use rune_kit::Kit;
 
@@ -68,11 +68,9 @@ pub fn store_dialog_view_with_search<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::Dialog)
         .border_layout()
         .radius(12.0)
-        .box_shadow(tok.shadow_popover)
         .child(
             col()
                 .w_full()

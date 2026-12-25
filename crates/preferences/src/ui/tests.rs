@@ -1497,3 +1497,13 @@ fn the_style_of_controls_can_be_chosen_for_every_theme() {
     let st = host.inner.as_ref().unwrap();
     assert_eq!(st.settings.interface_style, InterfaceStyle::Soft);
 }
+
+#[test]
+fn every_interface_style_is_one_of_the_themes_crate() {
+    use boxxy_themes::ThemeStyle;
+    let of = |style: InterfaceStyle| style.style_name().and_then(ThemeStyle::from_name);
+    assert_eq!(of(InterfaceStyle::Theme), None);
+    assert_eq!(of(InterfaceStyle::Tactile), Some(ThemeStyle::Tactile));
+    assert_eq!(of(InterfaceStyle::Soft), Some(ThemeStyle::Soft));
+    assert_eq!(of(InterfaceStyle::Glass), Some(ThemeStyle::Glass));
+}

@@ -158,7 +158,7 @@ pub const ENV_SPECS: &[EnvVarSpec] = &[
         name: "BOXXY_STYLE",
         category: EnvCategory::Diagnostics,
         cli_flag: None,
-        value_hint: "tactile|soft",
+        value_hint: "tactile|soft|glass",
         summary: "Draw the app and every `--scene` in this style instead of the chosen one.",
         secret: false,
         propagate_raw_to_daemon: false,

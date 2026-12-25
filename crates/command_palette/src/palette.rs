@@ -4,7 +4,7 @@
 use crate::catalog::{CommandItem, CommandKind, builtin_commands};
 use crate::search::{IndexedEntry, ranked_visible_indices};
 use boxxy_keybindings::Chord;
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{
     El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
 };
@@ -571,9 +571,7 @@ pub fn command_palette_view<S: 'static>(
         .py(14.0)
         .gap(6.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .child(search_bar)
         .child(list_body);
 

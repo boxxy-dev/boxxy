@@ -13,7 +13,7 @@
 
 #![forbid(unsafe_code)]
 
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{Align, Anim, Color, El, ScrollSpec, Side, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -400,9 +400,7 @@ where
         .py(9.0)
         .gap(2.0)
         .radius(kit.radius.xl)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .role("menu")
         .label("Context Menu");
 

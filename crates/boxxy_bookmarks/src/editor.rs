@@ -11,7 +11,7 @@ use crate::manager::keep_extension;
 use crate::parser::BookmarkTemplate;
 use crate::{Bookmark, BookmarkEntry};
 use boxxy_core_widgets::{TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, ParsedPaletteStatic, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, ParsedPaletteStatic, Surface, boxxy_tokens, type_scale};
 use rune::{El, Family, TextEdit, TextStyle, Tx, col, edit_access_opt, el, row, text, text_input};
 use rune_kit::{CodeEditor, Kit};
 use uuid::Uuid;
@@ -421,9 +421,7 @@ pub fn bookmark_editor_view<S: 'static>(
         .key("bm-editor")
         .size(width, height)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .clip_rounded(12.0)
         .child(title_bar)
         .child(name_bar)
@@ -460,7 +458,7 @@ pub fn bookmark_editor_view<S: 'static>(
         .modal_tx(false, press(BookmarkEditorAction::Close))
         .absolute(0.0, 0.0)
         .size(window[0], window[1])
-        .dialog_motion()
+        .dialog_motion(&tok)
         .child(
             backdrop("bm-editor-backdrop")
                 .dialog_scrim(&tok)
@@ -585,9 +583,7 @@ fn discard_question<S: 'static>(
         .py(16.0)
         .gap(12.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .child(
             text("Discard Unsaved Changes?")
                 .font(type_scale::TITLE_2)

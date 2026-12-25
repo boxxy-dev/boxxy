@@ -1,4 +1,4 @@
-//! Finds drawing code that ignores the Tactile and Soft styles. It would look right in one style
+//! Finds drawing code that ignores the styles, or decides itself what one looks like. It would look right in one style
 //! and wrong in the other, without any error.
 
 use std::collections::BTreeMap;
@@ -54,7 +54,7 @@ const RULES: &[Rule] = &[
     Rule {
         pattern: "hard_shadow(",
         advice: "use a `tok.shadow_*` or `tok.lift(x, y)`",
-        allowed: &[("core_widgets/src/theme_preview.rs", 1)],
+        allowed: &[],
     },
     Rule {
         pattern: "press_offset(#",
@@ -90,6 +90,44 @@ const RULES: &[Rule] = &[
         pattern: "focused{tok.accent}else{tok.ink_border}",
         advice: "use `tok.field_border(focused)` with `tok.field(fill, below)`",
         allowed: &[],
+    },
+    Rule {
+        pattern: "tok.style",
+        advice: "ask for what differs, like `tok.bare_header_buttons()`, and decide it in \
+                 `themes/src/style_tokens.rs`",
+        allowed: &[],
+    },
+    Rule {
+        pattern: "==ThemeStyle::",
+        advice: "decide what a style looks like in `themes/src/style_tokens.rs`",
+        allowed: &[],
+    },
+    Rule {
+        pattern: ".fill(tok.popover_bg)",
+        advice: "use `.surface(&tok, Surface::Popup)` or another `Surface`",
+        allowed: &[],
+    },
+    Rule {
+        pattern: ".fill(tok.window_bg).border(tok.border_width",
+        advice: "use `.surface(&tok, Surface::DialogFrame)` for a dialog; in Glass it would appear \
+                 without its zoom",
+        allowed: &[("boxxy_store/src/ui/character_detail.rs", 1)],
+    },
+    Rule {
+        pattern: ".fill(tok.headerbar_bg)",
+        advice: "use `.surface(&tok, Surface::Header)`",
+        allowed: &[],
+    },
+    Rule {
+        pattern: ".fill(tok.sidebar_bg)",
+        advice: "use `.surface(&tok, Surface::Sidebar)`; the color alone is fine for parts of a card",
+        allowed: &[
+            ("viewer/src/view/diff/header.rs", 1),
+            ("viewer/src/view/gallery.rs", 1),
+            ("viewer/src/view/mermaid.rs", 1),
+            ("viewer/src/view/processes.rs", 1),
+            ("viewer/src/view/table.rs", 1),
+        ],
     },
 ];
 
@@ -176,7 +214,7 @@ fn ui_code_draws_with_the_style_tokens() {
     }
     assert!(
         problems.is_empty(),
-        "Look at the screen in both styles (`BOXXY_STYLE=soft`), then fix these or change \
+        "Look at the screen in every style (`BOXXY_STYLE=soft`, `glass`), then fix these or change \
          `allowed`:\n{}",
         problems.join("\n")
     );

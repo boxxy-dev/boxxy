@@ -5,9 +5,7 @@
 #![forbid(unsafe_code)]
 
 use boxxy_themes::app_theme::{AppThemeColors, ThemeStyle};
-use boxxy_themes::{
-    hard_shadow, parse_rune_color, soft_control_bg, soft_hairline, soft_panel, soft_shadow,
-};
+use boxxy_themes::{BoxxyTokens, parse_rune_color};
 use rune::{Color, El, col, el, row, spacer};
 
 /// Builder for a zero-image vector Boxxy window theme preview mockup.
@@ -73,44 +71,13 @@ impl<'a> ThemeMiniPreview<'a> {
         let secondary_fg = parse_rune_color(&colors.secondary_fg, Color::BLACK);
         let highlight = parse_rune_color(&colors.highlight, Color::srgb(0xf5b971));
         let highlight_fg = parse_rune_color(&colors.highlight_fg, Color::BLACK);
-        let shadow_col = parse_rune_color(&colors.shadow, Color::BLACK);
-        let soft = self.style == ThemeStyle::Soft;
-        let ink = if soft {
-            soft_hairline(window_bg, window_fg)
-        } else {
-            parse_rune_color(&colors.ink_border, Color::BLACK)
-        };
-        // Soft buttons have a fill of their own instead of an outline.
-        let (control_ink, control_bg) = if soft {
-            let is_dark = window_bg.luminance() < window_fg.luminance();
-            (
-                Color::TRANSPARENT,
-                soft_control_bg(
-                    [card_bg, window_bg, sidebar_bg, popover_bg],
-                    card_fg,
-                    is_dark,
-                ),
-            )
-        } else {
-            (ink, card_bg)
-        };
-        let (panel_ink, panel_bg) = if soft {
-            (
-                Color::TRANSPARENT,
-                soft_panel(card_bg, window_bg, [window_bg, card_bg]),
-            )
-        } else {
-            (ink, card_bg)
-        };
-        let chrome_line = if soft { 0.0 } else { 2.0 };
-        let outline = |width: f32| if soft { 1.0 } else { width };
-        let lift = |x: f32, y: f32| {
-            if soft {
-                soft_shadow(y * 0.5, y * 2.0, shadow_col.alpha(0.2))
-            } else {
-                hard_shadow(x, y, shadow_col)
-            }
-        };
+        let tok = BoxxyTokens::for_preview(self.style, colors);
+        let (ink, control_ink, control_bg) = (tok.ink_border, tok.control_border, tok.control_bg);
+        let (panel_ink, panel_bg) = (tok.panel_border, tok.panel(card_bg, window_bg));
+        let chrome_line = tok.chrome_border;
+        let bare_buttons = tok.bare_header_buttons();
+        let outline = |width: f32| tok.preview_outline(width);
+        let lift = |x: f32, y: f32| tok.preview_lift(x, y);
 
         let compact = self.height < 110.0;
         let hdr_h = if compact { 20.0 } else { 28.0 };
@@ -136,7 +103,7 @@ impl<'a> ThemeMiniPreview<'a> {
         // 1. Header bar: sidebar button, an active and an inactive tab, window buttons.
         let (tab_w, tab_h) = if compact { (40.0, 12.0) } else { (106.0, 18.0) };
         let window_button = || {
-            if soft {
+            if bare_buttons {
                 let icon = el().size(6.0, 6.0).radius(2.0).fill(header_fg.alpha(0.80));
                 return el().size(15.0, 15.0).center().child(icon);
             }
@@ -159,26 +126,23 @@ impl<'a> ThemeMiniPreview<'a> {
             .gap(5.0)
             .items_center();
         if !compact {
-            let (sidebar_button, lifted) = if soft {
-                (
-                    Color::TRANSPARENT,
-                    soft_shadow(0.0, 0.0, Color::TRANSPARENT),
-                )
+            let sidebar_button = if bare_buttons {
+                Color::TRANSPARENT
             } else {
-                (control_bg, lift(1.5, 1.5))
+                control_bg
             };
-            header = header.child(
-                labeled(
-                    Some(17.0),
-                    16.0,
-                    5.0,
-                    sidebar_button,
-                    header_fg.alpha(0.80),
-                    0.55,
-                )
-                .box_shadow(lifted)
-                .mr(4.0),
+            let mut button = labeled(
+                Some(17.0),
+                16.0,
+                5.0,
+                sidebar_button,
+                header_fg.alpha(0.80),
+                0.55,
             );
+            if !bare_buttons {
+                button = button.box_shadow(lift(1.5, 1.5));
+            }
+            header = header.child(button.mr(4.0));
         }
         header = header
             .child(tab(accent, accent_fg.alpha(0.85), 0.70))

@@ -504,9 +504,9 @@ fn style_is_optional_overridable_and_checked() {
     fs::write(pkg.join("custom.toml"), "style = \"soft\"\n").unwrap();
     assert_eq!(style(), ThemeStyle::Soft);
 
-    fs::write(pkg.join("custom.toml"), "style = \"glass\"\n").unwrap();
+    fs::write(pkg.join("custom.toml"), "style = \"paper\"\n").unwrap();
     assert_eq!(style(), ThemeStyle::Tactile);
     let report = validate_theme_package_dir(&pkg);
     assert_eq!(report.error, None);
-    assert!(report.warnings.iter().any(|w| w.contains("'glass'")));
+    assert!(report.warnings.iter().any(|w| w.contains("'paper'")));
 }

@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, Spring, Transition, Tx, col, row, text};
 use rune_kit::headless::{
     ComboboxEvent, ComboboxFilter, Select as HeadlessSelect, SelectOption, SelectOptionState,
@@ -404,9 +404,7 @@ impl BoxxySelect {
             .min_w(self.popup_min_w)
             .max_w(self.popup_max_w.max(self.popup_min_w))
             .radius(kit.radius.md)
-            .fill(tok.popover_bg)
-            .border(tok.border_width, tok.ink_border)
-            .box_shadow(tok.shadow_popover);
+            .surface(&tok, Surface::Popup);
 
         let option_leading = self.option_leading.take();
         let bar_tok = tok.clone();

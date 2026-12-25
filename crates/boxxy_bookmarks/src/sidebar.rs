@@ -9,7 +9,7 @@ use boxxy_core_widgets::{
     EditField, MenuLead, RenameLabels, TactileButton, TactileTone, item_menu, menu_item,
     rename_item, rename_row,
 };
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{
     Align, Color, Cursor, Drag, El, HasPopup, Key, Phase, ScrollSpec, Side, TextEdit, Tx, col, el,
     row, text,
@@ -765,9 +765,7 @@ pub fn bookmark_delete_view<S: 'static>(
         .py(16.0)
         .gap(12.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .child(
             text("Delete Bookmark?")
                 .font(type_scale::TITLE_2)

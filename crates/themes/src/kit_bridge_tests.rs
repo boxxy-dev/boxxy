@@ -5,6 +5,7 @@ use rune_kit::{Checkbox, Kit, Switch, TextInput, popover};
 
 use super::*;
 use crate::app_theme::{AppThemeColors, builtin_app_themes, invalidate_community_theme_cache};
+use crate::surface::Surface;
 
 fn c(code: &str) -> Color {
     hex(code).expect("valid hex")
@@ -554,5 +555,152 @@ fn soft_buttons_show_on_every_surface_of_themes_with_similar_grays() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn surfaces_are_solid_and_only_raised_ones_have_an_outline() {
+    for style in [ThemeStyle::Tactile, ThemeStyle::Soft] {
+        for theme in ["boxxy-dark", "boxxy-light"] {
+            let kit = build_boxxy_kit_styled(theme, false, None, Some(style), false);
+            let tok = boxxy_tokens(&kit);
+            for (surface, fill) in [
+                (Surface::Sidebar, tok.sidebar_bg),
+                (Surface::Header, tok.headerbar_bg),
+            ] {
+                let look = tok.surface_look(surface);
+                assert_eq!((look.fill, look.border, look.shadow), (fill, None, None));
+            }
+            for (surface, shadow) in [
+                (Surface::Popup, tok.shadow_popover),
+                (Surface::Dialog, tok.shadow_popover),
+                (Surface::Toast, tok.shadow_card),
+                (Surface::FloatingButton, tok.shadow_control),
+            ] {
+                let look = tok.surface_look(surface);
+                assert_eq!(look.fill, tok.popover_bg);
+                assert_eq!(
+                    look.border,
+                    Some((tok.border_width, tok.ink_border, tok.ink_border))
+                );
+                assert_eq!(look.shadow, Some(shadow));
+            }
+        }
+    }
+}
+
+/// `color` over `behind`, mixed as the renderer does.
+fn over(color: Color, behind: Color) -> Color {
+    use rune::theme::{srgb_decode, srgb_encode};
+    let mix = |c, b| srgb_decode(srgb_encode(b) + (srgb_encode(c) - srgb_encode(b)) * color.a);
+    Color {
+        r: mix(color.r, behind.r),
+        g: mix(color.g, behind.g),
+        b: mix(color.b, behind.b),
+        a: 1.0,
+    }
+}
+
+#[test]
+fn text_on_glass_is_readable_whatever_is_behind_it() {
+    let contrast = |a: Color, b: Color| {
+        let (a, b) = (a.luminance() + 0.05, b.luminance() + 0.05);
+        a.max(b) / a.min(b)
+    };
+    // Besides the built-in themes: text that is only just readable, and light cards in a dark one.
+    let variants = [
+        None,
+        Some(("#808080", "#111111")),
+        Some(("#f4f4f4", "#1a1a1a")),
+        Some(("#30343c", "#a0a4ac")),
+    ];
+    for theme in builtin_app_themes() {
+        for variant in variants {
+            let mut def = theme.clone();
+            def.style = ThemeStyle::Glass;
+            if let Some((bg, fg)) = variant {
+                for color in [&mut def.colors.card_bg, &mut def.colors.popover_bg] {
+                    *color = bg.to_string();
+                }
+                for color in [&mut def.colors.card_fg, &mut def.colors.popover_fg] {
+                    *color = fg.to_string();
+                }
+            }
+            let kit = build_boxxy_kit_for_definition(&def, None);
+            let tok = boxxy_tokens(&kit);
+            let kit = kit_over_desktop(kit.clone(), true);
+            let on_desktop = boxxy_tokens(&kit);
+            let fill = |surface| on_desktop.surface_look(surface).fill;
+            for (glass, solid, fg) in [
+                (fill(Surface::Popup), tok.popover_bg, tok.popover_fg),
+                (fill(Surface::Dialog), tok.popover_bg, tok.popover_fg),
+                (fill(Surface::Sidebar), tok.sidebar_bg, tok.sidebar_fg),
+                (fill(Surface::DialogSidebar), tok.sidebar_bg, tok.sidebar_fg),
+                (fill(Surface::DialogContent), tok.window_bg, tok.window_fg),
+                (fill(Surface::Header), tok.headerbar_bg, tok.headerbar_fg),
+                (tok.control_bg, tok.control_bg.alpha(1.0), tok.card_fg),
+            ] {
+                let wanted = contrast(fg, solid).min(4.5) - 0.01;
+                for behind in [Color::WHITE, Color::BLACK, c("#ff0000"), c("#00ff00")] {
+                    let shown = contrast(fg, over(glass, behind));
+                    assert!(
+                        shown >= wanted,
+                        "{variant:?} on {behind:?}: {shown} < {wanted}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn glass_blurs_or_is_solid() {
+    const FLOATING: [Surface; 5] = [
+        Surface::Popup,
+        Surface::Toast,
+        Surface::FloatingButton,
+        Surface::Dialog,
+        Surface::DialogFrame,
+    ];
+    const PARTS: [Surface; 3] = [
+        Surface::DialogSidebar,
+        Surface::DialogContent,
+        Surface::Header,
+    ];
+    for theme in ["boxxy-dark", "boxxy-light"] {
+        let kit = build_boxxy_kit_styled(theme, false, None, Some(ThemeStyle::Glass), false);
+        let tok = boxxy_tokens(&kit).into_owned();
+        for surface in FLOATING {
+            let look = tok.surface_look(surface);
+            assert!(look.fill.a < 1.0 && look.blur.is_some(), "{surface:?}");
+        }
+        for surface in PARTS {
+            let look = tok.surface_look(surface);
+            assert!(look.fill.a < 1.0 && look.blur.is_none(), "{surface:?}");
+        }
+        let backdrop = kit.metrics.popup_backdrop.unwrap();
+        assert!(backdrop.sigma > 0.0 && backdrop.fill.unwrap().a < 1.0);
+
+        let kit = kit_with_blur(kit, false);
+        let tok = boxxy_tokens(&kit);
+        for surface in FLOATING.into_iter().chain(PARTS) {
+            let look = tok.surface_look(surface);
+            assert_eq!((look.fill.a, look.blur), (1.0, None), "{surface:?}");
+        }
+        let backdrop = kit.metrics.popup_backdrop.unwrap();
+        assert_eq!((backdrop.sigma, backdrop.fill), (0.0, Some(tok.popover_bg)));
+        assert_eq!(kit.metrics.menu.unwrap().fill, Some(tok.popover_bg));
+    }
+}
+
+#[test]
+fn only_the_glass_sidebar_shows_the_desktop() {
+    for style in [ThemeStyle::Tactile, ThemeStyle::Soft, ThemeStyle::Glass] {
+        let kit = build_boxxy_kit_styled("boxxy-dark", false, None, Some(style), false);
+        let sidebar = |kit: &Kit| boxxy_tokens(kit).surface_look(Surface::Sidebar).fill.a;
+        assert_eq!(sidebar(&kit), 1.0);
+        let kit = kit_over_desktop(kit, true);
+        assert_eq!(sidebar(&kit) < 1.0, style == ThemeStyle::Glass);
+        assert_eq!(sidebar(&kit_over_desktop(kit, false)), 1.0);
     }
 }

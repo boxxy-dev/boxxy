@@ -144,6 +144,10 @@ pub struct BoxxyTokens {
     // Geometry & shadows of the theme's style (sizes below are the tactile ones)
     // -----------------------------------------------------------------------
     pub style: ThemeStyle,
+    /// Whether glass can blur what is behind it, or has to be solid. Set by [`kit_with_blur`].
+    pub can_blur: bool,
+    /// Whether the blurred desktop is behind the window. Set by [`kit_over_desktop`].
+    pub over_desktop: bool,
     /// Outline width (`2.0 pt` tactile, `1.0 pt` soft).
     pub border_width: f32,
     /// Outline width of small parts and dividers (`1.5 pt` tactile, `1.0 pt` soft).
@@ -354,6 +358,8 @@ impl BoxxyTokens {
             success_fg,
             success_text,
             style: def.style,
+            can_blur: true,
+            over_desktop: false,
             border_width: look.border_width,
             thin_border: look.thin_border,
             chrome_border: look.chrome_border,
@@ -386,10 +392,11 @@ impl BoxxyTokens {
     }
 
     /// What dims the window behind a dialog: Adwaita's `floating-sheet > dimming`, twice its
-    /// `shade_color`.
+    /// `shade_color`. Glass gets less, because it would blur the dimmed colors.
     #[must_use]
     pub fn dialog_dim(&self) -> Color {
-        Color::srgb_u8(0, 0, 6).alpha(if self.is_dark { 0.50 } else { 0.14 })
+        let dark = if self.blurs_dialogs() { 0.26 } else { 0.50 };
+        Color::srgb_u8(0, 0, 6).alpha(if self.is_dark { dark } else { 0.14 })
     }
 
     /// Returns Boxxy's GTK-parity vertical overlay [`ScrollBarStyle`] (`0.0` opacity at rest,
@@ -605,15 +612,50 @@ pub fn build_boxxy_kit_for_definition(
         border_width: tok.border_width,
         standard_inner_border: tok.border_width,
         border_color: Some(tok.ink_border),
-        fill: Some(tok.popover_bg),
         ..MenuMetrics::kit(&kit)
     });
-    kit.metrics.popup_backdrop = Some(PopupBackdrop {
-        sigma: 0.0,
-        fill_alpha: 1.0,
-        fill: Some(tok.popover_bg),
-    });
+    set_popup_fill(&mut kit, &tok);
 
+    kit.with_ext(tok)
+}
+
+/// What is behind the popups that `rune_kit` draws.
+fn set_popup_fill(kit: &mut Kit, tok: &BoxxyTokens) {
+    let fill = Some(tok.popup_fill());
+    if let Some(menu) = &mut kit.metrics.menu {
+        menu.fill = fill;
+    }
+    kit.metrics.popup_backdrop = Some(PopupBackdrop {
+        sigma: tok.popup_blur(),
+        fill_alpha: 1.0,
+        fill,
+    });
+}
+
+/// `kit` for a window that can or can't blur. Without blur, text behind a see-through popup would
+/// get in the way of its own, so popups are solid then.
+#[must_use]
+pub fn kit_with_blur(kit: Kit, can_blur: bool) -> Kit {
+    let mut tok = boxxy_tokens(&kit).into_owned();
+    if tok.can_blur == can_blur {
+        return kit;
+    }
+    tok.can_blur = can_blur;
+    let mut kit = kit;
+    set_popup_fill(&mut kit, &tok);
+    kit.with_ext(tok)
+}
+
+/// `kit` for a main window that lets the blurred desktop through, for styles that
+/// [want it](BoxxyTokens::wants_desktop).
+#[must_use]
+pub fn kit_over_desktop(kit: Kit, over_desktop: bool) -> Kit {
+    let mut tok = boxxy_tokens(&kit).into_owned();
+    let over_desktop = over_desktop && tok.wants_desktop();
+    if tok.over_desktop == over_desktop {
+        return kit;
+    }
+    tok.over_desktop = over_desktop;
     kit.with_ext(tok)
 }
 

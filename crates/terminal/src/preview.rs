@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use boxxy_assets::image::ThumbnailSpec;
-use boxxy_themes::{boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use boxxy_viewer::LinkSafetyPolicy;
 use boxxy_viewer::media::{MediaState, lookup};
 use rune::{El, col, el, row, text};
@@ -147,9 +147,7 @@ pub fn media_preview_card(
         .py(8.0)
         .gap(6.0)
         .radius(10.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
         .label("Media Preview");
 
     if let MediaState::Ready(image) = &picture {

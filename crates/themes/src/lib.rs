@@ -8,6 +8,7 @@ pub mod chrome;
 pub mod kit_bridge;
 pub mod palettes;
 mod style_tokens;
+mod surface;
 pub mod type_scale;
 
 // Backward-compatible module alias.
@@ -19,13 +20,13 @@ pub use chrome::BoxxyChrome;
 pub use kit_bridge::{
     BOXXY_BORDER_WIDTH, BOXXY_SCROLLBAR_END_INSET, BoxxyTokens, boxxy_tokens, build_boxxy_kit,
     build_boxxy_kit_for_definition, build_boxxy_kit_styled, clear_kit_cache, hard_shadow,
-    kit_with_text_scale, mix_srgb, parse_rune_color,
+    kit_over_desktop, kit_with_blur, kit_with_text_scale, mix_srgb, parse_rune_color,
 };
 pub use palettes::{
     Palette, PaletteVariantStatic, ParsedPalette, ParsedPaletteStatic, filter_palettes,
     list_palettes, load_palette,
 };
-pub use style_tokens::{soft_control_bg, soft_hairline, soft_panel, soft_shadow};
+pub use surface::{Surface, SurfaceLook};
 
 #[cfg(test)]
 mod tests;

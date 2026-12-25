@@ -3,7 +3,7 @@
 use boxxy_claw_protocol::characters::is_incognito_character;
 use boxxy_claw_ui::character_style::{Speaker, resolve_speaker, round_avatar};
 use boxxy_core_widgets::{AutocompletePopover, TactileButton, TactileTone, boxxy_spinner};
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use boxxy_viewer::structured_viewer_view;
 use rune::{El, KeyEvent, ScrollSpec, Side, Tx, auto_grow, col, el, row, text, text_input};
 use rune_kit::Kit;
@@ -138,10 +138,8 @@ pub fn btw_dialog_view<S: 'static>(
         .pb(14.0)
         .gap(12.0)
         .radius(12.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::Dialog)
         .border_layout()
-        .box_shadow(tok.shadow_popover)
         .child(cx.header(page))
         .child(body);
     Some(

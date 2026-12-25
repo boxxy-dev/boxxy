@@ -10,7 +10,7 @@ use crate::ui::dialog_widgets::{
 use crate::ui::selector::SingleModelSelectorState;
 use crate::ui::selector_view::{single_model_selector_inner, single_model_selector_view_with_lens};
 use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone, kit_root};
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Anim, Color, Cursor, El, ScrollSpec, col, el, row, text};
 use rune_kit::Kit;
 
@@ -667,10 +667,8 @@ where
         .max_h_full()
         .min_h(0.0)
         .radius(kit.radius.xl)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::Dialog)
         .border_layout()
-        .box_shadow(tok.shadow_popover)
         // Keeps clicks on inactive fields and between the controls from reaching the backdrop.
         .on_press(|_: &mut S| {})
         .focusable(false)
@@ -707,6 +705,6 @@ where
     Some(
         kit_root(overlay, layer)
             .key("model-selector-layer")
-            .dialog_motion(),
+            .dialog_motion(&tok),
     )
 }

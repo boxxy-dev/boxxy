@@ -257,7 +257,7 @@ where
 
     let official = pref_group_with_desc(
         "Boxxy Official Themes",
-        Some("Boxxy's own playful themes, with tactile or soft controls."),
+        Some("Boxxy's own playful themes, with tactile, soft or glass controls."),
         official_rows,
     );
 
@@ -266,6 +266,7 @@ where
         ("From Theme", InterfaceStyle::Theme),
         ("Tactile", InterfaceStyle::Tactile),
         ("Soft", InterfaceStyle::Soft),
+        ("Glass", InterfaceStyle::Glass),
     ];
     let on_style = on_action.clone();
     let style = pref_card(
@@ -275,7 +276,7 @@ where
                 "pref-interface-style",
                 "Style",
                 Some(
-                    "Tactile has ink outlines and hard shadows. Soft has thin outlines and gentle shadows.",
+                    "Tactile has ink outlines and hard shadows. Soft has thin outlines and gentle shadows. Glass lets what is behind shine through.",
                 ),
                 &styles.map(|(label, style)| (label, s.interface_style == style)),
                 kit,
@@ -283,7 +284,7 @@ where
                     on_style(st, PreferencesAction::SetInterfaceStyle(styles[idx].1));
                 },
             )
-            .keywords("borders shadows flat look appearance"),
+            .keywords("borders shadows flat look appearance blur transparent translucent"),
         ],
     );
 

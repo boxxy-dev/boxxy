@@ -3,7 +3,7 @@
 
 use crate::parser::BookmarkTemplate;
 use boxxy_core_widgets::{TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{El, ScrollSpec, TextEdit, col, el, row, text, text_input};
 use rune_kit::Kit;
 use std::collections::HashMap;
@@ -145,9 +145,7 @@ pub fn bookmark_prompt_view<S: 'static>(
         .py(12.0)
         .gap(10.0)
         .radius(10.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Dialog)
         .child(
             text(format!("Run Bookmark: {}", state.bookmark_name))
                 .font(type_scale::TITLE_2)

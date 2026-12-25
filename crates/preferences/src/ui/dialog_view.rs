@@ -10,7 +10,7 @@ use crate::ui::{
     pages_shortcuts, pages_system, pages_themes, pages_toolbox,
 };
 use boxxy_core_widgets::{PillCtaButton, TactileButton, TactileTone, kit_root};
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, build_boxxy_kit, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, build_boxxy_kit, type_scale};
 use rune::{
     Anim, Color, Curve, Easing, Edge, El, ScrollSpec, TextEdit, Transition, col, el, row, text,
     text_input,
@@ -250,7 +250,7 @@ where
         .w(236.0)
         .h_full()
         .min_h(0.0)
-        .fill(tok.sidebar_bg)
+        .surface(&tok, Surface::DialogSidebar)
         .child(sidebar_top)
         .child(
             col()
@@ -320,7 +320,7 @@ where
         .h(44.0)
         .px(10.0)
         .items_center()
-        .fill(tok.headerbar_bg)
+        .surface(&tok, Surface::Header)
         .child(left_slot)
         .child(
             el().grow(1.0)
@@ -377,7 +377,7 @@ where
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(tok.window_bg)
+        .surface(&tok, Surface::DialogContent)
         .child(content_header)
         .child(el().w_full().h(tok.chrome_border).fill(tok.ink_border))
         .child(subpage_slider(
@@ -405,10 +405,8 @@ where
         .h_full()
         .min_h(0.0)
         .radius(12.0)
-        .fill(tok.window_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::DialogFrame)
         .border_layout()
-        .box_shadow(tok.shadow_popover)
         .child(split_inner)
         .children(state.toast.as_ref().map(|t| t.view("pref-toast", &tok)));
 
@@ -479,7 +477,7 @@ where
             .key("pref-dialog-layer")
             // Keeps the mouse away from the window behind. The host closes the dialog on Escape.
             .modal_trap()
-            .dialog_motion(),
+            .dialog_motion(&tok),
     )
 }
 

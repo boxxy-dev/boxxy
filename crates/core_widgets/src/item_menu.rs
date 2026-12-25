@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{Anim, Color, El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::Kit;
 
@@ -60,9 +60,7 @@ pub fn item_menu(key: &str, label: &str, kit: &Kit) -> El {
         .py(6.0)
         .gap(2.0)
         .radius(kit.radius.md)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
-        .box_shadow(tok.shadow_popover)
+        .surface(&tok, Surface::Popup)
 }
 
 #[must_use]

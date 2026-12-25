@@ -7,7 +7,7 @@ use boxxy_claw_ui::{SidebarAction, past_session_menu_view};
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
 use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
-use boxxy_themes::{ThemeStyle, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Color, Edge, El, Spring, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
 
@@ -85,8 +85,9 @@ where
     W: Fn(&mut S, WindowAction, &mut Tx) + Clone + 'static,
 {
     let tok = boxxy_tokens(kit);
-    // The header bar of the soft style continues the terminal, or the Claw drawer over it.
-    let below_header = (tok.style == ThemeStyle::Soft)
+    // The header bar of some styles continues the terminal, or the Claw drawer over it.
+    let below_header = tok
+        .header_continues_terminal()
         .then(|| win.active_tab()?.terminal.active_pane())
         .flatten();
     let drawer_shown = below_header.is_some_and(PaneState::is_claw_drawer_visible);
@@ -309,7 +310,19 @@ where
         body_row = body_row.child(tab_flight(stage, &active_tab.meta.id, TabPlace::Window));
     }
 
-    let mut content_col = col().key("window-content").w(content_w).h_full().min_h(0.0);
+    // Nothing may be behind a sidebar that shows the desktop, so the content has the background.
+    let background = win.glass_tint.unwrap_or(tok.window_bg);
+    let (root_bg, content_bg) = if tok.over_desktop {
+        (Color::TRANSPARENT, background)
+    } else {
+        (background, Color::TRANSPARENT)
+    };
+    let mut content_col = col()
+        .key("window-content")
+        .w(content_w)
+        .h_full()
+        .min_h(0.0)
+        .fill(content_bg);
 
     // Like the tab below it, the header bar is in the card while the overview is open.
     if show_header
@@ -333,7 +346,7 @@ where
             .w(docked_w)
             .h_full()
             .min_h(0.0)
-            .fill(tok.sidebar_bg)
+            .surface(&tok, Surface::Sidebar)
             .label("Sidebar")
             .child(sidebar_body(
                 win,
@@ -365,7 +378,7 @@ where
         .key(format!("app-window-{}", win.window_id))
         .size(w, h)
         .clip_rounded(0.0)
-        .fill(win.glass_tint.unwrap_or(tok.window_bg))
+        .fill(root_bg)
         .child(layout);
     root = tab_drop_target(root, win, on_action.clone());
 

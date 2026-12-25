@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use boxxy_themes::{BoxxyTokens, ThemeStyle, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
 use rune::{Anim, Color, Curve, Easing, El, Spring, col, el, row, text};
 use rune_kit::Kit;
 
@@ -56,16 +56,9 @@ pub enum TactileSize {
 impl TactileTone {
     fn colors(self, tok: &BoxxyTokens, selected: bool) -> (Color, Color, Color, Color) {
         if selected && self != Self::Flat {
-            return if tok.style == ThemeStyle::Soft {
-                toned(tok, tok.accent, tok.accent_fg)
-            } else {
-                (tok.accent, tok.accent_fg, tok.accent, tok.accent)
-            };
+            return solid(tok, tok.accent, tok.accent_fg);
         }
         match self {
-            Self::Destructive if tok.style == ThemeStyle::Soft => {
-                toned(tok, tok.destructive_bg, tok.destructive_fg)
-            }
             Self::Default => toned(tok, tok.control_bg, tok.card_fg),
             Self::Suggested => toned(tok, tok.accent, tok.accent_fg),
             Self::Secondary => (
@@ -80,12 +73,7 @@ impl TactileTone {
                 tok.hover_on(tok.highlight, tok.highlight_fg),
                 tok.highlight,
             ),
-            Self::Destructive => (
-                tok.destructive_bg,
-                tok.destructive_fg,
-                tok.destructive_bg,
-                tok.destructive_bg,
-            ),
+            Self::Destructive => solid(tok, tok.destructive_bg, tok.destructive_fg),
             Self::Flat => (
                 Color::TRANSPARENT,
                 tok.card_fg,
@@ -99,6 +87,12 @@ impl TactileTone {
 /// Fill, text, hover and press colors of a control filled with `fill`.
 fn toned(tok: &BoxxyTokens, fill: Color, fg: Color) -> (Color, Color, Color, Color) {
     (fill, fg, tok.hover_on(fill, fg), tok.press_on(fill, fg))
+}
+
+/// Like [`toned`], for a fill that is a strong color already.
+fn solid(tok: &BoxxyTokens, fill: Color, fg: Color) -> (Color, Color, Color, Color) {
+    let (hover, press) = tok.solid_hover_press(fill, fg);
+    (fill, fg, hover, press)
 }
 
 /// Tactile neo-brutalist button with `2pt` `ink_border`, `(2,3)` hard offset shadow,
@@ -240,7 +234,7 @@ impl TactileButton {
     pub fn build(self, kit: &Kit) -> El {
         let tok = boxxy_tokens(kit);
         let bare_fg = self.header_fg.filter(|_| {
-            tok.style == ThemeStyle::Soft && self.tone == TactileTone::Default && !self.selected
+            tok.bare_header_buttons() && self.tone == TactileTone::Default && !self.selected
         });
         let (fill, fg, hover_fill, press_fill) = match bare_fg {
             Some(fg) => (
@@ -306,7 +300,7 @@ impl TactileButton {
         };
 
         if !is_flat {
-            btn = btn.border(tok.border_width, tok.control_border);
+            btn = btn.edge(tok.border_width, tok.control_edge());
             if !self.shadowless {
                 btn = btn.box_shadow(tok.shadow_control);
             }
@@ -397,7 +391,7 @@ impl PillCtaButton {
             .py(6.0)
             .radius(kit.radius.lg)
             .fill(fill)
-            .border(tok.border_width, tok.control_border)
+            .edge(tok.border_width, tok.control_edge())
             .box_shadow(tok.shadow_card)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .press_motion(Anim::INSTANT, Anim::INSTANT)

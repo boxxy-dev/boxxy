@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use boxxy_assets::image::{ThumbnailSpec, generate_thumbnail};
 use boxxy_core_widgets::{TactileButton, TactileTone};
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use boxxy_viewer::cache::CachedThumbnail;
 use chrono::{DateTime, Utc};
 use rune::{Color, El, Pixels, ScrollSpec, col, el, row, text};
@@ -63,11 +63,9 @@ pub(crate) fn dialog_frame<S: 'static>(
         .w(width.min(window.0 - 2.0 * WINDOW_MARGIN))
         .max_h(max_dialog_height(window.1))
         .min_h(0.0)
-        .fill(tok.popover_bg)
-        .border(tok.border_width, tok.ink_border)
+        .surface(&tok, Surface::Dialog)
         .border_layout()
         .radius(CARD_RADIUS)
-        .box_shadow(tok.shadow_popover)
         // Keeps clicks between the controls from reaching the backdrop.
         .on_press(|_: &mut S| {})
         .focusable(false)

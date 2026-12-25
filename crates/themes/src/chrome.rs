@@ -1,9 +1,10 @@
 //! Shared surface chrome: Boxxy's squared scroll bar and the motion and dimming of dialogs.
 
-use rune::{Curve, Easing, El, Spring, Transition, el};
+use rune::{Color, Curve, Easing, El, Spring, Transition, el};
 use rune_kit::ScrollBar;
 
 use crate::kit_bridge::BoxxyTokens;
+use crate::surface::Surface;
 
 /// `AdwFloatingSheet`: sheets open from this scale on a spring of this stiffness and damping.
 const DIALOG_SCALE: f32 = 0.8;
@@ -17,6 +18,13 @@ const DIALOG_EXIT_SECS: f32 = 0.13;
 const SCRIM_BLEED: f32 = 1000.0;
 
 pub trait BoxxyChrome {
+    /// Fills and outlines this element as `surface`, with its shadow.
+    fn surface(self, tok: &BoxxyTokens, surface: Surface) -> El;
+
+    /// An outline from the color at the top to the one at the bottom, such as
+    /// [`BoxxyTokens::control_edge`].
+    fn edge(self, width: f32, colors: (Color, Color)) -> El;
+
     /// Boxxy's vertical overlay scroll bar over this scroll viewport.
     #[track_caller]
     fn boxxy_scroll_bar(self, tok: &BoxxyTokens) -> El;
@@ -26,13 +34,39 @@ pub trait BoxxyChrome {
 
     /// Zooms and fades this layer in and out as a dialog. It has to be the outermost element that
     /// goes away when the dialog closes: elements inside a leaving parent don't play their exit.
-    fn dialog_motion(self) -> El;
+    fn dialog_motion(self, tok: &BoxxyTokens) -> El;
 
     /// [`Self::dialog_scrim`] and [`Self::dialog_motion`], for a layer that holds one dialog.
     fn dialog_layer(self, tok: &BoxxyTokens) -> El;
 }
 
 impl BoxxyChrome for El {
+    fn surface(self, tok: &BoxxyTokens, which: Surface) -> El {
+        let look = tok.surface_look(which);
+        let mut surface = self.fill(look.fill);
+        if let Some((width, top, bottom)) = look.border {
+            surface = surface.edge(width, (top, bottom));
+        }
+        if let Some(blur) = look.blur {
+            surface = surface.backdrop_blur(blur);
+        }
+        if let Some(shadow) = look.shadow {
+            surface = surface.box_shadow(shadow);
+        }
+        if tok.blurs_dialogs() && which.is_dialog() {
+            surface = zoom(surface, dialog_zoom());
+        }
+        surface
+    }
+
+    fn edge(self, width: f32, (top, bottom): (Color, Color)) -> El {
+        if top == bottom {
+            self.border(width, top)
+        } else {
+            self.border_gradient(width, top, bottom)
+        }
+    }
+
     #[track_caller]
     fn boxxy_scroll_bar(self, tok: &BoxxyTokens) -> El {
         let (rest, ink) = (tok.ink_border.alpha(0.55), tok.ink_border);
@@ -52,24 +86,43 @@ impl BoxxyChrome for El {
 
     fn dialog_scrim(self, tok: &BoxxyTokens) -> El {
         let bleed = Some(-SCRIM_BLEED);
-        self.child(
-            el().key("dialog-scrim")
-                .pin(bleed, bleed, bleed, bleed)
-                .fill(tok.dialog_dim()),
+        let scrim = el()
+            .key("dialog-scrim")
+            .pin(bleed, bleed, bleed, bleed)
+            .fill(tok.dialog_dim());
+        self.child(if tok.blurs_dialogs() {
+            scrim.transition(Transition::opacity())
+        } else {
+            scrim
+        })
+    }
+
+    fn dialog_motion(self, tok: &BoxxyTokens) -> El {
+        let leaving = dialog_zoom();
+        zoom(
+            self,
+            if tok.blurs_dialogs() {
+                Transition::asymmetric(Transition::identity(), leaving)
+            } else {
+                leaving
+            },
         )
     }
 
-    fn dialog_motion(self) -> El {
-        self.transition(Transition::scale(DIALOG_SCALE).allow_small_scale())
-            .transition_motion(
-                Spring::from_omega_zeta(DIALOG_STIFFNESS.sqrt(), DIALOG_DAMPING),
-                Curve::tween(DIALOG_EXIT_SECS, Easing::EASE_IN),
-            )
-    }
-
     fn dialog_layer(self, tok: &BoxxyTokens) -> El {
-        self.dialog_scrim(tok).dialog_motion()
+        self.dialog_scrim(tok).dialog_motion(tok)
     }
+}
+
+fn dialog_zoom() -> Transition {
+    Transition::scale(DIALOG_SCALE).allow_small_scale()
+}
+
+fn zoom(e: El, transition: Transition) -> El {
+    e.transition(transition).transition_motion(
+        Spring::from_omega_zeta(DIALOG_STIFFNESS.sqrt(), DIALOG_DAMPING),
+        Curve::tween(DIALOG_EXIT_SECS, Easing::EASE_IN),
+    )
 }
 
 fn has_key(e: &El, key: &str) -> bool {

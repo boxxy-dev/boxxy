@@ -9,6 +9,8 @@ pub enum ThemeStyle {
     Tactile,
     /// Hairline outlines, blurred shadows and quiet hovers.
     Soft,
+    /// See-through controls and popups with a lit edge, on Soft's quiet colors.
+    Glass,
 }
 
 impl ThemeStyle {
@@ -18,6 +20,7 @@ impl ThemeStyle {
         match name.trim() {
             "tactile" => Some(Self::Tactile),
             "soft" => Some(Self::Soft),
+            "glass" => Some(Self::Glass),
             _ => None,
         }
     }
