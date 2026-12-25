@@ -3,6 +3,7 @@ pub mod agent_config;
 pub mod context;
 pub mod dispatcher;
 pub mod fsm;
+pub mod project;
 pub mod session;
 pub mod summarization;
 pub mod tools;

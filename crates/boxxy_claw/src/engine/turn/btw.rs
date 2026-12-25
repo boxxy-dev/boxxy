@@ -304,12 +304,25 @@ async fn run_btw_query(params: BtwQueryParams) {
         } else {
             session_ctx
         };
-        let config = crate::engine::agent_config::AgentConfig::from_env_for_character(
+        let mut config = crate::engine::agent_config::AgentConfig::from_env_for_character(
             &settings,
             Some(&character_id),
             web_search_enabled,
             effective_preamble,
         );
+        // The conversation's own rules, even if a file changed since: reading them again would
+        // rebuild the agent and lose the warm prefix for a side question.
+        config.project_instructions = match &cached_claw_agent {
+            Some(agent) if !is_guest_speaker => agent.config.project_instructions.clone(),
+            _ => {
+                crate::engine::project::load_project_instructions(
+                    &effective_cwd,
+                    config.model.as_ref(),
+                    &config.openai_compatible_endpoints,
+                )
+                .await
+            }
+        };
         let claw_agent_res = match cached_claw_agent {
             Some(agent)
                 if !is_guest_speaker && agent.matches_session(&config, &pane_id, &session_id) =>

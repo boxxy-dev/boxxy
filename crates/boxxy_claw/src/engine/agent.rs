@@ -1068,6 +1068,11 @@ pub async fn create_claw_agent(
         }
     }
 
+    // Last, so panes in different projects still share the cached prefix before it.
+    if let Some(project) = &config.project_instructions {
+        crate::engine::turn::append_preamble_section(&mut final_preamble, &project.render());
+    }
+
     let (model, provider_name, model_name, reasoning) = build_provider_model(provider, &creds);
 
     let mut builder = model

@@ -35,6 +35,8 @@ mod pane_conversation;
 mod pane_reducer;
 #[path = "workflows/persistence_and_resume.rs"]
 mod persistence_and_resume;
+#[path = "workflows/project_instructions.rs"]
+mod project_instructions;
 #[path = "workflows/pty_and_cli.rs"]
 mod pty_and_cli;
 #[path = "workflows/queue_btw_and_abort.rs"]

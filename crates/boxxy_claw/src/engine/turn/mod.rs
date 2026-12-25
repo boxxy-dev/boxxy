@@ -637,6 +637,14 @@ pub fn spawn_turn(
             effective_preamble,
         );
         config.companion_mode = is_companion;
+        if !is_companion {
+            config.project_instructions = crate::engine::project::load_project_instructions(
+                &cwd_clone,
+                config.model.as_ref(),
+                &config.openai_compatible_endpoints,
+            )
+            .await;
+        }
         let agent = match persistent_agent {
             Some(agent) if agent.matches_session(&config, &pane_id, &session_id_clone) => agent,
             _ => match crate::engine::agent::create_claw_agent(

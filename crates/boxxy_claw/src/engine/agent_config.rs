@@ -17,6 +17,8 @@ pub struct AgentConfig {
     /// True when running inside a headless desktop companion surface (`HolderKind::Companion`),
     /// omitting interactive terminal/approval-popover tools until handed off to a terminal pane.
     pub companion_mode: bool,
+    /// The `AGENTS.md` files of the project the pane is in.
+    pub project_instructions: Option<crate::engine::project::ProjectInstructions>,
 }
 
 /// Returns `(display_name, slug, provider_name)` for every character in `catalog` (excluding
@@ -119,6 +121,7 @@ impl AgentConfig {
             preamble,
             user_name,
             companion_mode: false,
+            project_instructions: None,
         }
     }
 
