@@ -134,6 +134,8 @@ pub struct SessionState {
     /// Tracks the latest known FNV-1a content hash of files read or written in this session
     /// so `file_write` can refuse to clobber manual user edits made externally on disk.
     pub read_file_hashes: std::collections::HashMap<String, u64>,
+    /// The project's instruction files as last sent to the UI.
+    pub project_rules: boxxy_claw_protocol::ProjectRules,
     /// Pre-edit file snapshots `(path, previous_content)` captured during the current turn.
     pub current_turn_snapshots: Vec<(String, Option<String>)>,
     /// Pre-edit file snapshots from the most recently completed turn that modified files,
@@ -284,6 +286,7 @@ impl SessionState {
     pub fn reset_ephemeral_session_context(&mut self) {
         self.last_snapshot_hash = None;
         self.read_file_hashes.clear();
+        self.project_rules = boxxy_claw_protocol::ProjectRules::default();
         self.current_turn_snapshots.clear();
         self.last_turn_snapshots.clear();
         self.current_turn_trace.clear();
@@ -456,6 +459,7 @@ impl ClawSession {
                 roundtable: roundtable::RoundtableState::default(),
                 next_roundtable_turn: None,
                 read_file_hashes: std::collections::HashMap::new(),
+                project_rules: boxxy_claw_protocol::ProjectRules::default(),
                 current_turn_snapshots: Vec::new(),
                 last_turn_snapshots: Vec::new(),
                 current_turn_trace: Vec::new(),

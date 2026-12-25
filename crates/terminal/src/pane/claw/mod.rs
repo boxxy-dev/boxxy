@@ -29,7 +29,7 @@ pub use session::{ClawPrompt, ClawSession};
 
 use std::rc::Rc;
 
-use boxxy_claw_protocol::{ClawMessage, ScheduledTask, SessionUsage, SpawnLocation};
+use boxxy_claw_protocol::{ClawMessage, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation};
 use boxxy_claw_ui::ConversationTimelineState;
 use boxxy_claw_ui::character_style::Speaker;
 use boxxy_claw_widget::{BtwState, ComposerDraft, OverlayState, Proposal, TerminalOverlayState};
@@ -146,6 +146,7 @@ pub struct ClawPaneState {
     pub timeline: Rc<ConversationTimelineState>,
     pub usage: SessionUsage,
     pub tasks: Vec<ScheduledTask>,
+    pub project_rules: ProjectRules,
     /// Set after a cancel, until the engine confirms: late events must not revive the turn.
     ignoring_aborted_turn: bool,
     sent: Vec<SentDraft>,
@@ -168,6 +169,7 @@ impl ClawPaneState {
             timeline: Rc::new(ConversationTimelineState::new(user)),
             usage: SessionUsage::default(),
             tasks: Vec::new(),
+            project_rules: ProjectRules::default(),
             ignoring_aborted_turn: false,
             sent: Vec::new(),
             intent: None,

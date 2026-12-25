@@ -315,12 +315,16 @@ async fn run_btw_query(params: BtwQueryParams) {
         config.project_instructions = match &cached_claw_agent {
             Some(agent) if !is_guest_speaker => agent.config.project_instructions.clone(),
             _ => {
-                crate::engine::project::load_project_instructions(
+                let loaded = crate::engine::project::load_project_instructions(
                     &effective_cwd,
                     config.model.as_ref(),
-                    &config.openai_compatible_endpoints,
+                    &settings,
                 )
-                .await
+                .await;
+                if !is_guest_speaker {
+                    crate::engine::project::announce_rules(&state, &tx_ui, loaded.as_ref()).await;
+                }
+                loaded
             }
         };
         let claw_agent_res = match cached_claw_agent {

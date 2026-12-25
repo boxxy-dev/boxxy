@@ -21,6 +21,11 @@
 9. **No UI in `boxxy-agent`:** The agent, and every crate it depends on, must never depend on Rune or a crate with UI, not even behind a Cargo feature. Shared data and logic go into crates without UI. See `crates/boxxy_agent/AGENTS.md`.
 10. **Three Styles, Tactile, Soft and Glass:** Every screen must look right in all of them. Take outlines, shadows, hovers and fills from `BoxxyTokens`, never from fixed numbers: `control_border` for buttons, `panel_border` with `panel(fill, below)` for lists and cards, `field_border(focused)` with `field(fill, below)` for text fields, and `.surface(&tok, Surface::Popup)` (or `Dialog`, `Sidebar`, …) for whole surfaces. Never check `tok.style` in a widget. `below` is the background the part is really on; a wrong one makes it invisible in Soft, and no test notices. So look at new UI in every style, dark and light: `BOXXY_STYLE=soft BOXXY_THEME=boxxy-light boxxy-terminal --ephemeral --scene <name> --snap out.png`. `crates/scenario_runner/tests/style_rules.rs` fails on fixed borders and shadows, style checks and directly filled surfaces. See "Styles" in `crates/themes/BOXXY_THEME_API.md`.
 
+## Checks
+- **While working:** `cargo test -p <package> --locked [name]`. Packages use the names in brackets under "Workspace Crates", not the folder names (`crates/app` is `boxxy-app`).
+- **Engine workflows with a mock model:** `cargo test -p scenario-runner --locked --test workflows [name]`. A new file in `tests/workflows/` must also be added to `tests/workflows.rs`.
+- **Before you finish:** `cargo fmt --check`, `cargo check --workspace --all-targets --locked`, `cargo clippy -p <package> --all-targets --locked` without new warnings for each crate you touched, then `cargo test --workspace --locked`. No CI runs these for you.
+
 ## Git & Commit Messages
 - **NEVER COMMIT (CRITICAL):** The AI must NEVER EVER commit changes, push to any branch, or rewrite history. The user does all commits and other Git operations by hand.
 - **Commit Message Style (When Requested):** Commit titles and bodies are shown to end users in Boxxy's **What's New** dialog and fed into **Read What's New** LLM summaries, so always draft commit messages using:

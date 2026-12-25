@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use boxxy_claw_protocol::{
-    AgentStatus, ClawMessage, ImageAttachmentMeta, SlashCommand, SlashSubmitEffect,
+    AgentStatus, ClawMessage, ImageAttachmentMeta, ProjectRules, SlashCommand, SlashSubmitEffect,
     classify_submit_effect,
 };
 use boxxy_claw_widget::{ComposerDraft, ComposerOp, ComposerSubmission};
@@ -403,7 +403,10 @@ impl PaneState {
         for out in pending {
             let _ = outbox.try_send(out);
         }
-        self.claw_mut().session = ClawSession::Active(SessionLink {
+        let claw = self.claw_mut();
+        // The session sends its own.
+        claw.project_rules = ProjectRules::default();
+        claw.session = ClawSession::Active(SessionLink {
             id,
             attempt,
             outbox,

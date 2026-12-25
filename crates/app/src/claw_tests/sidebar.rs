@@ -225,6 +225,27 @@ fn a_past_conversation_continues_in_the_pane() {
 }
 
 #[test]
+fn project_rules_open_and_leave_with_their_setting() {
+    let _serial = serial();
+    let mut h = past_harness("claw-sidebar-rules");
+    h.press("past-open-s1");
+    let _sent = h.ready();
+    assert!(!h.has("sb-rules-panel"));
+    let rules = demo_sidebar_state(Utc::now()).project_rules;
+    let path = rules.files[0].path.clone();
+    h.event(ClawEngineEvent::ProjectRulesChanged(rules));
+    h.press("sb-rule-0");
+    let opened = h.rt.take_path_requests();
+    assert!(format!("{opened:?}").contains(&path), "{opened:?}");
+
+    let _ = Settings::update(|s| s.use_project_instructions = false);
+    h.wait(0.2);
+    let hidden = !h.has("sb-rules-panel");
+    let _ = Settings::update(|s| s.use_project_instructions = true);
+    assert!(hidden);
+}
+
+#[test]
 fn the_sidebar_agrees_with_the_drawer_and_controls_reminders() {
     let _serial = serial();
     let mut h = past_harness("claw-sidebar-tasks");

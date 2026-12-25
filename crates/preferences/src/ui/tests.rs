@@ -1299,6 +1299,10 @@ fn toolbox_page_adds_trusted_folders_and_asks_before_commands_by_default() {
     assert!(state(&rt).settings.ask_before_shell);
     click(&mut rt, "pref-ask-before-shell", 8.0);
     assert!(!state(&rt).settings.ask_before_shell);
+
+    assert!(state(&rt).settings.use_project_instructions);
+    click(&mut rt, "pref-project-instructions", 9.0);
+    assert!(!state(&rt).settings.use_project_instructions);
 }
 
 #[test]

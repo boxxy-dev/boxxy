@@ -150,6 +150,8 @@ pub struct Settings {
     pub enable_web_search: bool,
     pub use_native_search: bool,
     pub enable_os_context: bool,
+    /// Give characters the `AGENTS.md` files of the project they work in.
+    pub use_project_instructions: bool,
     pub enable_progress_bar: bool,
     pub enable_timer_sounds: bool,
     pub enable_task_sounds: bool,
@@ -245,6 +247,7 @@ impl Default for Settings {
             enable_web_search: true,
             use_native_search: true,
             enable_os_context: true,
+            use_project_instructions: true,
             enable_progress_bar: true,
             enable_timer_sounds: true,
             enable_task_sounds: true,

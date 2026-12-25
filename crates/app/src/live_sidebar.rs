@@ -190,6 +190,15 @@ impl LiveSession {
                 state.tasks = tasks.to_vec();
                 changed = true;
             }
+            let rules = claw
+                .map(|c| &c.project_rules)
+                .filter(|_| sources.settings.use_project_instructions);
+            if rules.map_or(!state.project_rules.files.is_empty(), |r| {
+                state.project_rules != *r
+            }) {
+                state.project_rules = rules.cloned().unwrap_or_default();
+                changed = true;
+            }
             let spent = spent(&usage, sources.settings.currency);
             if state.usage != usage || state.spent != spent {
                 state.usage = usage;
@@ -277,6 +286,11 @@ impl LiveSession {
                     chrono::Utc::now(),
                 );
                 self.handle_past_session(action, tx);
+            }
+            SidebarAction::OpenProjectRule(path) => {
+                if let Err(e) = tx.open_path(&path) {
+                    self.notify(format!("Could not open {path}"), Some(e.to_string()));
+                }
             }
             // The window opens these.
             SidebarAction::OpenModelSelection

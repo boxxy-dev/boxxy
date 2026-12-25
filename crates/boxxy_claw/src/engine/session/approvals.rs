@@ -186,6 +186,7 @@ mod pending_drain_tests {
             roundtable: crate::engine::session::roundtable::RoundtableState::default(),
             next_roundtable_turn: None,
             read_file_hashes: HashMap::new(),
+            project_rules: boxxy_claw_protocol::ProjectRules::default(),
             current_turn_snapshots: Vec::new(),
             last_turn_snapshots: Vec::new(),
             current_turn_trace: Vec::new(),

@@ -501,3 +501,89 @@ fn user_message_replaces_the_queued_prompt_it_came_from() {
     assert_eq!(timeline.queued_prompts[0].text, "two");
     assert_eq!(timeline.full_rows.len(), 1);
 }
+
+fn show_sidebar(state: ClawSidebarState, width: f32) -> Runtime<(ClawSidebarState, Vec<String>)> {
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(
+        (state, Vec::new()),
+        |s: &(ClawSidebarState, Vec<String>), cx| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
+            claw_sidebar_view(
+                &s.0,
+                Utc::now(),
+                &kit,
+                |st: &mut (ClawSidebarState, Vec<String>), act, _| {
+                    if let SidebarAction::OpenProjectRule(path) = act {
+                        st.1.push(path);
+                    }
+                },
+            )
+        },
+        (width, 760.0),
+        env,
+    );
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn project_rules_show_only_when_there_are_some_and_open_on_click() {
+    let file = |path: String, truncated| boxxy_claw_protocol::ProjectRuleFile {
+        path,
+        size_bytes: 2_000,
+        truncated,
+    };
+    let with = |files| {
+        let mut state = demo_sidebar_state(Utc::now());
+        state.project_rules = boxxy_claw_protocol::ProjectRules {
+            root: "/work/app".into(),
+            files,
+        };
+        state
+    };
+
+    let rt = show_sidebar(with(Vec::new()), 290.0);
+    assert!(rt.find("sb-rules-panel").is_none());
+
+    let one = with(vec![file("/work/app/AGENTS.md".into(), true)]);
+    let mut rt = show_sidebar(one.clone(), 290.0);
+    let shows = |text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(text))
+    };
+    assert!(shows("AGENTS.md") && shows("2 KB, shortened"));
+    let (x, y) = rt.find("sb-rule-0").expect("file");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.1, ["/work/app/AGENTS.md"]);
+
+    let mut private = one;
+    private.agent.as_mut().expect("agent").incognito = true;
+    assert!(
+        show_sidebar(private, 290.0)
+            .find("sb-rules-panel")
+            .is_none()
+    );
+
+    // Many files scroll instead of pushing the rest of the sidebar away.
+    let many = (1..=20)
+        .map(|n| {
+            let folders = "a-rather-long-folder-name/".repeat(n);
+            file(format!("/work/app/{folders}AGENTS.md"), n % 2 == 0)
+        })
+        .collect();
+    let rt = show_sidebar(with(many), 200.0);
+    let rect = |key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("{key}")).rect
+    };
+    let (list, mcp) = (rect("sb-rules-scroll"), rect("sb-mcp-panel"));
+    assert!(list[3] <= 96.5, "{list:?}");
+    assert!(mcp[1] + mcp[3] <= 760.5, "{mcp:?}");
+}

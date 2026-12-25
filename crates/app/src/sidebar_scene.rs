@@ -110,6 +110,7 @@ pub(crate) fn show_sidebar(s: &mut BootstrapState, scene: SidebarScene) {
             pane.aux_mut().claw_overlay.incognito = scene == SidebarScene::Incognito;
             let demo = demo_sidebar_state(Utc::now());
             pane.claw_mut().tasks = demo.tasks;
+            pane.claw_mut().project_rules = demo.project_rules;
             pane.claw_mut().usage = SessionUsage {
                 total_tokens: 68_420,
                 ..demo.usage

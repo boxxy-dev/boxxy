@@ -648,6 +648,7 @@ impl ClawSession {
         self.context_tokens = 0;
         self.total_cost_usd = 0.0;
 
+        crate::engine::project::announce_rules(&self.state, &self.tx_ui, None).await;
         let mut state_lock = self.state.lock().await;
         state_lock.reset_ephemeral_session_context();
         state_lock.agent_name.clone_from(&name);

@@ -1224,3 +1224,35 @@ fn exit_withdraws_the_character_and_forgets_the_conversation() {
     pane.claw_opened(request.attempt, ready("s2"), tx);
     assert!(!pane.has_claw_session());
 }
+
+#[test]
+fn project_rules_belong_to_the_session_that_sent_them() {
+    let rules = |file: &str| boxxy_claw_protocol::ProjectRules {
+        root: "/work".into(),
+        files: vec![boxxy_claw_protocol::ProjectRuleFile {
+            path: file.into(),
+            size_bytes: 10,
+            truncated: false,
+        }],
+    };
+    let (mut pane, _rx) = active();
+    reduce(&mut pane, Ev::ProjectRulesChanged(rules("/work/AGENTS.md")));
+    assert_eq!(pane.claw_mut().project_rules, rules("/work/AGENTS.md"));
+
+    // They stay when another conversation could not be opened.
+    let request = open_request(pane.submit_claw(submission("/resume s2"), false));
+    pane.claw_open_failed(request.attempt, "no".into());
+    assert_eq!(pane.claw_mut().project_rules, rules("/work/AGENTS.md"));
+
+    let request = open_request(pane.submit_claw(submission("/resume s2"), false));
+    let (tx, _out) = async_channel::unbounded();
+    pane.claw_opened(request.attempt, ready("s2"), tx);
+    assert!(pane.claw_mut().project_rules.files.is_empty());
+
+    reduce(
+        &mut pane,
+        Ev::ProjectRulesChanged(rules("/work/b/AGENTS.md")),
+    );
+    reduce(&mut pane, Ev::Evicted);
+    assert!(pane.claw_mut().project_rules.files.is_empty());
+}

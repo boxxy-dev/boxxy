@@ -736,6 +736,10 @@ impl PreferencesUiState {
                 self.settings.ask_before_shell = !self.settings.ask_before_shell;
                 None
             }
+            PreferencesAction::ToggleProjectInstructions => {
+                self.settings.use_project_instructions = !self.settings.use_project_instructions;
+                None
+            }
             PreferencesAction::StepMaxRoundtableTurns(delta) => {
                 let next = (self.settings.max_roundtable_turns as i32 + delta).clamp(1, 100);
                 self.settings.max_roundtable_turns = next as u32;

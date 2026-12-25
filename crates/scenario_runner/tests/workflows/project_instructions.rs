@@ -1,6 +1,8 @@
 //! E2E Workflow: a project's `AGENTS.md` files in the system prompt.
 
-use boxxy_claw_protocol::{ClawEngineEvent, ClawMessage};
+use boxxy_claw_protocol::{ClawEngineEvent, ClawMessage, ProjectRules};
+use boxxy_db::store::Store;
+use boxxy_settings::Settings;
 use scenario_runner::{MockStep, PaneDriver, TestWorkspace};
 use serde_json::{Value, json};
 use serial_test::serial;
@@ -204,5 +206,131 @@ async fn private_and_companion_chats_stay_without_rules() {
 
     private.shutdown().await;
     companion.shutdown().await;
+    ws.teardown().await;
+}
+
+/// Every list of rules the UI was sent since event `from`.
+fn announced(pane: &PaneDriver, from: usize) -> Vec<ProjectRules> {
+    pane.events_since(from)
+        .into_iter()
+        .filter_map(|ev| match ev {
+            ClawEngineEvent::ProjectRulesChanged(rules) => Some(rules),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn next_rules(pane: &mut PaneDriver) -> ProjectRules {
+    pane.wait_for_next(TIMEOUT, |ev| match ev {
+        ClawEngineEvent::ProjectRulesChanged(rules) => Some(rules.clone()),
+        _ => None,
+    })
+    .await
+    .expect("rules")
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn the_ui_hears_of_rules_when_they_change_and_when_it_reconnects() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    tokio::fs::create_dir_all(ws.file_path("app/.git"))
+        .await
+        .expect("git dir");
+    ws.write_file("app/AGENTS.md", "ROOT_RULE\n")
+        .await
+        .expect("root rules");
+    ws.write_file("app/ui/AGENTS.md", "UI_RULE\n")
+        .await
+        .expect("ui rules");
+    let app = ws.file_path("app").canonicalize().expect("app");
+    let file = |rel: &str| app.join(rel).display().to_string();
+
+    let mut pane = ws
+        .spawn_pane_in_dir("pane-rules-5", 0, app.clone())
+        .await
+        .expect("pane");
+    pane.wait_ready(TIMEOUT).await.expect("ready");
+
+    ask(&ws, &mut pane, &app, "Hello").await;
+    let first = announced(&pane, 0);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].root, app.display().to_string());
+    assert_eq!(first[0].files[0].path, file("AGENTS.md"));
+    assert_eq!(first[0].files[0].size_bytes, 10);
+
+    // The same list is not sent twice.
+    let seen = pane.all_events().len();
+    ask(&ws, &mut pane, &app, "Again").await;
+    assert!(announced(&pane, seen).is_empty());
+    ask(&ws, &mut pane, &app.join("ui"), "And here?").await;
+    let deeper = announced(&pane, seen);
+    assert_eq!(deeper.len(), 1);
+    assert_eq!(deeper[0].files[1].path, file("ui/AGENTS.md"));
+
+    pane.advance_cursor_to_end();
+    ws.rebind_pane_claim("pane-rules-5", "pane-rules-6");
+    pane.send(ClawMessage::RebindPane {
+        new_pane_id: "pane-rules-6".to_string(),
+    })
+    .await
+    .expect("rebind");
+    pane.set_local_pane_id("pane-rules-6");
+    assert_eq!(next_rules(&mut pane).await, deeper[0]);
+
+    // Another pane resumes it and learns them before its first turn.
+    let session_id = pane.session_id().to_string();
+    let store = Store::new(ws.db.pool());
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while !store
+        .get_session(&session_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.last_cwd.is_some_and(|dir| dir.ends_with("ui")))
+    {
+        assert!(tokio::time::Instant::now() < deadline, "not saved");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut second = ws.spawn_pane("pane-rules-7", 1).await.expect("pane 2");
+    second.wait_ready(TIMEOUT).await.expect("ready 2");
+    second
+        .send(ClawMessage::ResumeSession {
+            session_id,
+            character_id: None,
+        })
+        .await
+        .expect("resume");
+    assert_eq!(next_rules(&mut second).await, deeper[0]);
+
+    pane.shutdown().await;
+    second.shutdown().await;
+    ws.teardown().await;
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn switching_the_rules_off_removes_them_from_the_next_turn() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    ws.write_file("AGENTS.md", "PROJECT_RULE\n")
+        .await
+        .expect("rules");
+    let cwd = ws.path().to_path_buf();
+    let mut pane = ws.spawn_pane("pane-rules-8", 0).await.expect("pane");
+    pane.wait_ready(TIMEOUT).await.expect("ready");
+    let on = ask(&ws, &mut pane, &cwd, "Hello").await;
+
+    Settings::update(|s| s.use_project_instructions = false);
+    pane.send(ClawMessage::SettingsInvalidated)
+        .await
+        .expect("settings");
+    let seen = pane.all_events().len();
+    let off = ask(&ws, &mut pane, &cwd, "And now?").await;
+    Settings::update(|s| s.use_project_instructions = true);
+
+    assert!(on.contains("PROJECT_RULE"));
+    assert!(!off.contains(SECTION) && !off.contains("PROJECT_RULE"));
+    assert_eq!(announced(&pane, seen), [ProjectRules::default()]);
+
+    pane.shutdown().await;
     ws.teardown().await;
 }

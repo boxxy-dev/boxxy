@@ -5,8 +5,8 @@
 
 use boxxy_claw_protocol::characters::{CHARACTER_CACHE, find_character_exact};
 use boxxy_claw_protocol::{
-    AgentStatus, ClawEngineEvent, FileDiff, PersistentClawRow, SessionUsage, TaskStatus,
-    TurnTraceItem, UsageWrapper, busy_tool_label, coalesce_restored_history,
+    AgentStatus, ClawEngineEvent, FileDiff, PersistentClawRow, ProjectRules, SessionUsage,
+    TaskStatus, TurnTraceItem, UsageWrapper, busy_tool_label, coalesce_restored_history,
 };
 use boxxy_claw_ui::live_turn::FinishedTurn;
 use boxxy_claw_widget::{BtwAgent, BtwExchange, ComposerDraft, ComposerOp, OverlayState, Proposal};
@@ -538,6 +538,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             let claw = pane.claw_mut();
             claw.ignoring_aborted_turn = false;
             claw.tasks.clear();
+            claw.project_rules = ProjectRules::default();
             claw.sent.clear();
             // While a new session is opening, only the old one it would replace is gone.
             match &mut claw.session {
@@ -620,6 +621,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             }
         }
         ClawEngineEvent::TaskStatusChanged { tasks, .. } => pane.claw_mut().tasks = tasks,
+        ClawEngineEvent::ProjectRulesChanged(rules) => pane.claw_mut().project_rules = rules,
         ClawEngineEvent::TaskCompleted {
             agent_name,
             character_id,

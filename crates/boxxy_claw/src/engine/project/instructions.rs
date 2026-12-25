@@ -4,8 +4,10 @@
 //! of `AgentConfig`: the agent is rebuilt only when it changes.
 
 use super::find_project_root;
+use boxxy_claw_protocol::{ProjectRuleFile, ProjectRules};
 use boxxy_core_toolbox::blacklist::{is_path_blacklisted, load_blacklist};
 use boxxy_models::{ModelProvider, OpenAiCompatibleEndpoint};
+use boxxy_settings::Settings;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -29,6 +31,8 @@ The project's own instructions are below, from its root folder down to the curre
 pub struct InstructionFile {
     pub path: PathBuf,
     pub text: String,
+    /// Size of the whole file on disk.
+    pub size: u64,
     /// The file is longer than `text`.
     pub truncated: bool,
 }
@@ -41,6 +45,23 @@ pub struct ProjectInstructions {
 }
 
 impl ProjectInstructions {
+    /// What the UI shows about them.
+    #[must_use]
+    pub fn summary(&self) -> ProjectRules {
+        ProjectRules {
+            root: self.root.display().to_string(),
+            files: self
+                .files
+                .iter()
+                .map(|file| ProjectRuleFile {
+                    path: file.path.display().to_string(),
+                    size_bytes: file.size,
+                    truncated: file.truncated,
+                })
+                .collect(),
+        }
+    }
+
     /// The section for the system prompt.
     #[must_use]
     pub fn render(&self) -> String {
@@ -68,17 +89,21 @@ impl ProjectInstructions {
     }
 }
 
-/// Loads the instructions for `cwd`, cut to what fits `model`. `None` if there are none.
+/// Loads the instructions for `cwd`, cut to what fits `model`. `None` if there are none or the
+/// user turned them off.
 pub async fn load_project_instructions(
     cwd: &str,
     model: Option<&ModelProvider>,
-    endpoints: &[OpenAiCompatibleEndpoint],
+    settings: &Settings,
 ) -> Option<ProjectInstructions> {
+    if !settings.use_project_instructions {
+        return None;
+    }
     let cwd = PathBuf::from(cwd);
     if !cwd.is_absolute() {
         return None;
     }
-    let budget = byte_budget(model, endpoints);
+    let budget = byte_budget(model, &settings.openai_compatible_endpoints);
     tokio::task::spawn_blocking(move || {
         let home = std::env::home_dir();
         load_from(&cwd, home.as_deref(), budget, &load_blacklist())
@@ -186,6 +211,7 @@ fn read_file(path: &Path, blacklist: &[String]) -> Option<InstructionFile> {
     (!text.trim().is_empty()).then(|| InstructionFile {
         path: path.to_path_buf(),
         text,
+        size: meta.len(),
         truncated,
     })
 }

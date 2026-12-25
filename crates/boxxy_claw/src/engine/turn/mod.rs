@@ -641,9 +641,17 @@ pub fn spawn_turn(
             config.project_instructions = crate::engine::project::load_project_instructions(
                 &cwd_clone,
                 config.model.as_ref(),
-                &config.openai_compatible_endpoints,
+                &settings,
             )
             .await;
+            if !speaker.is_guest {
+                crate::engine::project::announce_rules(
+                    &state,
+                    &tx_ui,
+                    config.project_instructions.as_ref(),
+                )
+                .await;
+            }
         }
         let agent = match persistent_agent {
             Some(agent) if agent.matches_session(&config, &pane_id, &session_id_clone) => agent,

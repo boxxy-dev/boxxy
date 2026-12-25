@@ -112,6 +112,15 @@ where
             "Memory & Context",
             vec![
                 pref_switch_row(
+                    "pref-project-instructions",
+                    "Follow Project Rules (AGENTS.md)",
+                    Some("Characters read the AGENTS.md files of the project you are in. Turn this off for projects you do not trust."),
+                    s.use_project_instructions,
+                    kit,
+                    send(PreferencesAction::ToggleProjectInstructions),
+                )
+                .keywords("instructions repository guidelines sidebar"),
+                pref_switch_row(
                     "pref-auto-dreaming",
                     "Enable Auto-Dreaming",
                     Some("Automatically run a delayed background dream cycle on startup."),

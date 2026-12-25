@@ -7,6 +7,7 @@ pub mod diff;
 pub mod environment;
 pub mod messages;
 pub mod notification;
+pub mod project;
 pub mod rows;
 pub mod skill_loader;
 pub mod slash;
@@ -30,6 +31,7 @@ pub use messages::{ClawEngineEvent, ClawMessage, ImageAttachmentMeta, QueuedProm
 pub use notification::{
     DaemonNotification, DaemonNotificationAction, DaemonNotificationLevel, DaemonNotificationTarget,
 };
+pub use project::{ProjectRuleFile, ProjectRules};
 pub use rows::PersistentClawRow;
 pub use slash::{SlashCommand, SlashSubmitEffect, classify_submit_effect};
 pub use status::{

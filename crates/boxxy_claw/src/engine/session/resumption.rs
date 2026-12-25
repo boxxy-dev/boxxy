@@ -366,6 +366,21 @@ impl ClawSession {
                     })
                     .await;
 
+                // The pane moves to the conversation's own folder below.
+                let rules_cwd = session.last_cwd.as_deref().filter(|dir| !dir.is_empty());
+                let project = crate::engine::project::load_project_instructions(
+                    rules_cwd.unwrap_or(current_dir),
+                    resolved_claw_model.as_ref(),
+                    &settings,
+                )
+                .await;
+                let rules = project.map_or_default(|project| project.summary());
+                self.state.lock().await.project_rules.clone_from(&rules);
+                let _ = self
+                    .tx_ui
+                    .send(ClawEngineEvent::ProjectRulesChanged(rules))
+                    .await;
+
                 let session_type = if self.pinned { "pinned" } else { "normal" };
                 boxxy_telemetry::track_session_resume(session_type).await;
 
@@ -436,6 +451,7 @@ impl ClawSession {
             total_cost_usd,
             status,
             tasks,
+            project_rules,
         ) = {
             let mut state_lock = self.state.lock().await;
             let was_companion_with_history =
@@ -464,6 +480,7 @@ impl ClawSession {
                 state_lock.total_cost_usd,
                 state_lock.status.clone(),
                 state_lock.pending_tasks.clone(),
+                state_lock.project_rules.clone(),
             )
         };
 
@@ -556,6 +573,11 @@ impl ClawSession {
                 character_id: character_id.clone(),
                 tasks,
             })
+            .await;
+
+        let _ = self
+            .tx_ui
+            .send(ClawEngineEvent::ProjectRulesChanged(project_rules))
             .await;
 
         if ctx.current_turn.as_ref().is_some_and(|h| !h.is_finished()) {

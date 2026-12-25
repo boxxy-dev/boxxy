@@ -287,6 +287,7 @@ pub enum PreferencesAction {
     ToggleWebSearchDefault,
     ToggleNativeSearch,
     ToggleAskBeforeShell,
+    ToggleProjectInstructions,
     StepMaxRoundtableTurns(i32),
     AddVibeTrustedDir(String),
     ClearVibeDirError,

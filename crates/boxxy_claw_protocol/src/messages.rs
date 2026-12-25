@@ -1,8 +1,8 @@
 //! Bidirectional IPC envelopes between the GTK UI (`ClawMessage`) and the Claw Engine (`ClawEngineEvent`).
 
 use crate::{
-    AgentStatus, ClawEvent, FileDiff, PersistentClawRow, ScheduledTask, SpawnLocation,
-    TransitionRequest, TurnTraceItem, UsageWrapper,
+    AgentStatus, ClawEvent, FileDiff, PersistentClawRow, ProjectRules, ScheduledTask,
+    SpawnLocation, TransitionRequest, TurnTraceItem, UsageWrapper,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -414,6 +414,8 @@ pub enum ClawEngineEvent {
         agent_name: String,
         character_id: String,
     },
+    /// The project's instruction files in use changed, or a pane has to learn them again.
+    ProjectRulesChanged(ProjectRules),
     RestoreHistory(Vec<PersistentClawRow>),
     Evicted,
     TaskCompleted {
@@ -509,6 +511,7 @@ impl ClawEngineEvent {
             | Self::PinStatusChanged(_)
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
+            | Self::ProjectRulesChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
             | Self::QueueUpdated { .. }
@@ -558,6 +561,7 @@ impl ClawEngineEvent {
             | Self::PinStatusChanged(_)
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
+            | Self::ProjectRulesChanged(_)
             | Self::RestoreHistory(_)
             | Self::Evicted
             | Self::QueueUpdated { .. }

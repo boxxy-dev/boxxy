@@ -14,8 +14,9 @@ Native Rune rendering layer for Boxxy-Claw's virtualized conversation timeline (
 - **`src/live_turn.rs`**: Changes the engine makes while a turn runs (`ensure_live_turn`, `push_live_trace`, `settle_live_turn`, `finish_turn`, `set_queue`, `restore`). Every change bumps `version`.
 - **`src/sidebar/`**:
   - `tasks.rs`: Single-shot reminders and Multi-Round Interval Cards (`ROUND X/N` / `BREAK` pills, round pip capsules, live `MM:SS left` countdown, progress bar, Pause/Resume/`×`/`Dismiss all`).
+  - `rules.rs`: "Project Rules", the instruction files in use. A click sends `SidebarAction::OpenProjectRule`. It scrolls above a fixed height, because the footer does not.
   - `past_sessions.rs`: Past conversations, shown while the pane has none, and the menu behind each `⋮` (Pin, Rename, Continue with…, Delete). `past_session_menu_view` belongs at the root of the window, because the sidebar would clip it.
-  - `mod.rs`: `ClawSidebarState`, `SidebarAction`, `claw_sidebar_view` and its footer. It only draws: `boxxy-app` fills the state and carries out the actions. The Models section appears always, Context only during a conversation.
+  - `mod.rs`: `ClawSidebarState`, `SidebarAction`, `claw_sidebar_view` and its footer. It only draws: `boxxy-app` fills the state and carries out the actions. The Models section appears always, Context only during a conversation, and Project Rules only while there are some.
 - **`src/tests.rs`**: Unit and headless Rune `Runtime` tests.
 
 ## Rune Invariants

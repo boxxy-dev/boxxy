@@ -2,11 +2,12 @@
 //! conversations when there is none, above the models, context and MCP servers in use.
 
 pub mod past_sessions;
+mod rules;
 pub mod tasks;
 
 use boxxy_claw_protocol::{
-    IntervalPhase, IntervalSchedule, PromptCache, ScheduledTask, SessionUsage, TaskStatus,
-    TaskType, format_number_with_commas,
+    IntervalPhase, IntervalSchedule, ProjectRuleFile, ProjectRules, PromptCache, ScheduledTask,
+    SessionUsage, TaskStatus, TaskType, format_number_with_commas,
 };
 use boxxy_core_widgets::{EditField, SIDEBAR_PORTRAIT_SIZE, SidebarPortraitFrame};
 use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
@@ -30,6 +31,8 @@ pub enum SidebarAction {
     OpenModelSelection,
     OpenDreamsModelSelection,
     OpenMcpSettings,
+    /// Open an instruction file, by its full path.
+    OpenProjectRule(String),
     Task(TaskAction),
     PastSession(PastSessionAction),
 }
@@ -71,6 +74,7 @@ pub struct ClawSidebarState {
     pub memories: u64,
     pub tasks: Vec<ScheduledTask>,
     pub usage: SessionUsage,
+    pub project_rules: ProjectRules,
     /// What the conversation has cost, or `None` while it is free.
     pub spent: Option<String>,
     pub past_sessions: Vec<PastSessionItem>,
@@ -94,7 +98,8 @@ impl ClawSidebarState {
             SidebarAction::PastSession(action) => self.apply_past_session(action),
             SidebarAction::OpenModelSelection
             | SidebarAction::OpenDreamsModelSelection
-            | SidebarAction::OpenMcpSettings => {}
+            | SidebarAction::OpenMcpSettings
+            | SidebarAction::OpenProjectRule(_) => {}
         }
     }
 
@@ -376,7 +381,14 @@ fn footer_view<S: 'static>(
         .w_full()
         .gap(12.0)
         .child(models_box);
-    if state.agent.is_some() {
+    if let Some(agent) = &state.agent {
+        if !agent.incognito && !state.project_rules.files.is_empty() {
+            footer = footer.child(rules::project_rules_view(
+                &state.project_rules,
+                tok,
+                on_action.clone(),
+            ));
+        }
         footer = footer.child(context_view(state, tok));
     }
 
@@ -553,6 +565,19 @@ pub fn demo_sidebar_state(now: DateTime<Utc>) -> ClawSidebarState {
             cost_usd: 0.14,
             tools_used: 3,
             prompt_cache: PromptCache::new(24_000, 22_320, true),
+        },
+        project_rules: ProjectRules {
+            root: "/home/demo/projects/boxxy".to_string(),
+            files: [
+                ("AGENTS.md", 29_300, false),
+                ("crates/boxxy_claw_ui/AGENTS.md", 71_200, true),
+            ]
+            .map(|(name, size_bytes, truncated)| ProjectRuleFile {
+                path: format!("/home/demo/projects/boxxy/{name}"),
+                size_bytes,
+                truncated,
+            })
+            .to_vec(),
         },
         spent: Some("$0.14".to_string()),
         past_sessions: demo_past_sessions(),
