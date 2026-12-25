@@ -245,40 +245,36 @@ pub fn normalize_pkg_type(raw: &str) -> &'static str {
     }
 }
 
-/// Resolves the active app theme ID into one of the 3 privacy-safe Boxxy telemetry buckets:
-/// `"Boxxy Dark"`, `"Boxxy Light"`, or `"Boxxy Community"`.
-#[must_use]
-pub fn resolve_theme_telemetry(theme_id: &str) -> &'static str {
-    let trimmed = theme_id.trim();
-    if trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("boxxy-dark")
-        || trimmed.eq_ignore_ascii_case("boxxy dark")
-    {
-        "Boxxy Dark"
-    } else if trimmed.eq_ignore_ascii_case("boxxy-light")
-        || trimmed.eq_ignore_ascii_case("boxxy light")
-    {
-        "Boxxy Light"
-    } else {
-        "Boxxy Community"
-    }
+/// The part of the theme an `app.launch` attribute describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThemeAttr {
+    Style,
+    Source,
+    Mode,
 }
 
-/// Normalizes a raw theme attribute string into one of the 4 allowed telemetry buckets.
-///
-/// Buckets are `"Boxxy Dark"`, `"Boxxy Light"`, `"Boxxy Community"`, and `"Adwaita"`,
-/// ensuring user-created `.toml` theme names never leak into telemetry.
-#[must_use]
-pub fn normalize_theme(raw: &str) -> &'static str {
-    let cleaned = raw.trim().trim_matches(['"', '\'']).trim();
-    if cleaned.is_empty() {
-        return "Boxxy Dark";
+impl ThemeAttr {
+    pub(crate) const ALL: [Self; 3] = [Self::Style, Self::Source, Self::Mode];
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Style => "theme_style",
+            Self::Source => "theme_source",
+            Self::Mode => "theme_mode",
+        }
     }
-    match cleaned.to_ascii_lowercase().as_str() {
-        "boxxy dark" | "boxxy-dark" | "boxxy_dark" => "Boxxy Dark",
-        "boxxy light" | "boxxy-light" | "boxxy_light" => "Boxxy Light",
-        "adwaita" | "legacy adwaita" | "default_gtk" | "default-gtk" | "system follow"
-        | "system dark" | "system light" => "Adwaita",
-        _ => "Boxxy Community",
+
+    const fn allowed(self) -> &'static [&'static str] {
+        match self {
+            Self::Style => &["tactile", "soft", "glass"],
+            Self::Source => &["boxxy", "store", "custom"],
+            Self::Mode => &["dark", "light"],
+        }
+    }
+
+    /// `raw` if it is a known value. Anything else could be the name of a user's theme, so it is
+    /// left out.
+    pub(crate) fn normalize(self, raw: &str) -> Option<&'static str> {
+        self.allowed().iter().copied().find(|value| *value == raw)
     }
 }

@@ -22,10 +22,10 @@ pub use installer::{
     has_any_non_reserved_installed_skill_in, has_any_non_reserved_installed_theme,
     has_any_non_reserved_installed_theme_in, install_character_tarball,
     install_character_tarball_in, install_skill_tarball, install_skill_tarball_in,
-    install_theme_tarball, install_theme_tarball_in, is_reserved_character_slug,
-    remove_installed_character, remove_installed_character_in, remove_installed_skill,
-    remove_installed_skill_in, remove_installed_theme, remove_installed_theme_in,
-    validate_skill_store_slug, validate_theme_store_slug,
+    install_theme_tarball, install_theme_tarball_in, is_reserved_character_slug, is_store_theme,
+    is_store_theme_in, remove_installed_character, remove_installed_character_in,
+    remove_installed_skill, remove_installed_skill_in, remove_installed_theme,
+    remove_installed_theme_in, validate_skill_store_slug, validate_theme_store_slug,
 };
 pub use receipt::{
     LocalPackageInventory, STORE_RECEIPT_FILENAME, StoreReceipt, USER_OVERRIDE_FILES,

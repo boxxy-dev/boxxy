@@ -598,6 +598,12 @@ fn theme_installer_preserves_custom_toml_diffs_colors_and_enforces_strict_allowl
         "[colors]\naccent = \"#ff7eb6\"\n"
     );
 
+    // Themes a user made have no receipt
+    fs::create_dir_all(themes_dir.join("my-theme")).unwrap();
+    assert!(is_store_theme_in(&themes_dir, "slate-ocean"));
+    assert!(!is_store_theme_in(&themes_dir, "my-theme"));
+    assert!(!is_store_theme_in(&themes_dir, "../themes/slate-ocean"));
+
     // 5. Reserved theme slugs (`boxxy-dark`, `boxxy-light`) are blocked for install & remove
     let mut reserved_item = theme_v2.clone();
     reserved_item.slug = "boxxy-dark".to_string();

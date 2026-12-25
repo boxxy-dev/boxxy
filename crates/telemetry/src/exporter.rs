@@ -1,9 +1,8 @@
 use crate::identity::{is_telemetry_enabled, parse_canonical_uuid};
 use crate::journal::{JOURNAL_MAX_AGE_MS, JOURNAL_MAX_ROWS, ensure_db, now_epoch_ms, purge_all};
 use crate::normalize::{
-    normalize_desktop, normalize_model_name, normalize_os, normalize_pkg_type,
-    normalize_provider_name, normalize_shell, normalize_theme, normalize_tool_name,
-    sanitize_attr_text,
+    ThemeAttr, normalize_desktop, normalize_model_name, normalize_os, normalize_pkg_type,
+    normalize_provider_name, normalize_shell, normalize_tool_name, sanitize_attr_text,
 };
 use boxxy_db::models::{TelemetryJournalAck, TelemetryJournalEntry};
 use parking_lot::RwLock;
@@ -222,8 +221,15 @@ fn entry_to_datapoint(entry: &TelemetryJournalEntry) -> Option<OtlpNumberDataPoi
             "shell" => normalize_shell(raw_str),
             "desktop" => normalize_desktop(raw_str),
             "pkg_type" => normalize_pkg_type(raw_str).to_string(),
-            "theme" => normalize_theme(raw_str).to_string(),
-            _ => sanitize_attr_text(raw_str),
+            key => match ThemeAttr::ALL.into_iter().find(|attr| attr.key() == key) {
+                Some(attr) => {
+                    let Some(value) = attr.normalize(raw_str) else {
+                        continue;
+                    };
+                    value.to_string()
+                }
+                None => sanitize_attr_text(raw_str),
+            },
         };
 
         otlp_attrs.push(OtlpOwnedKeyValue {

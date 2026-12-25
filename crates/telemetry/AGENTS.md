@@ -11,7 +11,7 @@ Provides a privacy-first, lightweight observability layer for Boxxy Terminal tha
   - **`BUILTIN_BOXXY_TOOLS` (49 sorted tools):** Includes built-in discovery (`search_mcp_tools`) and buckets any external user MCP tool (inline or via `call_mcp_tool`) under `"external_mcp_tool"`.
   - **`BUILTIN_PROVIDERS` (18 built-in providers):** `ChatGPT`, `GitHub Copilot`, `Gemini`, `Ollama`, `llama.cpp`, `Anthropic`, `OpenAI`, `OpenRouter`, `DeepSeek`, `Moonshot`, `xAI`, `Z.ai`, `Z.ai Coding Plan`, `Mistral`, `MiniMax`, `Groq`, `OpenCode Zen`, `OpenCode Go`; all user-defined `OpenAiCompatible` endpoints map to `"Custom Endpoints"`.
   - **Model Privacy (`normalize_model_name`):** Redacts `model_name` to `"redacted"` for `"Ollama"`, `"llama.cpp"`, and `"Custom Endpoints"` before writing to SQLite so private local tags, GGUF filenames, or custom fine-tuned model IDs never leave the machine.
-  - **Environment & Theme Buckets:** `normalize_os`, `normalize_shell`, `normalize_desktop`, `normalize_pkg_type` (`"flatpak"`, `"distro"`, `"native"`), `resolve_theme_telemetry`, and `normalize_theme` (`"Boxxy Dark"`, `"Boxxy Light"`, `"Boxxy Community"` — legacy GTK/Adwaita mode dropped).
+  - **Environment & Theme Buckets:** `normalize_os`, `normalize_shell`, `normalize_desktop`, `normalize_pkg_type` (`"flatpak"`, `"distro"`, `"native"`), and `ThemeAttr` (`theme_style`: `tactile`/`soft`/`glass`, `theme_source`: `boxxy`/`store`/`custom`, `theme_mode`: `dark`/`light`). Any other theme value is left out, so theme names never leave the machine. `telemetry-ingest` has the same lists, and drops values it does not know.
 - **`src/event.rs`**: Deterministic `BTreeMap`-ordered `MetricRecord` serializer ensuring stable JSON key order for SQLite `UNIQUE` coalescing.
 - **`src/journal.rs`**: Shared `boxxy-db` pool handle (`parking_lot::RwLock<Option<Db>>`), single-transaction batch recording, 7-day / 5,000-row retention bounds, and instant opt-out purge.
 - **`src/exporter.rs`**: `FLUSH_LOCK`-serialized async `reqwest` OTLP/HTTP JSON exporter (`Temporality::Delta` = `1`), preserving exact `recorded_at_ms -> timeUnixNano`, attaching per-row `event_id` UUIDs for end-to-end idempotency, retrying transient `408`/`429`/`5xx` responses with exponential backoff + jitter and `Retry-After` headers, and acknowledging exported values atomically via `Store::ack_telemetry_events`.
@@ -26,7 +26,7 @@ Provides a privacy-first, lightweight observability layer for Boxxy Terminal tha
 
 | Metric Name | Tracking Location | Attributes |
 | :--- | :--- | :--- |
-| `app.launch` | `boxxy-app` | `os`, `arch`, `pkg_type` (`flatpak`/`native`/`distro`), `version`, `shell`, `desktop`, `theme` |
+| `app.launch` | `boxxy-app` | `os`, `arch`, `pkg_type` (`flatpak`/`native`/`distro`), `version`, `shell`, `desktop`, `theme_style`, `theme_source`, `theme_mode` (the theme on screen, also while following the system) |
 | `ai.invocations` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `feature` |
 | `ai.tokens` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `role` (`input`/`output`), `feature` |
 | `ai.latency` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `feature` |

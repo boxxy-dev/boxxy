@@ -3,7 +3,7 @@
 
 use crate::restart_guard::{process_state, wait_for_restarting_parent_with};
 use crate::single_instance::{ActivationPayload, single_instance_bus_name};
-use crate::startup::{give_back_all_hidden_caches, hydrate_env_api_keys_sync};
+use crate::startup::{give_back_all_hidden_caches, hydrate_env_api_keys_sync, launch_theme};
 use crate::{BootstrapState, view};
 use boxxy_cli::{DevFlags, LaunchRequest, LaunchTarget};
 use rune::{Env, Runtime};
@@ -13,6 +13,38 @@ use std::time::{Duration, Instant};
 /// Serializes headless integration tests that mutate process-global `CONFIG_DIR`, `Settings`,
 /// or `boxxy_keybindings` state.
 pub(crate) static LIVE_GLOBAL_STATE_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn launch_telemetry_describes_the_theme_on_screen() {
+    use boxxy_settings::InterfaceStyle;
+    use boxxy_themes::ThemeStyle;
+
+    let of = |theme: &_, style, from_store| {
+        let launch = launch_theme(theme, style, from_store);
+        [launch.style, launch.source, launch.mode]
+    };
+    let mut theme = boxxy_themes::resolve_effective_app_theme("boxxy-dark", true, false);
+    assert_eq!(
+        of(&theme, InterfaceStyle::Theme, false),
+        ["tactile", "boxxy", "light"]
+    );
+    assert_eq!(
+        of(&theme, InterfaceStyle::Glass, false),
+        ["glass", "boxxy", "light"]
+    );
+
+    theme.is_builtin = false;
+    theme.is_dark = true;
+    theme.style = ThemeStyle::Soft;
+    assert_eq!(
+        of(&theme, InterfaceStyle::Theme, true),
+        ["soft", "store", "dark"]
+    );
+    assert_eq!(
+        of(&theme, InterfaceStyle::Tactile, false),
+        ["tactile", "custom", "dark"]
+    );
+}
 
 #[test]
 fn activation_payload_roundtrips_cli_launch_request_and_xdg_token() {

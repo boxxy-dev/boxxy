@@ -24,4 +24,14 @@ impl ThemeStyle {
             _ => None,
         }
     }
+
+    /// The name [`Self::from_name`] parses.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tactile => "tactile",
+            Self::Soft => "soft",
+            Self::Glass => "glass",
+        }
+    }
 }

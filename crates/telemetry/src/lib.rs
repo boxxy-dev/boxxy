@@ -10,8 +10,7 @@ pub use identity::{configure_identity, rotate_session_id, session_id, set_sessio
 pub use normalize::{
     BUILTIN_BOXXY_TOOLS, BUILTIN_PROVIDERS, CUSTOM_ENDPOINT_PROVIDER_NAME, EXTERNAL_MCP_TOOL_NAME,
     REDACTED_MODEL_NAME, normalize_desktop, normalize_model_name, normalize_os, normalize_pkg_type,
-    normalize_provider_name, normalize_shell, normalize_theme, normalize_tool_name,
-    resolve_theme_telemetry,
+    normalize_provider_name, normalize_shell, normalize_tool_name,
 };
 
 use event::{
@@ -19,7 +18,7 @@ use event::{
     METRIC_SESSION_RESUME, METRIC_TOOL_USE, MetricRecord,
 };
 use identity::is_telemetry_enabled;
-use normalize::sanitize_attr_text;
+use normalize::{ThemeAttr, sanitize_attr_text};
 
 /// Shares an already-opened [`boxxy_db::Db`] pool with the telemetry journal
 /// (avoiding duplicate SQLite connection pools inside `boxxy-agent`).
@@ -53,41 +52,61 @@ pub async fn flush_journal() {
     exporter::flush_all().await;
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn track_launch(
-    os: &str,
-    arch: &str,
-    pkg_type: &str,
-    version: &str,
-    shell: &str,
-    desktop: &str,
-    theme: &str,
-) {
+/// The theme on screen at launch, without its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchTheme {
+    /// `"tactile"`, `"soft"` or `"glass"`.
+    pub style: &'static str,
+    /// `"boxxy"`, `"store"` or `"custom"`.
+    pub source: &'static str,
+    /// `"dark"` or `"light"`.
+    pub mode: &'static str,
+}
+
+/// What `app.launch` says about the app and the desktop it runs on.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchInfo<'a> {
+    pub os: &'a str,
+    pub arch: &'a str,
+    pub pkg_type: &'a str,
+    pub version: &'a str,
+    pub shell: &'a str,
+    pub desktop: &'a str,
+    /// `None` when it is not known what is on screen.
+    pub theme: Option<LaunchTheme>,
+}
+
+pub async fn track_launch(info: LaunchInfo<'_>) {
     if !is_telemetry_enabled() {
         return;
     }
 
-    let clean_os = normalize_os(os);
-    let clean_arch = sanitize_attr_text(arch);
-    let clean_pkg = normalize_pkg_type(pkg_type);
-    let clean_ver = sanitize_attr_text(version);
-    let clean_shell = normalize_shell(shell);
-    let clean_desktop = normalize_desktop(desktop);
-    let clean_theme = normalize_theme(theme);
+    let clean_os = normalize_os(info.os);
+    let clean_arch = sanitize_attr_text(info.arch);
+    let clean_ver = sanitize_attr_text(info.version);
+    let clean_shell = normalize_shell(info.shell);
+    let clean_desktop = normalize_desktop(info.desktop);
 
-    if let Some(rec) = MetricRecord::new(
-        METRIC_APP_LAUNCH,
-        1.0,
-        [
-            ("os", clean_os.as_str()),
-            ("arch", clean_arch.as_str()),
-            ("pkg_type", clean_pkg),
-            ("version", clean_ver.as_str()),
-            ("shell", clean_shell.as_str()),
-            ("desktop", clean_desktop.as_str()),
-            ("theme", clean_theme),
-        ],
-    ) {
+    let mut attributes = vec![
+        ("os", clean_os.as_str()),
+        ("arch", clean_arch.as_str()),
+        ("pkg_type", normalize_pkg_type(info.pkg_type)),
+        ("version", clean_ver.as_str()),
+        ("shell", clean_shell.as_str()),
+        ("desktop", clean_desktop.as_str()),
+    ];
+    if let Some(theme) = info.theme {
+        attributes.extend(ThemeAttr::ALL.into_iter().filter_map(|attr| {
+            let raw = match attr {
+                ThemeAttr::Style => theme.style,
+                ThemeAttr::Source => theme.source,
+                ThemeAttr::Mode => theme.mode,
+            };
+            Some((attr.key(), attr.normalize(raw)?))
+        }));
+    }
+
+    if let Some(rec) = MetricRecord::new(METRIC_APP_LAUNCH, 1.0, attributes) {
         journal::record_metrics(&[rec]).await;
     }
 }
@@ -368,9 +387,10 @@ mod tests {
         assert_eq!(normalize_pkg_type("distro"), "distro");
         assert_eq!(normalize_pkg_type("native"), "native");
 
-        assert_eq!(resolve_theme_telemetry("boxxy-dark"), "Boxxy Dark");
-        assert_eq!(resolve_theme_telemetry("boxxy-light"), "Boxxy Light");
-        assert_eq!(resolve_theme_telemetry("bauhaus"), "Boxxy Community");
+        assert_eq!(ThemeAttr::Style.normalize("glass"), Some("glass"));
+        assert_eq!(ThemeAttr::Source.normalize("store"), Some("store"));
+        assert_eq!(ThemeAttr::Mode.normalize("light"), Some("light"));
+        assert_eq!(ThemeAttr::Source.normalize("my-secret-theme"), None);
     }
 
     #[test]
@@ -390,6 +410,58 @@ mod tests {
         let valid_custom = "12345678-1234-4234-8234-1234567890ab";
         set_session_id(valid_custom);
         assert_eq!(session_id(), valid_custom);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_launch_records_known_theme_values_and_never_a_name() {
+        let db = Db::new_in_memory().await.unwrap();
+        init_with_db(db.clone());
+        TEST_TELEMETRY_OVERRIDE.store(1, Ordering::SeqCst);
+
+        let launch = |version, theme| LaunchInfo {
+            os: "Fedora Linux",
+            arch: "x86_64",
+            pkg_type: "native",
+            version,
+            shell: "fish",
+            desktop: "GNOME",
+            theme,
+        };
+        let theme = LaunchTheme {
+            style: "soft",
+            source: "store",
+            mode: "light",
+        };
+        let named = LaunchTheme {
+            source: "my-secret-theme",
+            ..theme
+        };
+        track_launch(launch("1", Some(theme))).await;
+        track_launch(launch("2", Some(named))).await;
+        track_launch(launch("3", None)).await;
+
+        let rows = db.store().fetch_telemetry_batch(100).await.unwrap();
+        TEST_TELEMETRY_OVERRIDE.store(0, Ordering::SeqCst);
+        let attributes = |version: &str| {
+            rows.iter()
+                .map(|r| serde_json::from_str::<serde_json::Value>(&r.attributes_json).unwrap())
+                .find(|a| a["version"] == version)
+                .unwrap()
+        };
+        let known = attributes("1");
+        assert_eq!(known["theme_style"], "soft");
+        assert_eq!(known["theme_source"], "store");
+        assert_eq!(known["theme_mode"], "light");
+        assert!(attributes("2").get("theme_source").is_none());
+        assert!(attributes("3").get("theme_mode").is_none());
+
+        // The exporter checks what is in the journal once more.
+        let mut row = rows[0].clone();
+        row.attributes_json = r#"{"theme_style":"soft","theme_source":"my-secret-theme"}"#.into();
+        let payload = exporter::build_otlp_batch(&[row]).0.unwrap();
+        assert!(payload.contains("theme_style"));
+        assert!(!payload.contains("my-secret-theme"));
     }
 
     #[tokio::test]

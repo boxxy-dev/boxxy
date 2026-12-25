@@ -8,7 +8,7 @@ use super::{InstallKind, InstallOutcome, MAX_SLUG_LEN, satisfies_min_version};
 use crate::client::{MAX_THEME_ARCHIVE_DOWNLOAD_BYTES, StoreError};
 use crate::receipt::{
     LocalPackageInventory, StoreReceipt, compute_local_package_inventory, is_valid_sha256_hex,
-    sha256_hex, write_store_receipt,
+    read_store_receipt, sha256_hex, write_store_receipt,
 };
 use crate::schema::{ChangedAspect, LocalInstallState, ThemeCatalogItem};
 use boxxy_themes::app_theme::{
@@ -91,6 +91,18 @@ pub fn has_any_non_reserved_installed_theme_in(themes_dir: &Path) -> bool {
         }
     }
     false
+}
+
+/// Whether the theme `slug` in `<config_dir>/themes/` was installed from Boxxy Store. Reads a file.
+#[must_use]
+pub fn is_store_theme(slug: &str) -> bool {
+    is_store_theme_in(&get_app_themes_dir(), slug)
+}
+
+/// Directory-parameterized variant of [`is_store_theme`].
+#[must_use]
+pub fn is_store_theme_in(themes_dir: &Path, slug: &str) -> bool {
+    validate_theme_store_slug(slug).is_ok() && read_store_receipt(&themes_dir.join(slug)).is_some()
 }
 
 /// Classifies every theme catalog item against the active `<config_dir>/themes/` directory.

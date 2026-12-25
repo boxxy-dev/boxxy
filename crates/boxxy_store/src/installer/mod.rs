@@ -27,8 +27,8 @@ pub use skills::{
 pub use themes::{
     RESERVED_THEME_SLUGS, classify_theme_catalog_items, classify_theme_catalog_items_in,
     has_any_non_reserved_installed_theme, has_any_non_reserved_installed_theme_in,
-    install_theme_tarball, install_theme_tarball_in, remove_installed_theme,
-    remove_installed_theme_in, validate_theme_store_slug,
+    install_theme_tarball, install_theme_tarball_in, is_store_theme, is_store_theme_in,
+    remove_installed_theme, remove_installed_theme_in, validate_theme_store_slug,
 };
 
 pub(crate) const MAX_SLUG_LEN: usize = 48;

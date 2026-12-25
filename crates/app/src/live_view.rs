@@ -199,6 +199,7 @@ impl LiveSession {
         self.media_open.set(media.is_open());
         let get_live_media = get_live.clone();
         let settings = Settings::load();
+        crate::startup::note_system_dark(cx.system_dark());
         let kit = build_boxxy_kit_styled(
             &settings.app_theme_id,
             settings.follow_system_scheme,
