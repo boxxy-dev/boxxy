@@ -1,5 +1,7 @@
 //! The right-click menu over the terminal, the Claw drawer and the sidebar, and how dialogs open.
 
+use boxxy_store::StoreOpenRequest;
+use boxxy_window::WindowAction;
 use rune::PointerButton;
 
 use super::*;
@@ -206,6 +208,77 @@ fn dialogs_zoom_in_over_a_dimmed_window_and_zoom_out() {
     h.wait(0.3);
     assert!(h.element("pref-dialog-card").is_none());
     assert!(!h.rt.frame(0.016), "nothing moves afterwards");
+}
+
+#[test]
+fn glass_dialogs_blur_the_window_from_their_first_frame() {
+    let _serial = serial();
+    let set_style = |style| {
+        let _ = boxxy_settings::Settings::update(|s| s.interface_style = style);
+    };
+    // What opens these is a press, whose changes animate.
+    type Open = fn(&mut Harness);
+    let dialogs: [(&str, Open); 5] = [
+        ("pref-dialog-card", |h| h.key(Key::Text(",".into()), CTRL)),
+        ("pref-confirm-reset-everything-modal", |h| {
+            h.key(Key::Text(",".into()), CTRL);
+            h.wait(0.6);
+            h.rt.update(|s, tx| {
+                tx.animated();
+                let mut prefs = s.live.prefs.borrow_mut();
+                prefs.inner.as_mut().expect("open").confirm_reset_everything = true;
+            });
+        }),
+        ("model-selector-dialog", |h| {
+            h.rt.update(|s, tx| {
+                tx.animated();
+                let live = s.live.clone();
+                live.open_model_selection(&mut s.live_model_selector, None, false);
+            });
+        }),
+        ("boxxy-store-dialog", |h| {
+            h.rt.update(|s, tx| {
+                tx.animated();
+                s.live
+                    .handle_window_action(WindowAction::OpenStore(StoreOpenRequest::Default));
+            });
+        }),
+        ("bm-editor", |h| {
+            h.rt.update(|s, tx| {
+                tx.animated();
+                let live = s.live.clone();
+                live.open_bookmark_editor(&mut s.live_bookmark_editor, None, tx);
+            });
+        }),
+    ];
+    for (card, open) in dialogs {
+        let mut h = Harness::with_size("dialog-glass", (1200.0, 800.0));
+        set_style(boxxy_settings::InterfaceStyle::Glass);
+        h.wait(0.1);
+        open(&mut h);
+        let mut fades = false;
+        for frame in 0..40 {
+            h.frame();
+            let elements = h.rt.elements();
+            let Some(dialog) = elements.iter().find(|e| e.key.as_deref() == Some(card)) else {
+                assert_eq!(frame, 0, "{card} is open");
+                continue;
+            };
+            assert!(dialog.backdrop_blur > 0.0, "{card}");
+            fades |= dialog.opacity < 0.9;
+            let mut above = dialog.parent;
+            while let Some(parent) = above.map(|i| &elements[i]) {
+                assert_eq!(
+                    parent.opacity, 1.0,
+                    "{card} can't blur past {} in frame {frame}",
+                    parent.path
+                );
+                above = parent.parent;
+            }
+        }
+        assert!(fades, "{card} fades in itself");
+    }
+    set_style(boxxy_settings::InterfaceStyle::Theme);
 }
 
 #[test]

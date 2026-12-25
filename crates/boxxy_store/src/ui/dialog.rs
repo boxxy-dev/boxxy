@@ -83,7 +83,7 @@ pub fn store_dialog_view_with_search<S: 'static>(
                 .children(state.toast.as_ref().map(|t| t.view("store-toast", &tok))),
         );
 
-    kit_root(dialog, layer)
+    kit_root(dialog, layer).around_dialog(&tok)
 }
 
 const fn tab_icon(tab: StoreTab) -> &'static str {

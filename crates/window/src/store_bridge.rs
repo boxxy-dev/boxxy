@@ -233,6 +233,7 @@ pub fn store_modal_overlay_view<S: 'static>(
         .child(
             el().key("window-store-modal-frame")
                 .size(dialog_w, dialog_h)
+                .around_dialog(&boxxy_tokens(kit))
                 .child(store_dialog_view_with_search(state, search, kit, on_action)),
         )
         .children(question)

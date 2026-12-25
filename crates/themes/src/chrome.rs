@@ -36,6 +36,11 @@ pub trait BoxxyChrome {
     /// goes away when the dialog closes: elements inside a leaving parent don't play their exit.
     fn dialog_motion(self, tok: &BoxxyTokens) -> El;
 
+    /// For every element between the one with [`Self::dialog_motion`] and the dialog. It would fade
+    /// in by default, and a glass dialog can't blur the window until its parents are done fading.
+    /// [`Self::dialog_scrim`] includes it.
+    fn around_dialog(self, tok: &BoxxyTokens) -> El;
+
     /// [`Self::dialog_scrim`] and [`Self::dialog_motion`], for a layer that holds one dialog.
     fn dialog_layer(self, tok: &BoxxyTokens) -> El;
 }
@@ -90,7 +95,7 @@ impl BoxxyChrome for El {
             .key("dialog-scrim")
             .pin(bleed, bleed, bleed, bleed)
             .fill(tok.dialog_dim());
-        self.child(if tok.blurs_dialogs() {
+        self.around_dialog(tok).child(if tok.blurs_dialogs() {
             scrim.transition(Transition::opacity())
         } else {
             scrim
@@ -107,6 +112,14 @@ impl BoxxyChrome for El {
                 leaving
             },
         )
+    }
+
+    fn around_dialog(self, tok: &BoxxyTokens) -> El {
+        if tok.blurs_dialogs() {
+            self.transition(Transition::identity())
+        } else {
+            self
+        }
     }
 
     fn dialog_layer(self, tok: &BoxxyTokens) -> El {
