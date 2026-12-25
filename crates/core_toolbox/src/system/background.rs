@@ -39,7 +39,7 @@ impl Tool for RunBackgroundCommandTool {
     type Output = RunBackgroundCommandOutput;
 
     fn description(&self) -> String {
-        "Launch a long-running application, GUI program, dev server, or background script. Crucially, this runs completely detached in the background and DOES NOT block the interactive terminal. If `cwd` is omitted, it defaults to the current pane's working directory. Returns the PID of the spawned process.".to_string()
+        "Launch a GUI application or another desktop program that must go on after the user's pane is closed. It runs completely detached and its output is lost. For dev servers, builds and scripts use `sys_shell_exec` with `background`, which keeps a log and tells you when they end. If `cwd` is omitted, it defaults to the current pane's working directory. Returns the PID of the spawned process.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

@@ -47,6 +47,7 @@ pub const BUILTIN_BOXXY_TOOLS: &[&str] = &[
     "set_clipboard",
     "set_global_intent",
     "spawn_agent",
+    "stop_command",
     "subscribe_to_pane",
     "summon_headless_worker",
     "sys_shell_exec",

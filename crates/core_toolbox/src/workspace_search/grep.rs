@@ -186,7 +186,12 @@ fn scan_file_for_matches(
     matches: &mut Vec<GrepMatch>,
     total_found: &mut usize,
 ) {
-    if known_size.is_some_and(|len| len > MAX_GREP_FILE_BYTES) {
+    let max_bytes = if boxxy_sys_utils::is_tool_output(file) {
+        boxxy_sys_utils::MAX_TOOL_OUTPUT_FILE_BYTES
+    } else {
+        MAX_GREP_FILE_BYTES
+    };
+    if known_size.is_some_and(|len| len > max_bytes) {
         return;
     }
 
@@ -197,7 +202,7 @@ fn scan_file_for_matches(
     let file_len = match known_size {
         Some(len) => len,
         None => match f.metadata() {
-            Ok(m) if m.len() <= MAX_GREP_FILE_BYTES => m.len(),
+            Ok(m) if m.len() <= max_bytes => m.len(),
             _ => return,
         },
     };

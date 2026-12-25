@@ -330,7 +330,9 @@ impl ClawSession {
             }
             ClawMessage::Deactivate => {
                 info!("Deactivating Claw Session for pane {}...", self.pane_id);
+                crate::engine::commands::stop_all(ctx.env.clone(), self.session_id.clone(), false);
                 ctx.abort_btw_tasks(None);
+                self.stop_commands_of_past_sessions(ctx).await;
                 self.handle_clear_queued_prompts(ctx).await;
                 self.handle_abort(ctx).await;
                 self.flush_unflushed_history(&ctx.current_dir).await;
@@ -353,6 +355,7 @@ impl ClawSession {
             ClawMessage::Evict => {
                 info!("Agent in pane {} was EVICTED.", self.pane_id);
                 ctx.abort_btw_tasks(None);
+                self.stop_commands_of_past_sessions(ctx).await;
                 self.handle_clear_queued_prompts(ctx).await;
                 self.handle_abort(ctx).await;
                 self.flush_unflushed_history(&ctx.current_dir).await;
@@ -379,6 +382,7 @@ impl ClawSession {
             } => {
                 ctx.abort_btw_tasks(None);
                 self.handle_clear_queued_prompts(ctx).await;
+                let past_session = self.session_id.clone();
                 self.handle_resume_session(
                     session_id,
                     character_id,
@@ -386,8 +390,21 @@ impl ClawSession {
                     &mut ctx.is_initialized,
                 )
                 .await;
+                if past_session != self.session_id {
+                    ctx.past_sessions.push(past_session);
+                }
+                ctx.stopped_by_user = false;
             }
             ClawMessage::Initialize => {
+                if !self.state.lock().await.adopted_from_companion {
+                    // The new conversation has the same id but knows nothing of them.
+                    crate::engine::commands::stop_all(
+                        ctx.env.clone(),
+                        self.session_id.clone(),
+                        true,
+                    );
+                }
+                ctx.stopped_by_user = false;
                 self.handle_initialize(&ctx.current_dir).await;
             }
             ClawMessage::Reload => {
@@ -866,6 +883,10 @@ impl ClawSession {
             }
             ClawMessage::TaskCompletedEvent { task_id, result } => {
                 self.handle_task_completed_event(ctx, &session_ctx, task_id, result)
+                    .await;
+            }
+            ClawMessage::BackgroundCommandEnded { session_id } => {
+                self.handle_background_command_ended(ctx, &session_ctx, session_id)
                     .await;
             }
             ClawMessage::RebindPane { new_pane_id } => {

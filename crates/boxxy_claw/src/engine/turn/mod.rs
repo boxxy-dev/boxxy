@@ -314,6 +314,12 @@ pub fn spawn_turn(
             )
             .await;
 
+        let commands = if is_headless {
+            crate::engine::commands::TurnCommands::default()
+        } else {
+            crate::engine::commands::TurnCommands::load(env.as_ref(), &session_id_clone).await
+        };
+
         // 2. Fetch Global Workspace Radar + Detached Background Shells
         let workspace = crate::registry::workspace::global_workspace().await;
         let mut radar = workspace.get_global_radar(pane_id.clone()).await;
@@ -575,6 +581,8 @@ pub fn spawn_turn(
                 companion_ctx,
                 roundtable_context.trim(),
                 guest_home_context.trim(),
+                commands.finished.as_str(),
+                commands.running.as_str(),
                 stale_files_notice.trim(),
                 resolved_file_refs.context_block.trim(),
                 skills_context.trim(),
@@ -590,11 +598,12 @@ pub fn spawn_turn(
 
             let snapshot_block = snapshot::format_terminal_snapshot_block(&final_snapshot_text);
             let turn_tail = format!("\n\n{turn_context}\n\n{snapshot_block}");
-            let annotated_prompt = multimodal::annotate_prompt_for_history(
+            let mut annotated_prompt = multimodal::annotate_prompt_for_history(
                 &prompt_clone,
                 images_clone.len(),
                 &image_meta_clone,
             );
+            append_preamble_section(&mut annotated_prompt, &commands.finished);
             let settled_history_prompt = history::build_settled_user_history_text(
                 &annotated_prompt,
                 &resolved_file_refs.context_block,
@@ -623,6 +632,8 @@ pub fn spawn_turn(
                 agent, mcp, web, vibe, companion, drama_mode, h, l, turn_tail, char_id,
             )
         };
+
+        commands.mark_reported(env.as_ref()).await;
 
         // 4. Resolve Agent (after lock is released to prevent deadlock)
         let effective_preamble = if speaker.is_guest {

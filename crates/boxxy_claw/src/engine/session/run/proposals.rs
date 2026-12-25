@@ -41,6 +41,7 @@ impl ClawSession {
                 .await;
         }
         ctx.backlog.clear();
+        ctx.stopped_by_user = true;
         if !ctx.queued_prompts.is_empty() && !ctx.queue_paused {
             ctx.queue_paused = true;
             self.emit_queue_updated(ctx).await;

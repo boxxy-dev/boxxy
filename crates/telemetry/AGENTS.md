@@ -8,7 +8,7 @@ Provides a privacy-first, lightweight observability layer for Boxxy Terminal tha
 - **`src/lib.rs`**: Public constants and high-level tracking & lifecycle API (`init_with_db`, `init_db`, `init`, `flush_journal`, `disable_and_purge`, `track_launch`, `track_ai_turn`, `track_ai_invocation`, `track_ai_tokens`, `track_ai_latency`, `track_tool_use`, `track_session_resume`).
 - **`src/identity.rs`**: Lock-free `session_id` management (`ArcSwap`), `configure_identity(enable_telemetry, install_id)` preference synchronization (keeping `boxxy-telemetry` decoupled from `boxxy-settings`), `UUID` validation for `install_id` and `session_id`, and `is_telemetry_enabled()` fast-path checks.
 - **`src/normalize.rs`**: Canonical privacy normalizers and allowlists:
-  - **`BUILTIN_BOXXY_TOOLS` (49 sorted tools):** Includes built-in discovery (`search_mcp_tools`) and buckets any external user MCP tool (inline or via `call_mcp_tool`) under `"external_mcp_tool"`.
+  - **`BUILTIN_BOXXY_TOOLS` (50 sorted tools):** Includes built-in discovery (`search_mcp_tools`) and buckets any external user MCP tool (inline or via `call_mcp_tool`) under `"external_mcp_tool"`.
   - **`BUILTIN_PROVIDERS` (18 built-in providers):** `ChatGPT`, `GitHub Copilot`, `Gemini`, `Ollama`, `llama.cpp`, `Anthropic`, `OpenAI`, `OpenRouter`, `DeepSeek`, `Moonshot`, `xAI`, `Z.ai`, `Z.ai Coding Plan`, `Mistral`, `MiniMax`, `Groq`, `OpenCode Zen`, `OpenCode Go`; all user-defined `OpenAiCompatible` endpoints map to `"Custom Endpoints"`.
   - **Model Privacy (`normalize_model_name`):** Redacts `model_name` to `"redacted"` for `"Ollama"`, `"llama.cpp"`, and `"Custom Endpoints"` before writing to SQLite so private local tags, GGUF filenames, or custom fine-tuned model IDs never leave the machine.
   - **Environment & Theme Buckets:** `normalize_os`, `normalize_shell`, `normalize_desktop`, `normalize_pkg_type` (`"flatpak"`, `"distro"`, `"native"`), and `ThemeAttr` (`theme_style`: `tactile`/`soft`/`glass`, `theme_source`: `boxxy`/`store`/`custom`, `theme_mode`: `dark`/`light`). Any other theme value is left out, so theme names never leave the machine. `telemetry-ingest` has the same lists, and drops values it does not know.
@@ -30,5 +30,5 @@ Provides a privacy-first, lightweight observability layer for Boxxy Terminal tha
 | `ai.invocations` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `feature` |
 | `ai.tokens` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `role` (`input`/`output`), `feature` |
 | `ai.latency` | `boxxy-claw` (`track_ai_turn`) | `model_provider`, `model_name` (`redacted` for Ollama/Custom), `feature` |
-| `tool.use` | `boxxy-claw` & `core-toolbox` | `tool_name` (49 built-ins or `external_mcp_tool`) |
+| `tool.use` | `boxxy-claw` & `core-toolbox` | `tool_name` (50 built-ins or `external_mcp_tool`) |
 | `claw.session_resume` | `boxxy-claw` | `session_type` (`normal`/`pinned`) |

@@ -10,7 +10,7 @@ use crate::engine::tools::workspace::{
     ListActiveAgentsTool, ReadPaneTool, RestoreBackgroundShellTool, SendKeystrokesTool,
     SetGlobalIntentTool, SpawnAgentTool,
 };
-use crate::engine::tools::{ClawApprovalHandler, SysShellTool};
+use crate::engine::tools::{ClawApprovalHandler, StopCommandTool, SysShellTool};
 use crate::engine::{ClawEngineEvent, ClawEnvironment};
 use crate::utils::load_prompt_fallback;
 use boxxy_ai_core::{ModelContextHook, build_provider_model, configure_agent_builder};
@@ -772,6 +772,10 @@ pub async fn create_claw_agent(
             .tool(SysShellTool {
                 env: (*env).clone(),
                 current_dir: current_dir.to_string(),
+                approval: approval_handler.clone(),
+            })
+            .tool(StopCommandTool {
+                env: (*env).clone(),
                 approval: approval_handler.clone(),
             })
             .tool(crate::engine::tools::scrollback::ReadScrollbackTool {

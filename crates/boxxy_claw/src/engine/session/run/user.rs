@@ -482,6 +482,7 @@ impl ClawSession {
         image_attachment_meta: Vec<boxxy_claw_protocol::ImageAttachmentMeta>,
     ) {
         ctx.current_dir.clone_from(&cwd);
+        ctx.stopped_by_user = false;
 
         // 1. `/undo` cancels any active turn/proposal and reverts file snapshots locally
         //    via a SystemMessage without echoing `/undo` as a user bubble.
@@ -528,6 +529,7 @@ impl ClawSession {
                 was_roundtable_active,
                 user_bubble,
             } => {
+                ctx.stopped_by_user = true;
                 let had_active = self.cancel_active_turn_and_proposals(ctx).await;
                 self.persist_history_if_present().await;
                 if let Some(bubble) = user_bubble {

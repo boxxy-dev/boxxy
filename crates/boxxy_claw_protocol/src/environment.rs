@@ -1,6 +1,8 @@
 //! Privileged host environment interface (`ClawEnvironment`) and process telemetry DTOs.
 
+use crate::commands::{CommandInfo, CommandMark};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcessSample {
@@ -46,6 +48,49 @@ pub trait ClawEnvironment: Send + Sync + 'static {
     ) -> anyhow::Result<Vec<(u32, String, u64, String, String, bool)>> {
         Ok(Vec::new())
     }
+
+    /// Starts `command` for a conversation and returns at once.
+    async fn start_command(
+        &self,
+        _session_id: String,
+        _command: String,
+        _cwd: String,
+    ) -> anyhow::Result<CommandInfo> {
+        no_command_runner()
+    }
+
+    /// Returns when the command has ended, or after `limit` while it still runs.
+    async fn wait_command(
+        &self,
+        _id: String,
+        _limit: Option<Duration>,
+    ) -> anyhow::Result<CommandInfo> {
+        no_command_runner()
+    }
+
+    /// The output so far. If it is longer than `max_bytes`, its beginning and end, and where the
+    /// rest is.
+    async fn command_output(&self, _id: String, _max_bytes: usize) -> anyhow::Result<String> {
+        no_command_runner()
+    }
+
+    /// The commands of a conversation, oldest first.
+    async fn list_commands(&self, _session_id: String) -> anyhow::Result<Vec<CommandInfo>> {
+        no_command_runner()
+    }
+
+    /// Ends the command with everything it started, and returns when it is gone.
+    async fn stop_command(&self, _id: String) -> anyhow::Result<CommandInfo> {
+        no_command_runner()
+    }
+
+    async fn mark_command(&self, _id: String, _mark: CommandMark) -> anyhow::Result<()> {
+        no_command_runner()
+    }
+}
+
+fn no_command_runner<T>() -> anyhow::Result<T> {
+    Err(anyhow::anyhow!("Commands cannot be run here"))
 }
 
 /// Extracts the most recently executed shell command line from a terminal snapshot.

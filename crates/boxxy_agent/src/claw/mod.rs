@@ -1,11 +1,13 @@
 use crate::core::state::AgentState;
 use crate::ipc::claw::AgentClawError;
-use boxxy_claw_protocol::{ClawEnvironment, ProcessSample};
-use std::process::Stdio;
+use boxxy_claw_protocol::{ClawEnvironment, CommandInfo, CommandMark, ProcessSample};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
 use tokio::process::Command;
 use zbus::interface;
 
 mod fs_ops;
+mod jobs;
 pub mod notifier;
 pub mod registry;
 pub mod sysinfo_sampler;
@@ -17,6 +19,7 @@ pub use sysinfo_sampler::SystemSampler;
 pub struct ClawSubsystem {
     state: AgentState,
     sampler: SystemSampler,
+    jobs: jobs::Jobs,
 }
 
 impl ClawSubsystem {
@@ -24,14 +27,20 @@ impl ClawSubsystem {
         Self {
             state,
             sampler: SystemSampler::new(),
+            jobs: jobs::Jobs::default(),
         }
+    }
+
+    /// Ends the commands of all conversations before the daemon ends or replaces itself.
+    pub async fn stop_all_commands(&self) {
+        self.jobs.stop_all().await;
     }
 }
 
 const EXEC_SHELL_TIMEOUT_SECS: u64 = 180;
 
 /// Ensures an entire spawned process group (`-pgid`) is terminated with `SIGKILL`
-/// if `exec_shell` times out or its future is dropped (e.g. user presses `Esc` twice),
+/// if `exec_shell` times out, or its future or the reader of a started command is dropped,
 /// preventing orphaned `cargo` / `rustc` / `pytest` child processes.
 struct ProcessGroupKillGuard(Option<u32>);
 
@@ -49,29 +58,43 @@ impl Drop for ProcessGroupKillGuard {
     }
 }
 
+/// `bash -c` in its own process group, without input and without the daemon's open files.
+fn bash_command(command: &str) -> Command {
+    let mut bash = Command::new("bash");
+    bash.arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    unsafe {
+        bash.pre_exec(|| {
+            let _ = libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
+            );
+            Ok(())
+        });
+    }
+    bash
+}
+
+fn exit_code_of(status: ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .or_else(|| status.signal().map(|sig| 128 + sig))
+        .unwrap_or(-1)
+}
+
 #[async_trait::async_trait]
 impl ClawEnvironment for ClawSubsystem {
     async fn exec_shell(&self, command: String) -> anyhow::Result<(i32, String, String)> {
-        let child = unsafe {
-            Command::new("bash")
-                .arg("-c")
-                .arg(command)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .process_group(0)
-                .kill_on_drop(true)
-                .pre_exec(|| {
-                    let _ = libc::syscall(
-                        libc::SYS_close_range,
-                        3 as libc::c_uint,
-                        libc::c_uint::MAX,
-                        libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
-                    );
-                    Ok(())
-                })
-                .spawn()?
-        };
+        let child = bash_command(&command)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
 
         let mut pg_guard = ProcessGroupKillGuard(child.id());
 
@@ -93,22 +116,14 @@ impl ClawEnvironment for ClawSubsystem {
                     fs_ops::EXEC_SHELL_MAX_OUTPUT_BYTES,
                 )
                 .await;
-                let exit_code = {
-                    use std::os::unix::process::ExitStatusExt;
-                    output
-                        .status
-                        .code()
-                        .or_else(|| output.status.signal().map(|sig| 128 + sig))
-                        .unwrap_or(-1)
-                };
-                Ok((exit_code, stdout, stderr))
+                Ok((exit_code_of(output.status), stdout, stderr))
             }
             Ok(Err(e)) => Err(e.into()),
             Err(_) => Ok((
                 124,
                 String::new(),
                 format!(
-                    "[ERROR: Command timed out after {EXEC_SHELL_TIMEOUT_SECS} seconds and its process group was terminated. Pass specific test filters or use run_background_command for long-running servers.]"
+                    "[ERROR: Command timed out after {EXEC_SHELL_TIMEOUT_SECS} seconds and its process group was terminated.]"
                 ),
             )),
         }
@@ -258,6 +273,39 @@ impl ClawEnvironment for ClawSubsystem {
                 )
             })
             .collect())
+    }
+
+    async fn start_command(
+        &self,
+        session_id: String,
+        command: String,
+        cwd: String,
+    ) -> anyhow::Result<CommandInfo> {
+        self.jobs.start(session_id, command, cwd).await
+    }
+
+    async fn wait_command(
+        &self,
+        id: String,
+        limit: Option<Duration>,
+    ) -> anyhow::Result<CommandInfo> {
+        self.jobs.wait(&id, limit).await
+    }
+
+    async fn command_output(&self, id: String, max_bytes: usize) -> anyhow::Result<String> {
+        self.jobs.output(&id, max_bytes).await
+    }
+
+    async fn list_commands(&self, session_id: String) -> anyhow::Result<Vec<CommandInfo>> {
+        Ok(self.jobs.list(&session_id))
+    }
+
+    async fn stop_command(&self, id: String) -> anyhow::Result<CommandInfo> {
+        self.jobs.stop(&id).await
+    }
+
+    async fn mark_command(&self, id: String, mark: CommandMark) -> anyhow::Result<()> {
+        self.jobs.mark(&id, mark)
     }
 }
 

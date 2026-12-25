@@ -282,6 +282,83 @@ impl ClawSession {
         }
     }
 
+    /// Starts a turn for commands that ended while nobody waited for them. The turn itself picks
+    /// up their results, as does every other turn, so nothing is lost if this one does not start.
+    pub(super) async fn handle_background_command_ended(
+        &self,
+        ctx: &mut RunContext,
+        session_ctx: &str,
+        session_id: String,
+    ) {
+        if ctx.current_turn.is_some() {
+            ctx.backlog
+                .push_back(ClawMessage::BackgroundCommandEnded { session_id });
+            return;
+        }
+        if session_id != self.session_id
+            || ctx.stopped_by_user
+            || ctx.queue_paused
+            || !ctx
+                .workspace
+                .pane_has_session(&self.pane_id, &session_id)
+                .await
+        {
+            return;
+        }
+        {
+            let state_lock = self.state.lock().await;
+            // A new turn would take the place of a command the user has not decided on yet.
+            if state_lock.status == crate::engine::AgentStatus::Sleep
+                || state_lock.pending_unaccepted_inject_cmd.is_some()
+            {
+                return;
+            }
+        }
+        let ended = crate::engine::commands::ended_unseen(ctx.env.as_ref(), &session_id).await;
+        if ended.is_empty() {
+            return;
+        }
+
+        self.send_ui(ClawEngineEvent::SystemMessage {
+            text: crate::engine::commands::notice(&ended),
+        })
+        .await;
+        let snapshot = ctx
+            .workspace
+            .get_pane_snapshot(self.pane_id.clone())
+            .await
+            .unwrap_or_default();
+        let cwd = self.resolve_live_cwd(ctx).await;
+        self.state.lock().await.autonomous_wake_in_flight = true;
+        ctx.current_turn = Some(spawn_turn(
+            self.pane_id.clone(),
+            self.session_id.clone(),
+            self.name.clone(),
+            crate::engine::commands::WAKE_PROMPT,
+            &snapshot,
+            session_ctx,
+            cwd,
+            false,
+            ctx.env.clone(),
+            self.db.clone(),
+            self.state.clone(),
+            self.tx_ui.clone(),
+            self.tx_self.clone(),
+            None,
+            vec![],
+            vec![],
+        ));
+    }
+
+    /// The pane is gone, and nobody else has the conversations it left behind with `/resume`.
+    pub(super) async fn stop_commands_of_past_sessions(&self, ctx: &mut RunContext) {
+        for session_id in std::mem::take(&mut ctx.past_sessions) {
+            if ctx.workspace.get_session_tx(&session_id).await.is_none() {
+                crate::engine::commands::stop_all(ctx.env.clone(), session_id, false);
+            }
+        }
+    }
+
     pub(super) async fn handle_scheduled_task_triggered(
         &self,
         ctx: &mut RunContext,

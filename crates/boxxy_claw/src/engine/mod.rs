@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod agent_config;
+pub(crate) mod commands;
 pub mod context;
 pub mod dispatcher;
 pub mod fsm;

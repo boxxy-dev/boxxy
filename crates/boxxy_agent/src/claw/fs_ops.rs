@@ -48,10 +48,16 @@ pub(super) async fn read_file(
             "Path is a directory, not a file: {path} (use `list_directory` instead)"
         ));
     }
-    if metadata.len() > READ_FILE_MAX_RAW_BYTES {
+    let max_bytes = if boxxy_sys_utils::is_tool_output(std::path::Path::new(&path)) {
+        boxxy_sys_utils::MAX_TOOL_OUTPUT_FILE_BYTES
+    } else {
+        READ_FILE_MAX_RAW_BYTES
+    };
+    if metadata.len() > max_bytes {
         return Err(anyhow::anyhow!(
-            "File is too large ({} bytes > 5 MB limit) to read into memory",
-            metadata.len()
+            "File is too large ({} bytes > {} MB limit) to read into memory",
+            metadata.len(),
+            max_bytes / (1024 * 1024)
         ));
     }
 
@@ -199,35 +205,28 @@ async fn suggest_similar_files(missing_path: &str) -> Vec<String> {
     suggestions
 }
 
-fn resolve_spillover_dir() -> std::path::PathBuf {
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        let dir_name = match boxxy_sys_utils::instance_id() {
-            Some(slug) => format!("boxxy-terminal-{slug}"),
-            None => "boxxy-terminal".to_string(),
-        };
-        runtime_dir.join(dir_name).join("tool-output")
-    } else {
-        boxxy_sys_utils::get_config_dir()
-            .join("cache")
-            .join("tool-output")
-    }
-}
-
 fn spill_truncated_output_to_disk(full_output: &str) -> Option<String> {
-    let dir = resolve_spillover_dir();
+    let dir = boxxy_sys_utils::tool_output_dir();
     spill_truncated_output_in_dir(&dir, full_output)
 }
 
 fn spill_truncated_output_in_dir(dir: &std::path::Path, full_output: &str) -> Option<String> {
     use std::io::Write;
+
+    let (mut file, file_path) = create_log_file(dir).ok()?;
+    file.write_all(full_output.as_bytes()).ok()?;
+    Some(file_path.to_string_lossy().into_owned())
+}
+
+/// Creates an empty log that only the user can read, and removes those older than 24 hours.
+pub(super) fn create_log_file(
+    dir: &std::path::Path,
+) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true).mode(0o700);
-    builder.create(dir).ok()?;
+    builder.create(dir)?;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
 
     // Opportunistically sweep spillover logs older than 24 hours so the
@@ -238,6 +237,7 @@ fn spill_truncated_output_in_dir(dir: &std::path::Path, full_output: &str) -> Op
             if let (Some(cutoff), Ok(meta)) = (cutoff, entry.metadata())
                 && let Ok(modified) = meta.modified()
                 && modified < cutoff
+                && !super::jobs::is_live_log(&entry.path())
             {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -245,20 +245,19 @@ fn spill_truncated_output_in_dir(dir: &std::path::Path, full_output: &str) -> Op
     }
 
     let file_path = dir.join(format!("shell-{}.log", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&file_path)
-        .ok()?;
-    file.write_all(full_output.as_bytes()).ok()?;
-    Some(file_path.to_string_lossy().into_owned())
+        .open(&file_path)?;
+    Ok((file, file_path))
 }
 
-pub(super) async fn truncate_head_tail(s: &str, max_bytes: usize) -> String {
+/// The beginning and end of a long text, and how many bytes are between them. `None` if it fits.
+pub(super) fn cut_head_tail(s: &str, max_bytes: usize) -> Option<(&str, usize, &str)> {
     let line_count = s.lines().count();
     if s.len() <= max_bytes && line_count <= EXEC_SHELL_MAX_LINES {
-        return s.to_string();
+        return None;
     }
 
     let effective_budget = if s.len() > max_bytes {
@@ -274,7 +273,13 @@ pub(super) async fn truncate_head_tail(s: &str, max_bytes: usize) -> String {
     let tail_start = s
         .ceil_char_boundary(s.len().saturating_sub(tail_budget))
         .max(head_end);
-    let omitted = tail_start.saturating_sub(head_end);
+    Some((&s[..head_end], tail_start - head_end, &s[tail_start..]))
+}
+
+pub(super) async fn truncate_head_tail(s: &str, max_bytes: usize) -> String {
+    let Some((head, omitted, tail)) = cut_head_tail(s, max_bytes) else {
+        return s.to_string();
+    };
 
     let full_owned = s.to_string();
     let spilled_path =
@@ -282,18 +287,23 @@ pub(super) async fn truncate_head_tail(s: &str, max_bytes: usize) -> String {
             .await
             .ok()
             .flatten();
+    join_head_tail(head, omitted, tail, spilled_path.as_deref())
+}
 
-    let spillover_hint = match spilled_path {
+pub(super) fn join_head_tail(
+    head: &str,
+    omitted: usize,
+    tail: &str,
+    full_output_path: Option<&str>,
+) -> String {
+    let spillover_hint = match full_output_path {
         Some(path) => format!(
             "\nFull untruncated output saved to: {path}\nUse `grep_search` or `file_read` (with `start_line`/`end_line`) on `{path}` to inspect specific sections."
         ),
         None => String::new(),
     };
-
     format!(
-        "{}\n\n...[truncated {omitted} bytes of middle output]{spillover_hint}...\n\n{}",
-        &s[..head_end],
-        &s[tail_start..]
+        "{head}\n\n...[truncated {omitted} bytes of middle output]{spillover_hint}...\n\n{tail}"
     )
 }
 

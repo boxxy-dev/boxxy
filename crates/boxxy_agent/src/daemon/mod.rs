@@ -440,8 +440,13 @@ impl DaemonCore {
         conn.closed().await;
         log::info!("Session D-Bus connection closed; completing graceful daemon shutdown...");
         dream_handle.shutdown().await;
-        session_manager_for_close.lock().await.shutdown_all();
+        let claw = {
+            let mut manager = session_manager_for_close.lock().await;
+            manager.shutdown_all();
+            manager.env.clone()
+        };
         pty_registry_for_close.terminate_all().await;
+        claw.stop_all_commands().await;
         boxxy_telemetry::flush_journal().await;
         Ok(())
     }

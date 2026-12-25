@@ -227,6 +227,7 @@ pub fn busy_tool_label(tool_name: &str, streaming_args: bool) -> String {
     };
     match tool_name {
         "sys_shell_exec" | "terminal_exec" => format!("{verb} command…"),
+        "stop_command" => "Stopping command…".to_string(),
         "run_background_command" => "Launching background command…".to_string(),
         "replace_in_file" | "replace" => {
             if streaming_args {

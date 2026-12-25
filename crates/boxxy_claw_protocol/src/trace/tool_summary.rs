@@ -228,14 +228,15 @@ fn extract_readable_result_summary(
         .unwrap_or(trimmed);
 
     match tool_name {
-        "sys_shell_exec" | "terminal_exec" | "run_background_command" => {
+        "sys_shell_exec" | "stop_command" | "terminal_exec" | "run_background_command" => {
             if let Some(v) = parsed.filter(|v| v.is_object()) {
                 let cmd = v
                     .get("command")
                     .and_then(serde_json::Value::as_str)
                     .or_else(|| v.get("message").and_then(serde_json::Value::as_str));
                 let stdout = v
-                    .get("stdout")
+                    .get("output")
+                    .or_else(|| v.get("stdout"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
                 let stderr = v
@@ -352,7 +353,9 @@ pub fn tool_result_to_trace_item(tool_name: &str, result_json: &str) -> Option<T
     }
 
     let category = match tool_name {
-        "sys_shell_exec" | "terminal_exec" | "run_background_command" => TraceCategory::Command,
+        "sys_shell_exec" | "stop_command" | "terminal_exec" | "run_background_command" => {
+            TraceCategory::Command
+        }
         "file_delete" => TraceCategory::Edit,
         "file_read"
         | "read_file"

@@ -486,7 +486,11 @@ impl AgentInterface {
         log::info!(
             "Self-reload requested. Flushing sessions, telemetry, and executing new binary..."
         );
-        self.session_manager.lock().await.shutdown_all();
+        let claw = {
+            let mut manager = self.session_manager.lock().await;
+            manager.shutdown_all();
+            manager.env.clone()
+        };
         boxxy_telemetry::flush_journal().await;
 
         let reload_spec =
@@ -501,6 +505,8 @@ impl AgentInterface {
                 .release_name(boxxy_sys_utils::agent_bus_name())
                 .await;
             let _ = conn_clone.flush().await;
+            // After the reply, because a stubborn command takes a few seconds to end.
+            claw.stop_all_commands().await;
             match reload_spec {
                 Ok((c_exe, c_args)) => {
                     // Any other thread would hang up the shells.

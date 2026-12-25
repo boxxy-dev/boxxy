@@ -21,6 +21,8 @@ mod hotswap_dreaming_and_handoff;
 mod incognito_and_roundtable;
 #[path = "workflows/interactive_handoff_and_drama.rs"]
 mod interactive_handoff_and_drama;
+#[path = "workflows/long_commands.rs"]
+mod long_commands;
 #[path = "workflows/mcp_deferred_catalog.rs"]
 mod mcp_deferred_catalog;
 #[path = "workflows/media_payload_recovery.rs"]

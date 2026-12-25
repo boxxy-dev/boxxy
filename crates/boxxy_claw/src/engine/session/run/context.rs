@@ -45,6 +45,10 @@ pub struct RunContext {
     pub queue_paused: bool,
     pub backlog: VecDeque<ClawMessage>,
     pub urgent_backlog: VecDeque<ClawMessage>,
+    /// The user stopped the character, so it stays quiet until they write again.
+    pub stopped_by_user: bool,
+    /// Conversations this pane had before `/resume`. Their commands may still run.
+    pub past_sessions: Vec<String>,
 }
 
 impl RunContext {
@@ -60,6 +64,8 @@ impl RunContext {
             queue_paused: false,
             backlog: VecDeque::new(),
             urgent_backlog: VecDeque::new(),
+            stopped_by_user: false,
+            past_sessions: Vec::new(),
         }
     }
 

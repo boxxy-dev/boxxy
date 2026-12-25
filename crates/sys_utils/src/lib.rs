@@ -15,6 +15,7 @@ pub mod memory;
 mod platform;
 mod remote;
 mod runtime;
+mod tool_output;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -42,3 +43,4 @@ pub use remote::{
 pub use runtime::{
     current_worker_index, effective_worker_threads, runtime, set_max_runtime_workers,
 };
+pub use tool_output::{MAX_TOOL_OUTPUT_FILE_BYTES, is_tool_output, tool_output_dir};

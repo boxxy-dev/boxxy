@@ -35,7 +35,7 @@ impl Tool for TerminalCommandTool {
     type Output = TerminalCommandOutput;
 
     fn description(&self) -> String {
-        "Propose a command to run live in the user's active terminal or a companion workspace pane (prompts 'Accept & Run' in your drawer) and return its output once it finishes. Pass `target_pane` (e.g. 'pane-2') to execute the command inside another open terminal pane while keeping your home pane free. For detached GUI apps or long-running servers, use `run_background_command` instead. Do not repeat the executed command inside a ```bash block in your final response.".to_string()
+        "Propose a command to run live in the user's active terminal or a companion workspace pane (prompts 'Accept & Run' in your drawer) and return its output once it finishes. Pass `target_pane` (e.g. 'pane-2') to execute the command inside another open terminal pane while keeping your home pane free. For GUI apps use `run_background_command`, and for long-running servers `sys_shell_exec` with `background` instead. Do not repeat the executed command inside a ```bash block in your final response.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

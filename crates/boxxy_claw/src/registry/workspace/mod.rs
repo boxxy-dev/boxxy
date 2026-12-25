@@ -361,17 +361,28 @@ impl WorkspaceRegistry {
         None
     }
 
-    pub async fn evict_session(&self, session_id: &str) {
-        let target_tx = {
-            let panes = self.panes.read().await;
-            panes.values().find_map(|p| {
-                (p.session_id.as_deref() == Some(session_id))
-                    .then(|| p.tx.clone())
-                    .flatten()
-            })
-        };
+    /// The pane that has this conversation now.
+    pub async fn get_session_tx(
+        &self,
+        session_id: &str,
+    ) -> Option<async_channel::Sender<crate::engine::ClawMessage>> {
+        let panes = self.panes.read().await;
+        panes.values().find_map(|p| {
+            (p.session_id.as_deref() == Some(session_id))
+                .then(|| p.tx.clone())
+                .flatten()
+        })
+    }
 
-        if let Some(tx) = target_tx {
+    pub async fn pane_has_session(&self, id: &str, session_id: &str) -> bool {
+        let panes = self.panes.read().await;
+        panes
+            .get(id)
+            .is_some_and(|p| p.session_id.as_deref() == Some(session_id))
+    }
+
+    pub async fn evict_session(&self, session_id: &str) {
+        if let Some(tx) = self.get_session_tx(session_id).await {
             let _ = tx.send(crate::engine::ClawMessage::Evict).await;
         }
     }

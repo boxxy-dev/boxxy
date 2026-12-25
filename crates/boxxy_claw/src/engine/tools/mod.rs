@@ -16,7 +16,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use boxxy_db::Db;
-pub use sys_shell::{SysShellArgs, SysShellOutput, SysShellTool};
+pub use sys_shell::{StopCommandTool, SysShellArgs, SysShellOutput, SysShellTool};
 
 #[derive(Clone)]
 pub struct ClawApprovalHandler {
@@ -543,7 +543,25 @@ mod tests {
     use super::*;
     use crate::engine::ClawEnvironment;
     use crate::engine::session::ClawSession;
+    use boxxy_claw_protocol::{CommandInfo, CommandState};
     use rig::tool::{Tool, ToolContext};
+
+    fn finished(session_id: String, command: String) -> CommandInfo {
+        CommandInfo {
+            id: "cmd-1".into(),
+            session_id,
+            command,
+            cwd: String::new(),
+            state: CommandState::Exited,
+            exit_code: Some(0),
+            started_at: chrono::Utc::now(),
+            finished_at: Some(chrono::Utc::now()),
+            log_path: String::new(),
+            last_line: String::new(),
+            background: false,
+            reported: false,
+        }
+    }
 
     struct CaptureCmdEnv {
         commands: std::sync::Mutex<Vec<String>>,
@@ -551,9 +569,28 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ClawEnvironment for CaptureCmdEnv {
-        async fn exec_shell(&self, command: String) -> anyhow::Result<(i32, String, String)> {
-            self.commands.lock().unwrap().push(command);
-            Ok((0, "ok".to_string(), String::new()))
+        async fn exec_shell(&self, _: String) -> anyhow::Result<(i32, String, String)> {
+            Err(anyhow::anyhow!("not used"))
+        }
+        async fn start_command(
+            &self,
+            session_id: String,
+            command: String,
+            cwd: String,
+        ) -> anyhow::Result<CommandInfo> {
+            let info = finished(session_id, format!("{cwd}$ {command}"));
+            self.commands.lock().unwrap().push(info.command.clone());
+            Ok(info)
+        }
+        async fn wait_command(
+            &self,
+            _: String,
+            _: Option<std::time::Duration>,
+        ) -> anyhow::Result<CommandInfo> {
+            Ok(finished(String::new(), String::new()))
+        }
+        async fn command_output(&self, _: String, _: usize) -> anyhow::Result<String> {
+            Ok("ok".to_string())
         }
         async fn spawn_detached(&self, _: String, _: String) -> anyhow::Result<u32> {
             Ok(1)
@@ -612,6 +649,7 @@ mod tests {
                 command: "git status".to_string(),
                 explanation: String::new(),
                 timeout_secs: None,
+                background: false,
             },
         )
         .await
@@ -625,6 +663,7 @@ mod tests {
                 command: "git diff".to_string(),
                 explanation: String::new(),
                 timeout_secs: Some(60),
+                background: false,
             },
         )
         .await
@@ -634,8 +673,8 @@ mod tests {
         assert_eq!(
             recorded,
             vec![
-                "cd '/turn1/dir' && git status".to_string(),
-                "cd '/turn2/new_dir' && git diff".to_string(),
+                "/turn1/dir$ git status".to_string(),
+                "/turn2/new_dir$ git diff".to_string(),
             ]
         );
     }
@@ -663,6 +702,7 @@ mod tests {
             command: "make install".to_string(),
             explanation: "Installs it.".to_string(),
             timeout_secs: None,
+            background: false,
         };
         let ran = || env.commands.lock().unwrap().len();
 
@@ -687,7 +727,7 @@ mod tests {
             let mut ctx = ToolContext::default();
             let (out, ()) = tokio::join!(tool.call(&mut ctx, run()), answer);
             let out = out.unwrap();
-            assert_eq!(out.stderr.contains("[USER_EXPLICIT_REJECT]"), !approved);
+            assert_eq!(out.output.contains("[USER_EXPLICIT_REJECT]"), !approved);
             assert_eq!(ran(), usize::from(approved));
         }
 
@@ -695,8 +735,8 @@ mod tests {
         state.lock().await.is_headless = true;
         let mut ctx = ToolContext::default();
         let out = tool.call(&mut ctx, run()).await.unwrap();
-        assert_eq!(out.exit_code, 126);
-        assert!(!out.stderr.contains("[USER_EXPLICIT_REJECT]"));
+        assert_eq!(out.exit_code, Some(126));
+        assert!(!out.output.contains("[USER_EXPLICIT_REJECT]"));
         assert_eq!(ran(), 1);
     }
 

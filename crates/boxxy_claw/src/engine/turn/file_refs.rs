@@ -386,6 +386,7 @@ pub async fn check_externally_modified_files<S: std::hash::BuildHasher>(
     let mut candidates: Vec<(String, u64)> = tracked_hashes
         .iter()
         .filter(|(path, _)| !freshly_loaded.iter().any(|(fresh, _)| fresh == *path))
+        .filter(|(path, _)| !boxxy_sys_utils::is_tool_output(std::path::Path::new(path)))
         .map(|(path, &hash)| (path.clone(), hash))
         .collect();
     if candidates.is_empty() {

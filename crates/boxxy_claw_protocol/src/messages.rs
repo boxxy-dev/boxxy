@@ -150,6 +150,10 @@ pub enum ClawMessage {
     SubscriptionEvent {
         event: ClawEvent,
     },
+    /// A command of `sys_shell_exec` that nobody waited for has ended.
+    BackgroundCommandEnded {
+        session_id: String,
+    },
     TaskCompletedEvent {
         task_id: Uuid,
         result: String,

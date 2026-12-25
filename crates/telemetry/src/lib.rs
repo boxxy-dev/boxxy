@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn test_builtin_boxxy_tools_is_sorted_and_normalizes_all_tools() {
-        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 49);
+        assert_eq!(BUILTIN_BOXXY_TOOLS.len(), 50);
         for window in BUILTIN_BOXXY_TOOLS.windows(2) {
             assert!(
                 window[0] < window[1],

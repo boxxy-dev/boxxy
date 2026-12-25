@@ -2,6 +2,7 @@
 
 pub mod character_loader;
 pub mod characters;
+pub mod commands;
 pub mod companion;
 pub mod diff;
 pub mod environment;
@@ -17,6 +18,7 @@ pub mod tasks;
 pub mod trace;
 pub mod usage;
 
+pub use commands::{CommandInfo, CommandMark, CommandState};
 pub use companion::{
     CompanionArtifactChip, CompanionChatItem, CompanionSessionSnapshot,
     DEFAULT_MAX_COMPANION_ITEMS, MAX_COMPANION_TEXT_CHARS, build_companion_chat_items,
