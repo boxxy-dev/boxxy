@@ -563,6 +563,7 @@ pub fn spawn_turn(
                 let _ = write!(identity, "\nSwarm Petname: `{petname}`");
             }
 
+            let vibe_elsewhere;
             let vibe_ctx = if state_lock.vibe_enabled {
                 if crate::engine::vibe_guard::is_cwd_vibe_trusted(
                     &cwd_clone,
@@ -570,7 +571,15 @@ pub fn spawn_turn(
                 ) {
                     "Vibe Mode: `ON` (Trusted folder: safe terminal commands via `terminal_exec` and workspace file edits via `replace_in_file`/`file_write` execute automatically without pausing for user confirmation; destructive or out-of-workspace commands still prompt)"
                 } else {
-                    "Vibe Mode: `ON` (Current folder is not in Trusted Vibe Locations, so commands and edits will still prompt)"
+                    vibe_elsewhere = format!(
+                        "Vibe Mode: `ON` (The current folder is not trusted. Start every command for a project or folder with `cd <absolute path of the folder> && `. Safe commands and file edits then run without asking in trusted folders, and in others the user can choose to trust the folder. Trusted folders: {})",
+                        if settings.vibe_trusted_dirs.is_empty() {
+                            "none yet".to_string()
+                        } else {
+                            format!("`{}`", settings.vibe_trusted_dirs.join("`, `"))
+                        }
+                    );
+                    vibe_elsewhere.as_str()
                 }
             } else {
                 "Vibe Mode: `OFF` (Supervised)"

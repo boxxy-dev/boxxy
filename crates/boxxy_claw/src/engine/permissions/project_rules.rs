@@ -77,7 +77,7 @@ fn rules_needed(command: &str, cwd: &str) -> Option<(PathBuf, Vec<String>)> {
             }
         } else {
             let dirs: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-            if start > 0 || !is_reader(program, args, &dirs, segment.piped_from_previous) {
+            if start > 0 || !is_reader(program, args, &dirs, &segment) {
                 return None;
             }
         }

@@ -115,14 +115,17 @@ pub(crate) fn proposal_card_view<S: 'static>(
                 .boxxy_scroll_bar(&tok),
         );
     }
-    let note = proposal.always_allow_note().map(|note| {
-        text(note)
-            .key("overlay-always-allow-note")
-            .w_full()
-            .wrap_anywhere()
-            .font(tok.scaled(type_scale::CAPTION))
-            .color(tok.card_fg.alpha(0.7))
-    });
+    let note = proposal
+        .always_allow_note()
+        .or_else(|| proposal.trust_folder_note())
+        .map(|note| {
+            text(note)
+                .key("overlay-offer-note")
+                .w_full()
+                .wrap_anywhere()
+                .font(tok.scaled(type_scale::CAPTION))
+                .color(tok.card_fg.alpha(0.7))
+        });
     let Some(binding) = binding else {
         return card.children(note);
     };

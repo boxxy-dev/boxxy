@@ -6,13 +6,19 @@
 
 mod project_rules;
 mod tools;
+mod trust;
 
 #[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
 mod tests;
 
-use super::vibe_guard::{is_read_only_command, is_safe_vibe_command, is_safe_vibe_path};
+pub use trust::{folder_for_file, offer_for_command};
+
+use super::vibe_guard::{
+    is_read_only_command, is_safe_vibe_command, is_safe_vibe_command_entering, is_safe_vibe_path,
+    is_safe_vibe_path_elsewhere,
+};
 use boxxy_claw_protocol::CommandRule;
 use boxxy_settings::Settings;
 
@@ -91,8 +97,15 @@ pub fn decide_command(settings: &Settings, request: CommandRequest<'_>) -> Decis
         }
     } else if is_typed_differently(command) {
         return Decision::Ask { rule: None };
+    } else if vibe && is_read_only_command(command, cwd) {
+        // Without Vibe Mode, nothing is typed into the user's terminal unasked.
+        return Decision::Allow(Reason::ReadOnly);
     }
-    if vibe && is_safe_vibe_command(command, cwd, &settings.vibe_trusted_dirs) {
+    let trusted = &settings.vibe_trusted_dirs;
+    if vibe
+        && (is_safe_vibe_command(command, cwd, trusted)
+            || is_safe_vibe_command_entering(command, cwd, trusted))
+    {
         return Decision::Allow(Reason::Vibe);
     }
     if place == Place::Reply || !cwd_is_known {
@@ -104,7 +117,9 @@ pub fn decide_command(settings: &Settings, request: CommandRequest<'_>) -> Decis
 /// Whether a file may be written without asking.
 #[must_use]
 pub fn may_write_file(settings: &Settings, path: &str, cwd: &str, vibe: bool) -> bool {
-    vibe && is_safe_vibe_path(path, cwd, &settings.vibe_trusted_dirs)
+    let trusted = &settings.vibe_trusted_dirs;
+    vibe && (is_safe_vibe_path(path, cwd, trusted)
+        || is_safe_vibe_path_elsewhere(path, cwd, trusted))
 }
 
 /// Whether an interactive shell may do something else with `command` than the checks assume. They

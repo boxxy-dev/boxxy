@@ -24,7 +24,7 @@ Manages the multi-pane terminal environment on Rune: recursive binary `SplitTree
     - `slash.rs`: What each `/` command does (an exhaustive match), `command_context`, `refresh_completions`, `resume_claw_session` for conversations picked in the sidebar, and `take_over_claw_session` / `start_claw_with` for those asked for outside the terminal.
     - `btw.rs`: Side questions (`/btw`): opening the session they need, sending, cancelling, and failing them when the session is lost. They never touch the turn, the queue or the timeline.
     - `vibe_trust.rs`: Turns Vibe Mode on, asking first in a folder that is not trusted.
-    - `always_allow.rs`: "Always allow": saves the rule (`ClawEffect::AllowCommand`) before the answer goes out, and works the rule out again when the user edits the command. It uses `boxxy-claw`'s `decide_command`, so both sides agree.
+    - `always_allow.rs`: "Always allow" and "Trust this folder": saves the rule or folder (`ClawEffect::AllowCommand`, `TrustVibeFolder`) before the answer goes out, and works both out again when the user edits the command. It uses `boxxy-claw`'s `offer_for_command`, so both sides agree.
     - `actions.rs`: Drawer buttons, proposal replies, and conversation row actions.
     - `picker.rs`: `PickerSources` and `refresh_claw_picker`, which build the character cards while the picker shows.
     - `profile.rs`: The user's name and colour in the conversation.

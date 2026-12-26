@@ -309,6 +309,9 @@ pub enum ClawEngineEvent {
         content: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<FileDiff>,
+        /// The folder the user can trust so that Vibe Mode need not ask again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trust_folder: Option<String>,
         #[serde(default)]
         auto_approve: bool,
         usage: Option<UsageWrapper>,
@@ -334,6 +337,9 @@ pub enum ClawEngineEvent {
         /// What the user can always allow instead of answering each time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rule: Option<CommandRule>,
+        /// The folder the user can trust so that Vibe Mode need not ask again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trust_folder: Option<String>,
         usage: Option<UsageWrapper>,
     },
     ProposeGetClipboard {
@@ -355,6 +361,9 @@ pub enum ClawEngineEvent {
         /// What the user can always allow instead of answering each time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rule: Option<CommandRule>,
+        /// The folder the user can trust so that Vibe Mode need not ask again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trust_folder: Option<String>,
         /// The folder it would run in, if known. The rule of an edited command depends on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,

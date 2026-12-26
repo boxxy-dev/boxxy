@@ -42,12 +42,14 @@ impl ClawApprovalHandler {
         self.report_tool_result(tool_name.to_string(), json).await;
     }
 
-    /// Asks whether to run a command outside the terminal. `rule` is offered as "Always allow".
+    /// Asks whether to run a command outside the terminal. `rule` is offered as "Always allow", and
+    /// `trust_folder` as "Trust this folder".
     pub async fn propose_command(
         &self,
         command: String,
         explanation: String,
         rule: Option<boxxy_claw_protocol::CommandRule>,
+        trust_folder: Option<String>,
     ) -> ApprovalOutcome {
         if self.state.lock().await.effective_companion_mode() {
             return ApprovalOutcome::Rejected;
@@ -71,6 +73,7 @@ impl ClawApprovalHandler {
             command,
             explanation,
             rule,
+            trust_folder,
             usage: None,
         };
 
@@ -144,6 +147,7 @@ impl ApprovalHandler for ClawApprovalHandler {
                 // multi-megabyte strings across the event channel during long sessions.
                 content: String::new(),
                 diff: Some(diff),
+                trust_folder: None,
                 auto_approve: true,
                 usage: None,
             };
@@ -159,6 +163,8 @@ impl ApprovalHandler for ClawApprovalHandler {
             return ApprovalOutcome::Approved;
         }
 
+        let trust_folder =
+            crate::engine::permissions::folder_for_file(&settings, &path, &cwd, vibe_enabled);
         let (tx, rx) = tokio::sync::oneshot::channel();
         {
             let mut state = self.state.lock().await;
@@ -175,6 +181,7 @@ impl ApprovalHandler for ClawApprovalHandler {
             path,
             content,
             diff: Some(diff.clone()),
+            trust_folder,
             auto_approve: false,
             usage: None,
         };
@@ -295,7 +302,7 @@ impl ApprovalHandler for ClawApprovalHandler {
         command: String,
         explanation: String,
     ) -> ApprovalOutcome {
-        self.propose_command(command, explanation, None).await
+        self.propose_command(command, explanation, None, None).await
     }
 
     async fn propose_get_clipboard(&self) -> ApprovalOutcome {

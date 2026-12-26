@@ -106,7 +106,7 @@ pub(crate) enum LiveEvent {
     CharacterImageLoaded,
     KeybindingsReloaded,
     CharactersChanged,
-    Claw(ClawUpdate),
+    Claw(Box<ClawUpdate>),
     /// A viewer asked for something. Relative links start at `cwd`.
     Viewer {
         effect: ViewerEffect,
@@ -814,7 +814,7 @@ impl LiveSession {
                 LiveEvent::Prefs(update) => self.handle_prefs_update(update, tx),
                 LiveEvent::Shaders(update) => self.handle_shaders_update(update),
                 LiveEvent::OpenModels => self.open_model_selection(model_host, None, false),
-                LiveEvent::Claw(update) => self.handle_claw_update(claw_inputs, update, tx),
+                LiveEvent::Claw(update) => self.handle_claw_update(claw_inputs, *update, tx),
             }
         }
         if woke {

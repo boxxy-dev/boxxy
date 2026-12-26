@@ -109,7 +109,7 @@ pub enum ClawEffect {
     Viewer(ViewerEffect),
     /// Show the system file picker and attach what is chosen.
     PickFiles,
-    /// Remember the folder as trusted, then turn Vibe Mode on for the session.
+    /// Remember the folder as trusted, before the answer or the Vibe Mode switch that follows.
     TrustVibeFolder(String),
     /// Save it, before the answer that follows reaches the engine.
     AllowCommand(CommandRule),

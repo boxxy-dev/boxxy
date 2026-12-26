@@ -3,7 +3,7 @@
 
 use super::ClawApprovalHandler;
 use crate::engine::ClawEnvironment;
-use crate::engine::permissions::{CommandRequest, Decision, Place, decide_command};
+use crate::engine::permissions::{CommandRequest, Place, decide_command, offer_for_command};
 use boxxy_claw_protocol::{ClawMessage, CommandInfo, CommandMark, CommandState};
 use boxxy_core_toolbox::ApprovalHandler;
 use rig::tool::{Tool, ToolContext};
@@ -122,17 +122,18 @@ impl SysShellTool {
             place: Place::OwnShell,
             vibe,
         };
-        let Decision::Ask { rule } = decide_command(&boxxy_settings::Settings::load(), request)
-        else {
+        let settings = boxxy_settings::Settings::load();
+        if decide_command(&settings, request).is_allowed() {
             return None;
-        };
+        }
         if is_headless {
             return Some(CANNOT_ASK.to_string());
         }
+        let (rule, trust_folder) = offer_for_command(&settings, request);
         self.approval.set_thinking(false).await;
         let outcome = self
             .approval
-            .propose_command(command.to_string(), explanation, rule)
+            .propose_command(command.to_string(), explanation, rule, trust_folder)
             .await;
         self.approval.set_thinking(true).await;
         (!outcome.is_approved()).then(|| outcome.rejection_message())

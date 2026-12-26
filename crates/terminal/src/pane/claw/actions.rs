@@ -19,6 +19,7 @@ impl PaneState {
         let effects = match action {
             OverlayAction::AcceptProposal => self.resolve_proposal(true),
             OverlayAction::AlwaysAllow => self.always_allow_proposal(),
+            OverlayAction::TrustFolder => self.trust_proposal_folder(),
             OverlayAction::RejectProposal => self.resolve_proposal(false),
             OverlayAction::DismissOkay => {
                 self.close_claw_drawer();

@@ -39,6 +39,12 @@ pub fn normalize_vibe_dir_path(raw: &str) -> Option<PathBuf> {
     Some(clean)
 }
 
+/// Whether `path` is the home folder itself.
+#[must_use]
+pub fn is_home_dir(path: &str) -> bool {
+    normalize_vibe_dir_path(path).is_some_and(|path| normalize_vibe_dir_path("~") == Some(path))
+}
+
 pub(crate) struct VibeValidationContext {
     home: Option<PathBuf>,
     config_dir: PathBuf,

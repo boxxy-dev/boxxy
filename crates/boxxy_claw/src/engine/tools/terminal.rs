@@ -1,5 +1,5 @@
 use crate::engine::ClawEngineEvent;
-use crate::engine::permissions::{CommandRequest, Place, decide_command};
+use crate::engine::permissions::{CommandRequest, Place, decide_command, offer_for_command};
 use crate::engine::session::SessionState;
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
@@ -121,17 +121,15 @@ impl Tool for TerminalCommandTool {
             Some(home_cwd.clone())
         };
         let settings = boxxy_settings::Settings::load();
-        let decision = decide_command(
-            &settings,
-            CommandRequest {
-                command: &args.command,
-                cwd: known_cwd.as_deref().unwrap_or(&home_cwd),
-                cwd_is_known: known_cwd.is_some(),
-                place: Place::Terminal,
-                vibe: vibe_enabled,
-            },
-        );
-        let auto_approve = decision.is_allowed();
+        let request = CommandRequest {
+            command: &args.command,
+            cwd: known_cwd.as_deref().unwrap_or(&home_cwd),
+            cwd_is_known: known_cwd.is_some(),
+            place: Place::Terminal,
+            vibe: vibe_enabled,
+        };
+        let auto_approve = decide_command(&settings, request).is_allowed();
+        let (rule, trust_folder) = offer_for_command(&settings, request);
 
         if let Some(ref target_id) = resolved_target_id {
             workspace
@@ -176,7 +174,8 @@ impl Tool for TerminalCommandTool {
             character_id: character_id.clone(),
             command: args.command.clone(),
             explanation: explanation_display,
-            rule: decision.into_rule(),
+            rule,
+            trust_folder,
             cwd: known_cwd,
             target_pane_id: resolved_target_id.clone(),
             target_pane_label: resolved_target_label,

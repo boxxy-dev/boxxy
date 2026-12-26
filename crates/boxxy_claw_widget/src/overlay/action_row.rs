@@ -79,6 +79,16 @@ pub(super) fn overlay_action_row<S: 'static>(
                     OverlayAction::AlwaysAllow,
                 ));
             }
+            if proposal.trust_folder().is_some() {
+                start = start.flex_wrap().child(button(
+                    TactileButton::new("overlay-trust-folder", "Trust this folder")
+                        .build(kit)
+                        .shrink()
+                        .min_w(0.0)
+                        .press_on_return(),
+                    OverlayAction::TrustFolder,
+                ));
+            }
         }
         OverlayState::Idle | OverlayState::Pending => {
             start = start.child(button(

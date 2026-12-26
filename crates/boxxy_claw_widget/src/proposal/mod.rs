@@ -16,6 +16,8 @@ pub enum Proposal {
         command: String,
         /// What "Always allow" would allow. The app keeps it in step with the edited command.
         rule: Option<CommandRule>,
+        /// What "Trust this folder" would trust.
+        trust_folder: Option<String>,
         /// Where it would run, if a rule can cover it at all.
         cwd: Option<String>,
         target_pane_id: Option<String>,
@@ -30,6 +32,8 @@ pub enum Proposal {
         path: String,
         content: String,
         diff: Option<boxxy_claw_protocol::FileDiff>,
+        /// What "Trust this folder" would trust.
+        trust_folder: Option<String>,
     },
     FileDelete {
         path: String,
@@ -42,6 +46,8 @@ pub enum Proposal {
         command: String,
         explanation: String,
         rule: Option<CommandRule>,
+        /// What "Trust this folder" would trust.
+        trust_folder: Option<String>,
     },
     GetClipboard,
     SetClipboard(String),

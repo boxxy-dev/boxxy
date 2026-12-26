@@ -170,7 +170,12 @@ impl Harness {
     }
 
     fn send(&mut self, update: ClawUpdate) {
-        let _ = self.rt.state.live.tx.try_send(LiveEvent::Claw(update));
+        let _ = self
+            .rt
+            .state
+            .live
+            .tx
+            .try_send(LiveEvent::Claw(Box::new(update)));
         self.frame();
         self.frame();
     }

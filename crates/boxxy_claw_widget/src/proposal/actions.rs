@@ -68,6 +68,25 @@ impl Proposal {
         ))
     }
 
+    /// The folder the user can trust so that Vibe Mode need not ask again.
+    #[must_use]
+    pub fn trust_folder(&self) -> Option<&str> {
+        match self {
+            Self::Command { trust_folder, .. }
+            | Self::BackgroundCommand { trust_folder, .. }
+            | Self::FileWrite { trust_folder, .. } => trust_folder.as_deref(),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn trust_folder_note(&self) -> Option<String> {
+        let folder = self.trust_folder()?;
+        Some(format!(
+            "“Trust this folder” lets Vibe Mode edit files and run safe commands in {folder} and its subfolders without asking again. You can undo it in Preferences → Toolbox & Permissions."
+        ))
+    }
+
     /// What the text field of the card starts with, or `None` when the card has no field.
     #[must_use]
     pub fn field_text(&self) -> Option<&str> {

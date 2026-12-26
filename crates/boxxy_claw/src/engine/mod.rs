@@ -106,6 +106,7 @@ impl PersistentClawRowExt {
                 diff,
                 auto_approve,
                 usage,
+                ..
             } => {
                 let resolved_diff = diff
                     .clone()

@@ -61,6 +61,19 @@ fn migrates_legacy_default_gtk_and_system_theme_ids() {
 }
 
 #[test]
+fn vibe_may_be_on_in_home_without_trusting_it() {
+    let mut settings = Settings::default();
+    assert!(settings.may_vibe_in("~"));
+    settings.vibe_trusted_dirs = vec!["/tmp/example-workspace".into()];
+    assert!(settings.may_vibe_in("~"));
+    assert!(settings.may_vibe_in("/tmp/example-workspace/project"));
+    assert!(!settings.may_vibe_in("~/Downloads"));
+    assert!(!settings.may_vibe_in("/etc"));
+    assert!(!settings.may_vibe_in(""));
+    assert!(!settings.is_dir_vibe_trusted("~"));
+}
+
+#[test]
 fn vibe_trusted_dir_rejects_root_system_and_sensitive_dirs() {
     assert!(validate_vibe_trusted_dir("/").is_err());
     assert!(validate_vibe_trusted_dir("/etc/ssh").is_err());

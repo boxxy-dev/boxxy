@@ -108,6 +108,7 @@ fn command(target: Option<&str>, auto_approve: bool) -> Ev {
         command: "ls".into(),
         explanation: "List files".into(),
         rule: None,
+        trust_folder: None,
         cwd: None,
         target_pane_id: target.map(Into::into),
         target_pane_label: None,
@@ -483,6 +484,7 @@ fn write(kind: DiffKind, auto_approve: bool) -> Ev {
         path: "a.rs".into(),
         content: "x\n".into(),
         diff: Some(diff),
+        trust_folder: None,
         auto_approve,
         usage: None,
     }
@@ -552,6 +554,7 @@ fn yes_or_no_proposals() -> Vec<(&'static str, Ev, IsReply)> {
                 command: "make".into(),
                 explanation: String::new(),
                 rule: None,
+                trust_folder: None,
                 usage: None,
             },
             |m, yes| matches!(m, ClawMessage::BackgroundCommandReply { approved } if *approved == yes),

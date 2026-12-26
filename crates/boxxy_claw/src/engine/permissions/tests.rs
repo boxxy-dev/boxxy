@@ -252,6 +252,184 @@ fn a_rule_counts_only_in_its_project() {
 }
 
 #[test]
+fn vibe_mode_works_in_trusted_folders_from_anywhere() {
+    let world = World::new();
+    let project = world.project.to_str().unwrap();
+    let home = std::env::home_dir().unwrap();
+    let home = home.to_str().unwrap();
+    let mut settings = Settings::default();
+    settings.vibe_trusted_dirs = vec![project.to_string()];
+    let decide = |command: &str, cwd, vibe| {
+        let command = command
+            .replace("PROJECT", project)
+            .replace("ROOT", world.root.to_str().unwrap());
+        let request = CommandRequest {
+            command: &command,
+            cwd,
+            cwd_is_known: true,
+            place: Place::OwnShell,
+            vibe,
+        };
+        decide_command(&settings, request).is_allowed()
+    };
+    for command in [
+        "cd PROJECT && cargo build 2>&1 | tail -5",
+        "cd PROJECT/crates && mkdir x; touch y",
+        "cd 'PROJECT' && cd crates && make",
+    ] {
+        assert!(decide(command, home, true), "{command}");
+        assert!(!decide(command, home, false), "{command}");
+        assert!(decide(command, "/etc", true), "{command}");
+    }
+    for command in [
+        "mkdir x",
+        "cd PROJECT; mkdir x",
+        "cd PROJECT & mkdir x",
+        "cd PROJECT | mkdir x",
+        "cd PROJECT || mkdir x",
+        "cd PROJECT/missing && true; mkdir x",
+        "cd ROOT/outside && mkdir x",
+        "cd PROJECT/../outside && mkdir x",
+        "cd -P PROJECT && mkdir x",
+        "cd '~/x' && mkdir x",
+        "mkdir x && cd PROJECT && mkdir x",
+        "cd PROJECT && rm -rf crates",
+        "cd PROJECT && sudo make install",
+        "cd PROJECT && touch ../x",
+        "cd PROJECT/crates/app && cd PROJECT && touch ../x",
+        "cd PROJECT && cd -P /etc && touch x",
+        "cd PROJECT && cd && touch x",
+        "cd PROJECT && pushd crates && touch x",
+    ] {
+        assert!(!decide(command, home, true), "{command}");
+        assert!(!decide(command, "/etc", true), "{command}");
+    }
+
+    let inside = world.project.join("new.rs").display().to_string();
+    let outside = world.root.join("new.rs").display().to_string();
+    assert!(may_write_file(&settings, &inside, home, true));
+    assert!(!may_write_file(&settings, &inside, home, false));
+    assert!(may_write_file(&settings, &inside, "/etc", true));
+    for path in [outside.as_str(), "new.rs", "~/.bashrc"] {
+        assert!(!may_write_file(&settings, path, home, true), "{path}");
+    }
+}
+
+#[test]
+fn a_folder_is_offered_only_if_trusting_it_helps() {
+    let world = World::new();
+    let project = world.project.to_str().unwrap();
+    let home = std::env::home_dir().unwrap();
+    let home = home.to_str().unwrap();
+    let settings = Settings::default();
+    let offer = |command: &str, cwd, vibe| {
+        let command = command.replace("PROJECT", project);
+        let request = CommandRequest {
+            command: &command,
+            cwd,
+            cwd_is_known: true,
+            place: Place::OwnShell,
+            vibe,
+        };
+        offer_for_command(&settings, request)
+    };
+    let trust = (None, Some(project.to_string()));
+    assert_eq!(offer("cd PROJECT && cargo test", home, true), trust);
+    assert_eq!(offer("cd PROJECT/crates && mkdir x", home, true), trust);
+    assert_eq!(offer("mkdir x", project, true), trust);
+    let (rule, folder) = offer("cargo test", project, false);
+    assert!(rule.is_some() && folder.is_none());
+    for command in [
+        "mkdir x",
+        "cd PROJECT && rm -rf crates",
+        "cd PROJECT && sudo make install",
+        "cd PROJECT && touch ../x",
+        "cd /etc && touch x",
+        "cd /tmp && touch x",
+        "cd PROJECT && ls",
+    ] {
+        assert_eq!(offer(command, home, true), (None, None), "{command}");
+    }
+
+    let file = |path: &str| folder_for_file(&settings, path, home, true);
+    assert_eq!(file(&format!("{project}/crates/app/x.rs")), trust.1);
+    assert_eq!(folder_for_file(&settings, project, home, false), None);
+    for path in [
+        "~/.bashrc",
+        "~/notes.txt",
+        "~/.config/app.conf",
+        "~/.config/autostart/x.desktop",
+        "~/.config/systemd/user/x.service",
+        "~/.config/fish/conf.d/x.fish",
+        "~/.ssh/config",
+        "/etc/hosts",
+        "/tmp/x",
+    ] {
+        assert_eq!(file(path), None, "{path}");
+    }
+}
+
+/// The pane may be in one trusted folder while the character works in another project.
+#[test]
+fn a_folder_is_offered_from_inside_another_trusted_one() {
+    let world = World::new();
+    let project = world.project.to_str().unwrap().to_string();
+    let outside = world.root.join("outside");
+    let mut settings = Settings::default();
+    settings.vibe_trusted_dirs = vec![outside.display().to_string()];
+    let command = format!("cd {project} && just build");
+    let request = CommandRequest {
+        command: &command,
+        cwd: outside.to_str().unwrap(),
+        cwd_is_known: true,
+        place: Place::OwnShell,
+        vibe: true,
+    };
+    let offer = offer_for_command(&settings, request);
+    assert_eq!(offer, (None, Some(project.clone())));
+    settings.vibe_trusted_dirs.push(project);
+    let decision = decide_command(&settings, request);
+    assert_eq!(decision, Decision::Allow(Reason::Vibe));
+}
+
+#[test]
+fn vibe_mode_types_commands_that_only_read() {
+    let settings = Settings::default();
+    let decide = |command, vibe| {
+        let request = CommandRequest {
+            command,
+            cwd: "/tmp",
+            cwd_is_known: true,
+            place: Place::Terminal,
+            vibe,
+        };
+        decide_command(&settings, request).is_allowed()
+    };
+    assert!(decide("grep PRETTY /etc/os-release", true));
+    assert!(!decide("grep PRETTY /etc/os-release", false));
+    assert!(!decide("cat /etc/shadow", true));
+    assert!(!decide("ls \rrm x", true));
+}
+
+#[test]
+fn startup_files_ask_even_in_a_trusted_folder() {
+    let home = std::env::home_dir().unwrap();
+    let home = home.to_str().unwrap();
+    let mut settings = Settings::default();
+    settings.vibe_trusted_dirs = ["systemd", "autostart", "fish"]
+        .map(|dir| format!("{home}/.config/{dir}"))
+        .to_vec();
+    for path in [
+        "~/.config/systemd/user/x.service",
+        "~/.config/autostart/x.desktop",
+        "~/.config/fish/conf.d/x.fish",
+        "~/.config/fish/config.fish",
+    ] {
+        assert!(!may_write_file(&settings, path, home, true), "{path}");
+    }
+}
+
+#[test]
 fn a_guessed_folder_has_no_rules() {
     let world = World::new();
     let request = CommandRequest {

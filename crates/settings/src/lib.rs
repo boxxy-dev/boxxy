@@ -22,4 +22,4 @@ pub use types::{
     ColorScheme, Currency, CursorShape, ImagePreviewTrigger, InterfaceStyle, ModelConfigState,
     PaneMoveHandleMode, PerShaderConfig, ProjectPermissions, UserProfile,
 };
-pub use vibe::{normalize_vibe_dir_path, validate_vibe_trusted_dir};
+pub use vibe::{is_home_dir, normalize_vibe_dir_path, validate_vibe_trusted_dir};

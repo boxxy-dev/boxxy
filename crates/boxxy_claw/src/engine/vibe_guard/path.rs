@@ -2,14 +2,26 @@ use boxxy_core_toolbox::utils::resolve_path;
 use boxxy_settings::{normalize_vibe_dir_path, validate_vibe_trusted_dir};
 use std::path::Path;
 
+/// Folders whose files run by themselves at the next login.
+const STARTUP_DIRS: &[&[&str]] = &[
+    &[".config", "autostart"],
+    &[".config", "environment.d"],
+    &[".config", "fish", "conf.d"],
+    &[".config", "systemd"],
+];
+
 const BLOCKED_FILENAMES: &[&str] = &[
     ".bashrc",
+    ".bash_login",
     ".bash_profile",
     ".zshrc",
     ".zshenv",
     ".zprofile",
     ".zlogin",
     ".profile",
+    ".xinitrc",
+    ".xprofile",
+    ".xsession",
     "config.fish",
     ".gitconfig",
     ".git-credentials",
@@ -50,6 +62,13 @@ fn has_sensitive_components(path: &Path) -> bool {
         })
         .collect();
 
+    if STARTUP_DIRS
+        .iter()
+        .any(|dir| components.windows(dir.len()).any(|part| part == *dir))
+    {
+        return true;
+    }
+
     for (i, comp) in components.iter().enumerate() {
         if matches!(
             comp.as_str(),
@@ -83,6 +102,15 @@ fn has_sensitive_components(path: &Path) -> bool {
     }
 
     false
+}
+
+/// Like [`is_safe_vibe_path`] while the pane is in a folder that is not trusted.
+#[must_use]
+pub fn is_safe_vibe_path_elsewhere(target_raw: &str, cwd: &str, trusted_dirs: &[String]) -> bool {
+    let target = resolve_path(cwd, target_raw.trim());
+    trusted_dirs
+        .iter()
+        .any(|dir| is_safe_vibe_path(&target, dir, trusted_dirs))
 }
 
 /// Returns `true` if writing or modifying `target_raw` (resolved against `cwd`)

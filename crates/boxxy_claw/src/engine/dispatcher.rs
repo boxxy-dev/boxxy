@@ -9,18 +9,14 @@ enum ResponseSegment {
 
 #[must_use]
 fn try_sanitize_shell_block(lang: &str, cmd: &str) -> Option<String> {
-    let lang_lower = lang.to_ascii_lowercase();
-    if !matches!(lang_lower.as_str(), "bash" | "sh" | "zsh" | "fish" | "") {
+    // Without a language it is mostly the output of a command.
+    let lang = lang.to_ascii_lowercase();
+    if !matches!(lang.as_str(), "bash" | "sh" | "zsh" | "fish") {
         return None;
     }
 
-    // If an untagged block looks like source code rather than a shell command, leave it in prose.
-    if lang_lower.is_empty()
-        && (cmd.contains("import ")
-            || cmd.contains("def ")
-            || cmd.contains("fn ")
-            || cmd.contains("use "))
-    {
+    // A script file that is shown, not a command to run.
+    if cmd.trim_start().starts_with("#!") {
         return None;
     }
 
@@ -155,6 +151,31 @@ mod tests {
             "explanatory non-bash code blocks must remain intact in clean diagnosis:\n{clean}"
         );
         assert!(!clean.contains("cargo check"));
+    }
+
+    #[test]
+    fn a_shown_script_is_not_a_command() {
+        let script = "Created `hello.sh` containing:\n\n```bash\n#!/bin/bash\necho hello\n```";
+        let (cmd, clean) = extract_command_and_clean(script);
+        assert_eq!(cmd, None);
+        assert_eq!(clean, script);
+
+        let commented = "```bash\n# Say hello\necho hello\n```";
+        let (cmd, _) = extract_command_and_clean(commented);
+        assert_eq!(cmd.as_deref(), Some("echo hello"));
+    }
+
+    #[test]
+    fn shown_output_is_not_a_command() {
+        let output = "```\nPRETTY_NAME=\"CachyOS\"\n```";
+        let (cmd, clean) = extract_command_and_clean(output);
+        assert_eq!(cmd, None);
+        assert_eq!(clean, output);
+
+        let both = "It printed:\n```\nok\n```\nNow run:\n```bash\nls\n```";
+        let (cmd, clean) = extract_command_and_clean(both);
+        assert_eq!(cmd.as_deref(), Some("ls"));
+        assert!(clean.contains("```\nok\n```"));
     }
 
     #[test]

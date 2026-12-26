@@ -5,7 +5,10 @@
 
 use super::is_safe_dev_pseudo_path;
 use super::reports::is_report;
-use super::shell_lexer::{has_unsafe_shell_expansion, split_shell_segments, tokenize_subcommand};
+use super::shell_lexer::{
+    SubcommandSegment, has_unquoted_glob, has_unsafe_shell_expansion, split_shell_segments,
+    tokenize_subcommand,
+};
 use boxxy_core_toolbox::blacklist::{is_path_blacklisted, load_blacklist};
 use boxxy_core_toolbox::utils::resolve_path;
 use std::path::Path;
@@ -88,37 +91,41 @@ pub fn is_read_only_command(command: &str, cwd: &str) -> bool {
             dirs.extend(moved);
             continue;
         }
-        if !is_reader(program, args, &dirs, seg.piped_from_previous) {
+        if !is_reader(program, args, &dirs, seg) {
             return false;
         }
     }
     !segments.is_empty()
 }
 
-/// Whether `program` with `args` only reads, in whichever of `dirs` it runs.
+/// Whether `program` with `args`, the words of `seg`, only reads in whichever of `dirs` it runs.
 pub(in crate::engine) fn is_reader(
     program: &str,
     args: &[String],
     dirs: &[String],
-    piped: bool,
+    seg: &SubcommandSegment,
 ) -> bool {
     let (flags, values): (Vec<&str>, Vec<&str>) = args
         .iter()
         .map(String::as_str)
         .partition(|arg| arg.starts_with('-') && arg.len() > 1);
+    let piped = seg.piped_from_previous;
     match program {
         "echo" => true,
         // `-v` sets a variable, such as `PATH`.
         "printf" => !args.first().is_some_and(|arg| arg.starts_with("-v")),
         "git" => is_reading_git(args),
-        // Without a file they only filter what another command printed.
+        // The first value is the pattern: `-e` and `-f`, which make it a file, are not accepted, and
+        // an unquoted wildcard could put file names in its place.
         "grep" => {
-            piped
-                && values.len() == 1
+            values.split_first().is_some_and(|(_, files)| {
+                (piped || !files.is_empty()) && files.iter().all(|file| is_readable(file, dirs))
+            }) && !has_unquoted_glob(&seg.raw)
                 && flags
                     .iter()
                     .all(|f| !f.starts_with("--") && !f.contains(['r', 'R', 'f', 'e', 'd', 'D']))
         }
+        // Without a file they only filter what another command printed.
         "sort" | "uniq" => {
             piped
                 && values.is_empty()
@@ -222,6 +229,10 @@ mod tests {
             "cargo --version",
             "printf 'BUILD_OK'",
             "ls | sort | uniq -c",
+            "grep -n version Cargo.toml",
+            "grep -A3 '^[package]' Cargo.toml 2>/dev/null",
+            "ls | grep -E '[.]rs$'",
+            "ls -lh /usr/bin/ls; echo ---; cat /usr/share/wayland-sessions/a.desktop; echo ---still-there---; grep -E '^(Name|Exec)=' /usr/share/wayland-sessions/b.desktop",
         ] {
             assert!(is_read_only_command(command, "/tmp/project"), "{command}");
         }
@@ -356,6 +367,12 @@ mod tests {
             "ls | uniq - out",
             "grep -r password /home",
             "ls | grep -rn x",
+            "grep x",
+            "grep -r x src",
+            "grep -f patterns Cargo.toml",
+            "grep -e x Cargo.toml",
+            "grep x *",
+            "ls | grep *",
             "date -s 2020-01-01",
             "hostname evil",
             "cargo --version --config x",
@@ -374,6 +391,13 @@ mod tests {
             "cat ~/.ssh/id_*",
             "cat ~root/.ssh/id_rsa",
             "cat ../../../../etc/shadow",
+            "grep root /etc/shadow",
+            "grep x Cargo.toml ~/.ssh/id_rsa",
+            "grep x /proc/self/environ",
+            "grep '' ~/.ssh/id_rsa",
+            "ls | grep \"\" ~/.ssh/id_rsa",
+            "ls | grep ~/.ssh/*",
+            "cd ~/.ssh && grep x id_rsa",
             "cd ~/.ssh && cat id_rsa",
             "cd /nowhere || cat id_rsa",
             "cd / && cat etc/shadow",

@@ -67,6 +67,7 @@ pub(crate) fn show(s: &mut BootstrapState, with_proposal: bool) {
             command: "git commit -am \"Update main\"".into(),
             explanation: "This commits both files.".into(),
             rule: None,
+            trust_folder: None,
             cwd: None,
             target_pane_id: None,
             target_pane_label: None,
@@ -525,9 +526,37 @@ pub(crate) fn show_always_allow(s: &mut BootstrapState) {
                 project: "/home/user/Projects/example".into(),
                 command: "cargo test".into(),
             }),
+            trust_folder: None,
             cwd: None,
             target_pane_id: None,
             target_pane_label: None,
+            auto_approve: false,
+            usage: None,
+        },
+    );
+}
+
+/// A change in a folder that Vibe Mode could be allowed to work in.
+pub(crate) fn show_trust_folder(s: &mut BootstrapState) {
+    show(s, false);
+    let mut win = s.live.window.borrow_mut();
+    let Some(pane) = win
+        .active_tab_mut()
+        .and_then(|t| t.terminal.active_pane_mut())
+    else {
+        return;
+    };
+    let path = "/home/user/.config/hypr/hyprland.conf";
+    let new = "gaps_in = 4\ngaps_out = 8\n";
+    let _ = reduce(
+        pane,
+        ClawEngineEvent::ProposeFileWrite {
+            agent_name: "Levi".into(),
+            character_id: "levi".into(),
+            path: path.into(),
+            diff: Some(FileDiff::compute(path, Some("gaps_in = 4\n"), new)),
+            content: new.into(),
+            trust_folder: Some("/home/user/.config/hypr".into()),
             auto_approve: false,
             usage: None,
         },
@@ -560,6 +589,7 @@ pub(crate) fn show_edit_proposal(s: &mut BootstrapState) {
             path: "src/values.rs".into(),
             diff: Some(FileDiff::compute("src/values.rs", Some(&old), &new)),
             content: new,
+            trust_folder: None,
             auto_approve: false,
             usage: None,
         },

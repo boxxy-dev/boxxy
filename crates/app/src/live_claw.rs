@@ -151,7 +151,7 @@ impl Updates {
     }
 
     pub(crate) fn claw(&self, update: ClawUpdate) {
-        self.send(LiveEvent::Claw(update));
+        self.send(LiveEvent::Claw(Box::new(update)));
     }
 
     pub(crate) async fn forward(
@@ -172,7 +172,7 @@ impl Updates {
 
 /// Whether Vibe Mode may run in the pane's folder.
 pub(crate) fn vibe_allowed(pane: &PaneState) -> bool {
-    Settings::load().is_dir_vibe_trusted(pane.working_dir.as_deref().unwrap_or_default())
+    Settings::load().may_vibe_in(pane.working_dir.as_deref().unwrap_or_default())
 }
 
 impl LiveSession {
@@ -515,17 +515,33 @@ impl LiveSession {
     }
 
     fn trust_vibe_folder(&self, pane_id: &str, dir: &str) {
-        let _ = Settings::update(|s| {
+        let saved = Settings::try_update(|s| {
             if !s.vibe_trusted_dirs.iter().any(|d| d == dir) {
                 s.vibe_trusted_dirs.push(dir.to_string());
             }
         });
+        if let Err(err) = saved {
+            self.notify(
+                "Could not trust the folder".to_string(),
+                Some(format!("Vibe Mode keeps asking in {dir}. {err}")),
+            );
+        }
+        // Preferences keeps its own copy and would write the old one back.
+        if let Some(prefs) = self.prefs.borrow_mut().inner.as_mut() {
+            let saved = &Settings::load().vibe_trusted_dirs;
+            prefs.settings.vibe_trusted_dirs.clone_from(saved);
+        }
         let mut win = self.window.borrow_mut();
         let Some(pane) = win.pane_mut(pane_id) else {
             return;
         };
         if pane.has_claw_session() {
-            pane.send_claw(Outgoing::TrustedVibe);
+            // It may have been turned off while the proposal waited.
+            pane.send_claw(if pane.is_vibe {
+                Outgoing::TrustedVibe
+            } else {
+                Outgoing::NewSettings
+            });
         } else {
             boxxy_sys_utils::runtime().spawn(announce_settings_changed());
         }

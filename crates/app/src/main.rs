@@ -1493,6 +1493,7 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             ("claw-live", |s| claw_scene::show(s, false)),
             ("claw-live-proposal", |s| claw_scene::show(s, true)),
             ("claw-live-always-allow", claw_scene::show_always_allow),
+            ("claw-live-trust-folder", claw_scene::show_trust_folder),
             ("claw-live-edit", claw_scene::show_edit_proposal),
             ("claw-live-bookmark", claw_scene::show_bookmark),
             ("claw-live-composer", |s| {

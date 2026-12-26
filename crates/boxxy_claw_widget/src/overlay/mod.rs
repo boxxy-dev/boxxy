@@ -77,6 +77,7 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
                 project: "/home/user/Projects/example".to_string(),
                 command: "cargo test".to_string(),
             }),
+            trust_folder: None,
             cwd: None,
             target_pane_id: None,
             target_pane_label: None,

@@ -62,6 +62,7 @@ impl Harness {
                 command: command.into(),
                 explanation: String::new(),
                 rule,
+                trust_folder: None,
                 cwd,
                 target_pane_id: target.map(str::to_string),
                 target_pane_label: target.map(|_| "Build".to_string()),
@@ -340,6 +341,55 @@ fn open_preferences_do_not_undo_always_allow() {
             ["cargo test"]
         );
     });
+}
+
+#[test]
+fn trust_this_folder_saves_it_before_the_answer() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-trust-folder");
+    let _ = Settings::update(|s| s.vibe_trusted_dirs.clear());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let folder = tmp.path().to_str().expect("path").to_string();
+    let (attempt, sent) = h.open_session();
+    let path = format!("{folder}/a.conf");
+    for offered in [None, Some(folder.clone())] {
+        let pane_id = h.pane_id();
+        h.send(ClawUpdate::Event {
+            pane_id,
+            attempt,
+            event: ClawEngineEvent::ProposeFileWrite {
+                agent_name: "Levi".into(),
+                character_id: "levi".into(),
+                path: path.clone(),
+                content: "x\n".into(),
+                diff: None,
+                trust_folder: offered.clone(),
+                auto_approve: false,
+                usage: None,
+            },
+        });
+        h.wait(0.6);
+        assert_eq!(h.shows("Trust this folder"), offered.is_some());
+    }
+    assert!(h.shows(&format!("safe commands in {folder}")));
+    while sent.try_recv().is_ok() {}
+    h.click("overlay-trust-folder");
+    let sent: Vec<Outgoing> = std::iter::from_fn(|| sent.try_recv().ok())
+        .filter(|out| !matches!(out, Outgoing::Message(ClawMessage::SettingsInvalidated)))
+        .collect();
+    // Vibe Mode is off in this pane, and trusting a folder does not turn it on.
+    assert!(
+        matches!(
+            sent[..],
+            [
+                Outgoing::NewSettings,
+                Outgoing::Message(ClawMessage::FileWriteReply { approved: true })
+            ]
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(Settings::load().vibe_trusted_dirs, [folder]);
+    let _ = Settings::update(|s| s.vibe_trusted_dirs.clear());
 }
 
 /// The answers stay inside a narrow drawer, at every text size.

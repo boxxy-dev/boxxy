@@ -194,6 +194,25 @@ pub(in crate::engine) fn split_shell_segments(cmd: &str) -> Option<Vec<Subcomman
     Some(segments)
 }
 
+/// Whether the shell would replace a word of `raw` with the names of matching files.
+pub(super) fn has_unquoted_glob(raw: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !in_single => {
+                chars.next();
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '*' | '?' | '[' if !in_single && !in_double => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Tokenizes a single subcommand while extracting any input/output redirection targets
 /// (`<`, `<>`, `>`, `>>`, `>|`, `&>`). Rejects heredocs (`<<`) and herestrings (`<<<`).
 #[allow(clippy::too_many_lines)]
@@ -204,14 +223,17 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
     let mut current = String::new();
     let mut in_single = false;
     let mut in_double = false;
+    // Quotes make a word even when there is nothing in them.
+    let mut quoted = false;
     let mut next_is_redirect_target = false;
     let mut i = 0;
 
     let push_token = |tok: &mut String,
+                      quoted: &mut bool,
                       tokens: &mut Vec<String>,
                       redirects: &mut Vec<String>,
                       next_redir: &mut bool| {
-        if !tok.is_empty() {
+        if std::mem::take(quoted) || !tok.is_empty() {
             if *next_redir {
                 redirects.push(std::mem::take(tok));
                 *next_redir = false;
@@ -233,11 +255,13 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
         }
         if c == '\'' && !in_double {
             in_single = !in_single;
+            quoted = true;
             i += 1;
             continue;
         }
         if c == '"' && !in_single {
             in_double = !in_double;
+            quoted = true;
             i += 1;
             continue;
         }
@@ -246,6 +270,7 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
             if c.is_whitespace() {
                 push_token(
                     &mut current,
+                    &mut quoted,
                     &mut tokens,
                     &mut redirects,
                     &mut next_is_redirect_target,
@@ -257,11 +282,12 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
                 if next_is_redirect_target {
                     return None;
                 }
-                if !current.is_empty() && current.chars().all(|ch| ch.is_ascii_digit()) {
+                if !quoted && !current.is_empty() && current.chars().all(|ch| ch.is_ascii_digit()) {
                     current.clear();
                 } else {
                     push_token(
                         &mut current,
+                        &mut quoted,
                         &mut tokens,
                         &mut redirects,
                         &mut next_is_redirect_target,
@@ -279,13 +305,15 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
                 if next_is_redirect_target {
                     return None;
                 }
-                if current == "&"
-                    || (!current.is_empty() && current.chars().all(|ch| ch.is_ascii_digit()))
+                if !quoted
+                    && (current == "&"
+                        || (!current.is_empty() && current.chars().all(|ch| ch.is_ascii_digit())))
                 {
                     current.clear();
                 } else {
                     push_token(
                         &mut current,
+                        &mut quoted,
                         &mut tokens,
                         &mut redirects,
                         &mut next_is_redirect_target,
@@ -320,6 +348,7 @@ pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, 
 
     push_token(
         &mut current,
+        &mut quoted,
         &mut tokens,
         &mut redirects,
         &mut next_is_redirect_target,

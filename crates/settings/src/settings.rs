@@ -427,6 +427,13 @@ impl Settings {
         Ok(())
     }
 
+    /// Whether Vibe Mode may be on in `cwd`. The home folder is never trusted itself, but from
+    /// there Vibe Mode can still work in the trusted folders.
+    #[must_use]
+    pub fn may_vibe_in(&self, cwd: &str) -> bool {
+        self.is_dir_vibe_trusted(cwd) || crate::vibe::is_home_dir(cwd)
+    }
+
     /// Returns `true` if `cwd` is inside (or equal to) at least one valid directory
     /// in `self.vibe_trusted_dirs`.
     #[must_use]

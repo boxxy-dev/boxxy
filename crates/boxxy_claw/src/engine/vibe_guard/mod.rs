@@ -3,7 +3,8 @@
 //! Because Boxxy agents execute with full host user authority, Vibe Mode only
 //! auto-approves file writes and terminal commands when:
 //! 1. The pane's current working directory is inside one of the user's
-//!    configured `vibe_trusted_dirs`.
+//!    configured `vibe_trusted_dirs`, or the command first
+//!    enters one of them.
 //! 2. Target paths stay inside the trusted directory boundary (including symlink
 //!    and dangling-symlink checks) and do not touch blacklisted sensitive files
 //!    (`.env`, `.git/hooks`, `.git/config`, `~/.ssh`, Boxxy's config dir, etc.).
@@ -21,15 +22,19 @@ mod read_only;
 mod reports;
 mod shell_lexer;
 
-pub use path::{is_cwd_vibe_trusted, is_safe_vibe_path};
+pub use path::{is_cwd_vibe_trusted, is_safe_vibe_path, is_safe_vibe_path_elsewhere};
 pub use read_only::is_read_only_command;
 pub(super) use read_only::is_reader;
 pub(super) use shell_lexer::{
     has_unsafe_shell_expansion, split_shell_segments, tokenize_subcommand,
 };
 
+use boxxy_core_toolbox::utils::resolve_path;
 use shell_lexer::SubcommandSegment;
 use std::path::Path;
+
+/// More folders than any sensible command walks through.
+const MAX_DIRS: usize = 8;
 
 pub(super) const ALWAYS_ASK_PROGRAMS: &[&str] = &[
     // Privilege & system administration
@@ -115,6 +120,8 @@ pub(super) const ALWAYS_ASK_PROGRAMS: &[&str] = &[
     ".",
     "command",
     "builtin",
+    "pushd",
+    "popd",
     "nohup",
     "timeout",
     "stdbuf",
@@ -152,13 +159,77 @@ pub fn is_safe_vibe_command(command: &str, cwd: &str, trusted_dirs: &[String]) -
         return false;
     }
 
+    // A `cd` may fail or run in a subshell, so each part has to be safe in every folder it may
+    // run in.
+    let mut dirs = vec![cwd.to_string()];
     for seg in &segments {
-        if !is_safe_subcommand(seg, cwd, trusted_dirs) {
+        if !dirs
+            .iter()
+            .all(|dir| is_safe_subcommand(seg, dir, trusted_dirs))
+        {
+            return false;
+        }
+        for moved in cd_targets(seg, &dirs) {
+            if !dirs.contains(&moved) {
+                dirs.push(moved);
+            }
+        }
+        if dirs.len() > MAX_DIRS {
             return false;
         }
     }
 
     true
+}
+
+/// Where `seg` leads from each of `dirs` if it is a `cd`.
+fn cd_targets(seg: &SubcommandSegment, dirs: &[String]) -> Vec<String> {
+    let Some((tokens, _)) = tokenize_subcommand(&seg.raw) else {
+        return Vec::new();
+    };
+    // There may be variables in front of it.
+    let Some(at) = tokens.iter().position(|token| token == "cd") else {
+        return Vec::new();
+    };
+    tokens.get(at + 1).map_or_else(Vec::new, |target| {
+        dirs.iter().map(|dir| resolve_path(dir, target)).collect()
+    })
+}
+
+/// Like [`is_safe_vibe_command`] while the pane is anywhere else: the command has to start with
+/// `cd <trusted folder> &&`.
+#[must_use]
+pub fn is_safe_vibe_command_entering(command: &str, cwd: &str, trusted_dirs: &[String]) -> bool {
+    enters_folder(command, cwd).is_some_and(|(dir, rest)| {
+        is_safe_vibe_path(&dir, &dir, trusted_dirs)
+            && is_safe_vibe_command(rest, &dir, trusted_dirs)
+    })
+}
+
+/// The folder that `command` enters first, given by its full path, and what it does there.
+pub(super) fn enters_folder<'a>(command: &'a str, cwd: &str) -> Option<(String, &'a str)> {
+    if has_unsafe_shell_expansion(command) {
+        return None;
+    }
+    let first = split_shell_segments(command)?.into_iter().next()?;
+    let rest = command
+        .trim()
+        .strip_prefix(first.raw.as_str())?
+        .trim_start()
+        .strip_prefix("&&")?;
+    let (tokens, redirects) = tokenize_subcommand(&first.raw)?;
+    let [cd, target] = tokens.as_slice() else {
+        return None;
+    };
+    // The shell does not expand a quoted `~`.
+    let is_absolute = target.starts_with('/')
+        || (target.starts_with("~/") && !first.raw.contains(['\'', '"', '\\']));
+    if cd != "cd" || !redirects.is_empty() || !is_absolute {
+        return None;
+    }
+    let dir = resolve_path(cwd, target);
+    // If `cd` failed, what follows a later `;` would run in `cwd`.
+    Path::new(&dir).join(".").is_dir().then_some((dir, rest))
 }
 
 fn is_env_assignment(token: &str) -> Option<(&str, &str)> {
@@ -326,10 +397,10 @@ fn is_safe_subcommand(seg: &SubcommandSegment, cwd: &str, trusted_dirs: &[String
     }
 
     if prog_name == "cd" {
-        let Some(target) = args.first() else {
+        let [target] = args else {
             return false;
         };
-        return target != "-" && is_safe_vibe_path(target, cwd, trusted_dirs);
+        return !target.starts_with('-') && is_safe_vibe_path(target, cwd, trusted_dirs);
     }
 
     if matches!(

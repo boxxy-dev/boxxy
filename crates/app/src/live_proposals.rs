@@ -24,6 +24,7 @@ impl LiveSession {
             action,
             OverlayAction::AcceptProposal
                 | OverlayAction::AlwaysAllow
+                | OverlayAction::TrustFolder
                 | OverlayAction::RejectProposal
                 | OverlayAction::DismissOkay
         ) {
