@@ -5,3 +5,11 @@ dev-sync = "run -p boxxy-app -- --dev --sync-settings"
 dev-ephemeral = "run -p boxxy-app -- --ephemeral"
 dev-agent-ephemeral = "run -p boxxy-agent -- --ephemeral"
 test-headless = "test --workspace"
+
+# `-p <package>` uses the same features as `--workspace`, so it doesn't compile the dependencies
+# again. Needs nightly; stable ignores it.
+[unstable]
+feature-unification = true
+
+[resolver]
+feature-unification = "workspace"

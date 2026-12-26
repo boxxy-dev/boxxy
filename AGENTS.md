@@ -3,7 +3,7 @@
 **Boxxy Terminal** is a GPU-rendered Linux terminal with built-in AI characters, written in Rust on **Rune** (`anomalyco/rune`). Version 1 was built on GTK 4 / Libadwaita; version 2 replaced that UI and kept its features and neo-brutalist look (`Boxxy Dark`, `Boxxy Light`, Custom Accent Overrides, Community **Themes v2** & legacy `.toml`, and 889 Terminal ANSI Palettes).
 
 ## Technology Stack
-- **Language:** Rust 2024 (`rustc 1.98+`)
+- **Language:** Rust 2024 (`rustc 1.98+`). Development uses the nightly pinned in `rust-toolchain.toml` because it compiles faster, but releases are built with stable, so never use unstable features.
 - **UI & GPU Framework:** Rune (`rune`, `rune-kit`, `rune-headless`, `rune-highlights`, `rune-mermaid`, `rune-fx`, `rune-media-av`, `rune-svg`) pinned to `ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46`.
 - **Zero C/GObject UI Stack:** No `gtk4`, `libadwaita`, `glib`, `gio`, `pango`, `gdk`, `gsk`, `sourceview5`, `gstreamer`, or `glow`. No `.ui` XML, `.css`, or `.gresource.xml` files.
 - **Concurrency & IPC:** `tokio` v1.54, `async-channel` v2.5, `zbus` v6.6 (`default-features = false`, Tokio-native).

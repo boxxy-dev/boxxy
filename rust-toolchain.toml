@@ -1,0 +1,7 @@
+# For development only: nightly compiles each crate on several threads and has the
+# `feature-unification` used in `.cargo/config.toml`. Releases are built with stable, see
+# `scripts/build_release.sh`.
+[toolchain]
+channel = "nightly-2026-12-26"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-analyzer", "rust-src"]

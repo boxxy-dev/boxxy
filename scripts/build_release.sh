@@ -32,6 +32,8 @@ ICON="share/icons/hicolor/scalable/apps/dev.boxxy.BoxxyTerminal.png"
 
 # Shows up in What's New, and tells the versions apart. Every part of Boxxy uses seven digits.
 export GIT_HASH="${GIT_HASH:0:7}"
+# The nightly of rust-toolchain.toml is only for development.
+export RUSTUP_TOOLCHAIN="stable"
 export CARGO_PROFILE_RELEASE_STRIP="symbols"
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
