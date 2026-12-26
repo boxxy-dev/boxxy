@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::runtime::Runtime;
+use tokio::runtime::{Builder, Runtime};
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static MAX_RUNTIME_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -22,8 +22,7 @@ pub fn set_max_runtime_workers(max: usize) {
 }
 
 /// Computes the bounded Tokio worker thread count for `available` logical CPUs and `max_cap`.
-#[must_use]
-pub fn effective_worker_threads(available: usize, max_cap: usize) -> usize {
+fn effective_worker_threads(available: usize, max_cap: usize) -> usize {
     let base = available.max(2);
     if max_cap == 0 {
         base
@@ -32,6 +31,28 @@ pub fn effective_worker_threads(available: usize, max_cap: usize) -> usize {
     } else {
         base.clamp(2, max_cap)
     }
+}
+
+/// Returns the builder of every multi-threaded runtime in Boxxy, with at most `max_workers`
+/// worker threads (`0` leaves it uncapped). `TOKIO_WORKER_THREADS` takes precedence.
+#[must_use]
+pub fn runtime_builder(thread_name: &str, max_workers: usize) -> Builder {
+    // Bound I/O events per tick to 256 (matching the per-worker local queue
+    // capacity) and cap busy ticks at 64 (Tokio 1.54+) so bursts of PTY/D-Bus
+    // readiness do not overflow a busy worker's local queue into the global
+    // injection queue.
+    let mut builder = Builder::new_multi_thread();
+    builder
+        .enable_all()
+        .max_io_events_per_tick(256)
+        .max_io_events_per_busy_tick(64)
+        .thread_name(thread_name);
+
+    if max_workers > 0 && std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        let available = std::thread::available_parallelism().map_or(4, usize::from);
+        builder.worker_threads(effective_worker_threads(available, max_workers));
+    }
+    builder
 }
 
 /// Returns a reference to the global multi-threaded Tokio runtime.
@@ -45,24 +66,9 @@ pub fn effective_worker_threads(available: usize, max_cap: usize) -> usize {
 #[must_use]
 pub fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
-        // Bound I/O events per tick to 256 (matching the per-worker local queue
-        // capacity) and cap busy ticks at 64 (Tokio 1.54+) so bursts of PTY/D-Bus
-        // readiness do not overflow a busy worker's local queue into the global
-        // injection queue.
-        let mut builder = tokio::runtime::Builder::new_multi_thread();
-        builder
-            .enable_all()
-            .max_io_events_per_tick(256)
-            .max_io_events_per_busy_tick(64)
-            .thread_name("boxxy-worker");
-
-        let max_cap = MAX_RUNTIME_WORKERS.load(Ordering::Acquire);
-        if max_cap > 0 && std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
-            let avail = std::thread::available_parallelism().map_or(4, usize::from);
-            builder.worker_threads(effective_worker_threads(avail, max_cap));
-        }
-
-        builder.build().expect("Failed to create Tokio runtime")
+        runtime_builder("boxxy-worker", MAX_RUNTIME_WORKERS.load(Ordering::Acquire))
+            .build()
+            .expect("Failed to create Tokio runtime")
     })
 }
 

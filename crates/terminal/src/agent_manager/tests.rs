@@ -1,4 +1,10 @@
+use std::cell::{Cell, RefCell};
+use std::future::ready;
+
+use futures_util::stream;
+
 use super::SignalRouter;
+use super::supervisor::supervise;
 
 #[tokio::test]
 async fn signal_router_guard_drop_removes_subscriber_and_closes_receiver() {
@@ -56,4 +62,55 @@ async fn signal_router_capture_replays_events_arriving_before_rpc_return() {
     assert_eq!(rx.recv().await.unwrap(), 10);
     assert_eq!(rx.recv().await.unwrap(), 20);
     assert_eq!(rx.recv().await.unwrap(), 30);
+}
+
+#[tokio::test(start_paused = true)]
+async fn supervise_reconciles_and_resubscribes_until_the_connection_closes() {
+    let subscriptions = Cell::new(0);
+    let log = RefCell::new(Vec::new());
+    supervise(
+        || subscriptions.get() == 3,
+        || async {
+            subscriptions.set(subscriptions.get() + 1);
+            match subscriptions.get() {
+                2 => Err(zbus::Error::InvalidReply),
+                n => Ok(stream::iter([
+                    format!("signal {n}a"),
+                    format!("signal {n}b"),
+                ])),
+            }
+        },
+        |signal| log.borrow_mut().push(signal),
+        || async { log.borrow_mut().push("reconcile".to_string()) },
+    )
+    .await;
+
+    assert_eq!(
+        log.into_inner(),
+        [
+            "signal 1a",
+            "signal 1b",
+            "reconcile",
+            "reconcile",
+            "signal 3a",
+            "signal 3b",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn supervise_does_not_subscribe_on_a_closed_connection() {
+    let subscriptions = Cell::new(0);
+    supervise(
+        || true,
+        || {
+            subscriptions.set(subscriptions.get() + 1);
+            ready(Ok(stream::empty::<()>()))
+        },
+        |()| {},
+        || ready(()),
+    )
+    .await;
+
+    assert_eq!(subscriptions.get(), 0);
 }

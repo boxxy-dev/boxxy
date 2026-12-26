@@ -40,9 +40,7 @@ pub use remote::{
     LocationContext, fetch_exchange_rates, fetch_location_context, get_exchange_rate,
     get_location_context,
 };
-pub use runtime::{
-    current_worker_index, effective_worker_threads, runtime, set_max_runtime_workers,
-};
+pub use runtime::{current_worker_index, runtime, runtime_builder, set_max_runtime_workers};
 pub use tool_output::{
     MAX_TOOL_OUTPUT_FILE_BYTES, create_tool_output_file, is_tool_output, tool_output_dir,
 };

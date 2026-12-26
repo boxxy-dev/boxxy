@@ -8,8 +8,10 @@ Manages the multi-pane terminal environment on Rune: recursive binary `SplitTree
 - **`src/events.rs`**: `TerminalInit`, `TerminalEvent`, `TerminalEventKind`, `TerminalProposal`, `PaneInit`, and `PaneOutput`.
 - **`src/agent_manager/`**:
   - `signal_router.rs`: Lock-free-await `SignalRouter<K, V>`, RAII `SubscriptionGuard`, and lossless `PendingCaptureGuard<K, V>` for claim/reattach events.
-  - `mod.rs`: `AgentManager`, `AgentConnection` (single process-wide session-bus signal streams, including one daemon-loss watch behind `daemon_lost()`), and `DbusClawEnvironment`.
-  - `tests.rs`: Deterministic async unit tests for `SignalRouter` and `PendingCaptureGuard`.
+  - `supervisor.rs`: `supervise`, the one reconnect loop of all signals: reads a stream, and after it ends waits, catches up on missed state and subscribes again until the connection closes.
+  - `connection.rs`: `AgentConnection` (single process-wide session-bus signal streams, including one daemon-loss watch behind `daemon_lost()`). A new signal is one more `watch_*` function there.
+  - `mod.rs`: `AgentManager` and `DbusClawEnvironment`.
+  - `tests.rs`: Deterministic async unit tests for `SignalRouter`, `PendingCaptureGuard`, and `supervise`.
 - **`src/search_bar.rs`**: Lazy `SearchBarState` and neo-brutalist Rune `search_bar_view` overlay (literal/regex/whole-word/match-case toggles, alt-screen 2-char passive guard, Vi `/` & `?` mode).
 - **`src/preview.rs`**: Zero-alloc `classify_media_uri`, `MediaKind`, `MediaPreviewState`, OSC 8 hover/click preview card (`media_preview_card`, pictures through `boxxy_viewer::media::lookup`, no larger than `PaneState::preview_max`), `normalize_file_uri`, and `:line:col`-aware `resolve_local_path`.
 - **`src/app_menu.rs`**: Lazy right-click `AppMenuContext`, `AppMenuAction`, `AppMenuState`, `AppMenuSurface` (terminal, Claw drawer or sidebar, which decides the items), and `app_menu_view`, which the window mounts at its root so no pane clips it. Over the terminal it opens when the right button goes down, not on release. It opens and closes without a transition, stays whole inside the window, and any click outside only closes it (`Copy`/`Copy Link`/`Copy Path`, `Paste`/`Select All`/`Reset`, 4 split icon controls, conditional chromeless `Open Sidebar` / `Close Sidebar` + `Tabs Overview`, `Open in Files`, `Command Palette`, `Preferences`).

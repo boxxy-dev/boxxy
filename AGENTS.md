@@ -6,7 +6,7 @@
 - **Language:** Rust 2024 (`rustc 1.98+`). Development uses the nightly pinned in `rust-toolchain.toml` because it compiles faster, but releases are built with stable, so never use unstable features.
 - **UI & GPU Framework:** Rune (`rune`, `rune-kit`, `rune-headless`, `rune-highlights`, `rune-mermaid`, `rune-fx`, `rune-media-av`, `rune-svg`) pinned to `ae2e718e3b3184eedf199b8f6d8fa6bc9e18ca46`.
 - **Zero C/GObject UI Stack:** No `gtk4`, `libadwaita`, `glib`, `gio`, `pango`, `gdk`, `gsk`, `sourceview5`, `gstreamer`, or `glow`. No `.ui` XML, `.css`, or `.gresource.xml` files.
-- **Concurrency & IPC:** `tokio` v1.54, `async-channel` v2.5, `zbus` v6.6 (`default-features = false`, Tokio-native).
+- **Concurrency & IPC:** `tokio` v1.55, `async-channel` v2.5, `zbus` v6.9 (`default-features = false`, Tokio-native).
 - **Shaders:** `naga` (`glsl-in` → `wgsl-out`) targeting `rune-gpu` (`wgpu` Vulkan / Metal / DX12) via Rune `Compositor` & `El::effect`.
 
 ## Mandatory Rune Engineering Invariants

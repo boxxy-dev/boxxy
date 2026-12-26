@@ -175,20 +175,9 @@ fn main() -> Result<()> {
 
 /// Helper to run a future to completion using a dedicated Tokio runtime.
 fn run_async<F: std::future::Future<Output = Result<()>>>(max_workers: usize, f: F) -> Result<()> {
-    let mut builder = tokio::runtime::Builder::new_multi_thread();
-    builder
-        .enable_all()
-        .max_io_events_per_tick(256)
-        .max_io_events_per_busy_tick(64)
-        .thread_name("boxxy-agent-worker");
-    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
-        let avail = std::thread::available_parallelism().map_or(4, usize::from);
-        builder.worker_threads(boxxy_sys_utils::effective_worker_threads(
-            avail,
-            max_workers,
-        ));
-    }
-    let rt = builder.build().context("Failed to build Tokio runtime")?;
+    let rt = boxxy_sys_utils::runtime_builder("boxxy-agent-worker", max_workers)
+        .build()
+        .context("Failed to build Tokio runtime")?;
     rt.block_on(f)
 }
 
