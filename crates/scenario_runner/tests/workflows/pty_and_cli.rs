@@ -3,8 +3,9 @@
 //! `boxxy-cli` `+doctor` & `+env` verification against an isolated `--config-dir`.
 
 use boxxy_agent::pty::registry::DetachOutcome;
+use boxxy_claw::engine::ClawMessage;
 use boxxy_cli::{ParseOutcome, parse_and_dispatch};
-use scenario_runner::TestWorkspace;
+use scenario_runner::{MockStep, TestWorkspace};
 use serial_test::serial;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -236,5 +237,58 @@ async fn ten_tab_pty_and_registry_spawn_close_loop_leaves_zero_leaked_entries_or
         );
     }
 
+    ws.teardown().await;
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn a_program_that_just_ended_is_not_reported_as_running() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    let mut pane = ws.spawn_pane("pane-live-fg", 1).await.expect("spawn pane");
+    pane.wait_ready(TIMEOUT).await.expect("pane ready");
+    let pty = ws
+        .spawn_pty_bash("pane-live-fg", ":1.fg_owner")
+        .await
+        .expect("spawn PTY bash");
+    pty.send_line("printf 'PROMPT_%d\\n' 1").expect("send");
+    pty.wait_for_output("PROMPT_1", TIMEOUT)
+        .await
+        .expect("shell ready");
+
+    // The poll reported a program that is gone by now.
+    pane.send(ClawMessage::ForegroundProcessChanged {
+        process_name: "ended-program".to_string(),
+    })
+    .await
+    .expect("stale status");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ws.llm.push_step(MockStep::text("At the prompt."));
+    pane.send_query("What is running?").await.expect("query");
+    pane.wait_for_diagnosis(TIMEOUT).await.expect("reply");
+    let requests = ws.llm.main_requests();
+    let conversation = requests.last().expect("request").conversation_text();
+    assert!(
+        !conversation.contains("TUI WARNING") && !conversation.contains("ended-program"),
+        "{conversation}"
+    );
+
+    // One that still runs is reported.
+    pty.send_line("bash -c 'printf \"NOW_%s\\n\" RUNNING; sleep 20; true'")
+        .expect("start program");
+    pty.wait_for_output("NOW_RUNNING", TIMEOUT)
+        .await
+        .expect("program runs");
+    ws.llm.push_step(MockStep::text("Something runs."));
+    pane.send_query("And now?").await.expect("query");
+    pane.wait_for_diagnosis(TIMEOUT).await.expect("reply");
+    let requests = ws.llm.main_requests();
+    let conversation = requests.last().expect("request").conversation_text();
+    assert!(
+        conversation.contains("--- TUI WARNING ---")
+            && conversation.contains("`sys_shell_exec` still works"),
+        "{conversation}"
+    );
+
+    pane.shutdown().await;
     ws.teardown().await;
 }

@@ -130,7 +130,7 @@ async fn edit_proposal_reject_steer_approve_and_undo_workflow() {
     let t2_conv = reqs_after_t2_start[1].conversation_text();
     assert!(
         t2_conv.contains("1: pub fn compute_limit() -> u32 {"),
-        "Turn 1 @file preload must stay in history inside the 4-turn freshness window"
+        "Turn 1 @file preload must stay in history inside the freshness window"
     );
     assert!(
         t2_conv.contains("rejected by the user"),

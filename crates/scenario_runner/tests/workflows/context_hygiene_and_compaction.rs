@@ -122,7 +122,7 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
     assert!(
         t2_first_conv.contains("Agent Name: **SyntheticInnerLog**")
             && t2_first_conv.contains("metric_row = 42;"),
-        "fenced --- ATTACHMENTS --- payload must stay intact inside the 4-turn freshness window without truncating at inner ## YOUR IDENTITY"
+        "fenced --- ATTACHMENTS --- payload must stay intact inside the freshness window without truncating at inner ## YOUR IDENTITY"
     );
     assert!(
         t2_first_conv.contains("test result: ok. 12 passed"),
@@ -149,7 +149,7 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
         "once re-read and unchanged on disk, external-edit notice must spend 0 tokens"
     );
 
-    // --- Turns 4 & 5: Advance past the 4-turn freshness window ---
+    // --- Turns 4 & 5: Advance past the freshness window ---
     ws.llm.push_steps([
         MockStep::text("Turn 4 complete.").with_usage(2_700, 50),
         MockStep::text("Turn 5 complete.").with_usage(2_800, 50),
@@ -164,7 +164,19 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
         .expect("send turn 5");
     pane.wait_for_diagnosis(TIMEOUT).await.expect("turn 5 done");
 
-    // --- Turn 6: Turn 1 is now outside the 4-turn freshness window -> `src/large.rs` ToolResult
+    // Older turns are trimmed four at a time, which needs eight settled ones.
+    for step in ["5a", "5b", "5c"] {
+        ws.llm
+            .push_step(MockStep::text(format!("Turn {step} complete.")).with_usage(2_900, 50));
+        pane.send_query(format!("Step {step} progress note."))
+            .await
+            .expect("send filler turn");
+        pane.wait_for_diagnosis(TIMEOUT)
+            .await
+            .expect("filler turn done");
+    }
+
+    // --- Turn 6: Turn 1 is now outside the freshness window -> `src/large.rs` ToolResult
     //             is clipped via `TRANSCRIPT_CLIP` AND Turn 1 `@src/parser.rs` preload is stripped! ---
     ws.llm.push_aux_text(
         "{\"facts\":[{\"key\":\"parser_mode\",\"content\":\"Strict header validation\"}],\"summary\":\"Audited parser and large module.\"}",
@@ -182,15 +194,15 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
     let t6_conv = t6_req.conversation_text();
     assert!(
         t6_conv.contains("[stale tool output clipped"),
-        "Turn 1 oversized ToolResult must be clipped once outside the 4-turn freshness window"
+        "Turn 1 oversized ToolResult must be clipped once outside the freshness window"
     );
     assert!(
         t6_conv.contains("[stale attachment output clipped]"),
-        "Turn 1 oversized --- ATTACHMENTS --- block must be clipped once outside the 4-turn freshness window"
+        "Turn 1 oversized --- ATTACHMENTS --- block must be clipped once outside the freshness window"
     );
     assert!(
         !t6_conv.contains("1: pub fn parse_header() -> bool {\n2:     true"),
-        "Turn 1 @file preload must be stripped once outside the 4-turn freshness window"
+        "Turn 1 @file preload must be stripped once outside the freshness window"
     );
 
     // --- Turn 7 (7th exchange > 6 minimum kept exchanges) with `prompt_tokens: 50_000` (>= 75% of 64k window):

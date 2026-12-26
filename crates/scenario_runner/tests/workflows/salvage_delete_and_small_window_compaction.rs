@@ -427,7 +427,7 @@ async fn small_context_window_threshold_and_few_turn_high_pressure_compaction_wo
     //   1) `4,000` context tokens (`25% < 75% = 12,000`) NEVER triggers premature compaction even
     //      after 7+ exchanges (fixing the old `saturating_add(16_000) >= 16_000` local-model bug).
     //   2) Terminal output containing `BOXXY_DEBUG_CONTEXT` `[TERMINAL_SNAPSHOT: EMPTY]` log lines
-    //      is preserved inside the 4-turn freshness window.
+    //      is preserved inside the freshness window.
     //   3) A heavy multi-tool session hitting `14,500` tokens (`90.6% >= 85%`) in just `3` exchanges
     //      (`<= 6` exchanges!) safely compacts at an exchange boundary and scales `context_tokens`.
     let small_llm = MockLlmServer::start().await.expect("small mock server");

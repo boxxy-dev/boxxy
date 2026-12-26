@@ -6,12 +6,24 @@ pub const SESSION_CHECKPOINT_ACK: &str = "Understood. Retaining session checkpoi
 pub const WHILE_YOU_SLEPT_ACK: &str = "Understood. Noted terminal activity while sleeping.";
 pub const UNDO_HISTORY_PREFIX: &str = "[System: The user ran /undo";
 
+/// The newest user turns that always keep their full context.
+const FRESH_TURNS: usize = 4;
+/// Older turns are trimmed this many at a time. Trimming rewrites early messages, after which the
+/// provider cannot reuse its prompt cache, so it must not happen on every turn.
+const TRIM_BATCH_TURNS: usize = 4;
+
+/// How many of the oldest `total` user turns are trimmed.
+const fn trimmed_turns(total: usize) -> usize {
+    let stale = total.saturating_sub(FRESH_TURNS);
+    stale - stale % TRIM_BATCH_TURNS
+}
+
 /// Maximum characters retained per tool result in turns older than the freshness window
 /// (matches `OpenCode` V2's `TRANSCRIPT_CLIP = 2000` in `session/compaction.ts`).
 const TRANSCRIPT_CLIP_CHARS: usize = 2_000;
 const TRANSCRIPT_CLIP_SUFFIX: &str = "\n...[stale tool output clipped — re-run file_read or grep_search if current contents are needed]";
-const TOOL_IMAGE_CLIP_TEXT: &str =
-    "[stale tool image output clipped outside 4-turn freshness window]";
+const LIST_CLIP_SUFFIX: &str = " more stale entries clipped]";
+const TOOL_IMAGE_CLIP_TEXT: &str = "[stale tool image output clipped outside the freshness window]";
 const ATTACHMENT_CLIP_SUFFIX: &str = "\n...[stale attachment output clipped]";
 const ROUNDTABLE_HANDOFF_BRIDGE: &str = "[Roundtable handoff]";
 const COMPLETED_TOOL_STEP_BRIDGE: &str = "[Completed tool step]";
@@ -139,7 +151,7 @@ fn find_top_level_marker_outside_fences(section: &str, marker: &str) -> Option<u
 
 /// Extracts a `--- UPDATE CHANGELOG CONTEXT ---` block from `pre_snapshot_section` (stripping any
 /// trailing `## YOUR IDENTITY` / `## CURRENT TURN CONTEXT` metadata) so recent follow-up
-/// turns inside the 4-turn freshness window retain post-update changelog visibility without
+/// turns inside the freshness window retain post-update changelog visibility without
 /// matching changelog markers printed inside a `Terminal Snapshot:` block.
 #[must_use]
 fn extract_changelog_block(pre_snapshot_section: &str) -> Option<String> {
@@ -206,7 +218,7 @@ fn extract_non_empty_snapshot_at(section: &str, snap_start: usize) -> Option<Str
 /// Builds the settled user message text stored in `SessionState.history` and SQLite.
 ///
 /// Retains user-authored text (plus inline attachments), `@file` slices, and changed non-empty
-/// terminal snapshots for the 4-turn freshness window without storing transient per-turn
+/// terminal snapshots for the freshness window without storing transient per-turn
 /// identity, skills, past memories, radar, or `EMPTY`/`NO_CHANGE` snapshot blocks.
 #[must_use]
 pub(crate) fn build_settled_user_history_text(
@@ -512,9 +524,9 @@ pub fn strip_speaker_tag(text: &str) -> &str {
     }
 }
 
-/// Clips oversized string fields inside a `serde_json::Value` in-place when a stale
-/// `ToolResultContent::Json` payload exceeds `TRANSCRIPT_CLIP_CHARS`.
-fn clip_json_strings_in_place(val: &mut serde_json::Value) {
+/// Clips the strings and lists of a stale `ToolResultContent::Json` payload that are longer than
+/// `TRANSCRIPT_CLIP_CHARS`.
+fn clip_json_in_place(val: &mut serde_json::Value) {
     match val {
         serde_json::Value::String(s) => {
             if s.len() > TRANSCRIPT_CLIP_CHARS && !s.ends_with(TRANSCRIPT_CLIP_SUFFIX) {
@@ -525,12 +537,33 @@ fn clip_json_strings_in_place(val: &mut serde_json::Value) {
         }
         serde_json::Value::Object(map) => {
             for v in map.values_mut() {
-                clip_json_strings_in_place(v);
+                clip_json_in_place(v);
             }
         }
         serde_json::Value::Array(arr) => {
+            let is_clipped = arr
+                .last()
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| s.starts_with("...[") && s.ends_with(LIST_CLIP_SUFFIX));
+            if is_clipped {
+                return;
+            }
+            let mut used = 0usize;
+            let mut kept = 0usize;
             for v in arr.iter_mut() {
-                clip_json_strings_in_place(v);
+                clip_json_in_place(v);
+                used += v.to_string().len();
+                if used > TRANSCRIPT_CLIP_CHARS && kept > 0 {
+                    break;
+                }
+                kept += 1;
+            }
+            let dropped = arr.len() - kept;
+            if dropped > 0 {
+                arr.truncate(kept);
+                arr.push(serde_json::Value::String(format!(
+                    "...[{dropped}{LIST_CLIP_SUFFIX}"
+                )));
             }
         }
         _ => {}
@@ -635,7 +668,7 @@ fn unclosed_fence_ticks(s: &str) -> Option<usize> {
 }
 
 /// Clips oversized `--- ATTACHMENTS ---` payloads (`> 2,000` chars) once a user turn ages
-/// outside the 4-turn freshness window, closing any truncated code fence cleanly.
+/// outside the freshness window, closing any truncated code fence cleanly.
 fn clip_stale_attachments_in_place(text: &mut String) {
     if text.ends_with(ATTACHMENT_CLIP_SUFFIX) {
         return;
@@ -712,9 +745,9 @@ pub fn prepare_settled_history_for_speaker(
         true
     });
 
-    // Count how many real User messages precede each index from the end so we keep
-    // verbatim snapshots and full tool outputs for the last 4 user turns (regardless
-    // of how many tool-call / tool-result messages each turn generated).
+    // Count real User messages so we keep verbatim snapshots and full tool outputs for at least
+    // the last `FRESH_TURNS` user turns (regardless of how many tool-call / tool-result messages
+    // each turn generated).
     let is_counted_user_turn = |content: &[rig::message::UserContent]| -> bool {
         content
             .iter()
@@ -733,13 +766,14 @@ pub fn prepare_settled_history_for_speaker(
         .filter(|m| matches!(m, Message::User { content } if is_counted_user_turn(content)))
         .count();
 
+    let trimmed_user_msgs = trimmed_turns(total_user_msgs);
     let mut seen_user_msgs = 0;
     for msg in &mut final_history {
         if let Message::User { content } = msg {
             if is_counted_user_turn(content) {
                 seen_user_msgs += 1;
             }
-            let is_old = total_user_msgs.saturating_sub(seen_user_msgs) >= 4;
+            let is_old = seen_user_msgs <= trimmed_user_msgs;
 
             for item in content.iter_mut() {
                 match item {
@@ -748,11 +782,11 @@ pub fn prepare_settled_history_for_speaker(
 
                         if let Some(idx) = dyn_start {
                             if is_old {
-                                // Outside the 4-turn freshness window: strip all dynamic context,
+                                // Outside the freshness window: strip all dynamic context,
                                 // pre-loaded `@file` slices, and snapshots.
                                 text.text.truncate(idx);
                             } else {
-                                // Inside the 4-turn freshness window: strip redundant identity/memories/skills/radar
+                                // Inside the freshness window: strip redundant identity/memories/skills/radar
                                 // (which are freshly injected in the current USER PROMPT), while keeping any
                                 // post-update changelog, `@file` slices, and changed non-empty Terminal Snapshot.
                                 let tail_slice = &text.text[idx..];
@@ -798,7 +832,7 @@ pub fn prepare_settled_history_for_speaker(
                                     }
                                 }
                                 rig::message::ToolResultContent::Json { value } => {
-                                    clip_json_strings_in_place(value);
+                                    clip_json_in_place(value);
                                 }
                                 rig::message::ToolResultContent::Image(_) => {
                                     *tc =
@@ -1000,6 +1034,71 @@ mod tests {
         Message::assistant(s.to_string())
     }
 
+    /// Adds `count` plain turns before the current prompt, so that the first four get trimmed.
+    fn with_newer_turns(mut history: Vec<Message>, count: usize) -> Vec<Message> {
+        let current = history.pop().expect("current prompt");
+        for i in 1..=count {
+            history.push(user(&format!("Newer turn {i}")));
+            history.push(asst(&format!("Newer reply {i}")));
+        }
+        history.push(current);
+        history
+    }
+
+    #[test]
+    fn trimming_older_turns_rewrites_early_history_only_once_per_batch() {
+        let settled = "Look\n\nTerminal Snapshot:\n```\n$ cargo test\nok\n```";
+        let prepared_for = |turns: usize| {
+            let mut history = Vec::new();
+            for _ in 0..turns {
+                history.push(user(settled));
+                history.push(asst("Done."));
+            }
+            history.push(user("Current"));
+            prepare_query_history(history, 0)
+        };
+        let trimmed = |turns: usize| {
+            prepared_for(turns)
+                .iter()
+                .filter(|m| **m == user("Look"))
+                .count()
+        };
+
+        assert_eq!(
+            (1..=13).map(trimmed).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8]
+        );
+        for turns in [5, 6, 7, 9, 10, 11] {
+            let before = prepared_for(turns - 1);
+            assert_eq!(prepared_for(turns)[..before.len()], before[..]);
+        }
+    }
+
+    #[test]
+    fn stale_json_lists_are_clipped() {
+        let mut value = serde_json::json!({
+            "matches": vec!["/home/me/project/src/some_module.rs"; 100],
+            "total_found": 100,
+        });
+        clip_json_in_place(&mut value);
+
+        let matches = value["matches"].as_array().unwrap();
+        assert!(value.to_string().len() < 2_200);
+        assert_eq!(
+            matches.last().unwrap().as_str().unwrap(),
+            format!("...[{} more stale entries clipped]", 101 - matches.len())
+        );
+        assert_eq!(value["total_found"], 100);
+
+        let clipped = value.clone();
+        clip_json_in_place(&mut value);
+        assert_eq!(value, clipped);
+
+        let mut short = serde_json::json!(["a", "b"]);
+        clip_json_in_place(&mut short);
+        assert_eq!(short, serde_json::json!(["a", "b"]));
+    }
+
     #[test]
     fn normal_turn_no_repair_needed() {
         // [user_A, asst_A, user_current] → pop → [user_A, asst_A]
@@ -1128,7 +1227,7 @@ mod tests {
             tool_result_msg("tc_old", "file_read", &big_payload),
             asst("Read old.rs"),
         ];
-        // Add 4 newer user turns so Turn 1 is outside the 4-turn freshness window
+        // Add newer user turns so Turn 1 is outside the freshness window
         for i in 2..=4 {
             history.push(user(&format!("Turn {i}")));
             history.push(asst(&format!("Reply {i}")));
@@ -1139,9 +1238,9 @@ mod tests {
         history.push(tool_result_msg("tc_recent", "file_read", &big_payload));
         history.push(asst("Read recent.rs"));
         // Current turn (popped by prepare_query_history)
-        history.push(user("Turn 6 current"));
+        history.push(user("Current"));
 
-        let prepared = prepare_query_history(history, 0);
+        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
 
         // Old tool result at index 2 must still be a ToolResult with call "tc_old", but clipped
         if let Message::User { content } = &prepared[2]
@@ -1156,7 +1255,7 @@ mod tests {
         }
 
         // Recent tool result in Turn 5 must remain 100% verbatim (5,000 chars)
-        let recent_tr_msg = &prepared[prepared.len() - 2];
+        let recent_tr_msg = &prepared[prepared.len() - 8];
         if let Message::User { content } = recent_tr_msg
             && let Some(rig::message::UserContent::ToolResult(tr)) = content.first()
             && let Some(rig::message::ToolResultContent::Text(t)) = tr.content.first()
@@ -1248,6 +1347,12 @@ mod tests {
             asst("Reply 2"),
             user("Turn 3"),
             asst("Reply 3"),
+            user("Turn 3a"),
+            asst("Reply 3a"),
+            user("Turn 3b"),
+            asst("Reply 3b"),
+            user("Turn 3c"),
+            asst("Reply 3c"),
             user(
                 "Turn 4 recent\n\n## YOUR IDENTITY\nAgent Name: **red-pony**\n\n--- RELEVANT PAST INTERACTIONS ---\n- old recall\n\nTerminal Snapshot:\n```\n$ cargo test\nok\n```",
             ),
@@ -1274,7 +1379,7 @@ mod tests {
         }
 
         // 2. Recent Turn 4 strips `## YOUR IDENTITY` & `RELEVANT PAST INTERACTIONS`, but keeps changed `Terminal Snapshot`
-        if let Message::User { content } = &prepared[8]
+        if let Message::User { content } = &prepared[14]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
             assert!(t.text.starts_with("Turn 4 recent"));
@@ -1289,7 +1394,7 @@ mod tests {
         }
 
         // 3. Recent Turn 5 strips `## YOUR IDENTITY` and also drops `[TERMINAL_SNAPSHOT: NO_CHANGE]`
-        if let Message::User { content } = &prepared[10]
+        if let Message::User { content } = &prepared[16]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
             assert_eq!(t.text, "Turn 5 recent no change");
@@ -1350,7 +1455,7 @@ mod tests {
     }
 
     #[test]
-    fn referenced_files_stay_in_4_turn_window_and_steered_interruptions_enter_checkpoint() {
+    fn referenced_files_stay_in_window_and_steered_interruptions_enter_checkpoint() {
         let ref_block = format!(
             "\n\n{}\nThe user attached files:\n\n### `@src/parser.rs` (`/workspace/src/parser.rs`)\n[Showing lines 1-2 of 2]\n```text\n1: fn version() -> u32 {{ 1 }}\n2: // --------------------------------------------------\n```\n{}",
             super::super::file_refs::REFERENCED_FILES_HEADER,
@@ -1380,9 +1485,9 @@ mod tests {
             user("Turn 6 current"),
         ];
 
-        let prepared = prepare_query_history(history, 0);
+        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
 
-        // Turn 1 (outside 4-turn window) strips `@src/parser.rs` preload AND empty snapshot
+        // Turn 1 (outside freshness window) strips `@src/parser.rs` preload AND empty snapshot
         if let Message::User { content } = &prepared[0]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
@@ -1391,7 +1496,7 @@ mod tests {
             panic!("Expected stripped Turn 1 user message");
         }
 
-        // Turn 5 (inside 4-turn window) retains `@src/parser.rs` (even with 50 dashes inside!)
+        // Turn 5 (inside freshness window) retains `@src/parser.rs` (even with 50 dashes inside!)
         // while stripping `## YOUR IDENTITY` and `[TERMINAL_SNAPSHOT: EMPTY]`
         if let Message::User { content } = &prepared[8]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
@@ -1471,15 +1576,13 @@ mod tests {
     }
 
     #[test]
-    fn whats_new_changelog_stays_in_4_turn_window_and_undo_does_not_evict_real_turns() {
+    fn whats_new_changelog_stays_in_window_and_undo_does_not_evict_real_turns() {
         let wn_old = "Summarize!\n\n--- UPDATE CHANGELOG CONTEXT ---\nCommits:\n- old commit\n\n## YOUR IDENTITY\nAgent Name: **Levi Kujo**";
         let wn_recent = "Summarize!\n\n--- UPDATE CHANGELOG CONTEXT ---\nCommits:\n- recent vte fix\n\n## YOUR IDENTITY\nAgent Name: **Levi Kujo**";
 
         let history = vec![
             user(wn_old),
             asst("Old summary."),
-            user(wn_recent),
-            asst("Recent summary."),
             user("Follow-up 1"),
             asst("Reply 1"),
             user("[System: The user ran /undo to revert file changes from the last turn.]"),
@@ -1488,12 +1591,18 @@ mod tests {
             asst("Reply 2"),
             user("Follow-up 3"),
             asst("Reply 3"),
+            user(wn_recent),
+            asst("Recent summary."),
             user("Current prompt"),
         ];
 
-        let prepared = prepare_query_history(history, 0);
+        // `/undo` is not a turn, so these are still too few for trimming
+        let short = with_newer_turns(history.clone(), 2);
+        assert!(format!("{:?}", prepare_query_history(short, 0)[0]).contains("old commit"));
 
-        // `wn_old` (> 4 real user turns ago) drops the heavy changelog completely
+        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
+
+        // `wn_old` drops the heavy changelog completely
         if let Message::User { content } = &prepared[0]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
@@ -1502,9 +1611,9 @@ mod tests {
             panic!("Expected stripped old What's New turn");
         }
 
-        // `wn_recent` (4th real user turn back because `/undo` is not counted!) retains changelog
+        // `wn_recent` retains changelog
         // while stripping `## YOUR IDENTITY`
-        if let Message::User { content } = &prepared[2]
+        if let Message::User { content } = &prepared[10]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
             assert!(t.text.contains("recent vte fix"));
@@ -1537,9 +1646,9 @@ mod tests {
             user("Turn 6 current"),
         ];
 
-        let prepared = prepare_query_history(history, 0);
+        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
 
-        // 1. Old attachment outside the 4-turn window is clipped at ~2,000 chars and closes its code fence!
+        // 1. Old attachment outside the freshness window is clipped at ~2,000 chars and closes its code fence!
         if let Message::User { content } = &prepared[0]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
@@ -1637,9 +1746,9 @@ mod tests {
             user("Turn 6 current"),
         ];
 
-        let prepared = prepare_query_history(history, 0);
+        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
 
-        // Turn 1 (outside 4-turn window) strips the entire 4-backtick OSC 133 snapshot cleanly
+        // Turn 1 (outside freshness window) strips the entire 4-backtick OSC 133 snapshot cleanly
         if let Message::User { content } = &prepared[0]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
@@ -1648,7 +1757,7 @@ mod tests {
             panic!("Expected stripped Turn 1 OSC 133 snapshot");
         }
 
-        // Turn 5 (inside 4-turn window) retains the full nested OSC 133 `[PROMPT]`/`[COMMAND]`/`[OUTPUT]` blocks
+        // Turn 5 (inside freshness window) retains the full nested OSC 133 `[PROMPT]`/`[COMMAND]`/`[OUTPUT]` blocks
         if let Message::User { content } = &prepared[8]
             && let Some(rig::message::UserContent::Text(t)) = content.first()
         {
@@ -1738,7 +1847,7 @@ mod tests {
         }
 
         // 2. Multimodal `ToolResultContent::Image` (e.g. MCP viewport capture) is clipped once
-        //    outside the 4-turn freshness window while keeping recent tool images intact.
+        //    outside the freshness window while keeping recent tool images intact.
         let make_img_tool_res = |call_id: &str| Message::User {
             content: vec![rig::message::UserContent::ToolResult(
                 rig::message::ToolResult {
@@ -1774,7 +1883,7 @@ mod tests {
         img_history.push(asst("Rendered Turn 5."));
         img_history.push(user("Turn 6 current"));
 
-        let prepared_imgs = prepare_query_history(img_history, 0);
+        let prepared_imgs = prepare_query_history(with_newer_turns(img_history, 3), 0);
 
         if let Message::User { content } = &prepared_imgs[2]
             && let Some(rig::message::UserContent::ToolResult(tr)) = content.first()
@@ -1786,7 +1895,7 @@ mod tests {
             panic!("Expected stale ToolResultContent::Image to clip into compact text");
         }
 
-        let recent_idx = prepared_imgs.len() - 2;
+        let recent_idx = prepared_imgs.len() - 8;
         if let Message::User { content } = &prepared_imgs[recent_idx]
             && let Some(rig::message::UserContent::ToolResult(tr)) = content.first()
         {
@@ -1795,7 +1904,9 @@ mod tests {
                 Some(rig::message::ToolResultContent::Image(_))
             ));
         } else {
-            panic!("Expected recent ToolResultContent::Image inside 4-turn window to stay intact");
+            panic!(
+                "Expected recent ToolResultContent::Image inside freshness window to stay intact"
+            );
         }
     }
 }

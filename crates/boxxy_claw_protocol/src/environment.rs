@@ -49,6 +49,12 @@ pub trait ClawEnvironment: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// The program in front of a pane's shell right now, empty at the prompt. `None` when the
+    /// pane's shell is not known here.
+    async fn foreground_process(&self, _pane_id: String) -> Option<String> {
+        None
+    }
+
     /// Starts `command` for a conversation and returns at once.
     async fn start_command(
         &self,

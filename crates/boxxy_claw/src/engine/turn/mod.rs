@@ -352,12 +352,24 @@ pub fn spawn_turn(
         }
 
         let mut tui_warning = String::new();
-        let all_agents = workspace.get_all_agents().await;
+        let mut all_agents = workspace.get_all_agents().await;
+        // The status follows a short poll, so right after a command it can still name it.
+        for agent in &mut all_agents {
+            if agent.status.starts_with("Running: ")
+                && let Some(process) = env.foreground_process(agent.id.clone()).await
+            {
+                agent.status = if process.is_empty() {
+                    "Idle".to_string()
+                } else {
+                    format!("Running: {process}")
+                };
+            }
+        }
         if let Some(me) = all_agents.iter().find(|a| a.id == pane_id) {
             let status = &me.status;
             if status.starts_with("Running: ") {
                 tui_warning.push_str(&format!(
-                    "\n--- TUI WARNING ---\nYour pane is currently running an interactive application: {}.\nYou cannot run standard bash commands or delegate tasks to yourself to run bash commands. To interact with this application, you MUST use `send_keystrokes_to_pane` with your own agent name ('{}'). Note: You do not know the exact internal state (e.g. insert mode vs normal mode in vim), so send escape characters (\\e) first if necessary.\n-------------------\n",
+                    "\n--- TUI WARNING ---\nA program is in front of your pane's shell: {}.\nUntil it ends, you cannot use `terminal_exec` in this pane or delegate tasks to yourself that need its shell. `sys_shell_exec` still works, as it does not use the pane. To interact with this application, you MUST use `send_keystrokes_to_pane` with your own agent name ('{}'). Note: You do not know the exact internal state (e.g. insert mode vs normal mode in vim), so send escape characters (\\e) first if necessary.\n-------------------\n",
                     status, me.name
                 ));
             }

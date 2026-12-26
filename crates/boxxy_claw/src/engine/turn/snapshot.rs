@@ -17,7 +17,7 @@ pub(crate) fn snapshot_hash(snapshot: &str) -> u64 {
 /// `OSC 133` semantic blocks (`[PROMPT]`, `[COMMAND]`, `[OUTPUT]`) and markdown code fences.
 #[must_use]
 fn sanitize_terminal_snapshot(raw: &str) -> String {
-    let mut cleaned = if CLEAR_SCREEN_ESCAPES.iter().any(|seq| raw.contains(seq)) {
+    let cleaned = if CLEAR_SCREEN_ESCAPES.iter().any(|seq| raw.contains(seq)) {
         let mut s = raw.to_string();
         for seq in CLEAR_SCREEN_ESCAPES {
             s = s.replace(seq, "");
@@ -31,10 +31,29 @@ fn sanitize_terminal_snapshot(raw: &str) -> String {
     if trimmed.trim().is_empty() {
         return SNAPSHOT_EMPTY_MARKER.to_string();
     }
-    if trimmed.len() != cleaned.len() {
-        cleaned = trimmed.to_string();
+    collapse_blank_lines(trimmed)
+}
+
+/// Shrinks runs of more than two blank lines to one, as the empty part of a screen can fill dozens.
+#[must_use]
+fn collapse_blank_lines(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut blank_run = 0usize;
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            blank_run += 1;
+            if blank_run == 3 {
+                out.pop();
+            }
+            if blank_run >= 3 {
+                continue;
+            }
+        } else {
+            blank_run = 0;
+        }
+        out.push(line);
     }
-    cleaned
+    out.join("\n")
 }
 
 #[must_use]
@@ -110,6 +129,20 @@ mod tests {
         assert_eq!(
             process_snapshot(osc133, &mut last_hash),
             SNAPSHOT_NO_CHANGE_MARKER
+        );
+    }
+
+    #[test]
+    fn long_blank_runs_shrink_and_short_ones_stay() {
+        let blank = "   \n".repeat(40);
+        let mut last_hash = None;
+        assert_eq!(
+            process_snapshot(&format!("[PROMPT]\nhi\n{blank}end"), &mut last_hash),
+            "[PROMPT]\nhi\n   \nend"
+        );
+        assert_eq!(
+            process_snapshot("def a():\n\n\ndef b():", &mut last_hash),
+            "def a():\n\n\ndef b():"
         );
     }
 

@@ -275,6 +275,15 @@ impl ClawEnvironment for ClawSubsystem {
             .collect())
     }
 
+    async fn foreground_process(&self, pane_id: String) -> Option<String> {
+        let (pid, _) = self
+            .state
+            .pty_registry
+            .find_pid_by_pane_id(&pane_id)
+            .await?;
+        crate::pty::procfs::get_foreground_process(pid).ok()
+    }
+
     async fn start_command(
         &self,
         session_id: String,

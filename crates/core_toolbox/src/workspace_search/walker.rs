@@ -1,8 +1,10 @@
 //! `.gitignore`-aware directory walker, glob compiler, and blacklist filter.
 
 use crate::blacklist::{is_entry_lexically_blacklisted, is_path_blacklisted, load_blacklist};
+use crate::utils::home_dir;
 use ignore::WalkBuilder;
 use regex::Regex;
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -21,6 +23,39 @@ const IGNORED_DIRS: &[&str] = &[
     "dist",
     "build",
 ];
+
+/// Folders of the home directory that programs fill with caches, packages and deleted files. They
+/// are only skipped there: a project's own `.cargo/config.toml` is worth finding.
+const IGNORED_HOME_DIRS: &[&str] = &[
+    ".cache",
+    ".cargo",
+    ".rustup",
+    ".npm",
+    ".bun",
+    ".gradle",
+    ".m2",
+    ".nvm",
+    ".pyenv",
+    ".var",
+    ".local/lib",
+    ".local/share/Trash",
+    ".local/share/containers",
+    ".local/share/flatpak",
+    ".local/share/pnpm",
+    ".local/share/Steam",
+    "go/pkg",
+];
+
+fn is_ignored_home_dir(path: &Path, home: Option<&Path>) -> bool {
+    home.and_then(|home| path.strip_prefix(home).ok())
+        .is_some_and(|rel| IGNORED_HOME_DIRS.iter().any(|dir| rel == Path::new(dir)))
+}
+
+/// Sorts by name, with hidden files last, so that they never crowd others out of a capped result.
+fn hidden_last(a: &OsStr, b: &OsStr) -> Ordering {
+    let is_hidden = |name: &OsStr| name.as_encoded_bytes().starts_with(b".");
+    is_hidden(a).cmp(&is_hidden(b)).then_with(|| a.cmp(b))
+}
 
 /// Converts a workspace glob pattern (`**/*.rs`, `src/*.{rs,ui}`, `file_[0-9].txt`)
 /// into an anchored `Regex`.
@@ -162,7 +197,7 @@ where
         .git_ignore(true)
         .git_global(false)
         .git_exclude(true)
-        .sort_by_file_name(OsStr::cmp)
+        .sort_by_file_name(hidden_last)
         .filter_entry(move |entry| {
             if entry.path() == root_owned {
                 return true;
@@ -174,7 +209,7 @@ where
                 && ft.is_dir()
             {
                 let name = entry.file_name().to_str().unwrap_or("");
-                if IGNORED_DIRS.contains(&name) {
+                if IGNORED_DIRS.contains(&name) || is_ignored_home_dir(entry.path(), home_dir()) {
                     return false;
                 }
             }
@@ -207,6 +242,34 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_caches_are_skipped_only_directly_in_the_home_directory() {
+        let home = Some(Path::new("/home/synthetic"));
+        let ignored = |path: &str| is_ignored_home_dir(Path::new(path), home);
+        assert!(ignored("/home/synthetic/.cargo"));
+        assert!(ignored("/home/synthetic/.local/share/Trash"));
+        assert!(!ignored("/home/synthetic/.config"));
+        assert!(!ignored("/home/synthetic/.local/share"));
+        assert!(!ignored("/home/synthetic/project/.cargo"));
+        assert!(!is_ignored_home_dir(Path::new("/srv/.cargo"), None));
+    }
+
+    #[test]
+    fn hidden_files_come_after_visible_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        for dir in [".config", "notes"] {
+            std::fs::create_dir(tmp.path().join(dir)).unwrap();
+            std::fs::write(tmp.path().join(dir).join("a.md"), "a").unwrap();
+        }
+        let mut found = Vec::new();
+        walk_candidate_files(tmp.path(), |file, _| {
+            found.push(relative_match_path(tmp.path(), false, file));
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(found, ["notes/a.md", ".config/a.md"]);
+    }
 
     #[test]
     fn glob_compiler_supports_braces_brackets_and_literal_commas() {

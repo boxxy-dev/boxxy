@@ -7,6 +7,11 @@ use std::sync::LazyLock;
 static HOME_DIR: LazyLock<Option<PathBuf>> =
     LazyLock::new(|| directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()));
 
+/// The user's home directory.
+pub(crate) fn home_dir() -> Option<&'static Path> {
+    HOME_DIR.as_deref()
+}
+
 fn expand_tilde(raw: &str) -> Option<PathBuf> {
     if raw == "~" {
         return HOME_DIR.clone();

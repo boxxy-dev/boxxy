@@ -324,7 +324,7 @@ async fn interleaved_multimodal_attachments_and_whats_new_zero_tool_workflow() {
     }
 
     // Follow-up Turn 2 on `whats_new_pane`: verify `--- UPDATE CHANGELOG CONTEXT ---` stays
-    // visible inside the 4-turn freshness window so follow-up questions about commits work!
+    // visible inside the freshness window so follow-up questions about commits work!
     ws.llm.push_step(MockStep::text(
         "That commit (`refactor(vte)`) optimized the VTE parser state machine.",
     ));
@@ -346,7 +346,7 @@ async fn interleaved_multimodal_attachments_and_whats_new_zero_tool_workflow() {
     assert!(
         wn_followup_conv.contains("--- UPDATE CHANGELOG CONTEXT ---")
             && wn_followup_conv.contains("refactor(vte): optimize @src/module.rs parser"),
-        "Turn 2 follow-up after Read What's New must retain changelog inside 4-turn freshness window:\n{wn_followup_conv}"
+        "Turn 2 follow-up after Read What's New must retain changelog inside freshness window:\n{wn_followup_conv}"
     );
 
     pane.shutdown().await;
