@@ -81,6 +81,31 @@ pub fn resolve_catalog_spec(provider: &ModelProvider) -> Option<&'static ModelSp
     }
 }
 
+/// Context that Boxxy asks a local Ollama for. Its own default is only 4,096 tokens on GPUs with
+/// less than 24 GB, and it silently drops the start of a longer request: the system prompt, the
+/// project's rules and most tools.
+const OLLAMA_CONTEXT_TOKENS: u64 = 32_768;
+
+/// The context to ask Ollama for. `None` for models in its cloud, which use their full context.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "workspace unreachable_pub = deny forbids pub items in private modules unless re-exported"
+)]
+#[must_use]
+pub(crate) fn ollama_context_tokens(provider: &ModelProvider) -> Option<u64> {
+    let ModelProvider::Ollama(name) = provider else {
+        return None;
+    };
+    let name = name.trim();
+    if name.is_empty() || name.ends_with("-cloud") || name.ends_with(":cloud") {
+        return None;
+    }
+    let known = resolve_catalog_spec(provider)
+        .and_then(|spec| spec.context_window)
+        .map_or(OLLAMA_CONTEXT_TOKENS, u64::from);
+    Some(known.min(OLLAMA_CONTEXT_TOKENS))
+}
+
 /// Returns the model's maximum context window in tokens from [`rig::catalog::Catalog::builtin`], if known.
 #[must_use]
 pub fn model_context_window(provider: &Option<ModelProvider>) -> Option<u64> {
@@ -104,6 +129,9 @@ pub fn model_context_window_with_endpoints(
         && let Some((_, Some(custom_model))) = find_custom_model(endpoints, provider_name, model_id)
         && let Some(ctx) = custom_model.context_window.filter(|&w| w > 0)
     {
+        return Some(ctx);
+    }
+    if let Some(ctx) = ollama_context_tokens(p) {
         return Some(ctx);
     }
 
@@ -136,6 +164,9 @@ pub fn model_input_limit_with_endpoints(
         && let Some((_, Some(custom_model))) = find_custom_model(endpoints, provider_name, model_id)
         && let Some(ctx) = custom_model.context_window.filter(|&w| w > 0)
     {
+        return Some(ctx);
+    }
+    if let Some(ctx) = ollama_context_tokens(p) {
         return Some(ctx);
     }
 
@@ -514,6 +545,19 @@ pub fn supports_prompt_caching(provider: &Option<ModelProvider>) -> bool {
 mod tests {
     use super::*;
     use boxxy_models::{AnthropicModel, OpenAiApiRoute, OpenAiModel};
+
+    #[test]
+    fn local_ollama_models_have_the_context_that_is_asked_for() {
+        for name in ["qwen3:8b", "some-unknown-model", "llama3.1"] {
+            let model = Some(ModelProvider::Ollama(name.to_string()));
+            assert_eq!(model_context_window(&model), Some(32_768), "{name}");
+            assert_eq!(model_input_limit(&model), Some(32_768), "{name}");
+        }
+        for name in ["gpt-oss:120b-cloud", "some-model:cloud", " "] {
+            let model = ModelProvider::Ollama(name.to_string());
+            assert_eq!(ollama_context_tokens(&model), None, "{name}");
+        }
+    }
 
     #[test]
     fn ignores_nan_or_negative_custom_rates_and_sanitizes_wire_cost() {

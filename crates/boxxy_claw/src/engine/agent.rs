@@ -1006,9 +1006,7 @@ pub async fn create_claw_agent(
 
     // --- Load Base Prompt ---
     let mut final_preamble =
-        load_prompt_fallback("/dev/boxxy/BoxxyTerminal/prompts/claw.md", "claw.md")
-            .replace("\n\n{{available_skills}}", "")
-            .replace("{{available_skills}}", "");
+        load_prompt_fallback("/dev/boxxy/BoxxyTerminal/prompts/claw.md", "claw.md");
 
     crate::engine::turn::append_preamble_section(&mut final_preamble, &config.preamble);
     crate::engine::turn::append_preamble_section(&mut final_preamble, &mcp_preamble_section);

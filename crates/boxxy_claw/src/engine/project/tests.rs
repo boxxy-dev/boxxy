@@ -189,6 +189,8 @@ fn the_deepest_file_keeps_its_space_when_the_total_is_too_long() {
 #[test]
 fn small_models_get_a_smaller_budget() {
     assert_eq!(byte_budget(None, &[]), MAX_TOTAL_BYTES);
-    let local = ModelProvider::Ollama("some-unknown-model".to_string());
+    let local = ModelProvider::LlamaCpp("some-unknown-model".to_string());
     assert_eq!(byte_budget(Some(&local), &[]), 25_600);
+    let ollama = ModelProvider::Ollama("some-unknown-model".to_string());
+    assert_eq!(byte_budget(Some(&ollama), &[]), 26_200);
 }

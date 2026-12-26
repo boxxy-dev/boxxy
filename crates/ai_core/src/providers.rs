@@ -1,5 +1,6 @@
 //! Provider model factory mapping [`ModelProvider`] + [`AiCredentials`] into [`ProviderModelBackend`].
 
+use crate::catalog::ollama_context_tokens;
 use crate::chatgpt_auth::{
     CHATGPT_OAUTH_SENTINEL, build_chatgpt_model_spec, explicit_token_chatgpt_authenticator,
     shared_chatgpt_authenticator,
@@ -301,6 +302,10 @@ pub fn configure_agent_builder(
             rig::providers::openai::extension::OpenAiOptions::new()
                 .reasoning_summary(rig::providers::openai::extension::ReasoningSummary::Auto),
         );
+    }
+
+    if let Some(tokens) = ollama_context_tokens(provider) {
+        builder = builder.additional_params(serde_json::json!({ "num_ctx": tokens }));
     }
 
     if let ModelProvider::OpenRouter(cfg) = provider {

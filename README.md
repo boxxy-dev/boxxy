@@ -6,6 +6,12 @@
 
 Boxxy is a full terminal emulator with an agentic AI layer — **BoxxyClaw** — built directly into it. Unlike chat-window add-ons, BoxxyClaw has eyes on your shell, reads your terminal buffer, remembers your preferences, and can autonomously fix broken dependencies, manage system configs, and run your scripts. Just press `Ctrl+/` and you're in.
 
+### For your code projects
+
+- **Follows your project's rules.** Characters read `AGENTS.md` by themselves, and the sidebar shows which files are in use.
+- **Long builds and dev servers keep running.** A character goes on with its work, comes back when the build is done, and reads the server's log when something breaks. You can see and stop these commands in the sidebar.
+- **Asks only once.** "Always allow cargo test here" remembers a command for that one project. You can take it back in Preferences.
+
 ---
 
 ## Install

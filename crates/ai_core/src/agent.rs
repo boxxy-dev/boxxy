@@ -671,6 +671,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ollama_is_asked_for_a_context_that_fits_the_prompt() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let body = loop {
+                let n = socket.read(&mut chunk).await.expect("read request");
+                assert!(n > 0, "incomplete request");
+                request.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some((_, body)) = text.split_once("\r\n\r\n")
+                    && let Ok(json) = serde_json::from_str::<serde_json::Value>(body)
+                {
+                    break json;
+                }
+            };
+            let reply = r#"{"model":"qwen3:8b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write response");
+            body
+        });
+
+        let creds = AiCredentials::new(HashMap::new(), format!("http://{addr}"));
+        let model = Some(ModelProvider::Ollama("qwen3:8b".to_string()));
+        let (reply, ..) = create_agent(&model, &creds, "System")
+            .chat("Hello", Vec::new())
+            .await
+            .expect("reply");
+        assert_eq!(reply, "ok");
+        let body = server.await.expect("request");
+        assert_eq!(body["options"]["num_ctx"], 32_768, "{body}");
+    }
+
+    #[tokio::test]
     async fn openrouter_wire_encodes_reasoning_effort_and_provider_routing() {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
