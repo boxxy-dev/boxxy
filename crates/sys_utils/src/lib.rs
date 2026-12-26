@@ -43,4 +43,6 @@ pub use remote::{
 pub use runtime::{
     current_worker_index, effective_worker_threads, runtime, set_max_runtime_workers,
 };
-pub use tool_output::{MAX_TOOL_OUTPUT_FILE_BYTES, is_tool_output, tool_output_dir};
+pub use tool_output::{
+    MAX_TOOL_OUTPUT_FILE_BYTES, create_tool_output_file, is_tool_output, tool_output_dir,
+};

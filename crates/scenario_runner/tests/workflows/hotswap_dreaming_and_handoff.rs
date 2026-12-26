@@ -209,8 +209,12 @@ async fn live_model_and_character_override_hotswap_and_tui_modality_workflow() {
             .contains("Turn 1 via V1 override: vim TUI active."),
         "hot-swapping models must retain prior conversation history"
     );
+    let v2_conv = v2_req.conversation_text();
+    let (_, v2_prompt) = v2_conv
+        .split_once("Confirm shell returned to normal")
+        .expect("turn 2 prompt");
     assert!(
-        !v2_req.conversation_text().contains("--- TUI WARNING ---"),
+        !v2_prompt.contains("--- TUI WARNING ---"),
         "clearing foreground process must remove TUI WARNING on subsequent turns"
     );
 

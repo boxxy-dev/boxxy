@@ -593,7 +593,6 @@ pub fn spawn_turn(
                 companion_ctx,
                 roundtable_context.trim(),
                 guest_home_context.trim(),
-                commands.finished.as_str(),
                 commands.running.as_str(),
                 stale_files_notice.trim(),
                 resolved_file_refs.context_block.trim(),
@@ -609,23 +608,44 @@ pub fn spawn_turn(
             }
 
             let snapshot_block = snapshot::format_terminal_snapshot_block(&final_snapshot_text);
-            let turn_tail = format!("\n\n{turn_context}\n\n{snapshot_block}");
+            let context_tail = format!("\n\n{turn_context}\n\n{snapshot_block}");
+            // Before the context, because it stays when the context is trimmed.
+            let finished_commands = match commands.finished.trim() {
+                "" => String::new(),
+                finished => format!("\n\n{finished}"),
+            };
+            let turn_tail = format!("{finished_commands}{context_tail}");
             let mut annotated_prompt = multimodal::annotate_prompt_for_history(
-                &prompt_clone,
+                prompt_clone.trim_end_matches(['\r', '\n']),
                 images_clone.len(),
                 &image_meta_clone,
             );
-            append_preamble_section(&mut annotated_prompt, &commands.finished);
+            annotated_prompt.push_str(&finished_commands);
             let settled_history_prompt = history::build_settled_user_history_text(
                 &annotated_prompt,
                 &resolved_file_refs.context_block,
                 &final_snapshot_text,
             );
+            // Roundtable rules and identities must not reach other speakers or later turns, and
+            // images are never sent again, so those turns cannot be repeated as sent.
+            let is_repeatable = images_clone.is_empty()
+                && !speaker.is_guest
+                && !is_autonomous_handoff
+                && roundtable_context.is_empty();
+            let history_prompt = if is_repeatable {
+                history::build_sent_user_history_text(
+                    &annotated_prompt,
+                    &context_tail,
+                    settled_history_prompt,
+                )
+            } else {
+                settled_history_prompt
+            };
 
-            // --- AMNESIA FIX: IMMEDIATE PUSH (settled representation free of transient turn bloat) ---
+            // --- AMNESIA FIX: IMMEDIATE PUSH ---
             state_lock
                 .history
-                .push(rig::message::Message::user(settled_history_prompt));
+                .push(rig::message::Message::user(history_prompt));
 
             let h = state_lock.history.clone();
             let l = h.len();
@@ -750,6 +770,10 @@ pub fn spawn_turn(
         }
 
         // 5. Prepare History (Perspective-flipped for the current speaker)
+        let mut history = history;
+        if speaker.is_guest {
+            history::settle_history(&mut history);
+        }
         let mut final_history = history::prepare_query_history_for_speaker(
             history,
             history_len,
@@ -771,7 +795,7 @@ pub fn spawn_turn(
         }
 
         let mut query_for_chat = multimodal::build_interleaved_user_message(
-            &prompt_clone,
+            prompt_clone.trim_end_matches(['\r', '\n']),
             &turn_tail,
             images_clone,
             &image_meta_clone,
@@ -1249,8 +1273,7 @@ pub fn spawn_turn(
                         );
                         (
                             (!state_lock.history.is_empty())
-                                .then(|| serde_json::to_string(&state_lock.history).ok())
-                                .flatten(),
+                                .then(|| history::history_to_json(&state_lock.history)),
                             state_lock.total_tokens,
                             state_lock.context_tokens,
                             win,

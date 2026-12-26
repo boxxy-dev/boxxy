@@ -466,6 +466,8 @@ impl ClawSession {
             // `ReleaseLockTool`, `SubscribeToPaneTool`, `ActivateSkillTool`, etc.) rebuild
             // cleanly against `new_pane_id` on the next turn.
             state_lock.persistent_agent = None;
+            // Earlier turns name the old pane, and quick chat rules do not apply in a terminal.
+            crate::engine::turn::history::settle_history(&mut state_lock.history);
             if state_lock.status == crate::engine::AgentStatus::Off {
                 state_lock.status = crate::engine::AgentStatus::Waiting;
             }

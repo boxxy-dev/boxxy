@@ -341,8 +341,8 @@ mod tests {
         let repeated = "—".repeat(20_000);
         let html = format!("<p>{repeated}</p>");
         let text = strip_html_tags(&html);
-        let cut = text.floor_char_boundary(super::super::MAX_EXTRACTED_HTML_CHARS);
-        assert!(cut <= super::super::MAX_EXTRACTED_HTML_CHARS);
+        let cut = text.floor_char_boundary(super::super::MAX_BODY_BYTES);
+        assert!(cut <= super::super::MAX_BODY_BYTES);
         assert!(text.is_char_boundary(cut));
     }
 }

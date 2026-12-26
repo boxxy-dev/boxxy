@@ -13,6 +13,7 @@ boxxy-sys-utils = { workspace = true }
 boxxy-telemetry = { path = "../telemetry" }
 directories = { workspace = true }
 ignore = { workspace = true }
+log = { workspace = true }
 parking_lot = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }

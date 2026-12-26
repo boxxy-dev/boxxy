@@ -135,7 +135,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
     });
 
     // --- ATOMIC PERSISTENCE ---
-    let history_json = serde_json::to_string(&state_lock.history).unwrap_or_default();
+    let history_json = super::history::history_to_json(&state_lock.history);
     let pending_tasks_json = serde_json::to_string(&state_lock.pending_tasks).unwrap_or_default();
 
     let agent_name_for_db = ctx.agent_name.clone();

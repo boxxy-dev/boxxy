@@ -9,13 +9,16 @@ use html::strip_html_tags;
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-const MAX_HTML_RAW_BYTES: usize = 200 * 1024;
-const MAX_OTHER_RAW_BYTES: usize = 1024 * 1024;
-const MAX_EXTRACTED_HTML_CHARS: usize = 50_000;
+const MAX_RAW_BYTES: usize = 2 * 1024 * 1024;
+/// How much of a page goes into the conversation. The rest is saved to a file.
+const MAX_BODY_BYTES: usize = 20 * 1024;
 const MAX_REDIRECT_HOPS: usize = 10;
 
 /// Safe, high-signal response headers forwarded to the model (excluding `set-cookie` and noisy CDN/CSP headers).
@@ -168,21 +171,14 @@ async fn read_bounded_response(mut response: reqwest::Response) -> HttpFetchOutp
         }
     }
 
-    let is_html = content_type_lower.contains("text/html")
-        || content_type_lower.contains("application/xhtml+xml");
-    let max_bytes = if is_html {
-        MAX_HTML_RAW_BYTES
-    } else {
-        MAX_OTHER_RAW_BYTES
-    };
-
     let mut was_truncated = false;
+    let mut error = None;
     let mut body_bytes = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
-                if body_bytes.len() + chunk.len() > max_bytes {
-                    let remaining = max_bytes - body_bytes.len();
+                let remaining = MAX_RAW_BYTES - body_bytes.len();
+                if chunk.len() > remaining {
                     body_bytes.extend_from_slice(&chunk[..remaining]);
                     was_truncated = true;
                     break;
@@ -191,41 +187,83 @@ async fn read_bounded_response(mut response: reqwest::Response) -> HttpFetchOutp
             }
             Ok(None) => break,
             Err(e) => {
-                return HttpFetchOutput {
-                    status,
-                    body: String::from_utf8_lossy(&body_bytes).into_owned(),
-                    headers,
-                    error: Some(format!("Error reading HTTP response body: {e}")),
-                };
+                error = Some(format!("Error reading HTTP response body: {e}"));
+                break;
             }
         }
     }
 
-    let body = if is_html {
-        let raw = String::from_utf8_lossy(&body_bytes);
-        let text = strip_html_tags(&raw);
-        if text.len() > MAX_EXTRACTED_HTML_CHARS {
-            let cut = text.floor_char_boundary(MAX_EXTRACTED_HTML_CHARS);
-            format!("{}\n\n[NOTE: Page text truncated to 50KB]", &text[..cut])
-        } else if was_truncated {
-            format!("{text}\n\n[NOTE: Source HTML was truncated before stripping]")
-        } else {
-            text
-        }
-    } else {
-        let mut s = String::from_utf8_lossy(&body_bytes).into_owned();
-        if was_truncated {
-            s.push_str("\n\n[WARNING: Response body truncated at 1MB]");
-        }
-        s
-    };
+    let rendered = tokio::task::spawn_blocking(move || {
+        render_body(
+            &body_bytes,
+            &content_type_lower,
+            was_truncated,
+            &boxxy_sys_utils::tool_output_dir(),
+        )
+    })
+    .await;
+    let body = rendered.unwrap_or_else(|e| {
+        error = Some(format!("Could not read the response body: {e}"));
+        String::new()
+    });
 
     HttpFetchOutput {
         status,
         body,
         headers,
-        error: None,
+        error,
     }
+}
+
+/// The text of a response, with its end replaced by a note about the saved file if it is long.
+fn render_body(bytes: &[u8], content_type: &str, was_truncated: bool, dir: &Path) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    let is_html =
+        content_type.contains("text/html") || content_type.contains("application/xhtml+xml");
+    let mut text = if is_html {
+        strip_html_tags(&raw)
+    } else {
+        raw.into_owned()
+    };
+    let download_note = if was_truncated {
+        "\n\n[NOTE: Only the first 2 MB were downloaded]"
+    } else {
+        ""
+    };
+
+    if text.len() > MAX_BODY_BYTES {
+        let note = match save_page(dir, &text) {
+            Ok(path) => format!(
+                "The full text is in `{}`: search it with `grep_search` or read parts of it with `file_read`.",
+                path.display()
+            ),
+            Err(e) => {
+                log::warn!("Could not save a long web page: {e}");
+                "The rest is not available.".to_string()
+            }
+        };
+        let total_kb = text.len() / 1024;
+        text.truncate(text.floor_char_boundary(MAX_BODY_BYTES));
+        let _ = write!(
+            text,
+            "\n\n[NOTE: Cut after {} KB of {total_kb} KB. {note}]",
+            MAX_BODY_BYTES / 1024
+        );
+    }
+    text.push_str(download_note);
+    text
+}
+
+/// JSON is saved with line breaks, because the file tools work with lines.
+fn save_page(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
+    let (file, path) = boxxy_sys_utils::create_tool_output_file(dir, "web", "txt", |_| false)?;
+    let mut writer = std::io::BufWriter::new(file);
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(json) => serde_json::to_writer_pretty(&mut writer, &json)?,
+        Err(_) => writer.write_all(text.as_bytes())?,
+    }
+    writer.flush()?;
+    Ok(path)
 }
 
 pub struct HttpFetchTool {
@@ -240,7 +278,7 @@ impl Tool for HttpFetchTool {
     type Output = HttpFetchOutput;
 
     fn description(&self) -> String {
-        "Fetch the full text content of a URL (read-only GET or HEAD). Use this ONLY when: (a) the user provides a specific URL to read, or (b) `web_search` returned no useful answer and you must read a specific page in full. Do NOT use this to re-fetch or verify URLs already returned by `web_search` — those results are already summarised. Returns the status code, response body, and selected metadata headers.".to_string()
+        "Fetch the text content of a URL (read-only GET or HEAD). Long pages are cut after 20 KB, and their full text is saved to a file you can search. Use this ONLY when: (a) the user provides a specific URL to read, or (b) `web_search` returned no useful answer and you must read a specific page in full. Do NOT use this to re-fetch or verify URLs already returned by `web_search` — those results are already summarised. Returns the status code, response body, and selected metadata headers.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -317,6 +355,43 @@ mod tests {
 
         let public = reqwest::Url::parse("https://example.com/docs").unwrap();
         assert!(!is_local_or_private_url(&public));
+    }
+
+    #[test]
+    fn long_pages_are_extracted_first_then_cut_and_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let take_saved = || {
+            let entry = std::fs::read_dir(tmp.path()).unwrap().next().unwrap();
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            text
+        };
+
+        // The text starts behind more markup than fits in the reply
+        let menu = "<nav><a href=\"/x\">Menu</a></nav>".repeat(20_000);
+        let html = format!("{menu}<p>Release notes</p>");
+        assert_eq!(
+            render_body(
+                html.as_bytes(),
+                "text/html; charset=utf-8",
+                false,
+                tmp.path()
+            ),
+            "Release notes"
+        );
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+
+        let page = format!("start {}end", "— ".repeat(20_000));
+        let body = render_body(page.as_bytes(), "text/plain", false, tmp.path());
+        assert!(body.starts_with("start "));
+        assert!(body.len() < MAX_BODY_BYTES + 400);
+        assert!(body.contains("[NOTE: Cut after 20 KB of 78 KB. The full text is in `"));
+        assert_eq!(take_saved(), page);
+
+        let json = serde_json::to_string(&vec!["commit"; 5_000]).unwrap();
+        render_body(json.as_bytes(), "application/json", true, tmp.path());
+        assert_eq!(take_saved().lines().count(), 5_002);
     }
 
     #[tokio::test]

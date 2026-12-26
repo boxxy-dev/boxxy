@@ -14,6 +14,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 const MAX_GREP_MATCHES: usize = 100;
+/// Limits the paths and previews of all matches together.
+const MAX_GREP_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const BINARY_PROBE_BYTES: u64 = 8 * 1024;
 const MAX_LINE_PREVIEW_CHARS: usize = 300;
@@ -69,7 +71,7 @@ impl Tool for GrepSearchTool {
     type Output = GrepSearchOutput;
 
     fn description(&self) -> String {
-        "Search file contents using a regular expression or literal text across a file or directory (default: current directory). Automatically respects `.gitignore` and skips binary files and build/VCS directories (.git, target, node_modules). Returns matching file paths, 1-based line numbers, and line previews (capped at 100 matches). Prefer this tool over running `grep` or `rg` via shell tools.".to_string()
+        "Search file contents using a regular expression or literal text across a file or directory (default: current directory). Automatically respects `.gitignore` and skips binary files and build/VCS directories (.git, target, node_modules). Returns matching file paths, 1-based line numbers, and line previews (capped at 100 matches or 16 KB; `total_found` counts all of them). Prefer this tool over running `grep` or `rg` via shell tools.".to_string()
     }
 
     fn annotations(&self) -> rig::completion::ToolAnnotations {
@@ -177,14 +179,32 @@ fn compile_grep_regex(
     Ok((regex, can_fast_reject))
 }
 
+#[derive(Default)]
+struct FoundMatches {
+    matches: Vec<GrepMatch>,
+    bytes: usize,
+    is_full: bool,
+    total: usize,
+}
+
+impl FoundMatches {
+    fn push(&mut self, found: GrepMatch) {
+        self.bytes += found.path.len() + found.line_text.len();
+        if self.matches.len() == MAX_GREP_MATCHES || self.bytes > MAX_GREP_OUTPUT_BYTES {
+            self.is_full = true;
+        } else {
+            self.matches.push(found);
+        }
+    }
+}
+
 fn scan_file_for_matches(
     file: &Path,
     known_size: Option<u64>,
     regex: &Regex,
     can_fast_reject: bool,
     scratch: &mut Vec<u8>,
-    matches: &mut Vec<GrepMatch>,
-    total_found: &mut usize,
+    found: &mut FoundMatches,
 ) {
     let max_bytes = if boxxy_sys_utils::is_tool_output(file) {
         boxxy_sys_utils::MAX_TOOL_OUTPUT_FILE_BYTES
@@ -230,8 +250,8 @@ fn scan_file_for_matches(
     let mut file_path_cached: Option<String> = None;
     for (idx, line) in content.lines().enumerate() {
         if regex.is_match(line) {
-            *total_found += 1;
-            if matches.len() < MAX_GREP_MATCHES {
+            found.total += 1;
+            if !found.is_full {
                 let preview = if line.len() > MAX_LINE_PREVIEW_CHARS {
                     let cut = line.floor_char_boundary(MAX_LINE_PREVIEW_CHARS);
                     format!("{}...", &line[..cut])
@@ -241,7 +261,7 @@ fn scan_file_for_matches(
                 let path_str = file_path_cached
                     .get_or_insert_with(|| file.to_string_lossy().into_owned())
                     .clone();
-                matches.push(GrepMatch {
+                found.push(GrepMatch {
                     path: path_str,
                     line_number: idx + 1,
                     line_text: preview,
@@ -282,8 +302,7 @@ fn run_grep_search(
     });
     let root_is_file = std::fs::metadata(root).is_ok_and(|m| m.is_file());
 
-    let mut found_matches = Vec::new();
-    let mut total_found = 0usize;
+    let mut found = FoundMatches::default();
     let mut scratch = Vec::with_capacity(64 * 1024);
 
     if let Err(e) = walk_candidate_files(root, |file, known_size| {
@@ -299,8 +318,7 @@ fn run_grep_search(
             &regex,
             can_fast_reject,
             &mut scratch,
-            &mut found_matches,
-            &mut total_found,
+            &mut found,
         );
         ControlFlow::Continue(())
     }) {
@@ -308,9 +326,9 @@ fn run_grep_search(
     }
 
     GrepSearchOutput {
-        truncated: total_found > MAX_GREP_MATCHES,
-        matches: found_matches,
-        total_found,
+        truncated: found.is_full,
+        matches: found.matches,
+        total_found: found.total,
         error: None,
     }
 }
@@ -320,6 +338,27 @@ mod tests {
     use super::*;
     use crate::test_support::MockApproval;
     use crate::workspace_search::{GlobSearchArgs, GlobSearchTool};
+
+    #[test]
+    fn grep_search_limits_matches_by_count_and_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("notes.md");
+        let search = |lines: &str| {
+            std::fs::write(&file, lines).unwrap();
+            run_grep_search(&file.to_string_lossy(), "Rune", None, true, true)
+        };
+
+        let exact = search(&"Rune\n".repeat(100));
+        assert_eq!((exact.matches.len(), exact.truncated), (100, false));
+
+        let many = search(&"Rune\n".repeat(101));
+        assert_eq!((many.matches.len(), many.total_found), (100, 101));
+        assert!(many.truncated);
+
+        let long = search(&format!("Rune {}\n", "x".repeat(400)).repeat(100));
+        assert_eq!((long.total_found, long.truncated), (100, true));
+        assert!((30..70).contains(&long.matches.len()));
+    }
 
     #[tokio::test]
     async fn glob_and_grep_search_work_and_skip_ignored_and_binary_files() {

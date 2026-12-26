@@ -181,6 +181,10 @@ async fn run_btw_query(params: BtwQueryParams) {
         )
     };
 
+    let mut settled_history = settled_history;
+    if is_guest_speaker {
+        history::settle_history(&mut settled_history);
+    }
     let has_session_transcript = !settled_history.is_empty() || in_flight.messages.is_some();
 
     let (result, model_label) = if is_incognito {

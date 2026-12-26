@@ -140,12 +140,21 @@ async fn context_hygiene_snapshot_dedup_external_edits_clip_and_compaction_workf
 
     let reqs_after_t3 = ws.llm.main_requests();
     let t3_conv = reqs_after_t3.last().expect("t3 req").conversation_text();
+    // Every request repeats the one before it, so the provider can reuse its prompt cache.
+    for pair in reqs_after_t3.windows(2) {
+        let sent = &pair[0].messages;
+        assert_eq!(pair[1].messages[..sent.len()], sent[..]);
+    }
+    let t3_prompt = t3_conv
+        .split_once("Quick status check.")
+        .expect("turn 3 prompt")
+        .1;
     assert!(
         t3_conv.contains("[TERMINAL_SNAPSHOT: NO_CHANGE]"),
         "unchanged snapshot on Turn 3 must deduplicate to [TERMINAL_SNAPSHOT: NO_CHANGE]"
     );
     assert!(
-        !t3_conv.contains("EXTERNALLY MODIFIED FILES NOTICE"),
+        !t3_prompt.contains("EXTERNALLY MODIFIED FILES NOTICE"),
         "once re-read and unchanged on disk, external-edit notice must spend 0 tokens"
     );
 

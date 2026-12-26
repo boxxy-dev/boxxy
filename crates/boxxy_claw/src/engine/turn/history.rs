@@ -27,6 +27,7 @@ const TOOL_IMAGE_CLIP_TEXT: &str = "[stale tool image output clipped outside the
 const ATTACHMENT_CLIP_SUFFIX: &str = "\n...[stale attachment output clipped]";
 const ROUNDTABLE_HANDOFF_BRIDGE: &str = "[Roundtable handoff]";
 const COMPLETED_TOOL_STEP_BRIDGE: &str = "[Completed tool step]";
+const LISTENING_BRIDGE: &str = "[Listening to the roundtable conversation]";
 const USER_INTERRUPTION_PREFIX: &str = "[USER_INTERRUPTION]: The user did not approve this proposal and instead sent a new instruction: \"";
 const USER_INTERRUPTION_SUFFIX: &str =
     "\". Do NOT retry the rejected proposal; address the user's new instruction immediately.";
@@ -215,7 +216,8 @@ fn extract_non_empty_snapshot_at(section: &str, snap_start: usize) -> Option<Str
     Some(format!("\n\n{block}"))
 }
 
-/// Builds the settled user message text stored in `SessionState.history` and SQLite.
+/// Builds the settled user message text stored in SQLite, and in `SessionState.history` for turns
+/// that cannot be repeated as sent (guests, roundtables, images).
 ///
 /// Retains user-authored text (plus inline attachments), `@file` slices, and changed non-empty
 /// terminal snapshots for the freshness window without storing transient per-turn
@@ -243,6 +245,66 @@ pub(crate) fn build_settled_user_history_text(
         ));
     }
     out
+}
+
+/// The text of a user turn as it was sent, with its turn context, so the next request repeats it
+/// exactly and the provider can reuse its prompt cache.
+///
+/// Falls back to `settled` if the context could not be found again later, for example after an
+/// unclosed code fence in the prompt, because it could then never be trimmed.
+#[must_use]
+pub(crate) fn build_sent_user_history_text(
+    annotated_prompt: &str,
+    context_tail: &str,
+    settled: String,
+) -> String {
+    let sent = format!("{annotated_prompt}{context_tail}");
+    if find_dynamic_tail_outside_fences(&sent) == Some(annotated_prompt.len()) {
+        sent
+    } else {
+        settled
+    }
+}
+
+/// Removes the turn context (identity, time, skills, memories, radar) from every user message, but
+/// keeps changelogs, `@file` slices and non-empty snapshots.
+pub(crate) fn settle_history(history: &mut [Message]) {
+    for msg in history {
+        let Message::User { content } = msg else {
+            continue;
+        };
+        for item in content {
+            if let rig::message::UserContent::Text(text) = item {
+                settle_user_text(&mut text.text);
+            }
+        }
+    }
+}
+
+fn settle_user_text(text: &mut String) {
+    let Some(idx) = find_dynamic_tail_outside_fences(text) else {
+        return;
+    };
+    let tail = &text[idx..];
+    let snap_offset = find_snapshot_header_outside_fences(tail);
+    let pre_snapshot = snap_offset.map_or(tail, |off| &tail[..off]);
+    let kept = [
+        extract_changelog_block(pre_snapshot),
+        extract_referenced_files_block(pre_snapshot),
+        snap_offset.and_then(|off| extract_non_empty_snapshot_at(tail, off)),
+    ];
+    text.truncate(idx);
+    for block in kept.into_iter().flatten() {
+        text.push_str(&block);
+    }
+}
+
+/// The settled history as JSON for `sessions.history_json`.
+#[must_use]
+pub(crate) fn history_to_json(history: &[Message]) -> String {
+    let mut settled = history.to_vec();
+    settle_history(&mut settled);
+    serde_json::to_string(&settled).unwrap_or_default()
 }
 
 /// Returns `true` if `msg` is the start of a real user exchange (contains user text,
@@ -432,7 +494,7 @@ pub fn build_checkpoint_pair(evicted: &[Message]) -> Option<(Message, Message)> 
                             && body != "[SILENT_ACK]"
                             && body != "[Previous task was interrupted by the user]"
                             && body != COMPLETED_TOOL_STEP_BRIDGE
-                            && body != "[Listening to the roundtable conversation]"
+                            && body != LISTENING_BRIDGE
                         {
                             let one_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
                             let end = one_line.floor_char_boundary(220);
@@ -778,40 +840,12 @@ pub fn prepare_settled_history_for_speaker(
             for item in content.iter_mut() {
                 match item {
                     rig::message::UserContent::Text(text) => {
-                        let dyn_start = find_dynamic_tail_outside_fences(&text.text);
-
-                        if let Some(idx) = dyn_start {
-                            if is_old {
-                                // Outside the freshness window: strip all dynamic context,
-                                // pre-loaded `@file` slices, and snapshots.
-                                text.text.truncate(idx);
-                            } else {
-                                // Inside the freshness window: strip redundant identity/memories/skills/radar
-                                // (which are freshly injected in the current USER PROMPT), while keeping any
-                                // post-update changelog, `@file` slices, and changed non-empty Terminal Snapshot.
-                                let tail_slice = &text.text[idx..];
-                                let snap_offset = find_snapshot_header_outside_fences(tail_slice);
-                                let pre_snap_slice =
-                                    snap_offset.map_or(tail_slice, |off| &tail_slice[..off]);
-                                let kept_changelog = extract_changelog_block(pre_snap_slice);
-                                let kept_refs = extract_referenced_files_block(pre_snap_slice);
-                                let kept_snap = snap_offset
-                                    .and_then(|off| extract_non_empty_snapshot_at(tail_slice, off));
-
-                                text.text.truncate(idx);
-                                if let Some(changelog_block) = kept_changelog {
-                                    text.text.push_str(&changelog_block);
-                                }
-                                if let Some(refs_block) = kept_refs {
-                                    text.text.push_str(&refs_block);
-                                }
-                                if let Some(snap_block) = kept_snap {
-                                    text.text.push_str(&snap_block);
-                                }
-                            }
-                        }
-
+                        // Newer turns stay exactly as they were sent. Changing one makes the
+                        // provider read everything after it again at full price.
                         if is_old {
+                            if let Some(idx) = find_dynamic_tail_outside_fences(&text.text) {
+                                text.text.truncate(idx);
+                            }
                             clip_stale_attachments_in_place(&mut text.text);
                         }
                     }
@@ -896,7 +930,13 @@ pub fn prepare_settled_history_for_speaker(
     // Enforce strict bidirectional `User` / `Assistant` alternation across interrupted turns,
     // perspective-flipped peer speeches, and guest tool-call handoffs.
     let mut repaired_history: Vec<Message> = Vec::with_capacity(perspective_history.len() + 2);
+    // Another character's reply is a `User` message here, so a turn it ends was not interrupted.
+    let mut ends_with_peer_reply = false;
     for msg in perspective_history {
+        let is_peer_reply = matches!(&msg, Message::User { content }
+            if content.len() == 1
+                && content[0].as_text().is_some_and(|t| t.starts_with("[Character ")));
+        let follows_peer_reply = std::mem::replace(&mut ends_with_peer_reply, is_peer_reply);
         match (&msg, repaired_history.last_mut()) {
             (
                 Message::User { content },
@@ -931,6 +971,8 @@ pub fn prepare_settled_history_for_speaker(
 
                 let bridge = if curr_peer_text.is_some() {
                     COMPLETED_TOOL_STEP_BRIDGE
+                } else if follows_peer_reply {
+                    LISTENING_BRIDGE
                 } else {
                     "[Previous task was interrupted by the user]"
                 };
@@ -953,7 +995,7 @@ pub fn prepare_settled_history_for_speaker(
             )
         });
         let synthetic = if is_roundtable_context {
-            "[Listening to the roundtable conversation]"
+            LISTENING_BRIDGE
         } else {
             "[Previous task was interrupted by the user]"
         };
@@ -1075,6 +1117,29 @@ mod tests {
     }
 
     #[test]
+    fn newer_turns_are_repeated_as_sent_and_settled_for_storage() {
+        let tail = "\n\n## YOUR IDENTITY\nAgent Name: **Sample**\n\nTerminal Snapshot:\n```\n$ ls\nsrc\n```";
+        let settled = "Look\n\nTerminal Snapshot:\n```\n$ ls\nsrc\n```";
+        let sent = build_sent_user_history_text("Look", tail, settled.to_string());
+        assert_eq!(sent, format!("Look{tail}"));
+
+        let mut history = vec![user(&sent), asst("Done."), user("Current")];
+        assert_eq!(prepare_query_history(history.clone(), 0)[0], user(&sent));
+
+        let stored: Vec<Message> = serde_json::from_str(&history_to_json(&history)).unwrap();
+        settle_history(&mut history);
+        assert_eq!(history[0], user(settled));
+        assert_eq!(stored, history);
+
+        // Behind an unclosed fence the context could never be trimmed
+        let open_fence = "Look\n```\nlog";
+        assert_eq!(
+            build_sent_user_history_text(open_fence, tail, open_fence.to_string()),
+            open_fence
+        );
+    }
+
+    #[test]
     fn stale_json_lists_are_clipped() {
         let mut value = serde_json::json!({
             "matches": vec!["/home/me/project/src/some_module.rs"; 100],
@@ -1174,6 +1239,41 @@ mod tests {
         assert_eq!(niko_view.len(), 2);
         assert!(matches!(niko_view[0], Message::User { .. }));
         assert!(matches!(niko_view[1], Message::Assistant(_)));
+    }
+
+    #[test]
+    fn a_guest_sees_earlier_turns_of_the_host_as_answered() {
+        let reply = |text: &str| asst(&tag_assistant_text("id-rei", "Rei", text));
+        let history = vec![
+            user("Hello"),
+            reply("Hi."),
+            user("Read it"),
+            tool_call_msg("call_1", "file_read", "src/lib.rs"),
+            tool_result_msg("call_1", "file_read", "ok"),
+            reply("Done."),
+            user("Stopped"),
+            user("Ask @kuro"),
+            reply("Kuro?"),
+            user("[ROUNDTABLE TURN]"),
+        ];
+        let view = prepare_query_history_for_speaker(history, 0, "id-kuro", "Rei");
+        let bridges: Vec<&str> = view
+            .iter()
+            .filter_map(|m| match m {
+                Message::Assistant(turn) => turn.content[0].as_text(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            bridges,
+            [
+                LISTENING_BRIDGE,
+                COMPLETED_TOOL_STEP_BRIDGE,
+                LISTENING_BRIDGE,
+                "[Previous task was interrupted by the user]",
+                LISTENING_BRIDGE,
+            ]
+        );
     }
 
     fn tool_call_msg(id: &str, name: &str, path: &str) -> Message {
@@ -1364,7 +1464,8 @@ mod tests {
             user("Turn 6 current"),
         ];
 
-        let prepared = prepare_query_history(std::mem::take(&mut history), 0);
+        let mut prepared = prepare_query_history(std::mem::take(&mut history), 0);
+        settle_history(&mut prepared);
 
         // 1. Stale JSON ToolResult (Turn 1) has its inner `"content"` string clipped
         if let Message::User { content } = &prepared[2]
@@ -1485,7 +1586,8 @@ mod tests {
             user("Turn 6 current"),
         ];
 
-        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
+        let mut prepared = prepare_query_history(with_newer_turns(history, 3), 0);
+        settle_history(&mut prepared);
 
         // Turn 1 (outside freshness window) strips `@src/parser.rs` preload AND empty snapshot
         if let Message::User { content } = &prepared[0]
@@ -1600,7 +1702,8 @@ mod tests {
         let short = with_newer_turns(history.clone(), 2);
         assert!(format!("{:?}", prepare_query_history(short, 0)[0]).contains("old commit"));
 
-        let prepared = prepare_query_history(with_newer_turns(history, 3), 0);
+        let mut prepared = prepare_query_history(with_newer_turns(history, 3), 0);
+        settle_history(&mut prepared);
 
         // `wn_old` drops the heavy changelog completely
         if let Message::User { content } = &prepared[0]

@@ -222,35 +222,7 @@ fn spill_truncated_output_in_dir(dir: &std::path::Path, full_output: &str) -> Op
 pub(super) fn create_log_file(
     dir: &std::path::Path,
 ) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700);
-    builder.create(dir)?;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-
-    // Opportunistically sweep spillover logs older than 24 hours so the
-    // tool-output directory never accumulates stale files over time.
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let cutoff = std::time::SystemTime::now().checked_sub(std::time::Duration::from_hours(24));
-        for entry in entries.flatten() {
-            if let (Some(cutoff), Ok(meta)) = (cutoff, entry.metadata())
-                && let Ok(modified) = meta.modified()
-                && modified < cutoff
-                && !super::jobs::is_live_log(&entry.path())
-            {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-
-    let file_path = dir.join(format!("shell-{}.log", uuid::Uuid::new_v4()));
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file_path)?;
-    Ok((file, file_path))
+    boxxy_sys_utils::create_tool_output_file(dir, "shell", "log", super::jobs::is_live_log)
 }
 
 /// The beginning and end of a long text, and how many bytes are between them. `None` if it fits.

@@ -601,14 +601,12 @@ impl ClawSession {
             if state_lock.is_headless || state_lock.history.is_empty() {
                 None
             } else {
-                serde_json::to_string(&state_lock.history).ok().map(|json| {
-                    (
-                        json,
-                        i64::try_from(state_lock.total_tokens).unwrap_or(i64::MAX),
-                        i64::try_from(state_lock.context_tokens).unwrap_or(i64::MAX),
-                        state_lock.total_cost_usd,
-                    )
-                })
+                Some((
+                    crate::engine::turn::history::history_to_json(&state_lock.history),
+                    i64::try_from(state_lock.total_tokens).unwrap_or(i64::MAX),
+                    i64::try_from(state_lock.context_tokens).unwrap_or(i64::MAX),
+                    state_lock.total_cost_usd,
+                ))
             }
         };
         let Some((history_json, total_tokens, context_tokens, total_cost_usd)) = payload_opt else {

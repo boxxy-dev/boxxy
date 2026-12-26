@@ -84,7 +84,8 @@ pub(super) async fn run_whats_new_turn(
             .history
             .push(rig::message::Message::user(trimmed_prompt.to_string()));
 
-        let h = state_lock.history.clone();
+        let mut h = state_lock.history.clone();
+        history::settle_history(&mut h);
         let l = h.len();
         (
             drama_mode,

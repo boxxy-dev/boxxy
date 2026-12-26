@@ -426,7 +426,8 @@ impl ClawSession {
                 let mut state_lock = self.state.lock().await;
                 state_lock.pinned = pinned;
 
-                let history_json = serde_json::to_string(&state_lock.history).unwrap_or_default();
+                let history_json =
+                    crate::engine::turn::history::history_to_json(&state_lock.history);
                 let pending_tasks_json =
                     serde_json::to_string(&state_lock.pending_tasks).unwrap_or_default();
                 let agent_name_for_db = state_lock.agent_name.clone();

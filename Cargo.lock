@@ -1070,6 +1070,7 @@ dependencies = [
  "boxxy-telemetry",
  "directories",
  "ignore",
+ "log",
  "parking_lot 0.13.0",
  "regex",
  "reqwest 0.13.5",
@@ -1338,6 +1339,7 @@ dependencies = [
  "serial_test",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
