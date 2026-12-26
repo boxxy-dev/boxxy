@@ -516,6 +516,7 @@ const SKILL_NOISE_WORDS: &[&str] = &[
     "edit",
     "file",
     "files",
+    "find",
     "fix",
     "for",
     "from",
@@ -529,6 +530,7 @@ const SKILL_NOISE_WORDS: &[&str] = &[
     "just",
     "let",
     "like",
+    "local",
     "look",
     "make",
     "more",
@@ -629,25 +631,25 @@ fn words_stem_match(a: &str, b: &str) -> bool {
         || (shorter.len() >= 6 && longer.starts_with(shorter))
 }
 
+/// One word of the name or the triggers is enough. Descriptions are prose, where a single shared
+/// word such as "server" says little, so they need two.
 fn skill_header_matches_query(
     name: &str,
     description: &str,
     triggers: &str,
     query_tokens: &[String],
 ) -> bool {
-    let header = format!("{name} {description} {triggers}").to_ascii_lowercase();
-    let header_words: Vec<&str> = header
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| {
-            w.len() >= 3
-                && !crate::engine::context::is_fts_stopword(w)
-                && SKILL_NOISE_WORDS.binary_search(w).is_err()
-        })
-        .collect();
-
-    query_tokens
-        .iter()
-        .any(|qt| header_words.iter().any(|hw| words_stem_match(hw, qt)))
+    let matches_in = |text: &str| {
+        let words = extract_skill_match_tokens(text);
+        let shared = |of: &[String], with: &[String]| {
+            of.iter()
+                .filter(|a| with.iter().any(|b| words_stem_match(a, b)))
+                .count()
+        };
+        // The smaller count, so "server" and "servers" are one word on either side.
+        shared(&words, query_tokens).min(shared(query_tokens, &words))
+    };
+    matches_in(name) > 0 || matches_in(triggers) > 0 || matches_in(description) > 1
 }
 
 #[cfg(test)]
@@ -694,6 +696,22 @@ mod tests {
             "report bug, bug report, ticket",
             &generic_search_tokens,
         ));
+
+        // One word shared with a description is a coincidence, two are not.
+        let matches_xerj = |query: &str| {
+            skill_header_matches_query(
+                "XERJ Code and Docs Search",
+                "Use the local XERJ MCP server for fast code, doc, log, and library lookups",
+                "xerj, autoindex, find definition",
+                &extract_skill_match_tokens(query),
+            )
+        };
+        assert!(!matches_xerj("start zola server plz"));
+        assert!(!matches_xerj("server server servers"));
+        assert!(!matches_xerj("restart the local server"));
+        assert!(matches_xerj("which library writes this log"));
+        assert!(!matches_xerj("find my notes"));
+        assert!(matches_xerj("find it with xerj"));
 
         // Explicit plural domain words (`bugs` -> `bug`) still match cleanly.
         let plural_domain_tokens = extract_skill_match_tokens("triage upstream bugs");
