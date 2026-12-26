@@ -5,10 +5,11 @@
 use std::path::Path;
 
 use boxxy_bookmarks::BookmarksManager;
-use boxxy_claw_protocol::ClawMessage;
+use boxxy_claw_protocol::{ClawMessage, CommandRule};
 use boxxy_claw_widget::OverlayAction;
-use boxxy_terminal::ClawEffect;
+use boxxy_settings::Settings;
 use boxxy_terminal::pane::claw::run_script_command;
+use boxxy_terminal::{ClawEffect, Outgoing};
 use rune::Tx;
 
 use crate::live::{LiveEvent, LiveSession};
@@ -22,12 +23,40 @@ impl LiveSession {
         if !matches!(
             action,
             OverlayAction::AcceptProposal
+                | OverlayAction::AlwaysAllow
                 | OverlayAction::RejectProposal
                 | OverlayAction::DismissOkay
         ) {
             return true;
         }
         now - self.last_answer.replace(now) >= DOUBLE_CLICK_SECS
+    }
+
+    /// Saves what the user always allows. The answer to the proposal follows in any case, so
+    /// without the rule the command runs once.
+    pub(crate) fn allow_command(&self, pane_id: &str, rule: &CommandRule) {
+        let mut refused = None;
+        let saved = Settings::try_update(|s| {
+            refused = s.allow_command(&rule.project, &rule.command).err();
+        });
+        let problem = refused
+            .map(str::to_string)
+            .or_else(|| saved.err().map(|e| e.to_string()));
+        if let Some(problem) = problem {
+            self.notify(
+                format!("Could not save “Always allow {}”", rule.command),
+                Some(format!("It runs only this time. {problem}")),
+            );
+            return;
+        }
+        // Preferences keeps its own copy and would write the old one back.
+        if let Some(prefs) = self.prefs.borrow_mut().inner.as_mut() {
+            let saved = &Settings::load().project_permissions;
+            prefs.settings.project_permissions.clone_from(saved);
+        }
+        if let Some(pane) = self.window.borrow_mut().pane_mut(pane_id) {
+            pane.send_claw(Outgoing::NewSettings);
+        }
     }
 
     /// Types a command into `target`, or into this pane without one. If that pane is gone, the

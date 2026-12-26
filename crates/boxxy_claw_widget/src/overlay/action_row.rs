@@ -69,6 +69,16 @@ pub(super) fn overlay_action_row<S: 'static>(
                         .build(kit),
                     OverlayAction::AcceptProposal,
                 ));
+            if let Some(label) = proposal.always_allow_label() {
+                start = start.flex_wrap().child(button(
+                    TactileButton::new("overlay-always-allow", label)
+                        .build(kit)
+                        .shrink()
+                        .min_w(0.0)
+                        .press_on_return(),
+                    OverlayAction::AlwaysAllow,
+                ));
+            }
         }
         OverlayState::Idle | OverlayState::Pending => {
             start = start.child(button(

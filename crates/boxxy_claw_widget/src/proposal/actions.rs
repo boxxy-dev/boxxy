@@ -1,8 +1,11 @@
 //! What each proposal's buttons say and what they answer.
 
-use boxxy_claw_protocol::{ClawMessage, DiffKind};
+use boxxy_claw_protocol::{ClawMessage, CommandRule, DiffKind};
 
 use super::Proposal;
+
+/// The button must leave room for the others. The card names the whole command.
+const MAX_RULE_CHARS: usize = 28;
 
 impl Proposal {
     #[must_use]
@@ -33,6 +36,36 @@ impl Proposal {
             Self::Bookmark { .. } => "Close",
             _ => "Reject",
         }
+    }
+
+    /// What the user can always allow instead of answering each time.
+    #[must_use]
+    pub const fn rule(&self) -> Option<&CommandRule> {
+        match self {
+            Self::Command { rule, .. } | Self::BackgroundCommand { rule, .. } => rule.as_ref(),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn always_allow_label(&self) -> Option<String> {
+        let command = &self.rule()?.command;
+        let short: String = command.chars().take(MAX_RULE_CHARS).collect();
+        let more = if short.len() < command.len() {
+            "…"
+        } else {
+            ""
+        };
+        Some(format!("Always allow {short}{more} here"))
+    }
+
+    /// Says what "Always allow" means, because the project decides what its commands do.
+    #[must_use]
+    pub fn always_allow_note(&self) -> Option<String> {
+        let CommandRule { project, command } = self.rule()?;
+        Some(format!(
+            "“Always allow” runs {command} in {project} without asking again. It runs the project's own code, so only allow it in projects you trust."
+        ))
     }
 
     /// What the text field of the card starts with, or `None` when the card has no field.

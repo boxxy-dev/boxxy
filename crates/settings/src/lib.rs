@@ -20,6 +20,6 @@ pub use store::{SETTINGS_EVENT_BUS, take_first_boot_pending};
 pub use tokio::sync::broadcast::error::RecvError as BroadcastRecvError;
 pub use types::{
     ColorScheme, Currency, CursorShape, ImagePreviewTrigger, InterfaceStyle, ModelConfigState,
-    PaneMoveHandleMode, PerShaderConfig, UserProfile,
+    PaneMoveHandleMode, PerShaderConfig, ProjectPermissions, UserProfile,
 };
 pub use vibe::{normalize_vibe_dir_path, validate_vibe_trusted_dir};

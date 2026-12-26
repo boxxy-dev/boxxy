@@ -19,3 +19,12 @@ pub struct ProjectRules {
     pub root: String,
     pub files: Vec<ProjectRuleFile>,
 }
+
+/// Something the user can always allow in one project.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommandRule {
+    /// The project's folder, with symlinks resolved.
+    pub project: String,
+    /// Such as `cargo test`, which also covers its harmless options.
+    pub command: String,
+}

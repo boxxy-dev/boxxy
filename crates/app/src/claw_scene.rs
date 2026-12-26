@@ -10,8 +10,8 @@ use boxxy_claw_protocol::characters::{
     CharacterClaim, CharacterConfig, CharacterInfo, HolderKind, update_caches,
 };
 use boxxy_claw_protocol::{
-    AgentStatus, ClawEngineEvent, FileDiff, PersistentClawRow, QueuedPromptSummary, TraceCategory,
-    TurnTraceItem,
+    AgentStatus, ClawEngineEvent, CommandRule, FileDiff, PersistentClawRow, QueuedPromptSummary,
+    TraceCategory, TurnTraceItem,
 };
 use boxxy_claw_ui::character_style::CHARACTER_IMAGES;
 use boxxy_claw_ui::{Disclosure, TimelineAction};
@@ -21,7 +21,8 @@ use boxxy_claw_widget::{
     WorkspaceEntry,
 };
 use boxxy_core_widgets::{AvatarCropState, CropAction};
-use boxxy_settings::Settings;
+use boxxy_preferences::PreferencesAction;
+use boxxy_settings::{ProjectPermissions, Settings};
 use boxxy_terminal::{PickerSources, reduce};
 use rune::Pixels;
 use uuid::Uuid;
@@ -65,6 +66,8 @@ pub(crate) fn show(s: &mut BootstrapState, with_proposal: bool) {
             character_id,
             command: "git commit -am \"Update main\"".into(),
             explanation: "This commits both files.".into(),
+            rule: None,
+            cwd: None,
             target_pane_id: None,
             target_pane_label: None,
             auto_approve: false,
@@ -284,6 +287,26 @@ pub(crate) fn show_character_preferences(s: &mut BootstrapState) {
     }
 }
 
+/// The commands that are always allowed, found with the search.
+pub(crate) fn show_allowed_commands(s: &mut BootstrapState) {
+    let allowed = |dir: &str, commands: &[&str]| ProjectPermissions {
+        dir: dir.into(),
+        commands: commands.iter().map(ToString::to_string).collect(),
+    };
+    let settings = Settings {
+        project_permissions: vec![
+            allowed("/usr", &["cargo test", "cargo clippy"]),
+            allowed("/home/user/Projects/old-website", &["npm run build"]),
+        ],
+        ..Settings::default()
+    };
+    s.scene = AppScene::Preferences;
+    s.prefs_demo.open(settings, Some("toolbox"), Vec::new());
+    let _ = s
+        .prefs_demo
+        .apply_action(PreferencesAction::SearchChanged("allowed".into()));
+}
+
 /// Shows the cropper for the user's picture over the Characters page.
 pub(crate) fn show_picture_cropper(s: &mut BootstrapState) {
     show_character_preferences(s);
@@ -479,6 +502,36 @@ pub(crate) fn show_every_row(s: &mut BootstrapState, open: bool) {
             let _ = timeline.apply_action(TimelineAction::Toggle(row, part));
         }
     }
+}
+
+/// A command that can always be allowed.
+pub(crate) fn show_always_allow(s: &mut BootstrapState) {
+    show(s, false);
+    let mut win = s.live.window.borrow_mut();
+    let Some(pane) = win
+        .active_tab_mut()
+        .and_then(|t| t.terminal.active_pane_mut())
+    else {
+        return;
+    };
+    let _ = reduce(
+        pane,
+        ClawEngineEvent::ProposeTerminalCommand {
+            agent_name: "Levi".into(),
+            character_id: "levi".into(),
+            command: "cargo test --workspace".into(),
+            explanation: "This runs all tests.".into(),
+            rule: Some(CommandRule {
+                project: "/home/user/Projects/example".into(),
+                command: "cargo test".into(),
+            }),
+            cwd: None,
+            target_pane_id: None,
+            target_pane_label: None,
+            auto_approve: false,
+            usage: None,
+        },
+    );
 }
 
 /// A file change that waits for approval, with its diff in the live row.

@@ -65,6 +65,7 @@ uuid.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+boxxy-claw = { path = "../boxxy_claw" }
 flate2.workspace = true
 image.workspace = true
 scenario-runner = { path = "../scenario_runner" }

@@ -1,6 +1,7 @@
 //! Lazy-mounted 13-category Preferences `SplitView` dialog with real-time zero-allocation
 //! global search and pinned bottom `Boxxy Store` highlight pill CTA (`win.boxxy-store`).
 
+mod allowed_commands;
 pub mod controls;
 pub mod dialog_view;
 pub mod font_chooser;
@@ -128,6 +129,8 @@ pub struct PreferencesUiState {
     /// Every effect there is. Empty until the host has read the shaders folder.
     shaders: Arc<Vec<ShaderSummary>>,
     pub vibe_dir_error: Option<String>,
+    /// Projects with allowed commands whose folder was gone when Preferences opened.
+    missing_projects: Vec<String>,
     pub characters: CharacterList,
     /// The slug of the character that is removed once the user agrees.
     pub removing_character: Option<String>,
@@ -159,6 +162,7 @@ impl PreferencesUiState {
             search_query: String::new(),
             search_hits: PreferencesCategory::ALL.to_vec(),
             search_edit: TextEdit::new(""),
+            missing_projects: allowed_commands::missing_projects(&settings),
             settings,
             community_themes,
             pending_theme_removal: None,
@@ -767,6 +771,15 @@ impl PreferencesUiState {
                 if idx < self.settings.vibe_trusted_dirs.len() {
                     self.settings.vibe_trusted_dirs.remove(idx);
                 }
+                None
+            }
+
+            PreferencesAction::RemoveAllowedCommand { project, command } => {
+                self.remove_allowed_command(project, command);
+                None
+            }
+            PreferencesAction::RemoveProjectPermissions(project) => {
+                self.remove_project_permissions(project);
                 None
             }
 

@@ -19,6 +19,8 @@ pub const MAX_OVERLAY_FONT_SCALE: f32 = 2.20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OverlayAction {
     AcceptProposal,
+    /// Accept, and never ask again for this command in this project.
+    AlwaysAllow,
     RejectProposal,
     DismissOkay,
     /// Shows the Claw sidebar, or closes it if it shows already.
@@ -297,7 +299,7 @@ impl TerminalOverlayState {
     /// Applies an `OverlayAction` locally to state.
     pub fn apply_action(&mut self, action: OverlayAction) {
         match action {
-            OverlayAction::AcceptProposal => {
+            OverlayAction::AcceptProposal | OverlayAction::AlwaysAllow => {
                 self.last_proposal_resolution = Some(true);
                 self.enter_waiting_state(None);
             }

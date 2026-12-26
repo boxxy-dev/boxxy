@@ -1,6 +1,7 @@
 //! Preferences Page 10: Toolbox & Permissions. Agents always have their tools; this page sets
 //! when they have to ask, where Vibe Mode may act, and what goes into their prompts.
 
+use crate::ui::allowed_commands::allowed_commands_group;
 use crate::ui::controls::{
     pref_action_row, pref_group, pref_group_with_desc, pref_info_row, pref_row_container,
     pref_stepper_row, pref_switch_row,
@@ -76,6 +77,7 @@ where
             Some("Folders where Vibe Mode can automatically run safe commands and apply file edits (including subfolders)."),
             vibe_rows(state, controls, kit, get_controls_opt, &on_action),
         ))
+        .child(allowed_commands_group(state, kit, &on_action))
         .child(pref_group(
             "Web Search",
             vec![

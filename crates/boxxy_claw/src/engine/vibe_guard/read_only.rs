@@ -95,13 +95,21 @@ pub fn is_read_only_command(command: &str, cwd: &str) -> bool {
     !segments.is_empty()
 }
 
-fn is_reader(program: &str, args: &[String], dirs: &[String], piped: bool) -> bool {
+/// Whether `program` with `args` only reads, in whichever of `dirs` it runs.
+pub(in crate::engine) fn is_reader(
+    program: &str,
+    args: &[String],
+    dirs: &[String],
+    piped: bool,
+) -> bool {
     let (flags, values): (Vec<&str>, Vec<&str>) = args
         .iter()
         .map(String::as_str)
         .partition(|arg| arg.starts_with('-') && arg.len() > 1);
     match program {
-        "echo" | "printf" => true,
+        "echo" => true,
+        // `-v` sets a variable, such as `PATH`.
+        "printf" => !args.first().is_some_and(|arg| arg.starts_with("-v")),
         "git" => is_reading_git(args),
         // Without a file they only filter what another command printed.
         "grep" => {

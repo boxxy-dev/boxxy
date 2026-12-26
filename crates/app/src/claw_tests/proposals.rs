@@ -1,5 +1,11 @@
 //! Proposals answered with the mouse and the keyboard.
 
+use std::path::{Path, PathBuf};
+
+use boxxy_claw::engine::permissions::{CommandRequest, Place, decide_command};
+use boxxy_claw_protocol::CommandRule;
+use boxxy_settings::Settings;
+
 use super::*;
 
 impl Harness {
@@ -25,14 +31,38 @@ impl Harness {
     }
 
     fn propose(&mut self, attempt: u64, target: Option<&str>) {
+        self.propose_in(attempt, target, "echo hi", None);
+    }
+
+    /// Proposes `command` in the project `cwd`, with the rule the engine would suggest.
+    fn propose_in(
+        &mut self,
+        attempt: u64,
+        target: Option<&str>,
+        command: &str,
+        cwd: Option<&Path>,
+    ) {
+        let cwd = cwd.map(|dir| dir.to_str().expect("path").to_string());
+        let rule = cwd.as_deref().and_then(|cwd| {
+            let request = CommandRequest {
+                command,
+                cwd,
+                cwd_is_known: true,
+                place: Place::Terminal,
+                vibe: false,
+            };
+            decide_command(&Settings::load(), request).into_rule()
+        });
         self.send(ClawUpdate::Event {
             pane_id: self.pane_id(),
             attempt,
             event: ClawEngineEvent::ProposeTerminalCommand {
                 agent_name: "Levi".into(),
                 character_id: "levi".into(),
-                command: "echo hi".into(),
+                command: command.into(),
                 explanation: String::new(),
+                rule,
+                cwd,
                 target_pane_id: target.map(str::to_string),
                 target_pane_label: target.map(|_| "Build".to_string()),
                 auto_approve: false,
@@ -158,4 +188,186 @@ fn a_bookmark_asks_for_values_and_runs_from_a_file() {
     );
     let _ = std::fs::remove_file(path);
     h.assert_drawer_open(false);
+}
+
+/// An empty project. Forgets every rule first.
+fn project() -> (tempfile::TempDir, PathBuf) {
+    let _ = Settings::update(|s| s.project_permissions.clear());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().canonicalize().expect("path");
+    std::fs::create_dir(dir.join(".git")).expect("project");
+    (tmp, dir)
+}
+
+fn allowed_in(dir: &Path) -> Vec<String> {
+    let settings = Settings::load();
+    settings.allowed_commands(dir).map(str::to_string).collect()
+}
+
+#[test]
+fn always_allow_saves_the_rule_before_the_answer() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-always-allow");
+    let (_tmp, dir) = project();
+    let (attempt, sent) = h.open_session();
+    h.pty_text();
+    h.propose_in(attempt, None, "cargo test --workspace", Some(&dir));
+    assert!(h.shows("Always allow cargo test here"));
+    assert!(h.shows("It runs the project's own code"));
+    let (x, y) = h.rt.find("overlay-always-allow").expect("button");
+    for _ in 0..2 {
+        h.rt.pointer_down(x, y);
+        h.rt.pointer_up(x, y);
+        h.frame();
+    }
+    assert_eq!(h.pty_text(), "cargo test --workspace\r");
+    // Clearing the old rules is announced too, some time later.
+    let is_news =
+        |out: &Outgoing| matches!(out, Outgoing::Message(ClawMessage::SettingsInvalidated));
+    let sent: Vec<Outgoing> = std::iter::from_fn(|| sent.try_recv().ok())
+        .filter(|out| !is_news(out))
+        .collect();
+    assert!(
+        matches!(
+            sent[..],
+            [
+                Outgoing::NewSettings,
+                Outgoing::Message(ClawMessage::TerminalCommandAccepted { .. })
+            ]
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(allowed_in(&dir), ["cargo test"]);
+    let path = boxxy_sys_utils::get_config_dir().join("settings.json");
+    let saved = std::fs::read_to_string(path).expect("settings");
+    assert!(saved.contains("cargo test"), "{saved}");
+    h.assert_drawer_open(false);
+}
+
+#[test]
+fn always_allow_works_from_the_keyboard() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-always-allow-keys");
+    let (_tmp, dir) = project();
+    let (attempt, _sent) = h.open_session();
+    h.pty_text();
+    h.propose_in(attempt, None, "make check", Some(&dir));
+    let focused = |h: &Harness| {
+        let focused = h.rt.elements().into_iter().find(|e| e.focused);
+        focused.and_then(|e| e.key)
+    };
+    for _ in 0..30 {
+        if focused(&h).as_deref() == Some("overlay-always-allow") {
+            break;
+        }
+        h.key(Key::Tab, PLAIN);
+    }
+    assert_eq!(focused(&h).as_deref(), Some("overlay-always-allow"));
+    h.key(Key::Enter, PLAIN);
+    assert_eq!(h.pty_text(), "make check\r");
+    assert_eq!(allowed_in(&dir), ["make check"]);
+}
+
+#[test]
+fn always_allow_follows_the_edited_command() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-always-allow-edit");
+    let (_tmp, dir) = project();
+    let (attempt, _sent) = h.open_session();
+    h.pty_text();
+    h.propose_in(attempt, None, "cargo test", Some(&dir));
+    let field = boxxy_claw_widget::proposal_field_key(&h.pane_id());
+    h.click(&field);
+    h.key(Key::End, PLAIN);
+    h.type_str(" && rm x");
+    assert!(h.rt.find("overlay-always-allow").is_none());
+    for _ in 0.." test && rm x".len() {
+        h.key(Key::Backspace, PLAIN);
+    }
+    h.type_str(" build");
+    assert!(h.shows("Always allow cargo build here"));
+    h.click("overlay-always-allow");
+    assert_eq!(h.pty_text(), "cargo build\r");
+    assert_eq!(allowed_in(&dir), ["cargo build"]);
+}
+
+#[test]
+fn a_rule_that_cannot_be_saved_still_runs_the_command_once() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-always-allow-unsaved");
+    let (_tmp, dir) = project();
+    let (attempt, sent) = h.open_session();
+    h.pty_text();
+    h.propose_in(attempt, None, "cargo test", Some(&dir));
+    // A folder in its place cannot be replaced by a file.
+    let path = boxxy_sys_utils::get_config_dir().join("settings.json");
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(path.join("x")).expect("blocker");
+    h.click("overlay-always-allow");
+    let shown = h.shows("Could not save");
+    let typed = h.pty_text();
+    std::fs::remove_dir_all(&path).expect("blocker");
+    assert!(shown);
+    assert_eq!(typed, "cargo test\r");
+    assert!(allowed_in(&dir).is_empty());
+    assert!(matches!(
+        messages(&sent)[..],
+        [ClawMessage::TerminalCommandAccepted { .. }]
+    ));
+}
+
+/// Preferences saves its own copy of the settings with every change.
+#[test]
+fn open_preferences_do_not_undo_always_allow() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-always-allow-prefs");
+    let (_tmp, dir) = project();
+    let id = h.pane_id();
+    let rule = CommandRule {
+        project: dir.to_str().expect("path").into(),
+        command: "cargo test".into(),
+    };
+    h.rt.update(|s, _| {
+        let settings = (*Settings::load()).clone();
+        let mut prefs = s.live.prefs.borrow_mut();
+        prefs.open(settings, Some("toolbox"), Vec::new());
+        drop(prefs);
+        s.live.allow_command(&id, &rule);
+        let prefs = s.live.prefs.borrow();
+        let shown = &prefs.inner.as_ref().expect("open").settings;
+        assert_eq!(
+            shown.allowed_commands(&dir).collect::<Vec<_>>(),
+            ["cargo test"]
+        );
+    });
+}
+
+/// The answers stay inside a narrow drawer, at every text size.
+#[test]
+fn three_answers_fit_a_narrow_drawer() {
+    let _serial = serial();
+    for (width, zoom) in [(920.0, 1.0), (420.0, 1.0), (420.0, 1.6), (320.0, 1.6)] {
+        let mut h = Harness::with_size("claw-always-allow-narrow", (width, 700.0));
+        let (_tmp, dir) = project();
+        let (attempt, _sent) = h.open_session();
+        let id = h.pane_id();
+        h.rt.update(|s, _| {
+            let mut win = s.live.window.borrow_mut();
+            let aux = win.pane_mut(&id).expect("pane").aux_mut();
+            aux.claw_overlay.set_font_scale(zoom);
+        });
+        let command = "npm run test:integration-with-a-long-name";
+        h.propose_in(attempt, None, command, Some(&dir));
+        let rects: Vec<[f32; 4]> = ["overlay-reject", "overlay-accept", "overlay-always-allow"]
+            .map(|key| {
+                let elements = h.rt.elements();
+                let button = elements.iter().find(|e| e.key.as_deref() == Some(key));
+                button.expect(key).rect
+            })
+            .to_vec();
+        for rect in &rects {
+            let inside = rect[0] >= 0.0 && rect[0] + rect[2] <= width && rect[1] + rect[3] <= 700.0;
+            assert!(inside, "{width} at {zoom}: {rects:?}");
+        }
+    }
 }

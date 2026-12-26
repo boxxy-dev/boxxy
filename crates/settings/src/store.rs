@@ -183,22 +183,37 @@ impl Settings {
         SETTINGS_INITIALIZED.store(true, Ordering::Release);
         SETTINGS_PREVIEWED.store(false, Ordering::Release);
 
+        if let Err(e) = self.write_to_disk() {
+            log::warn!("Failed to save the settings: {e}");
+        }
+        let _ = SETTINGS_EVENT_BUS.send(self.clone());
+    }
+
+    /// [`Self::update`] for a change that must not be lost. If it cannot be saved, nothing changes.
+    ///
+    /// # Errors
+    /// Returns why `settings.json` could not be written.
+    pub fn try_update<F>(mutator: F) -> std::io::Result<()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        let mut next = (*Self::load()).clone();
+        mutator(&mut next);
+        next.write_to_disk()?;
+        next.sync_external_crates();
+        SETTINGS_CACHE.store(Arc::new(next.clone()));
+        SETTINGS_PREVIEWED.store(false, Ordering::Release);
+        let _ = SETTINGS_EVENT_BUS.send(next);
+        Ok(())
+    }
+
+    fn write_to_disk(&self) -> std::io::Result<()> {
         #[cfg(not(test))]
         let _guard = PERSIST_LOCK.lock();
 
-        if let Some(path) = Self::get_path() {
-            match serde_json::to_string_pretty(self) {
-                Ok(content) => {
-                    if let Err(e) = atomic_write_file(&path, &content) {
-                        log::warn!("Failed to persist settings to '{}': {e}", path.display());
-                    }
-                }
-                Err(e) => {
-                    log::warn!("Failed to serialize settings: {e}");
-                }
-            }
-        }
-        let _ = SETTINGS_EVENT_BUS.send(self.clone());
+        let path = Self::get_path().ok_or(std::io::ErrorKind::NotFound)?;
+        let content = serde_json::to_string_pretty(self)?;
+        atomic_write_file(&path, &content)
     }
 
     /// Broadcasts the current cached `Settings` without rewriting `settings.json`

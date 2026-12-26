@@ -3,7 +3,7 @@
 
 use super::ClawApprovalHandler;
 use crate::engine::ClawEnvironment;
-use crate::engine::vibe_guard::{is_read_only_command, is_safe_vibe_command};
+use crate::engine::permissions::{CommandRequest, Decision, Place, decide_command};
 use boxxy_claw_protocol::{ClawMessage, CommandInfo, CommandMark, CommandState};
 use boxxy_core_toolbox::ApprovalHandler;
 use rig::tool::{Tool, ToolContext};
@@ -17,7 +17,7 @@ const MAX_WAIT_SECS: u64 = 600;
 const BACKGROUND_WAIT: Duration = Duration::from_secs(2);
 const MAX_OUTPUT_BYTES: usize = 50 * 1024;
 
-const CANNOT_ASK: &str = "[NOT RUN: this command needs the user's approval, and a background worker cannot ask for it. Only read-only commands such as `git status`, `ls` or `cat` run here. Do not retry it; finish without it and name the command in your report so the main agent can run it.]";
+const CANNOT_ASK: &str = "[NOT RUN: this command needs the user's approval, and a background worker cannot ask for it. Only read-only commands such as `git status`, `ls` or `cat`, and those the user always allows in this project, run here. Do not retry it; finish without it and name the command in your report so the main agent can run it.]";
 
 #[derive(Deserialize)]
 pub struct SysShellArgs {
@@ -109,27 +109,30 @@ pub struct SysShellTool {
 }
 
 impl SysShellTool {
-    /// Asks the user unless the command is harmless or they chose not to be asked. Returns why
-    /// it must not run.
+    /// Asks the user unless [`decide_command`] allows the command. Returns why it must not run.
     async fn refusal(&self, command: &str, explanation: String, cwd: &str) -> Option<String> {
-        let settings = boxxy_settings::Settings::load();
-        if !settings.ask_before_shell || is_read_only_command(command, cwd) {
-            return None;
-        }
-        let (vibe_enabled, is_headless) = {
+        let (vibe, is_headless) = {
             let state = self.approval.state.lock().await;
             (state.vibe_enabled, state.is_headless)
         };
-        if vibe_enabled && is_safe_vibe_command(command, cwd, &settings.vibe_trusted_dirs) {
+        let request = CommandRequest {
+            command,
+            cwd,
+            cwd_is_known: true,
+            place: Place::OwnShell,
+            vibe,
+        };
+        let Decision::Ask { rule } = decide_command(&boxxy_settings::Settings::load(), request)
+        else {
             return None;
-        }
+        };
         if is_headless {
             return Some(CANNOT_ASK.to_string());
         }
         self.approval.set_thinking(false).await;
         let outcome = self
             .approval
-            .propose_background_command(command.to_string(), explanation)
+            .propose_command(command.to_string(), explanation, rule)
             .await;
         self.approval.set_thinking(true).await;
         (!outcome.is_approved()).then(|| outcome.rejection_message())
@@ -212,7 +215,7 @@ impl Tool for SysShellTool {
     type Output = SysShellOutput;
 
     fn description(&self) -> String {
-        "Execute non-interactive bash commands on the host system to inspect, build, test or serve (e.g. `git status`, `cargo test`, `pytest`, `npm run dev`) without polluting the user's interactive terminal. Waits up to `timeout_secs` (default 120, max 600). A command that takes longer is not killed: it goes on in the background, you get its id, log path and the output so far, and you are told by itself when it ends. Set `background` for dev servers, watchers and builds you do not want to wait for. Read a log with `file_read` or `grep_search`, and end a command with `stop_command`. Background commands end with the user's pane. Simple read-only commands run right away; the user may have to approve others first, so do not chain an inspection with a build. Prefer structured tools (`file_read`, `replace_in_file`, `grep_search`, `glob_search`, `list_processes`, `get_system_info`) when possible, and only resort to `sys_shell_exec` when no structured tool provides the needed detail. DO NOT use interactive commands (like `top` without `-b`, `less`, `vim`), and do not add `&` or `nohup`.".to_string()
+        "Execute non-interactive bash commands on the host system to inspect, build, test or serve (e.g. `git status`, `cargo test`, `pytest`, `npm run dev`) without polluting the user's interactive terminal. Waits up to `timeout_secs` (default 120, max 600). A command that takes longer is not killed: it goes on in the background, you get its id, log path and the output so far, and you are told by itself when it ends. Set `background` for dev servers, watchers and builds you do not want to wait for. Read a log with `file_read` or `grep_search`, and end a command with `stop_command`. Background commands end with the user's pane. Simple read-only commands and those the user always allows in this project run right away; the user may have to approve others first, so do not chain an inspection with a build. Prefer structured tools (`file_read`, `replace_in_file`, `grep_search`, `glob_search`, `list_processes`, `get_system_info`) when possible, and only resort to `sys_shell_exec` when no structured tool provides the needed detail. DO NOT use interactive commands (like `top` without `-b`, `less`, `vim`), and do not add `&` or `nohup`.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

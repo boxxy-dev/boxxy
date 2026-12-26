@@ -1,5 +1,5 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SubcommandSegment {
+pub(in crate::engine) struct SubcommandSegment {
     pub raw: String,
     pub piped_from_previous: bool,
     pub pipes_into_next: bool,
@@ -7,7 +7,7 @@ pub(super) struct SubcommandSegment {
 
 /// Detects unquoted subshells `(...)`, brace groups `{...}`, backticks `` `...` ``,
 /// `$` variable/command/ANSI-C expansions, or unbalanced quotes.
-pub(super) fn has_unsafe_shell_expansion(cmd: &str) -> bool {
+pub(in crate::engine) fn has_unsafe_shell_expansion(cmd: &str) -> bool {
     let chars: Vec<char> = cmd.chars().collect();
     let mut in_single = false;
     let mut in_double = false;
@@ -35,6 +35,14 @@ pub(super) fn has_unsafe_shell_expansion(cmd: &str) -> bool {
         if !in_single && !in_double && matches!(c, '(' | ')' | '{' | '}') {
             return true;
         }
+        // The shell ignores quotes in a comment. Here they would hide the lines after it.
+        let starts_word = i == 0 || chars[i - 1].is_whitespace() || ";&|".contains(chars[i - 1]);
+        if !in_single && !in_double && c == '#' && starts_word {
+            let comment = chars[i..].iter().take_while(|c| **c != '\n');
+            if comment.into_iter().any(|c| matches!(c, '\'' | '"' | '\\')) {
+                return true;
+            }
+        }
         i += 1;
     }
 
@@ -43,7 +51,7 @@ pub(super) fn has_unsafe_shell_expansion(cmd: &str) -> bool {
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn split_shell_segments(cmd: &str) -> Option<Vec<SubcommandSegment>> {
+pub(in crate::engine) fn split_shell_segments(cmd: &str) -> Option<Vec<SubcommandSegment>> {
     let chars: Vec<char> = cmd.chars().collect();
     let mut segments = Vec::new();
     let mut current = String::new();
@@ -189,7 +197,7 @@ pub(super) fn split_shell_segments(cmd: &str) -> Option<Vec<SubcommandSegment>> 
 /// Tokenizes a single subcommand while extracting any input/output redirection targets
 /// (`<`, `<>`, `>`, `>>`, `>|`, `&>`). Rejects heredocs (`<<`) and herestrings (`<<<`).
 #[allow(clippy::too_many_lines)]
-pub(super) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, Vec<String>)> {
+pub(in crate::engine) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, Vec<String>)> {
     let chars: Vec<char> = raw.chars().collect();
     let mut tokens = Vec::new();
     let mut redirects = Vec::new();
@@ -216,7 +224,8 @@ pub(super) fn tokenize_subcommand(raw: &str) -> Option<(Vec<String>, Vec<String>
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && !in_single {
-            if let Some(&next) = chars.get(i + 1) {
+            // A backslash at the end of a line joins it with the next one.
+            if let Some(&next) = chars.get(i + 1).filter(|next| **next != '\n') {
                 current.push(next);
             }
             i += 2;

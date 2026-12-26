@@ -250,7 +250,8 @@ impl TactileButton {
         let mut content = if self.size == TactileSize::Switcher {
             col().w_full().min_w(0.0).items_center().center().gap(2.0)
         } else {
-            row().items_center().center().gap(6.0)
+            // The label is cut off if the caller lets the button shrink.
+            row().shrink().min_w(0.0).items_center().center().gap(6.0)
         };
         if let Some(ref ic) = self.icon_name {
             let icon_size = match self.size {

@@ -292,6 +292,12 @@ pub enum PreferencesAction {
     AddVibeTrustedDir(String),
     ClearVibeDirError,
     RemoveVibeTrustedDir(usize),
+    /// Both are positions in `Settings::project_permissions`.
+    RemoveAllowedCommand {
+        project: usize,
+        command: usize,
+    },
+    RemoveProjectPermissions(usize),
 
     // 11. Shortcuts
     Shortcuts(ShortcutAction),

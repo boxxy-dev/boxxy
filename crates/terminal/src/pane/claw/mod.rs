@@ -5,6 +5,7 @@
 //! runs once the window is no longer borrowed.
 
 mod actions;
+mod always_allow;
 mod btw;
 mod daemon;
 mod picker;
@@ -30,7 +31,7 @@ pub use session::{ClawPrompt, ClawSession};
 use std::rc::Rc;
 
 use boxxy_claw_protocol::{
-    ClawMessage, CommandInfo, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation,
+    ClawMessage, CommandInfo, CommandRule, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation,
 };
 use boxxy_claw_ui::ConversationTimelineState;
 use boxxy_claw_ui::character_style::Speaker;
@@ -110,6 +111,8 @@ pub enum ClawEffect {
     PickFiles,
     /// Remember the folder as trusted, then turn Vibe Mode on for the session.
     TrustVibeFolder(String),
+    /// Save it, before the answer that follows reaches the engine.
+    AllowCommand(CommandRule),
     OpenModels,
     OpenStore,
     /// Flip the setting that shows code and diffs outside the trace.

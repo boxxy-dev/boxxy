@@ -100,6 +100,7 @@ pub fn extract_text_attachment_labels(prompt: &str) -> Vec<String> {
     labels
 }
 
+use crate::engine::permissions::{CommandRequest, Place, decide_command};
 use crate::engine::{
     ClawEngineEvent, ClawEnvironment, ClawMessage, dispatcher::extract_command_and_clean,
     persist_visual_event, session::SessionState,
@@ -1105,13 +1106,14 @@ pub fn spawn_turn(
                     // "Run it with:" suggestion rather than an explicit execution tool call —
                     // present it as "Accept & Run" instead of silently auto-running it in Vibe Mode.
                     let turn_modified_files = !state.lock().await.current_turn_snapshots.is_empty();
-                    let auto_approve = vibe_enabled
-                        && !turn_modified_files
-                        && crate::engine::vibe_guard::is_safe_vibe_command(
-                            &command,
-                            &cwd_clone,
-                            &latest_settings.vibe_trusted_dirs,
-                        );
+                    let request = CommandRequest {
+                        command: &command,
+                        cwd: &cwd_clone,
+                        cwd_is_known: true,
+                        place: Place::Reply,
+                        vibe: vibe_enabled && !turn_modified_files,
+                    };
+                    let auto_approve = decide_command(&latest_settings, request).is_allowed();
                     had_blocking_proposal = !auto_approve;
                     let short_unaccepted_cmd = (!auto_approve).then(|| {
                         let first_line = command.lines().next().unwrap_or(&command).trim();

@@ -267,6 +267,9 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             if !auto_approve {
                 pane.show_claw_proposal(Proposal::Command {
                     command,
+                    // It is only a suggestion, so no rule would start it.
+                    rule: None,
+                    cwd: None,
                     target_pane_id,
                     target_pane_label,
                 });
@@ -290,6 +293,8 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             character_id,
             command,
             explanation,
+            rule,
+            cwd,
             target_pane_id,
             target_pane_label,
             auto_approve,
@@ -313,6 +318,8 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             }
             pane.show_claw_proposal(Proposal::Command {
                 command,
+                rule,
+                cwd,
                 target_pane_id,
                 target_pane_label,
             });
@@ -390,6 +397,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             character_id,
             command,
             explanation,
+            rule,
             usage,
         } => {
             return ask_approval(
@@ -401,6 +409,7 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
                 Proposal::BackgroundCommand {
                     command,
                     explanation,
+                    rule,
                 },
             );
         }

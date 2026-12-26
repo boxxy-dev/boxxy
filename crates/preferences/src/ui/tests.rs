@@ -1,5 +1,5 @@
 use super::*;
-use boxxy_settings::InterfaceStyle;
+use boxxy_settings::{InterfaceStyle, ProjectPermissions};
 use boxxy_themes::app_theme::{AppThemeColors, AppThemeDefinition, builtin_app_themes};
 use boxxy_themes::build_boxxy_kit;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, el};
@@ -906,6 +906,10 @@ fn row_text_never_leaves_its_row_or_touches_a_control() {
     let settings = Settings {
         font_name: "An Extremely Long Font Family Name That Goes On And On Monospace".to_string(),
         background_image_path: Some(format!("/pictures/{}.png", "wallpaper".repeat(20))),
+        project_permissions: vec![allowed(
+            &format!("/projects/{}", "a-long-folder/".repeat(12)),
+            &["cargo test", &format!("npm run {}", "long-name".repeat(20))],
+        )],
         ..Settings::default()
     };
     let mut host = PreferencesDialogHost::new();
@@ -1084,6 +1088,8 @@ fn search_finds_settings_by_any_words_people_use() {
         ("stdio", C::Mcp),
         ("euro", C::ClawUi),
         ("vibe", C::Toolbox),
+        ("always allow", C::Toolbox),
+        ("allowed commands", C::Toolbox),
         ("hotkey", C::Shortcuts),
         ("dreaming", C::Toolbox),
         ("privacy", C::About),
@@ -1303,6 +1309,68 @@ fn toolbox_page_adds_trusted_folders_and_asks_before_commands_by_default() {
     assert!(state(&rt).settings.use_project_instructions);
     click(&mut rt, "pref-project-instructions", 9.0);
     assert!(!state(&rt).settings.use_project_instructions);
+}
+
+fn allowed(dir: &str, commands: &[&str]) -> ProjectPermissions {
+    ProjectPermissions {
+        dir: dir.to_string(),
+        commands: commands.iter().map(ToString::to_string).collect(),
+    }
+}
+
+#[test]
+fn allowed_commands_can_be_taken_back() {
+    let real = tempfile::tempdir().unwrap();
+    let real = real.path().to_str().unwrap();
+    let mut rt = page(PreferencesCategory::Toolbox);
+    let shows = |rt: &Runtime<PreferencesDialogHost>, text: &str| {
+        let all = rt.elements();
+        all.iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some(text))
+            .count()
+    };
+    assert_eq!(shows(&rt, "No Commands Yet"), 1);
+
+    let settings = Settings {
+        project_permissions: vec![
+            allowed(real, &["cargo test", "cargo fmt"]),
+            allowed("/projects/gone", &["make check"]),
+            allowed("/projects/web", &["npm test", "npm run build"]),
+        ],
+        ..Settings::default()
+    };
+    rt.update(|h, _| {
+        h.open(settings.clone(), Some("toolbox"), Vec::new());
+    });
+    rt.frame(2.0);
+    assert_eq!(shows(&rt, "No Commands Yet"), 0);
+    assert_eq!(shows(&rt, "This folder no longer exists"), 2);
+    let left = |rt: &Runtime<PreferencesDialogHost>| state(rt).settings.project_permissions.clone();
+
+    click(&mut rt, "pref-allowed-0-0", 3.0);
+    assert_eq!(left(&rt)[0], allowed(real, &["cargo fmt"]));
+    click(&mut rt, "pref-allowed-project-2", 4.0);
+    // Without commands, the project is gone too.
+    click(&mut rt, "pref-allowed-1-0", 5.0);
+    assert_eq!(left(&rt), [allowed(real, &["cargo fmt"])]);
+    assert!(settings.differs_for_agent(&state(&rt).settings));
+
+    // A project is found by its commands, and a command by its project.
+    for (typed, is_found) in [("cargo fmt", true), (real, true), ("npm", false)] {
+        rt.update(|h, _| {
+            let _ = h.apply_action(PreferencesAction::SearchChanged(typed.to_string()));
+            let _ = h.apply_action(PreferencesAction::SelectCategory(
+                PreferencesCategory::Toolbox,
+            ));
+        });
+        rt.frame(6.0);
+        if is_found {
+            assert!(rt.find("pref-allowed-project-0").is_some(), "{typed}");
+            assert!(rt.find("pref-allowed-0-0").is_some(), "{typed}");
+        } else {
+            assert_eq!(shows(&rt, "npm test"), 0);
+        }
+    }
 }
 
 #[test]

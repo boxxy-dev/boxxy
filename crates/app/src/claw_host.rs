@@ -196,7 +196,7 @@ impl LiveSession {
                 ComposerEvent::Submit => KeyOutcome::Submit,
                 ComposerEvent::Ask(_) => return false,
                 ComposerEvent::ProposalEdited => {
-                    overlay.proposal_text.clone_from(&input.proposal.text);
+                    pane.edit_claw_proposal(&input.proposal.text);
                     return true;
                 }
             }

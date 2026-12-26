@@ -1492,6 +1492,7 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             }),
             ("claw-live", |s| claw_scene::show(s, false)),
             ("claw-live-proposal", |s| claw_scene::show(s, true)),
+            ("claw-live-always-allow", claw_scene::show_always_allow),
             ("claw-live-edit", claw_scene::show_edit_proposal),
             ("claw-live-bookmark", claw_scene::show_bookmark),
             ("claw-live-composer", |s| {
@@ -1614,6 +1615,7 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                     vec![community_pastel_fixture()],
                 );
             }),
+            ("preferences-allowed", claw_scene::show_allowed_commands),
             ("preferences-font", |s| {
                 s.scene = AppScene::Preferences;
                 s.prefs_demo.open(

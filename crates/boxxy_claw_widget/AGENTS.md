@@ -31,6 +31,7 @@ Surface-agnostic, native Rune Claw drawer UI crate. Owns `Proposal`, `OverlaySta
 - Up and Down recall history only from the first and last line as shown (`Tx::input_at_visual_edge`).
 - Keys used for anchors, scrolling or `Tx` queries include the pane id (`composer_field_key`, `completions_key`).
 - Accepted `@` and `:` mentions are pills with ids starting `mention:`; folders stay plain text so completion can go on.
+- `Proposal::rule` is what "Always allow" would allow. Without one, there is no third button. The host must work it out again when `proposal_text` changes.
 - `TerminalOverlayState::proposal_text` is what runs, not the text the engine proposed. The host copies the field into it on `ComposerEvent::ProposalEdited`, and refills the field when `proposal_changed` is set.
 - A finished side question never opens its dialog: an open dialog shows the answer, a closed one only marks the button `BTW Ready`. `BtwProgress` text replaces the text so far.
 - Tips and the second Escape use absolute deadlines (`tick(now)` / `next_due()`); an idle drawer asks for no frames.

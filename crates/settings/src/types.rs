@@ -259,3 +259,13 @@ pub enum ModelConfigState {
     /// The model is fully resolved, validated, and ready for use.
     Ready(ModelProvider),
 }
+
+/// What characters may run in one project without asking.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPermissions {
+    /// The project's folder, with symlinks resolved.
+    pub dir: String,
+    /// Such as `cargo test`. `boxxy-claw` decides which commands one of these covers.
+    pub commands: Vec<String>,
+}

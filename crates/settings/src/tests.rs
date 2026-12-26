@@ -2,6 +2,7 @@ use crate::app_state::APP_STATE_CACHE;
 use crate::{AppState, InterfaceStyle, Settings, validate_vibe_trusted_dir};
 use serial_test::serial;
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 #[test]
@@ -178,4 +179,35 @@ fn an_unknown_interface_style_follows_the_theme() {
     };
     let json = serde_json::to_string(&saved).unwrap();
     assert!(json.contains(r#""interface_style":"theme""#));
+}
+
+#[test]
+fn allowed_commands_belong_to_one_project() {
+    let mut s = Settings::from_json_migrated("{}").unwrap();
+    assert!(s.project_permissions.is_empty());
+    let of = |s: &Settings, dir: &str| {
+        s.allowed_commands(Path::new(dir))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    for command in ["cargo test", "cargo test", "make check"] {
+        s.allow_command("/tmp/example/a/", command).unwrap();
+    }
+    s.allow_command("/tmp/example/b", "pytest").unwrap();
+    assert_eq!(of(&s, "/tmp/example/a"), ["cargo test", "make check"]);
+    assert_eq!(of(&s, "/tmp/example/b"), ["pytest"]);
+    assert!(of(&s, "/tmp/example").is_empty());
+    assert!(of(&s, "/tmp/example/a/sub").is_empty());
+
+    for dir in ["/", "~", "~/.ssh", "/etc", "relative"] {
+        assert!(s.allow_command(dir, "cargo test").is_err(), "{dir}");
+    }
+    let json = serde_json::to_string(&s).unwrap();
+    assert_eq!(Settings::from_json_migrated(&json).unwrap(), s);
+
+    // Someone edited the file by hand.
+    let by_hand = r#"{ "project_permissions": [{ "dir": "/etc", "commands": ["make"] }, {}] }"#;
+    let s = Settings::from_json_migrated(by_hand).unwrap();
+    assert!(of(&s, "/etc").is_empty());
 }

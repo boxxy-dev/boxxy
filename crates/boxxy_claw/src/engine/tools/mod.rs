@@ -42,6 +42,52 @@ impl ClawApprovalHandler {
         self.report_tool_result(tool_name.to_string(), json).await;
     }
 
+    /// Asks whether to run a command outside the terminal. `rule` is offered as "Always allow".
+    pub async fn propose_command(
+        &self,
+        command: String,
+        explanation: String,
+        rule: Option<boxxy_claw_protocol::CommandRule>,
+    ) -> ApprovalOutcome {
+        if self.state.lock().await.effective_companion_mode() {
+            return ApprovalOutcome::Rejected;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (agent_name, character_id) = {
+            let state = self.state.lock().await;
+            state.effective_speaker()
+        };
+
+        {
+            let mut state = self.state.lock().await;
+            state.pending_background_reply = Some(tx);
+            state.pending_proposal_summary =
+                Some(format!("background command `{command}` ({explanation})"));
+        }
+
+        let event = ClawEngineEvent::ProposeBackgroundCommand {
+            agent_name,
+            character_id,
+            command,
+            explanation,
+            rule,
+            usage: None,
+        };
+
+        crate::engine::persist_visual_event(
+            self.db.clone(),
+            self.session_id.clone(),
+            self.live_pane_id().await,
+            &event,
+        );
+
+        if self.tx_ui.send(event).await.is_err() {
+            return ApprovalOutcome::Rejected;
+        }
+
+        rx.await.unwrap_or(ApprovalOutcome::Rejected)
+    }
+
     async fn live_pane_id(&self) -> String {
         let state_pid = self.state.lock().await.pane_id.clone();
         if state_pid.is_empty() {
@@ -76,12 +122,8 @@ impl ApprovalHandler for ClawApprovalHandler {
         }
 
         let settings = boxxy_settings::Settings::load();
-        let auto_approve = vibe_enabled
-            && crate::engine::vibe_guard::is_safe_vibe_path(
-                &path,
-                &cwd,
-                &settings.vibe_trusted_dirs,
-            );
+        let auto_approve =
+            crate::engine::permissions::may_write_file(&settings, &path, &cwd, vibe_enabled);
 
         if auto_approve {
             {
@@ -253,42 +295,7 @@ impl ApprovalHandler for ClawApprovalHandler {
         command: String,
         explanation: String,
     ) -> ApprovalOutcome {
-        if self.state.lock().await.effective_companion_mode() {
-            return ApprovalOutcome::Rejected;
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let (agent_name, character_id) = {
-            let state = self.state.lock().await;
-            state.effective_speaker()
-        };
-
-        {
-            let mut state = self.state.lock().await;
-            state.pending_background_reply = Some(tx);
-            state.pending_proposal_summary =
-                Some(format!("background command `{command}` ({explanation})"));
-        }
-
-        let event = ClawEngineEvent::ProposeBackgroundCommand {
-            agent_name,
-            character_id,
-            command,
-            explanation,
-            usage: None,
-        };
-
-        crate::engine::persist_visual_event(
-            self.db.clone(),
-            self.session_id.clone(),
-            self.live_pane_id().await,
-            &event,
-        );
-
-        if self.tx_ui.send(event).await.is_err() {
-            return ApprovalOutcome::Rejected;
-        }
-
-        rx.await.unwrap_or(ApprovalOutcome::Rejected)
+        self.propose_command(command, explanation, None).await
     }
 
     async fn propose_get_clipboard(&self) -> ApprovalOutcome {

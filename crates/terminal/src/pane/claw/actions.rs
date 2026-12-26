@@ -18,6 +18,7 @@ impl PaneState {
     ) -> Vec<ClawEffect> {
         let effects = match action {
             OverlayAction::AcceptProposal => self.resolve_proposal(true),
+            OverlayAction::AlwaysAllow => self.always_allow_proposal(),
             OverlayAction::RejectProposal => self.resolve_proposal(false),
             OverlayAction::DismissOkay => {
                 self.close_claw_drawer();
@@ -110,7 +111,7 @@ impl PaneState {
 
     /// Answers the waiting proposal. Without one there is nothing to answer, so a second press
     /// does nothing.
-    fn resolve_proposal(&mut self, approved: bool) -> Vec<ClawEffect> {
+    pub(super) fn resolve_proposal(&mut self, approved: bool) -> Vec<ClawEffect> {
         let overlay = self.overlay_mut();
         let OverlayState::Action(proposal) = &overlay.overlay_state else {
             return Vec::new();

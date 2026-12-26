@@ -147,6 +147,7 @@ pub fn configure_mock_llm_endpoint(endpoint_name: &str, base_url: &str) {
         s.memory_model = Some(memory_provider.clone());
         s.character_models.clear();
         s.vibe_trusted_dirs.clear();
+        s.project_permissions.clear();
         s.api_keys.clear();
         s.llama_cpp_base_url.clear();
         s.enable_web_search = false;

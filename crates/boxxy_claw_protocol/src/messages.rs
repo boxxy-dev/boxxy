@@ -1,8 +1,8 @@
 //! Bidirectional IPC envelopes between the GTK UI (`ClawMessage`) and the Claw Engine (`ClawEngineEvent`).
 
 use crate::{
-    AgentStatus, ClawEvent, CommandInfo, FileDiff, PersistentClawRow, ProjectRules, ScheduledTask,
-    SpawnLocation, TransitionRequest, TurnTraceItem, UsageWrapper,
+    AgentStatus, ClawEvent, CommandInfo, CommandRule, FileDiff, PersistentClawRow, ProjectRules,
+    ScheduledTask, SpawnLocation, TransitionRequest, TurnTraceItem, UsageWrapper,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -331,6 +331,9 @@ pub enum ClawEngineEvent {
         character_id: String,
         command: String,
         explanation: String,
+        /// What the user can always allow instead of answering each time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<CommandRule>,
         usage: Option<UsageWrapper>,
     },
     ProposeGetClipboard {
@@ -349,6 +352,12 @@ pub enum ClawEngineEvent {
         character_id: String,
         command: String,
         explanation: String,
+        /// What the user can always allow instead of answering each time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<CommandRule>,
+        /// The folder it would run in, if known. The rule of an edited command depends on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_pane_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

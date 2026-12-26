@@ -1,4 +1,5 @@
 use crate::engine::ClawEngineEvent;
+use crate::engine::permissions::{CommandRequest, Place, decide_command};
 use crate::engine::session::SessionState;
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
@@ -110,22 +111,27 @@ impl Tool for TerminalCommandTool {
             }
         }
 
-        let target_cwd = if let Some(ref target_id) = resolved_target_id {
+        // `None` when the other pane has not told its folder yet.
+        let known_cwd = if let Some(ref target_id) = resolved_target_id {
             workspace
                 .get_pane_cwd(target_id.clone())
                 .await
                 .filter(|c| !c.trim().is_empty())
-                .unwrap_or_else(|| home_cwd.clone())
         } else {
-            home_cwd
+            Some(home_cwd.clone())
         };
         let settings = boxxy_settings::Settings::load();
-        let auto_approve = vibe_enabled
-            && crate::engine::vibe_guard::is_safe_vibe_command(
-                &args.command,
-                &target_cwd,
-                &settings.vibe_trusted_dirs,
-            );
+        let decision = decide_command(
+            &settings,
+            CommandRequest {
+                command: &args.command,
+                cwd: known_cwd.as_deref().unwrap_or(&home_cwd),
+                cwd_is_known: known_cwd.is_some(),
+                place: Place::Terminal,
+                vibe: vibe_enabled,
+            },
+        );
+        let auto_approve = decision.is_allowed();
 
         if let Some(ref target_id) = resolved_target_id {
             workspace
@@ -170,6 +176,8 @@ impl Tool for TerminalCommandTool {
             character_id: character_id.clone(),
             command: args.command.clone(),
             explanation: explanation_display,
+            rule: decision.into_rule(),
+            cwd: known_cwd,
             target_pane_id: resolved_target_id.clone(),
             target_pane_label: resolved_target_label,
             auto_approve,

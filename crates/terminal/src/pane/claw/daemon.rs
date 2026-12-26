@@ -69,6 +69,8 @@ pub enum Outgoing {
     Prompt(ClawPrompt),
     /// Turns Vibe Mode on in a folder that was only just trusted.
     TrustedVibe,
+    /// Makes the engine read the settings before it gets what is sent next.
+    NewSettings,
     /// Run a prompt that is parked in the engine's queue.
     SendQueued {
         id: Uuid,
@@ -111,6 +113,10 @@ impl Outgoing {
             Self::TrustedVibe => {
                 announce_settings_changed().await;
                 ClawMessage::ToggleVibe(true)
+            }
+            Self::NewSettings => {
+                announce_settings_changed().await;
+                ClawMessage::SettingsInvalidated
             }
             Self::SendQueued { id, cwd, snapshot } => ClawMessage::SendQueuedPrompt {
                 id,

@@ -35,6 +35,8 @@ mod osc133_and_workspace_scoping;
 mod pane_conversation;
 #[path = "workflows/pane_reducer.rs"]
 mod pane_reducer;
+#[path = "workflows/permissions.rs"]
+mod permissions;
 #[path = "workflows/persistence_and_resume.rs"]
 mod persistence_and_resume;
 #[path = "workflows/project_instructions.rs"]

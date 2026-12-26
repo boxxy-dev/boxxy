@@ -33,7 +33,7 @@ pub use messages::{ClawEngineEvent, ClawMessage, ImageAttachmentMeta, QueuedProm
 pub use notification::{
     DaemonNotification, DaemonNotificationAction, DaemonNotificationLevel, DaemonNotificationTarget,
 };
-pub use project::{ProjectRuleFile, ProjectRules};
+pub use project::{CommandRule, ProjectRuleFile, ProjectRules};
 pub use rows::PersistentClawRow;
 pub use slash::{SlashCommand, SlashSubmitEffect, classify_submit_effect};
 pub use status::{

@@ -4,11 +4,15 @@ use crate::seed::{
 };
 use crate::types::{
     ColorScheme, Currency, CursorShape, ImagePreviewTrigger, InterfaceStyle, PaneMoveHandleMode,
-    PerShaderConfig, UserProfile,
+    PerShaderConfig, ProjectPermissions, UserProfile,
 };
-use crate::vibe::{VibeValidationContext, normalize_vibe_dir_path, validate_normalized_vibe_dir};
+use crate::vibe::{
+    VibeValidationContext, normalize_vibe_dir_path, validate_normalized_vibe_dir,
+    validate_vibe_trusted_dir,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 pub const DEFAULT_FILE_REGEX: &str =
     r#"https?://[^\s"'<>]+|/[\w.@:/-]+|~[\w.@:/-]+|\.{1,2}/[\w.@:/-]+"#;
@@ -145,6 +149,8 @@ pub struct Settings {
     pub max_roundtable_turns: u32,
     #[serde(default)]
     pub vibe_trusted_dirs: Vec<String>,
+    /// Commands the user always allows, by project. Never read from the project itself.
+    pub project_permissions: Vec<ProjectPermissions>,
     /// Ask before an agent runs a command outside the terminal, unless it only reads.
     pub ask_before_shell: bool,
     pub enable_web_search: bool,
@@ -243,6 +249,7 @@ impl Default for Settings {
             web_search_on_by_default: true,
             max_roundtable_turns: default_max_roundtable_turns(),
             vibe_trusted_dirs: Vec::new(),
+            project_permissions: Vec::new(),
             ask_before_shell: true,
             enable_web_search: true,
             use_native_search: true,
@@ -385,6 +392,39 @@ impl Settings {
         probe.enable_broadcasts = next.enable_broadcasts;
         probe.enable_asset_update_checks = next.enable_asset_update_checks;
         probe != *next
+    }
+
+    /// The commands that are always allowed in the project at `dir`, and only there.
+    pub fn allowed_commands(&self, dir: &Path) -> impl Iterator<Item = &str> {
+        self.project_permissions
+            .iter()
+            .filter(move |project| {
+                validate_vibe_trusted_dir(&project.dir).is_ok_and(|valid| Path::new(&valid) == dir)
+            })
+            .flat_map(|project| project.commands.iter().map(String::as_str))
+    }
+
+    /// Allows `command` in the project at `dir` from now on.
+    ///
+    /// # Errors
+    /// Returns a message for the user when `dir` can never be trusted.
+    pub fn allow_command(&mut self, dir: &str, command: &str) -> Result<(), &'static str> {
+        let dir = validate_vibe_trusted_dir(dir)?;
+        let known = self.project_permissions.iter().position(|p| p.dir == dir);
+        let project = if let Some(idx) = known {
+            &mut self.project_permissions[idx]
+        } else {
+            self.project_permissions.push(ProjectPermissions {
+                dir,
+                commands: Vec::new(),
+            });
+            let last = self.project_permissions.len() - 1;
+            &mut self.project_permissions[last]
+        };
+        if !project.commands.iter().any(|c| c == command) {
+            project.commands.push(command.to_string());
+        }
+        Ok(())
     }
 
     /// Returns `true` if `cwd` is inside (or equal to) at least one valid directory

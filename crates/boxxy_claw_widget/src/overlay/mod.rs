@@ -15,6 +15,7 @@ pub use view::terminal_overlay_view;
 
 use crate::character_picker::{CardModel, CharacterCardModel, CharacterPickerState};
 use crate::proposal::Proposal;
+use boxxy_claw_protocol::CommandRule;
 
 /// Builds a rich demo `TerminalOverlayState` for headless `--snap` verification.
 #[must_use]
@@ -72,6 +73,11 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
         );
         state.show_proposal(Proposal::Command {
             command: "cargo test -p boxxy-claw-widget".to_string(),
+            rule: Some(CommandRule {
+                project: "/home/user/Projects/example".to_string(),
+                command: "cargo test".to_string(),
+            }),
+            cwd: None,
             target_pane_id: None,
             target_pane_label: None,
         });

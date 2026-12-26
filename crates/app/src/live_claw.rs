@@ -486,6 +486,7 @@ impl LiveSession {
             }
             ClawEffect::PickFiles => self.pick_files(pane_id, tx),
             ClawEffect::TrustVibeFolder(dir) => self.trust_vibe_folder(pane_id, &dir),
+            ClawEffect::AllowCommand(rule) => self.allow_command(pane_id, &rule),
             ClawEffect::OpenModels => self.updates().send(LiveEvent::OpenModels),
             ClawEffect::OpenStore => {
                 self.handle_window_action(WindowAction::OpenStore(StoreOpenRequest::Default));

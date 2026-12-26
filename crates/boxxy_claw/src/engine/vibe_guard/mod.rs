@@ -23,13 +23,15 @@ mod shell_lexer;
 
 pub use path::{is_cwd_vibe_trusted, is_safe_vibe_path};
 pub use read_only::is_read_only_command;
-
-use shell_lexer::{
-    SubcommandSegment, has_unsafe_shell_expansion, split_shell_segments, tokenize_subcommand,
+pub(super) use read_only::is_reader;
+pub(super) use shell_lexer::{
+    has_unsafe_shell_expansion, split_shell_segments, tokenize_subcommand,
 };
+
+use shell_lexer::SubcommandSegment;
 use std::path::Path;
 
-const ALWAYS_ASK_PROGRAMS: &[&str] = &[
+pub(super) const ALWAYS_ASK_PROGRAMS: &[&str] = &[
     // Privilege & system administration
     "sudo",
     "su",
@@ -651,7 +653,7 @@ fn is_safe_git_invocation(args: &[String], cwd: &str, trusted_dirs: &[String]) -
     }
 }
 
-fn is_safe_dev_pseudo_path(path: &str) -> bool {
+pub(super) fn is_safe_dev_pseudo_path(path: &str) -> bool {
     matches!(
         path,
         "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/stdin"
