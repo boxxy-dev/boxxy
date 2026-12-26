@@ -175,10 +175,9 @@ pub(super) async fn run_whats_new_turn(
                     .await;
             }
 
-            let display_response = history::strip_speaker_tag(&response)
-                .replace(crate::engine::session::roundtable::YIELD_TO_USER_MARKER, "")
-                .trim()
-                .to_string();
+            let display_response = crate::engine::session::roundtable::strip_chat_markers(
+                history::strip_speaker_tag(&response),
+            );
 
             let context_window = boxxy_ai_core::model_context_window_with_endpoints(
                 &effective_model,

@@ -1,7 +1,7 @@
 //! E2E Workflow 9: Incognito Mode (`/incognito` zero-context & zero-DB guarantee)
 //! and Multi-Character Roundtable Debate perspective-flipping (`:levi-kujo`).
 
-use boxxy_claw_protocol::AgentStatus;
+use boxxy_claw_protocol::{AgentStatus, ClawEngineEvent};
 use boxxy_db::store::Store;
 use boxxy_settings::Settings;
 use scenario_runner::{MockStep, TestWorkspace};
@@ -186,6 +186,71 @@ async fn roundtable_debate_perspective_flips_peer_messages_and_honors_turn_limit
             .iter()
             .all(|m| !m.to_string().contains("Bounded channels prevent")),
         "Host's words must never appear as `role: assistant` when Guest is speaking"
+    );
+
+    pane.shutdown().await;
+    ws.teardown().await;
+}
+
+#[tokio::test]
+#[serial(boxxy_e2e)]
+async fn a_guest_asked_to_leave_is_gone_from_the_next_message() {
+    let mut ws = TestWorkspace::new().await.expect("workspace");
+    let mut pane = ws.spawn_pane("pane-leave-1", 0).await.expect("spawn host");
+    pane.wait_ready(TIMEOUT).await.expect("ready");
+
+    ws.llm.push_steps([
+        MockStep::text("Hello! Levi is here too."),
+        MockStep::text("Hello. [YIELD_TO_USER]"),
+        MockStep::text("You heard them, @levi-kujo."),
+        MockStep::text("Goodbye, @niko-una. [LEAVE_CHAT]"),
+        MockStep::text("It is quiet without @levi-kujo."),
+    ]);
+
+    pane.send_query("hello you and :levi-kujo")
+        .await
+        .expect("start chat");
+    for _ in 0..2 {
+        pane.wait_for_diagnosis(TIMEOUT).await.expect("greeting");
+    }
+    pane.wait_for_status(&AgentStatus::Waiting, TIMEOUT)
+        .await
+        .expect("waiting after the greeting");
+
+    pane.send_query("Levi, can you leave the chat?")
+        .await
+        .expect("ask the guest to leave");
+    pane.wait_for_diagnosis(TIMEOUT).await.expect("host reply");
+    let (goodbye, _) = pane.wait_for_diagnosis(TIMEOUT).await.expect("goodbye");
+    assert_eq!(goodbye, "Goodbye, @niko-una.");
+    pane.wait_for_next(TIMEOUT, |ev| match ev {
+        ClawEngineEvent::SystemMessage { text } if text.contains("Levi Kujo left the chat") => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await
+    .expect("notice that the guest left");
+    pane.wait_for_status(&AgentStatus::Waiting, TIMEOUT)
+        .await
+        .expect("waiting after the goodbye");
+
+    pane.send_query("So, just us now?")
+        .await
+        .expect("next message");
+    pane.wait_for_diagnosis(TIMEOUT).await.expect("host alone");
+    pane.wait_for_status(&AgentStatus::Waiting, TIMEOUT)
+        .await
+        .expect("waiting after the host");
+
+    let reqs = ws.llm.main_requests();
+    assert_eq!(reqs.len(), 5, "only the host answers after the guest left");
+    assert!(reqs[3].conversation_text().contains("[LEAVE_CHAT]"));
+    assert!(
+        !reqs[4]
+            .conversation_text()
+            .contains("Participants ALREADY in this room"),
+        "the host must not be told that the guest is still there"
     );
 
     pane.shutdown().await;

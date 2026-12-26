@@ -40,6 +40,21 @@ pub fn resolve_turn_limit_for_prompt(prompt: &str) -> u8 {
 /// has reached a natural conclusion or requires user input to proceed.
 pub const YIELD_TO_USER_MARKER: &str = "[YIELD_TO_USER]";
 
+/// Marker a guest emits at the end of its goodbye to leave the conversation.
+pub const LEAVE_CHAT_MARKER: &str = "[LEAVE_CHAT]";
+
+/// Tells a guest how to leave, for its turn instructions.
+pub const LEAVE_CHAT_RULE: &str = "If the user asks you to leave, or you have said goodbye for good, append `[LEAVE_CHAT]` at the end of your message. Only this marker takes you out of the chat; saying that you leave does not.";
+
+/// Removes the markers that are meant for the engine from a character's answer.
+#[must_use]
+pub fn strip_chat_markers(text: &str) -> String {
+    text.replace(YIELD_TO_USER_MARKER, "")
+        .replace(LEAVE_CHAT_MARKER, "")
+        .trim()
+        .to_string()
+}
+
 /// Identity of the character executing a specific turn in a pane's `ClawSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeakerIdentity {
@@ -121,12 +136,18 @@ pub struct RoundtableState {
     pub rounds_taken: u8,
     /// True when characters should automatically alternate turns (e.g. `/debate` or "talk to each other").
     pub auto_alternate: bool,
+    /// True for `/debate` and `/drama`, where the user asked for a longer exchange. In any other
+    /// chat the characters decide themselves whether to go on.
+    pub staged: bool,
     /// True when Visual Novel Drama Mode is enabled (1-2 sentence casual spoken dialogue + typewriter effect).
     pub drama_mode: bool,
     /// The original user prompt or debate topic that started the current roundtable.
     pub topic: String,
     /// Last character ID that spoke, used to pick the next participant in `auto_alternate` mode.
     pub last_speaker_id: Option<String>,
+    /// Characters that left. Another character's `@mention` does not bring them back, only the
+    /// user or `invite_character` does. Kept by `clear`, which runs on every ordinary message.
+    pub departed: Vec<String>,
 }
 
 impl Default for RoundtableState {
@@ -138,9 +159,11 @@ impl Default for RoundtableState {
             max_rounds: configured_max_roundtable_rounds(),
             rounds_taken: 0,
             auto_alternate: false,
+            staged: false,
             drama_mode: false,
             topic: String::new(),
             last_speaker_id: None,
+            departed: Vec::new(),
         }
     }
 }
@@ -170,9 +193,58 @@ impl RoundtableState {
         self.max_rounds = configured_max_roundtable_rounds();
         self.rounds_taken = 0;
         self.auto_alternate = false;
+        self.staged = false;
         self.drama_mode = keep_drama;
         self.topic.clear();
         self.last_speaker_id = None;
+    }
+
+    /// Takes a guest out of the conversation if its answer has the `[LEAVE_CHAT]` marker.
+    /// Returns `true` if it left. The host owns the pane and cannot leave.
+    pub fn leave_if_requested(&mut self, speaker: &SpeakerIdentity, response: &str) -> bool {
+        if !speaker.is_guest || !response.contains(LEAVE_CHAT_MARKER) {
+            return false;
+        }
+        let id = &speaker.character_id;
+        self.participants.retain(|p| p.character_id != *id);
+        self.speaker_queue.retain(|p| p.character_id != *id);
+        if !self.departed.contains(id) {
+            self.departed.push(id.clone());
+        }
+        if self.participants.len() < 2 {
+            self.pause_for_interjection();
+            self.auto_alternate = false;
+        }
+        true
+    }
+
+    /// Tells the current speaker when to go on and when to hand back to the user.
+    #[must_use]
+    pub fn continue_rule(&self) -> String {
+        if self.staged || self.drama_mode {
+            return format!(
+                "End your message by addressing the other character with a sharp counter-point or follow-up question so the conversation continues naturally (or append `{YIELD_TO_USER_MARKER}` if the discussion has reached a natural conclusion)!"
+            );
+        }
+        if self.speaker_queue.is_empty() {
+            format!(
+                "Go on only if you have something new to add or the user asked for a longer discussion: then address the other character with it. Otherwise do not end with a question to them, and append `{YIELD_TO_USER_MARKER}` so the user can speak. After a greeting or a simple question, one answer from each of you is enough."
+            )
+        } else {
+            let next: Vec<String> = self
+                .speaker_queue
+                .iter()
+                .map(|p| format!("`@{}`", p.slug))
+                .collect();
+            format!(
+                "Next to answer the user: {}. They speak without being asked, so do not end with a question just to keep the chat going. Append `{YIELD_TO_USER_MARKER}` only if the user's message needs no answer from them.",
+                next.join(", ")
+            )
+        }
+    }
+
+    fn welcome_back(&mut self, character_id: &str) {
+        self.departed.retain(|id| id != character_id);
     }
 
     /// Pauses autonomous turn generation when the user clicks the Cancel (`×`) button,
@@ -224,10 +296,12 @@ impl RoundtableState {
         self.remaining_rounds = max_rounds;
         self.rounds_taken = 0;
         self.auto_alternate = true;
+        self.staged = true;
 
         // Build deduplicated participant roster: Host + Guests
         self.participants.push(host.clone());
         for g in &guests {
+            self.welcome_back(&g.character_id);
             if !self
                 .participants
                 .iter()
@@ -258,6 +332,7 @@ impl RoundtableState {
         self.speaker_queue.clear();
         self.topic.clone_from(&prompt);
         self.auto_alternate = multi_turn;
+        self.staged = false;
         self.max_rounds = max_rounds;
         self.rounds_taken = 0;
         self.remaining_rounds = if multi_turn {
@@ -273,6 +348,7 @@ impl RoundtableState {
             self.participants.push(host.clone());
         }
         for spk in &mentioned {
+            self.welcome_back(&spk.character_id);
             if !self
                 .participants
                 .iter()
@@ -332,6 +408,7 @@ impl RoundtableState {
             return false;
         }
 
+        self.welcome_back(&guest.character_id);
         if self.participants.is_empty() {
             self.participants.push(host);
         }
@@ -382,6 +459,11 @@ impl RoundtableState {
     ) -> Option<(SpeakerIdentity, String)> {
         self.last_speaker_id = Some(speaker.character_id.clone());
 
+        // The last guest just left: a goodbye to `@host` must not start another exchange.
+        if self.departed.contains(&speaker.character_id) && self.participants.len() < 2 {
+            return None;
+        }
+
         let max_rounds = self.max_rounds.max(1);
         let allowed_remaining = max_rounds.saturating_sub(self.rounds_taken);
         if self.remaining_rounds > allowed_remaining {
@@ -409,7 +491,9 @@ impl RoundtableState {
         let clean_resp = strip_code_blocks(response);
         let mentioned_in_reply = extract_mentioned_characters(&clean_resp, host_pane_id, catalog);
         for mut target in mentioned_in_reply {
-            if target.character_id != speaker.character_id {
+            if target.character_id != speaker.character_id
+                && !self.departed.contains(&target.character_id)
+            {
                 if let Some(existing) = self
                     .participants
                     .iter()
@@ -474,32 +558,41 @@ impl RoundtableState {
             .map(|p| format!("{} (@{})", p.display_name, p.slug))
             .collect();
 
+        let continue_rule = self.continue_rule();
         let style_instructions = match (self.drama_mode, self.auto_alternate, is_final_round) {
-            (true, _, true) => {
+            (true, _, true) => String::from(
                 "- DRAMA / VISUAL NOVEL MODE IS ACTIVE: Reply in ONLY 1 to 2 short, punchy spoken sentences (under 35 words max)!\n\
                 - STRICTLY FORBIDDEN: NO bullet points, NO numbered lists, NO markdown headers, NO multi-paragraph essays, and NO routine tool calls!\n\
-                - FINAL TURN (TURN LIMIT REACHED): Deliver a punchy closing line that wraps up the scene for the user — do NOT ask another follow-up question to continue the loop!"
-            }
-            (true, _, false) => {
+                - FINAL TURN (TURN LIMIT REACHED): Deliver a punchy closing line that wraps up the scene for the user — do NOT ask another follow-up question to continue the loop!",
+            ),
+            (true, _, false) => String::from(
                 "- DRAMA / VISUAL NOVEL MODE IS ACTIVE: Reply in ONLY 1 to 2 short, punchy spoken sentences (under 35 words max)!\n\
                 - STRICTLY FORBIDDEN: NO bullet points, NO numbered lists, NO markdown headers, NO multi-paragraph essays, and NO routine tool calls!\n\
-                - Speak like a live anime / visual novel character reacting directly to what was just said, and end with a quick hook or reaction to the other character (or append `[YIELD_TO_USER]` if the scene has concluded)!"
-            }
-            (false, false, true) => {
+                - Speak like a live anime / visual novel character reacting directly to what was just said, and end with a quick hook or reaction to the other character (or append `[YIELD_TO_USER]` if the scene has concluded)!",
+            ),
+            (false, false, true) => String::from(
                 "- Complete the requested task or assistance in your character's voice using your tools if needed (such as `generate_image`), present the result directly to the user, and conclude without starting a back-and-forth loop.\n\
                 - Do NOT re-run system inspection commands that were already executed in the previous turn unless checking a brand-new fact.\n\
-                - Do NOT ask another character a follow-up question to continue the loop!"
-            }
-            (false, true, true) => {
+                - Do NOT ask another character a follow-up question to continue the loop!",
+            ),
+            (false, true, true) => String::from(
                 "- Challenge, agree, banter, or build on the previous speaker's specific points from your own technical perspective and personality.\n\
                 - Do NOT re-run system inspection commands that were already executed in the previous turn unless checking a brand-new fact.\n\
-                - FINAL TURN (TURN LIMIT REACHED): Deliver your concluding take and wrap up the discussion for the user — do NOT ask another follow-up question to continue the loop!"
-            }
+                - FINAL TURN (TURN LIMIT REACHED): Deliver your concluding take and wrap up the discussion for the user — do NOT ask another follow-up question to continue the loop!",
+            ),
             (false, _, false) => {
-                "- Challenge, agree, banter, or build on the previous speaker's specific points from your own technical perspective and personality.\n\
+                format!(
+                    "- Challenge, agree, banter, or build on the previous speaker's specific points from your own technical perspective and personality.\n\
                 - Do NOT re-run system inspection commands that were already executed in the previous turn unless checking a brand-new fact.\n\
-                - End your message by addressing the other character with a sharp counter-point or follow-up question so the conversation continues naturally (or append `[YIELD_TO_USER]` if the discussion has reached a natural conclusion)!"
+                - {continue_rule}"
+                )
             }
+        };
+
+        let leave_rule = if next_speaker.is_guest && self.auto_alternate {
+            format!("\n- {LEAVE_CHAT_RULE}")
+        } else {
+            String::new()
         };
 
         let round_badge = if !self.auto_alternate && max_rounds == 1 {
@@ -524,7 +617,7 @@ impl RoundtableState {
             INSTRUCTIONS FOR YOUR TURN:\n\
             - Speak ONLY as **{}** (`@{}`) in your own distinct personality and technical role — NEVER write lines for other characters, NEVER prefix your reply with `[Character ... said]:`, and do NOT call `invite_character` for participants already in the room.\n\
             - Respond directly to **{}** (`@{}`) and the user (use inline code or ` ```text ` blocks for example commands unless executing a command right now).\n\
-            {}",
+            {}{}",
             round_badge,
             speaker.display_name,
             speaker.slug,
@@ -543,6 +636,7 @@ impl RoundtableState {
             speaker.display_name,
             speaker.slug,
             style_instructions,
+            leave_rule,
         );
 
         Some((next_speaker, prompt))
@@ -1296,5 +1390,92 @@ mod tests {
             &cat,
         );
         assert!(after_guest.is_none());
+    }
+
+    #[test]
+    fn only_debates_and_drama_push_characters_to_go_on() {
+        let cat = sample_catalog();
+        let host = host_niko();
+        let levi = resolve_speaker_token("levi", "id-niko", "pane-1", &cat).unwrap();
+        let kuro = resolve_speaker_token("kuro", "id-niko", "pane-1", &cat).unwrap();
+        let handoff = |rt: &mut RoundtableState, speaker: &SpeakerIdentity| {
+            rt.on_turn_completed(speaker, "Hello.", false, "pane-1", &cat)
+                .expect("next speaker")
+                .1
+        };
+        let push = "so the conversation continues naturally";
+
+        // In an ordinary chat everyone who was greeted answers, and the last one may stop.
+        let mut rt = RoundtableState::default();
+        rt.start_mention_turn(
+            host.clone(),
+            vec![levi.clone(), kuro],
+            true,
+            "hello :levi and :kuro".into(),
+        );
+        rt.speaker_queue.pop_front();
+        assert!(rt.continue_rule().contains("`@levi-kujo`, `@kuro`"));
+        let first = handoff(&mut rt, &host);
+        assert!(first.contains("Next to answer the user: `@kuro`"));
+        let last = handoff(&mut rt, &levi);
+        assert!(last.contains("Go on only if you have something new to add"));
+        assert!(!first.contains(push) && !last.contains(push));
+
+        rt.start_debate(host.clone(), vec![levi.clone()], "Tabs or spaces".into());
+        rt.speaker_queue.pop_front();
+        assert!(handoff(&mut rt, &host).contains(push));
+
+        // A later mention is an ordinary chat again, unless Drama Mode is on.
+        rt.start_mention_turn(host, vec![levi], true, "hello :levi".into());
+        rt.speaker_queue.pop_front();
+        assert!(!rt.continue_rule().contains(push));
+        rt.drama_mode = true;
+        assert!(rt.continue_rule().contains(push));
+    }
+
+    #[test]
+    fn a_guest_that_leaves_stays_away_until_invited_again() {
+        let cat = sample_catalog();
+        let host = host_niko();
+        let levi = resolve_speaker_token("levi", "id-niko", "pane-1", &cat).unwrap();
+        let kuro = resolve_speaker_token("kuro", "id-niko", "pane-1", &cat).unwrap();
+        let bye = "Goodbye, @niko-una. [LEAVE_CHAT]";
+        assert_eq!(strip_chat_markers(bye), "Goodbye, @niko-una.");
+
+        // With another guest in the room the conversation goes on without the one who left.
+        let mut rt = RoundtableState::default();
+        rt.start_debate(host.clone(), vec![levi.clone(), kuro], "Editors".into());
+        rt.speaker_queue.pop_front();
+        rt.speaker_queue.pop_front();
+        assert!(rt.leave_if_requested(&levi, bye));
+        assert_eq!(rt.participants.len(), 2);
+        assert!(
+            rt.on_turn_completed(&levi, bye, false, "pane-1", &cat)
+                .is_some_and(|(next, _)| next.character_id != "id-levi")
+        );
+
+        // The last guest leaving ends it, even when it is addressed directly and mentions the host.
+        let mut rt = RoundtableState::default();
+        rt.start_mention_turn(host.clone(), vec![levi.clone()], false, ":levi bye".into());
+        rt.speaker_queue.pop_front();
+        assert!(!rt.leave_if_requested(&host, bye), "the host cannot leave");
+        assert!(rt.leave_if_requested(&levi, bye));
+        assert!(
+            rt.on_turn_completed(&levi, bye, false, "pane-1", &cat)
+                .is_none()
+        );
+
+        // The host talking about the guest later does not bring it back.
+        rt.clear();
+        assert!(
+            rt.on_turn_completed(&host, "I miss @levi-kujo.", false, "pane-1", &cat)
+                .is_none()
+        );
+        assert!(rt.participants.is_empty());
+
+        // The user or the host's `invite_character` does.
+        assert!(rt.invite_guest(host, levi, "Come back".into(), true));
+        assert!(rt.departed.is_empty());
+        assert!(rt.participants.iter().any(|p| p.character_id == "id-levi"));
     }
 }

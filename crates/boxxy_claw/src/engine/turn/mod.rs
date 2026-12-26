@@ -505,9 +505,14 @@ pub fn spawn_turn(
                     )
                 } else {
                     format!(
-                        "5. Turn Limit ({rounds_taken}/{max_rounds} autonomous turns used, {remaining_rounds} remaining): Strictly respect the turn limit (and if the user asked for fewer turns or the discussion has reached a natural conclusion, append `{}` at the end of your message to stop early). Otherwise, end your message by directly addressing the other character(s) in the room ({other_mentions_str}) with a sharp question, take, or counter-argument so they can reply immediately on the next turn!",
-                        crate::engine::session::roundtable::YIELD_TO_USER_MARKER
+                        "5. Turn Limit ({rounds_taken}/{max_rounds} autonomous turns used, {remaining_rounds} remaining): Strictly respect the turn limit, also when the user asked for fewer turns. {}",
+                        state_lock.roundtable.continue_rule()
                     )
+                };
+                let leave_rule = if speaker.is_guest {
+                    crate::engine::session::roundtable::LEAVE_CHAT_RULE
+                } else {
+                    "If the user asks a guest to leave, let that guest say goodbye: they speak right after you and leave by themselves, so do not append `[YIELD_TO_USER]`."
                 };
                 format!(
                     "\n--- ROUNDTABLE / MULTI-CHARACTER OVERLAY CHAT ---\n\
@@ -519,6 +524,7 @@ pub fn spawn_turn(
                     3. Directly engage with the other character(s) and the user — agree, challenge their arguments, banter in-character, or collaborate on the problem.\n\
                     4. Use inline code or plain ` ```text ` blocks for example commands during a roundtable discussion instead of ` ```bash ` blocks unless the user explicitly asked you to execute a command right now (since ` ```bash ` blocks pause the roundtable for command approval).\n\
                     {turn_limit_rule}\n\
+                    6. {leave_rule}\n\
                     -------------------------------------------------\n",
                     if roster.is_empty() {
                         format!("{host_agent_name} [Host], {agent_name} [Guest]")
@@ -938,7 +944,9 @@ pub fn spawn_turn(
                     && !response.contains("[SILENT_ACK]")
                     && (duration.as_secs() >= 7 || is_autonomous_wake)
                 {
-                    let summary = summarize_long_task_completion(&response);
+                    let summary = summarize_long_task_completion(
+                        &crate::engine::session::roundtable::strip_chat_markers(&response),
+                    );
 
                     let _ = tx_ui
                         .send(ClawEngineEvent::LongTaskCompleted {
@@ -950,10 +958,9 @@ pub fn spawn_turn(
                         .await;
                 }
 
-                let mut display_response = history::strip_speaker_tag(&response)
-                    .replace(crate::engine::session::roundtable::YIELD_TO_USER_MARKER, "")
-                    .trim()
-                    .to_string();
+                let mut display_response = crate::engine::session::roundtable::strip_chat_markers(
+                    history::strip_speaker_tag(&response),
+                );
 
                 {
                     let mut state_lock = state.lock().await;
@@ -1183,7 +1190,7 @@ pub fn spawn_turn(
                 }
 
                 // Evaluate multi-character roundtable / debate handoff
-                let next_thinking_speaker = {
+                let (guest_left, next_thinking_speaker) = {
                     let catalog = crate::engine::session::roundtable::get_active_catalog();
                     let mut state_lock = state.lock().await;
                     state_lock.active_speaker = None;
@@ -1191,16 +1198,36 @@ pub fn spawn_turn(
                     if had_blocking_proposal {
                         state_lock.last_turn_paused_queue = true;
                     }
+                    let guest_left = state_lock
+                        .roundtable
+                        .leave_if_requested(&speaker, &response);
                     state_lock.next_roundtable_turn = state_lock
                         .roundtable
                         .on_turn_completed(&speaker, &response, blocking, &pane_id, &catalog);
-                    state_lock
-                        .next_roundtable_turn
-                        .as_ref()
-                        .map(|(next_spk, _)| {
-                            (next_spk.display_name.clone(), next_spk.character_id.clone())
-                        })
+                    let next_speaker =
+                        state_lock
+                            .next_roundtable_turn
+                            .as_ref()
+                            .map(|(next_spk, _)| {
+                                (next_spk.display_name.clone(), next_spk.character_id.clone())
+                            });
+                    (guest_left, next_speaker)
                 };
+
+                if guest_left {
+                    let event = ClawEngineEvent::SystemMessage {
+                        text: format!("👋 {} left the chat.", speaker.display_name),
+                    };
+                    if !is_headless {
+                        persist_visual_event(
+                            db.clone(),
+                            session_id_clone.clone(),
+                            pane_id.clone(),
+                            &event,
+                        );
+                    }
+                    let _ = tx_ui.send(event).await;
+                }
 
                 // If another character is queued to speak next, immediately transition the UI
                 // back into Thinking for the next speaker so the input bar stays inactive and

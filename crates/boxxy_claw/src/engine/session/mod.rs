@@ -305,6 +305,7 @@ impl SessionState {
         self.next_roundtable_turn = None;
         self.roundtable.clear();
         self.roundtable.drama_mode = false;
+        self.roundtable.departed.clear();
         self.sleep_timestamp = None;
         self.sleep_commands.clear();
         self.awaiting_tasks.clear();

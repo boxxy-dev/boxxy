@@ -424,10 +424,9 @@ async fn run_btw_query(params: BtwQueryParams) {
 
     match result {
         Ok((raw_answer, usage_opt)) => {
-            let clean_answer = history::strip_speaker_tag(&raw_answer)
-                .replace(crate::engine::session::roundtable::YIELD_TO_USER_MARKER, "")
-                .trim()
-                .to_string();
+            let clean_answer = crate::engine::session::roundtable::strip_chat_markers(
+                history::strip_speaker_tag(&raw_answer),
+            );
 
             if !is_incognito && let Some(ref usage) = usage_opt {
                 let (new_total_tokens, new_total_cost) = {
