@@ -419,6 +419,9 @@ pub fn bookmark_editor_view<S: 'static>(
 
     let dialog = col()
         .key("bm-editor")
+        .role("dialog")
+        .label(title)
+        .modal_tx(false, press(BookmarkEditorAction::Close))
         .size(width, height)
         .radius(12.0)
         .surface(&tok, Surface::Dialog)
@@ -447,15 +450,8 @@ pub fn bookmark_editor_view<S: 'static>(
             .size(window[0], window[1])
             .center()
     };
-    // Workaround for https://github.com/anomalyco/rune/issues/11879: of two modals side by side,
-    // Rune may take the lower one for the topmost, which leaves the discard question without keys
-    // and clicks. A modal inside another is always above it, so the whole layer is the modal.
-    // Once that is fixed, `role`, `label` and `modal_tx` can go back to `bm-editor`.
     let mut layers = el()
         .key("bm-editor-layer")
-        .role("dialog")
-        .label(title)
-        .modal_tx(false, press(BookmarkEditorAction::Close))
         .absolute(0.0, 0.0)
         .size(window[0], window[1])
         .dialog_motion(&tok)

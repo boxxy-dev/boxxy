@@ -12,7 +12,7 @@ use boxxy_preferences::integrations::{GnomeCompanionProvider, GnomeMcpProvider};
 use boxxy_settings::Settings;
 use boxxy_store::{
     StoreAction, StoreCharactersProvider, StoreDialogState, StoreSkillHost, StoreSkillsProvider,
-    StoreThemeHost, StoreThemesProvider, store_dialog_view_with_search, store_question_view,
+    StoreThemeHost, StoreThemesProvider, store_dialog_view_with_search,
 };
 use boxxy_themes::app_theme::{
     discover_community_themes, invalidate_community_theme_cache, system_theme_pair,
@@ -192,13 +192,11 @@ const STORE_SIDE_GAP: f32 = 20.0;
 const STORE_TOP_GAP: f32 = 68.0;
 const STORE_BOTTOM_GAP: f32 = 44.0;
 
-/// Renders the centered single-instance modal overlay hosting [`store_dialog_view_with_search`],
-/// with the question it asks above it. While `covered` by another modal it is not modal itself, and
-/// its question waits.
+/// Renders the centered single-instance modal overlay hosting [`store_dialog_view_with_search`].
+/// The window mounts `store_question_view` above it.
 #[must_use]
 pub fn store_modal_overlay_view<S: 'static>(
     state: &StoreDialogState,
-    covered: bool,
     search: Option<&EditField<'_, S>>,
     window_w: f32,
     window_h: f32,
@@ -209,21 +207,7 @@ pub fn store_modal_overlay_view<S: 'static>(
     let dialog_h = (window_h - STORE_TOP_GAP - STORE_BOTTOM_GAP).max(0.0);
     let on_dismiss = on_action.clone();
 
-    // Workaround for https://github.com/anomalyco/rune/issues/11879: of two modals side by side,
-    // Rune may take the lower one for the topmost, which leaves the question without keys and
-    // clicks. A modal inside another is always above it, so the backdrop is the modal and holds
-    // the question. Once that is fixed, `modal` can go back to `window-store-modal-frame`, and the
-    // question next to this overlay in `shell_view.rs`.
-    let mut backdrop = el().key("window-store-modal-backdrop");
-    if !covered {
-        backdrop = backdrop.modal(false, move |s: &mut S| on_dismiss(s, StoreAction::Close));
-    }
-    let question = if covered {
-        None
-    } else {
-        store_question_view(state, kit, on_action.clone())
-    };
-    backdrop
+    el().key("window-store-modal-backdrop")
         .absolute(0.0, 0.0)
         .size(window_w, window_h)
         .pt(STORE_TOP_GAP)
@@ -233,8 +217,8 @@ pub fn store_modal_overlay_view<S: 'static>(
         .child(
             el().key("window-store-modal-frame")
                 .size(dialog_w, dialog_h)
+                .modal(false, move |s: &mut S| on_dismiss(s, StoreAction::Close))
                 .around_dialog(&boxxy_tokens(kit))
                 .child(store_dialog_view_with_search(state, search, kit, on_action)),
         )
-        .children(question)
 }

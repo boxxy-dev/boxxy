@@ -49,10 +49,9 @@ fn release_day(date: &str) -> String {
     )
 }
 
-/// Draws the dialog. It is modal unless `covered` by another modal.
+/// Draws the dialog.
 pub fn update_dialog_view<S, F>(
     offer: &UpdateOffer,
-    covered: bool,
     background_shells: usize,
     kit: &Kit,
     on_action: F,
@@ -115,13 +114,11 @@ where
         dialog_button("update-go", label, TactileTone::Suggested, kit).on_press(press(action)),
     );
 
-    let mut card = dialog_card("update-dialog-card", heading, body, 460.0, kit)
+    let card = dialog_card("update-dialog-card", heading, body, 460.0, kit)
         .role("alertdialog")
         .child(list.build(kit))
-        .child(actions);
-    if !covered {
-        card = card.modal_tx(false, press(UpdateAction::Later));
-    }
+        .child(actions)
+        .modal_tx(false, press(UpdateAction::Later));
     dialog_backdrop("update-dialog-backdrop", card, kit)
 }
 

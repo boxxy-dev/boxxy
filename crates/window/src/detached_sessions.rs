@@ -151,11 +151,9 @@ pub fn background_shells_pill(
     )
 }
 
-/// Renders the neo-brutalist Background Shells dialog when open. It is modal unless `covered` by
-/// another modal.
+/// Renders the neo-brutalist Background Shells dialog when open.
 pub fn background_shells_dialog_view<S, F>(
     state: &BackgroundShellsDialogState,
-    covered: bool,
     kit: &Kit,
     on_action: F,
 ) -> Option<El>
@@ -249,7 +247,7 @@ where
                 .on_press(press(BackgroundShellsAction::RestoreAll)),
         );
 
-    let mut card = dialog_card(
+    let card = dialog_card(
         "bg-shells-card",
         "Background Shells",
         "Detached terminal sessions kept alive by the Boxxy daemon.",
@@ -258,9 +256,7 @@ where
     )
     .role("dialog")
     .child(dialog_list("bg-shells-scroll", 280.0, list, kit))
-    .child(actions);
-    if !covered {
-        card = card.modal(false, press(BackgroundShellsAction::Dismiss));
-    }
+    .child(actions)
+    .modal(false, press(BackgroundShellsAction::Dismiss));
     Some(dialog_backdrop("bg-shells-backdrop", card, kit))
 }

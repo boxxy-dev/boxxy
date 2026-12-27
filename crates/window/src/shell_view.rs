@@ -6,6 +6,7 @@ use boxxy_bookmarks::{bookmark_delete_view, bookmark_menu_view, bookmarks_sideba
 use boxxy_claw_ui::{SidebarAction, past_session_menu_view};
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
+use boxxy_store::store_question_view;
 use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
 use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Color, Edge, El, Spring, TextEdit, Transition, Tx, col, el, row, text};
@@ -474,29 +475,17 @@ where
         root = root.child(menu);
     }
 
-    // Workaround for https://github.com/anomalyco/rune/issues/11879: of two modals side by side,
-    // Rune may take the lower one for the topmost, which leaves the upper one without keys and
-    // clicks. So the dialogs below the update and close dialogs are not modal meanwhile. Once that
-    // is fixed, `closing` and `covered` can go, here and in the views that take them.
-    let closing = win.close_dialog.is_some();
-    let covered = closing || win.update_dialog.is_some();
-
-    if !covered
-        && let Some(question) = bookmark_delete_view(&win.bookmarks_sidebar, kit, on_bookmark)
-    {
+    if let Some(question) = bookmark_delete_view(&win.bookmarks_sidebar, kit, on_bookmark) {
         root = root.child(question);
     }
 
     if win.bg_shells_dialog.open {
         let on_bg = on_action.clone();
-        if let Some(bg_el) = background_shells_dialog_view(
-            &win.bg_shells_dialog,
-            covered,
-            kit,
-            move |s: &mut S, act| {
+        if let Some(bg_el) =
+            background_shells_dialog_view(&win.bg_shells_dialog, kit, move |s: &mut S, act| {
                 on_bg(s, WindowAction::BackgroundShells(act));
-            },
-        ) {
+            })
+        {
             root = root.child(bg_el);
         }
     }
@@ -507,13 +496,13 @@ where
         let search = claw_inputs.map(ClawInputBinding::store_search_field);
         root = root.child(store_modal_overlay_view(
             store_state,
-            covered,
             search.as_ref(),
             w,
             h,
             kit,
-            on_store,
+            on_store.clone(),
         ));
+        root = root.children(store_question_view(store_state, kit, on_store));
     }
 
     if win.welcome_dialog.open {
@@ -558,7 +547,6 @@ where
         let on_update = on_window_cmd.clone();
         root = root.child(update_dialog_view(
             offer,
-            closing,
             win.bg_shells_dialog.count(),
             kit,
             move |s: &mut S, act, tx: &mut Tx| on_update(s, WindowAction::Update(act), tx),

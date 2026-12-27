@@ -1,4 +1,4 @@
-use boxxy_store::{StoreAction, StoreDialogState, StoreTab, demo_store_state};
+use boxxy_store::{StoreAction, StoreDialogState, StoreTab, demo_store_state, store_question_view};
 use boxxy_themes::build_boxxy_kit;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el, text};
 
@@ -15,46 +15,45 @@ struct Window {
     decision: Option<CloseDecision>,
 }
 
-/// The Store and what `ask` puts on it, over a window that lost some rows in between. The latter then
-/// takes earlier places in Rune's tree than the Store (<https://github.com/anomalyco/rune/issues/11879>).
+/// The Store and what `ask` puts on it, over a window that lost some rows in between. The latter
+/// reuses places in Rune's tree from before the Store's, which must not put it below the Store
+/// (<https://github.com/anomalyco/rune/issues/11879>).
 fn store_with(ask: impl FnOnce(&mut Window)) -> Runtime<Window> {
-    let mut rt = Runtime::new(
-        Window {
-            rows: 400,
-            store: None,
-            closed: false,
-            closing: None,
-            decision: None,
-        },
-        |s: &Window, _cx| {
-            let kit = build_boxxy_kit("boxxy-dark", false, None, true);
-            let act = |s: &mut Window, action| {
-                s.closed |= matches!(action, StoreAction::Close);
-                s.store.as_mut().expect("store").apply(action);
-            };
-            let rows = (0..s.rows).map(|i| el().key(format!("row-{i}")).child(text("row")));
-            el().size(1040.0, 720.0)
-                .child(col().key("rows").children(rows))
-                .children(s.store.as_ref().map(|store| {
-                    store_modal_overlay_view(
-                        store,
-                        s.closing.is_some(),
-                        None,
-                        1040.0,
-                        720.0,
-                        &kit,
-                        act,
+    let mut rt =
+        Runtime::new(
+            Window {
+                rows: 400,
+                store: None,
+                closed: false,
+                closing: None,
+                decision: None,
+            },
+            |s: &Window, _cx| {
+                let kit = build_boxxy_kit("boxxy-dark", false, None, true);
+                let act = |s: &mut Window, action| {
+                    s.closed |= matches!(action, StoreAction::Close);
+                    s.store.as_mut().expect("store").apply(action);
+                };
+                let rows = (0..s.rows).map(|i| el().key(format!("row-{i}")).child(text("row")));
+                el().size(1040.0, 720.0)
+                    .child(col().key("rows").children(rows))
+                    .children(s.store.as_ref().map(|store| {
+                        store_modal_overlay_view(store, None, 1040.0, 720.0, &kit, act)
+                    }))
+                    .children(
+                        s.store
+                            .as_ref()
+                            .and_then(|store| store_question_view(store, &kit, act)),
                     )
-                }))
-                .children(s.closing.as_ref().map(|closing| {
-                    close_dialog_view(closing, &kit, |s: &mut Window, decision, _| {
-                        s.decision = Some(decision);
-                    })
-                }))
-        },
-        (1040.0, 720.0),
-        Env::new(true, 1.0),
-    );
+                    .children(s.closing.as_ref().map(|closing| {
+                        close_dialog_view(closing, &kit, |s: &mut Window, decision, _| {
+                            s.decision = Some(decision);
+                        })
+                    }))
+            },
+            (1040.0, 720.0),
+            Env::new(true, 1.0),
+        );
     settle(&mut rt);
     rt.update(|s, _| s.store = Some(demo_store_state(StoreTab::Updates)));
     settle(&mut rt);
