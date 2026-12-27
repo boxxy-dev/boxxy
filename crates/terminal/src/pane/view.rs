@@ -686,6 +686,7 @@ where
             .press_on_return()
             .radius(999.0)
             .center()
+            .hit_slop(3.0)
             .hover_fill(fg.alpha(0.18))
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx))
     };

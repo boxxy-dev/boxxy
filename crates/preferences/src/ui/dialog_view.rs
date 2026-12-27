@@ -142,6 +142,7 @@ where
                 .label("Clear search")
                 .focusable(true)
                 .size(20.0, 20.0)
+                .hit_slop(4.0)
                 .items_center()
                 .justify_center()
                 .radius(9999.0)

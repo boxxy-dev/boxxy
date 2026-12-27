@@ -75,6 +75,7 @@ impl<S: 'static> ViewCx<'_, S> {
             .key(format!("diff-path-{id}"))
             .truncate_middle()
             .grow(1.0)
+            .hit_slop_xy(0.0, 3.0)
             .help(path.clone())
             .cursor(Cursor::Pointer)
             .font(tok.scaled(diff_em(0.95, 400.0).mono()))

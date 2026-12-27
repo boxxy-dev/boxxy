@@ -291,6 +291,8 @@ impl<F> RowCx<'_, F> {
             .pl(2.0)
             .pr(6.0)
             .py(1.0)
+            // Steps are only 2 pt apart.
+            .hit_slop_xy(0.0, 2.0)
             .gap(6.0)
             .max_w_full()
             .self_start()

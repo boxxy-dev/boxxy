@@ -264,6 +264,7 @@ where
                 .focusable(true)
                 .press_on_return()
                 .size(22.0, 22.0)
+                .hit_slop(3.0)
                 .center()
                 .radius(11.0)
                 .hover_fill(tok.surface_hover)

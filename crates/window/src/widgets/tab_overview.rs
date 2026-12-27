@@ -510,6 +510,7 @@ where
                     .role("button")
                     .label(format!("Close {}", resolved.title))
                     .size(18.0, 18.0)
+                    .hit_slop(3.0)
                     .radius(4.0)
                     .items_center()
                     .justify_center()

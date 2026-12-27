@@ -225,6 +225,7 @@ where
             .role("button")
             .label(format!("Close tab {}", resolved.title))
             .size(CLOSE_SIZE, CLOSE_SIZE)
+            .hit_slop(2.0)
             .radius(CLOSE_SIZE * 0.5)
             .center()
             .fill(Color::TRANSPARENT)

@@ -168,6 +168,7 @@ fn current_chips<S: 'static>(
                     kit,
                 )
                 .size(20.0, 20.0)
+                .hit_slop(3.0)
                 .press_on_return()
                 .on_press(move |s: &mut S| {
                     on_remove(

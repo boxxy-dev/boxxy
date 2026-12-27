@@ -289,6 +289,7 @@ fn check_box<S: 'static>(
         .label(format!("Update {}", row.update.display_name))
         .checked(row.checked)
         .size(20.0, 20.0)
+        .hit_slop(4.0)
         .center()
         .radius(5.0)
         .border(tok.border_width, tok.ink_border)

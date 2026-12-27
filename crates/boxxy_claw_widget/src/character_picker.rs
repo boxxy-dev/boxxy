@@ -160,6 +160,7 @@ fn links_view<S: 'static>(
             .cursor(Cursor::Pointer)
             .px(4.0)
             .py(2.0)
+            .hit_slop_xy(0.0, 2.5)
             .radius(4.0)
             .hover_fill(tok.window_fg.alpha(0.08))
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx))

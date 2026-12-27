@@ -51,6 +51,7 @@ fn frame(key: String, label: &str, tok: &BoxxyTokens) -> El {
         .min_h(22.0)
         .px(7.0)
         .py(2.0)
+        .hit_slop_xy(2.0, 4.0)
         .center()
         .radius(5.0)
         .fill(tok.control_bg)

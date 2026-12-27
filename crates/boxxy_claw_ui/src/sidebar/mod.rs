@@ -489,6 +489,7 @@ fn link(key: &str, label: &str, tok: &BoxxyTokens) -> El {
         .press_on_return()
         .px(6.0)
         .py(1.0)
+        .hit_slop_xy(0.0, 4.0)
         // The text, not its hover background, lines up with the values below.
         .mr(-6.0)
         .radius(6.0)
@@ -526,6 +527,8 @@ fn model_row(key: &str, name: &str, value: &str, tok: &BoxxyTokens) -> El {
         .help("Select AI Models")
         .focusable(true)
         .press_on_return()
+        // Up to the next row.
+        .hit_slop_xy(0.0, 2.0)
 }
 
 /// A sidebar as it looks during a conversation, with an interval session and a reminder.

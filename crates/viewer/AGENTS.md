@@ -17,7 +17,7 @@ Native Rune structured content rendering library for Boxxy Terminal. Transforms 
 - **`src/view/`**: Rune UI builders.
   - `mod.rs`: `StructuredViewerState`, `structured_viewer_view` and prose. `block_id.rs`: `BlockId`, the path of a block (`[3, 0, 2]`), which keys what the reader opened.
   - `actions.rs`: `ViewerAction` (what was pressed) and `ViewerEffect` (what the app must do: copy, open a link, show pictures or their menu). `chrome.rs`: cards and copy buttons with their tick.
-  - `code.rs`, `mermaid.rs`, `table.rs`, `gallery.rs`, `processes.rs` (`list_processes` results), and `diff/` (`header.rs`, `split.rs`, `compact.rs`).
+  - `code.rs`, `mermaid.rs` (once the text is complete, a note under the diagram names the lines Rune could not read), `table.rs`, `gallery.rs`, `processes.rs` (`list_processes` results), and `diff/` (`header.rs`, `split.rs`, `compact.rs`).
   - `media_host.rs`: `MediaHost`, the lightbox and the media menu. The app owns one per window and stacks `media_host_view` above everything.
   - `demo.rs`: Sample content.
 - **`src/tests.rs`**: Unit and headless Rune `Runtime` tests.

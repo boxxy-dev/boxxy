@@ -407,6 +407,7 @@ fn search_bar<S: 'static>(
                 .focusable(true)
                 .press_on_return()
                 .size(20.0, 20.0)
+                .hit_slop(4.0)
                 .center()
                 .radius(10.0)
                 .hover_fill(tok.window_bg)

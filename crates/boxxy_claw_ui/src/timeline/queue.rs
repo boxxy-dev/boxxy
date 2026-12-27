@@ -126,6 +126,7 @@ impl<F> RowCx<'_, F> {
             .cursor(Cursor::Pointer)
             .px(5.0)
             .py(1.0)
+            .hit_slop_xy(2.0, 4.0)
             .radius(5.0)
             .hover_fill(color.alpha(0.12))
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action(id), tx))

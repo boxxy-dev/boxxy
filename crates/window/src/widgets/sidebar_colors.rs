@@ -398,6 +398,7 @@ pub fn window_sidebar_body_view<S: 'static>(
                         .focusable(true)
                         .preserve_focus_on_press(true)
                         .size(20.0, 20.0)
+                        .hit_slop(4.0)
                         .center()
                         .radius(10.0)
                         .hover_fill(tok.window_bg)

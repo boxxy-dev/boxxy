@@ -49,6 +49,8 @@ mod windows;
 #[cfg(test)]
 mod claw_tests;
 #[cfg(test)]
+mod click_target_tests;
+#[cfg(test)]
 #[path = "tests.rs"]
 mod startup_tests;
 

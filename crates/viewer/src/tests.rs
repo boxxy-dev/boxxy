@@ -443,3 +443,26 @@ fn inline_decode_drops_disallowed_links_in_remote_safe_mode() {
     assert_eq!(decoded.links.len(), 1);
     assert_eq!(decoded.links[0].id, "https://boxxy.dev");
 }
+
+#[test]
+fn a_diagram_names_the_lines_it_leaves_out() {
+    let viewer = |lines: &str, streaming: bool| {
+        let mut state = StructuredViewerState::new();
+        state.set_markdown(&format!(
+            "```mermaid\nflowchart LR\n  A --> B\n{lines}```\n"
+        ));
+        state.is_streaming = streaming;
+        show(state, 600.0)
+    };
+    assert!(!shows(&viewer("", false), "could not be read"));
+
+    let bad = "  ??? one\n";
+    let rt = viewer(bad, false);
+    assert!(shows(&rt, "1 line could not be read"));
+    assert!(shows(&rt, "Line 3: ??? one"));
+    assert!(!shows(&viewer(bad, true), "could not be read"));
+
+    let rt = viewer(&bad.repeat(5), false);
+    assert!(shows(&rt, "5 lines could not be read"));
+    assert!(shows(&rt, "and 2 more"));
+}

@@ -63,6 +63,8 @@ fn file_row(index: usize, file: &ProjectRuleFile, root: &str, tok: &BoxxyTokens)
         .focusable(true)
         .press_on_return()
         .w_full()
+        // Up to the next row.
+        .hit_slop_xy(0.0, 2.0)
         .gap(8.0)
         .items_center()
         .child(

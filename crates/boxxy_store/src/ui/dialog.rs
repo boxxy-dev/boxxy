@@ -306,6 +306,7 @@ fn link(key: &str, label: &str, tok: &BoxxyTokens) -> El {
         .shrink()
         .px(6.0)
         .py(2.0)
+        .hit_slop_xy(0.0, 3.0)
         .radius(6.0)
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .hover_fill(tok.accent.alpha(0.16))
