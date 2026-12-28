@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use boxxy_core_widgets::{ColorSwatchPickerState, PasswordFieldState, SelectState};
 use rune::TextEdit;
 
+use super::custom_endpoints::provider_key_names;
 use super::{
     McpEditorFields, PreferencesCategory, PreferencesSubpage, PreferencesUiState, pages_shaders,
 };
@@ -28,6 +29,7 @@ pub struct PreferencesLiveControls {
     pub custom_ep_url_edits: BTreeMap<usize, TextEdit>,
     pub new_ep_name_edit: TextEdit,
     pub new_ep_url_edit: TextEdit,
+    pub new_ep_key: PasswordFieldState,
     pub custom_command_edit: TextEdit,
     pub custom_regex_edit: TextEdit,
     pub vibe_dir_edit: TextEdit,
@@ -151,14 +153,9 @@ impl PreferencesLiveControls {
         }
 
         // Sync configured & built-in provider password fields without disturbing focused editors.
-        let mut all_provider_names: Vec<String> = boxxy_models::get_providers()
-            .into_iter()
-            .map(|p| p.name().to_string())
-            .collect();
-        for extra in ["Tavily", "llama.cpp"] {
-            all_provider_names.push(extra.to_string());
-        }
-        for k in s.api_keys.keys() {
+        let mut all_provider_names = provider_key_names();
+        let endpoint_names = s.openai_compatible_endpoints.iter().map(|ep| &ep.name);
+        for k in s.api_keys.keys().chain(endpoint_names) {
             if !all_provider_names.contains(k) {
                 all_provider_names.push(k.clone());
             }

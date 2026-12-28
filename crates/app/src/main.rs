@@ -1619,6 +1619,15 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 );
             }),
             ("preferences-allowed", claw_scene::show_allowed_commands),
+            ("preferences-endpoints", claw_scene::show_custom_endpoints),
+            ("preferences-add-endpoint", |s| {
+                claw_scene::show_custom_endpoints(s);
+                let _ =
+                    s.prefs_demo
+                        .apply_action(boxxy_preferences::PreferencesAction::SetSubpage(
+                            boxxy_preferences::PreferencesSubpage::CustomEndpointEditor,
+                        ));
+            }),
             ("preferences-font", |s| {
                 s.scene = AppScene::Preferences;
                 s.prefs_demo.open(

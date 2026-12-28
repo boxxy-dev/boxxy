@@ -3,6 +3,7 @@
 
 mod allowed_commands;
 pub mod controls;
+mod custom_endpoints;
 pub mod dialog_view;
 pub mod font_chooser;
 mod live_controls;
@@ -26,6 +27,8 @@ pub mod types;
 
 #[cfg(test)]
 mod characters_tests;
+#[cfg(test)]
+mod custom_endpoints_tests;
 #[cfg(test)]
 mod shortcuts_tests;
 #[cfg(test)]
@@ -590,26 +593,21 @@ impl PreferencesUiState {
                 self.settings.llama_cpp_base_url = url;
                 None
             }
-            PreferencesAction::AddCustomEndpoint { name, base_url } => {
-                let desired = if name.trim().is_empty() {
-                    "Custom Endpoint"
-                } else {
-                    name.trim()
-                };
-                let mut unique = desired.to_string();
-                let mut counter = 1usize;
-                while self
-                    .settings
-                    .openai_compatible_endpoints
-                    .iter()
-                    .any(|e| e.name == unique)
-                {
-                    unique = format!("{desired} ({counter})");
-                    counter += 1;
+            PreferencesAction::AddCustomEndpoint {
+                name,
+                base_url,
+                api_key,
+            } => {
+                let name = custom_endpoints::unique_endpoint_name(&self.settings, &name);
+                let api_key = api_key.trim();
+                if !api_key.is_empty() {
+                    self.settings
+                        .api_keys
+                        .insert(name.clone(), api_key.to_string());
                 }
                 self.settings.openai_compatible_endpoints.push(
                     boxxy_models::OpenAiCompatibleEndpoint {
-                        name: unique,
+                        name,
                         base_url: base_url.trim().to_string(),
                         api_key_env: None,
                         requires_api_key: false,
@@ -630,7 +628,9 @@ impl PreferencesUiState {
             PreferencesAction::RemoveCustomEndpoint(index) => {
                 if index < self.settings.openai_compatible_endpoints.len() {
                     let removed = self.settings.openai_compatible_endpoints.remove(index);
-                    self.settings.api_keys.remove(&removed.name);
+                    if !custom_endpoints::is_provider_key_name(&removed.name) {
+                        self.settings.api_keys.remove(&removed.name);
+                    }
                     let _ = self.settings.revert_non_default_invalid_models();
                 }
                 None

@@ -248,6 +248,8 @@ pub enum PreferencesAction {
     AddCustomEndpoint {
         name: String,
         base_url: String,
+        /// Empty for a server without a key.
+        api_key: String,
     },
     UpdateCustomEndpointUrl {
         index: usize,

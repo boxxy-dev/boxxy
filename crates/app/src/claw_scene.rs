@@ -308,6 +308,25 @@ pub(crate) fn show_allowed_commands(s: &mut BootstrapState) {
         .apply_action(PreferencesAction::SearchChanged("allowed".into()));
 }
 
+/// Two custom endpoints on the APIs page, one with an API key.
+pub(crate) fn show_custom_endpoints(s: &mut BootstrapState) {
+    s.scene = AppScene::Preferences;
+    s.prefs_demo
+        .open(Settings::default(), Some("apis"), Vec::new());
+    for (name, base_url, api_key) in [
+        ("Local vLLM", "http://localhost:8000/v1", ""),
+        ("Gateway", "https://gateway.example/v1", "sk-example"),
+    ] {
+        let _ = s
+            .prefs_demo
+            .apply_action(PreferencesAction::AddCustomEndpoint {
+                name: name.into(),
+                base_url: base_url.into(),
+                api_key: api_key.into(),
+            });
+    }
+}
+
 /// Shows the cropper for the user's picture over the Characters page.
 pub(crate) fn show_picture_cropper(s: &mut BootstrapState) {
     show_character_preferences(s);

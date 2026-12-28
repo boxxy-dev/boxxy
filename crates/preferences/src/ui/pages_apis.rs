@@ -13,6 +13,7 @@ use crate::ui::controls::{
     pref_action_row, pref_card, pref_group, pref_group_with_desc, pref_info_row,
     pref_row_container, pref_row_labels, pref_switch_row,
 };
+use crate::ui::custom_endpoints::{endpoint_editor_page, endpoints_group};
 use crate::ui::page::{PrefPage, PrefRow};
 use crate::ui::{
     PreferencesAction, PreferencesHostSignal, PreferencesLiveControls, PreferencesSubpage,
@@ -34,13 +35,13 @@ fn subscription_key_entry_title(prov_name: &str) -> String {
     }
 }
 
-fn has_env_fallback(settings: &Settings, provider: &str) -> bool {
+pub(super) fn has_env_fallback(settings: &Settings, provider: &str) -> bool {
     let mut probe = settings.clone();
     probe.api_keys.remove(provider);
     !probe.get_effective_api_key(provider).trim().is_empty()
 }
 
-fn key_row_title(base_title: &str, direct_key: &str, env_fallback: bool) -> String {
+pub(super) fn key_row_title(base_title: &str, direct_key: &str, env_fallback: bool) -> String {
     if direct_key.trim().is_empty() && env_fallback {
         format!("{base_title} (Set from environment)")
     } else {
@@ -57,7 +58,7 @@ fn sanitize_key_slug(raw: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_api_password_row<S, L>(
+pub(super) fn build_api_password_row<S, L>(
     row_key: String,
     prov_name: &str,
     title: String,
@@ -314,79 +315,8 @@ where
             .child(pref_group("API Key Providers", key_rows));
     }
 
-    // ── Custom OpenAI-Compatible Endpoint Editor Subpage ──────────────────────
     if state.subpage == PreferencesSubpage::CustomEndpointEditor {
-        let rows = if let Some(ref lens) = get_controls_opt {
-            let l_name = lens.clone();
-            let l_url = lens.clone();
-            let l_add = lens.clone();
-            let on_create = on_action;
-            vec![
-                PrefRow::new(
-                    BoxedEntryRow::new(
-                        "pref-new-endpoint-name",
-                        "Endpoint Name",
-                        &controls.new_ep_name_edit,
-                        move |st: &mut S| &mut l_name(st).new_ep_name_edit,
-                    )
-                    .placeholder("e.g. Local vLLM")
-                    .build(kit),
-                    "Endpoint Name",
-                ),
-                PrefRow::new(
-                    BoxedEntryRow::new(
-                        "pref-new-endpoint-url",
-                        "Base URL",
-                        &controls.new_ep_url_edit,
-                        move |st: &mut S| &mut l_url(st).new_ep_url_edit,
-                    )
-                    .placeholder("http://localhost:8000/v1")
-                    .mono(true)
-                    .trailing(
-                        TactileButton::new("pref-add-custom-endpoint-btn", "Add Endpoint")
-                            .icon("boxxy-plus-symbolic")
-                            .tone(TactileTone::Suggested)
-                            .build(kit)
-                            .on_press(move |st: &mut S| {
-                                let c = l_add(st);
-                                let name = c.new_ep_name_edit.text.trim().to_string();
-                                let base_url = c.new_ep_url_edit.text.trim().to_string();
-                                if !base_url.is_empty() {
-                                    c.new_ep_name_edit = TextEdit::new("");
-                                    c.new_ep_url_edit = TextEdit::new("");
-                                    on_create(
-                                        st,
-                                        PreferencesAction::AddCustomEndpoint { name, base_url },
-                                    );
-                                    on_create(
-                                        st,
-                                        PreferencesAction::SetSubpage(PreferencesSubpage::None),
-                                    );
-                                }
-                            }),
-                    )
-                    .build(kit),
-                    "Base URL",
-                ),
-            ]
-        } else {
-            vec![pref_info_row(
-                "Custom OpenAI-Compatible Endpoint",
-                Some("Configure a custom /v1 gateway"),
-                "Read-only",
-                kit,
-            )]
-        };
-
-        return PrefPage::new(22.0)
-            .key("pref-custom-endpoint-subpage")
-            .child(pref_group_with_desc(
-                "Connect custom OpenAI-compatible API endpoints",
-                Some(
-                    "Configure a custom OpenAI-compatible server with automatic /models discovery.",
-                ),
-                rows,
-            ));
+        return endpoint_editor_page(controls, kit, get_controls_opt, on_action);
     }
 
     let tok = boxxy_tokens(kit);
@@ -518,96 +448,12 @@ where
     }
 
     // ── 4. `Connect custom OpenAI-compatible API endpoints` ───────────────────
-    let mut endpoint_rows = Vec::new();
-    for (idx, ep) in s.openai_compatible_endpoints.iter().enumerate() {
-        if let Some(ref lens) = get_controls_opt {
-            let fallback_url = TextEdit::new(&ep.base_url);
-            let url_edit = controls
-                .custom_ep_url_edits
-                .get(&idx)
-                .unwrap_or(&fallback_url);
-            let l_edit = lens.clone();
-            let l_read = lens.clone();
-            let on_upd = on_action.clone();
-            let on_rem = on_action.clone();
-            endpoint_rows.push(PrefRow::new(
-                BoxedEntryRow::new_opt(
-                    format!("pref-custom-endpoint-{idx}"),
-                    format!("{} — Base URL", ep.name),
-                    url_edit,
-                    move |st: &mut S| l_edit(st).custom_ep_url_edits.get_mut(&idx),
-                )
-                .placeholder("https://api.example.com/v1")
-                .mono(true)
-                .on_change(move |st: &mut S, _| {
-                    if let Some(url) = l_read(st)
-                        .custom_ep_url_edits
-                        .get(&idx)
-                        .map(|e| e.text.clone())
-                    {
-                        on_upd(
-                            st,
-                            PreferencesAction::UpdateCustomEndpointUrl {
-                                index: idx,
-                                base_url: url,
-                            },
-                        );
-                    }
-                })
-                .on_delete(format!("Remove {}", ep.name), move |st: &mut S, _| {
-                    on_rem(st, PreferencesAction::RemoveCustomEndpoint(idx));
-                })
-                .build(kit),
-                format!("{} Base URL {}", ep.name, ep.base_url),
-            ));
-        } else {
-            endpoint_rows.push(pref_info_row(&ep.name, Some(&ep.base_url), "Custom", kit));
-        }
-    }
-
-    let on_open_ep = on_action.clone();
-    endpoint_rows.push(
-        PrefRow::labeled(
-            row()
-                .key("pref-add-custom-endpoint-row")
-                .role("button")
-                .label("Add Endpoint…")
-                .focusable(true)
-                .w_full()
-                .min_h(52.0)
-                .px(14.0)
-                .py(10.0)
-                .gap(12.0)
-                .items_center()
-                .justify_between()
-                .fill(Color::TRANSPARENT)
-                .hover_fill(tok.window_bg)
-                .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                .on_press(move |st: &mut S| {
-                    on_open_ep(
-                        st,
-                        PreferencesAction::SetSubpage(PreferencesSubpage::CustomEndpointEditor),
-                    );
-                })
-                .child(pref_row_labels(
-                    "Add Endpoint…",
-                    Some("Configure a custom OpenAI-compatible server and its models."),
-                    kit,
-                ))
-                .child(boxxy_gpa::icon_el(
-                    "boxxy-plus-symbolic",
-                    15.0,
-                    tok.card_fg.alpha(0.85),
-                )),
-            "Add Endpoint…",
-            Some("Configure a custom OpenAI-compatible server and its models."),
-        )
-        .keywords("litellm vllm gateway"),
-    );
-
-    page = page.child(pref_group(
-        "Connect custom OpenAI-compatible API endpoints",
-        endpoint_rows,
+    page = page.child(endpoints_group(
+        s,
+        controls,
+        kit,
+        get_controls_opt.as_ref(),
+        &on_action,
     ));
 
     // ── 5. `Enable Web search` (`Tavily API Key` + `Use Native Model Search`) ─
