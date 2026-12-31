@@ -219,13 +219,13 @@ impl AgentInterface {
     }
 
     #[zbus(signal)]
-    async fn daemon_notification(
+    pub async fn daemon_notification(
         emitter: &SignalEmitter<'_>,
         notification_json: String,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn mcp_status_changed(
+    pub async fn mcp_status_changed(
         emitter: &SignalEmitter<'_>,
         statuses_json: String,
     ) -> zbus::Result<()>;

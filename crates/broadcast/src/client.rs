@@ -1,4 +1,5 @@
 use boxxy_db::models::BroadcastArticleUpsert;
+use boxxy_sys_utils::{ReadBodyError, read_body};
 use chrono::DateTime;
 use parking_lot::RwLock;
 use serde::Deserialize;
@@ -286,7 +287,7 @@ pub async fn fetch_broadcast_feed(
     endpoint: &str,
 ) -> Result<ValidatedBroadcastFeed, BroadcastClientError> {
     let client = ensure_http_client()?;
-    let mut resp = client
+    let resp = client
         .post(endpoint)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header("apikey", SUPABASE_PUBLISHABLE_KEY)
@@ -302,20 +303,12 @@ pub async fn fetch_broadcast_feed(
         return Err(BroadcastClientError::HttpStatus(resp.status()));
     }
 
-    if let Some(len) = resp.content_length()
-        && len > MAX_RESPONSE_BYTES as u64
-    {
-        return Err(BroadcastClientError::ResponseTooLarge);
-    }
-
-    let mut body = Vec::with_capacity(8 * 1024);
-    while let Some(chunk) = resp.chunk().await? {
-        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(BroadcastClientError::ResponseTooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
-
+    let body = read_body(resp, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|err| match err {
+            ReadBodyError::TooLarge(_) => BroadcastClientError::ResponseTooLarge,
+            ReadBodyError::Network(err) => err.into(),
+        })?;
     parse_and_validate_feed_bytes(&body)
 }
 

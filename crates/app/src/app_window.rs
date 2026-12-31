@@ -35,8 +35,8 @@ pub(crate) fn spec(app_state: &AppState, size: (f32, f32)) -> AppSpec<BootstrapS
             }
         }),
         poll: Some(|s: &mut BootstrapState, t: f64, tx: &mut rune::Tx| {
-            if s.scene == AppScene::Live {
-                s.live.poll::<BootstrapState>(
+            s.scene == AppScene::Live
+                && s.live.poll::<BootstrapState>(
                     &mut s.live_palette,
                     &mut s.live_model_selector,
                     &mut s.live_claw,
@@ -45,23 +45,17 @@ pub(crate) fn spec(app_state: &AppState, size: (f32, f32)) -> AppSpec<BootstrapS
                     t,
                     tx,
                 )
-            } else {
-                false
-            }
         }),
         on_key: Some(
             |s: &mut BootstrapState, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
-                if s.scene == AppScene::Live {
-                    s.live.handle_key::<BootstrapState>(
+                s.scene == AppScene::Live
+                    && s.live.handle_key::<BootstrapState>(
                         &mut s.live_palette,
                         &s.live_model_selector,
                         &mut s.live_claw,
                         ev,
                         tx,
                     )
-                } else {
-                    false
-                }
             },
         ),
         families: (sans_families(app_state), MONO_FAMILIES),
@@ -116,12 +110,9 @@ pub(crate) fn with_hooks(app: App<BootstrapState>) -> App<BootstrapState> {
     )
     .on_key_up_capture(
         |s: &mut BootstrapState, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
-            if s.scene == AppScene::Live {
-                s.live
+            s.scene == AppScene::Live
+                && s.live
                     .handle_key_up(&s.live_palette, &s.live_model_selector, ev, tx)
-            } else {
-                false
-            }
         },
     )
     .on_modifiers(
@@ -135,17 +126,14 @@ pub(crate) fn with_hooks(app: App<BootstrapState>) -> App<BootstrapState> {
     )
     .on_ime(
         |s: &mut BootstrapState, ime: &rune::Ime, tx: &mut rune::Tx| {
-            if s.scene == AppScene::Live {
-                s.live.handle_ime(
+            s.scene == AppScene::Live
+                && s.live.handle_ime(
                     &s.live_palette,
                     &s.live_model_selector,
                     &mut s.live_claw,
                     ime,
                     tx,
                 )
-            } else {
-                false
-            }
         },
     )
     .on_focus(|s: &mut BootstrapState, focused: bool, tx: &mut rune::Tx| {

@@ -164,6 +164,8 @@ impl Activation {
 pub(crate) async fn serve(replace: bool) -> zbus::Result<()> {
     let conn = zbus::connection::Builder::session()
         .serve_at(ACTIVATION_OBJECT_PATH, Activation)
+        // Keeps quick launches in order.
+        .serve_calls_sequentially(true)
         .build()
         .await?;
     let flags = if replace {

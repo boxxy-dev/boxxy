@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use boxxy_sys_utils::{ReadBodyError, read_body};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::Deserialize;
@@ -458,14 +459,13 @@ fn successful(response: reqwest::Response) -> Result<reqwest::Response> {
 }
 
 async fn fetch_checksum(client: &reqwest::Client, url: &str) -> Result<String> {
-    let mut response = successful(client.get(url).send().await?)?;
-    let mut text = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        text.extend_from_slice(&chunk);
-        if text.len() > MAX_CHECKSUM_BYTES {
-            return Err(SelfUpdateError::NoChecksum);
-        }
-    }
+    let response = successful(client.get(url).send().await?)?;
+    let text = read_body(response, MAX_CHECKSUM_BYTES)
+        .await
+        .map_err(|err| match err {
+            ReadBodyError::TooLarge(_) => SelfUpdateError::NoChecksum,
+            ReadBodyError::Network(err) => err.into(),
+        })?;
     parse_sha256(&String::from_utf8_lossy(&text)).ok_or(SelfUpdateError::NoChecksum)
 }
 

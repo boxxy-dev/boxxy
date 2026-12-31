@@ -2,11 +2,18 @@
 //! `PendingTasksChanged`, and `McpStatusChanged`).
 
 use crate::daemon::DaemonCore;
+use crate::ipc::AgentInterface;
 use crate::ipc::session_manager::{ClawSessionManager, teardown_holder};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
 use zbus::Connection;
+use zbus::object_server::SignalEmitter;
+
+/// Emits the signals of [`AgentInterface`] to every client on the bus.
+pub(crate) fn agent_emitter(conn: &Connection) -> zbus::Result<SignalEmitter<'static>> {
+    SignalEmitter::new(conn, super::AGENT_OBJECT_PATH)
+}
 
 static LAST_PENDING_TASKS_EMPTY: AtomicBool = AtomicBool::new(false);
 
@@ -34,16 +41,10 @@ pub(crate) fn spawn_signal_broadcasters(
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             };
-            if let Ok(snapshot_json) = serde_json::to_string(&snapshot) {
-                let _ = conn_for_signals
-                    .emit_signal(
-                        Option::<zbus::names::BusName<'_>>::None,
-                        "/dev/boxxy/Agent",
-                        "dev.boxxy.BoxxyTerminal.Agent",
-                        "ClaimsChanged",
-                        &(snapshot_json,),
-                    )
-                    .await;
+            if let Ok(snapshot_json) = serde_json::to_string(&snapshot)
+                && let Ok(emitter) = agent_emitter(&conn_for_signals)
+            {
+                let _ = AgentInterface::claims_changed(&emitter, snapshot_json).await;
             }
         }
     });
@@ -100,15 +101,9 @@ pub(crate) fn spawn_signal_broadcasters(
                 && last_detached_json.as_deref() != Some(json.as_str())
             {
                 last_detached_json = Some(json.clone());
-                let _ = conn_for_pty_signals
-                    .emit_signal(
-                        Option::<zbus::names::BusName<'_>>::None,
-                        "/dev/boxxy/Agent",
-                        "dev.boxxy.BoxxyTerminal.Agent",
-                        "DetachedSessionsChanged",
-                        &(json,),
-                    )
-                    .await;
+                if let Ok(emitter) = agent_emitter(&conn_for_pty_signals) {
+                    let _ = AgentInterface::detached_sessions_changed(&emitter, json).await;
+                }
             }
         }
     });
@@ -218,30 +213,17 @@ pub(crate) async fn emit_pending_tasks_changed(
     // signals when panes without scheduled tasks close or detach.
     if !(is_empty && was_empty)
         && let Ok(json) = serde_json::to_string(&tasks)
+        && let Ok(emitter) = agent_emitter(conn)
     {
-        let _ = conn
-            .emit_signal(
-                Option::<zbus::names::BusName<'_>>::None,
-                "/dev/boxxy/Agent",
-                "dev.boxxy.BoxxyTerminal.Agent",
-                "PendingTasksChanged",
-                &(json,),
-            )
-            .await;
+        let _ = AgentInterface::pending_tasks_changed(&emitter, json).await;
     }
     pty_registry.notify_changed();
 }
 
 pub(crate) async fn emit_mcp_status_changed(conn: &Connection, statuses: &[(String, bool)]) {
-    if let Ok(json) = serde_json::to_string(statuses) {
-        let _ = conn
-            .emit_signal(
-                Option::<zbus::names::BusName<'_>>::None,
-                "/dev/boxxy/Agent",
-                "dev.boxxy.BoxxyTerminal.Agent",
-                "McpStatusChanged",
-                &(json,),
-            )
-            .await;
+    if let Ok(json) = serde_json::to_string(statuses)
+        && let Ok(emitter) = agent_emitter(conn)
+    {
+        let _ = AgentInterface::mcp_status_changed(&emitter, json).await;
     }
 }

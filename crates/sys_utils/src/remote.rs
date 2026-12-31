@@ -118,30 +118,15 @@ async fn fetch_bounded_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
 ) -> Result<T, String> {
-    let mut res = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let res = client.get(url).send().await.map_err(|e| e.to_string())?;
 
     if !res.status().is_success() {
         return Err(format!("HTTP {}", res.status()));
     }
 
-    if let Some(len) = res.content_length()
-        && len > MAX_JSON_RESPONSE_BYTES as u64
-    {
-        return Err(format!(
-            "response content-length ({len} bytes) exceeds {MAX_JSON_RESPONSE_BYTES}-byte limit"
-        ));
-    }
-
-    let mut body = Vec::with_capacity(256);
-    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
-        if body.len().saturating_add(chunk.len()) > MAX_JSON_RESPONSE_BYTES {
-            return Err(format!(
-                "response body exceeds {MAX_JSON_RESPONSE_BYTES}-byte limit"
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
-
+    let body = crate::read_body(res, MAX_JSON_RESPONSE_BYTES)
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_slice::<T>(&body).map_err(|e| format!("invalid JSON payload: {e}"))
 }
 

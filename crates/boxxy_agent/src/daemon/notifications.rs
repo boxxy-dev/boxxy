@@ -12,6 +12,7 @@
 //!   removes both the latch and any still-undrained Ghost-Mode entry so transient problems
 //!   that resolved before the user opened a window never show stale warnings.
 
+use crate::ipc::{AgentInterface, agent_emitter};
 use boxxy_claw_protocol::{DaemonNotification, DaemonNotificationLevel, DaemonNotificationTarget};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -115,16 +116,9 @@ impl NotificationHub {
         };
         if let Some(conn) = conn
             && let Ok(json) = serde_json::to_string(&to_emit)
+            && let Ok(emitter) = agent_emitter(conn)
         {
-            let _ = conn
-                .emit_signal(
-                    Option::<zbus::names::BusName<'_>>::None,
-                    "/dev/boxxy/Agent",
-                    "dev.boxxy.BoxxyTerminal.Agent",
-                    "DaemonNotification",
-                    &(json,),
-                )
-                .await;
+            let _ = AgentInterface::daemon_notification(&emitter, json).await;
         }
     }
 }

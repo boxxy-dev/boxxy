@@ -1041,8 +1041,8 @@ mod tests {
 
         // Catalog reload must not treat INCOGNITO_CHARACTER_ID as a deleted orphan character
         let (_, migrated) = reg.reload_catalog().await.expect("reload_catalog");
-        assert!(!migrated.contains(&"pane-inc-a".to_string()));
-        assert!(!migrated.contains(&"pane-inc-b".to_string()));
+        assert!(!migrated.iter().any(|i| i == "pane-inc-a"));
+        assert!(!migrated.iter().any(|i| i == "pane-inc-b"));
 
         let snap = reg.snapshot().await;
         assert!(

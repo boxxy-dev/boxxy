@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::join_all;
 
 use super::{CachedToolList, CircuitBreakerOpenError, McpClientManager};
-use crate::client::error::PermanentConfigError;
+use crate::client::error::{PermanentConfigError, is_anyhow_connection_refused, loggable_cause};
 use crate::client::handler::BoxxyClientHandler;
 use crate::config::{BackoffConfig, McpServerConfig, McpTransport};
 
@@ -477,6 +477,47 @@ async fn offline_loopback_http_server_fails_fast_without_retry_backoff() {
         "Offline loopback server must skip 3,000ms retry sleeps (elapsed: {:?})",
         start.elapsed()
     );
+}
+
+async fn connection_error(url: &str) -> anyhow::Error {
+    let manager = McpClientManager::new();
+    let handler = BoxxyClientHandler::new("unreachable", Arc::downgrade(&manager));
+    crate::client::http::build_streamable_http_client(handler, url, &HashMap::new(), 5_000)
+        .await
+        .err()
+        .expect("the connection must fail")
+}
+
+#[tokio::test]
+async fn a_closed_port_is_recognized_as_offline() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let err = connection_error(&format!("http://127.0.0.1:{port}/mcp")).await;
+    assert!(is_anyhow_connection_refused(&err), "{err:#}");
+    assert!(err.to_string().contains("Connection refused"), "{err}");
+}
+
+#[tokio::test]
+async fn broken_tls_is_not_reported_as_offline_and_keeps_the_url_out_of_the_log() {
+    use tokio::io::AsyncWriteExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.write_all(b"this is not TLS").await;
+        }
+    });
+    let err = connection_error(&format!("https://127.0.0.1:{port}/mcp?key=secret")).await;
+    server.abort();
+
+    assert!(!is_anyhow_connection_refused(&err), "{err:#}");
+    assert!(err.to_string().contains("InvalidContentType"), "{err}");
+    let logged = loggable_cause(&err).expect("cause");
+    assert!(logged.contains("InvalidContentType"), "{logged}");
+    assert!(!logged.contains("secret"), "{logged}");
 }
 
 #[tokio::test]

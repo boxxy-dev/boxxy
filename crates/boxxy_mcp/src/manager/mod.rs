@@ -26,7 +26,7 @@ pub use self::cache_store::{
 use crate::catalog::{McpCatalogPlan, ServerCatalogEntry, assemble_catalog_plan};
 use crate::client::error::{
     format_service_error, is_anyhow_connection_refused, is_permanent_failure, is_session_expired,
-    parse_retry_after_ms,
+    loggable_cause, parse_retry_after_ms,
 };
 use crate::client::handler::BoxxyClientHandler;
 use crate::client::http::{is_loopback_http_url, probe_loopback_http_port};
@@ -338,14 +338,10 @@ impl McpClientManager {
     async fn evict_unverified_hydrated_cache(&self, server_name: &str) {
         let removed = {
             let mut cache = self.tool_cache.write().await;
-            if cache
+            cache
                 .get(server_name)
                 .is_some_and(|entry| entry.hydrated_from_store)
-            {
-                cache.remove(server_name).is_some()
-            } else {
-                false
-            }
+                && cache.remove(server_name).is_some()
         };
         if removed {
             self.bump_generation(server_name);
@@ -736,6 +732,7 @@ impl McpClientManager {
 
                     let server_retry_ms = parse_retry_after_ms(&e, delay_ms, max_delay_ms);
 
+                    let reason = loggable_cause(&e).unwrap_or_else(|| "no details".to_string());
                     last_err = Some(e);
                     if is_perm {
                         permanent_failure = true;
@@ -753,7 +750,7 @@ impl McpClientManager {
                     if attempt < attempts {
                         let wait_ms = server_retry_ms.unwrap_or(delay_ms);
                         warn!(
-                            "MCP connection attempt {attempt}/{attempts} for '{server_name}' failed; retrying in {wait_ms}ms..."
+                            "MCP connection attempt {attempt}/{attempts} for '{server_name}' failed; retrying in {wait_ms}ms: {reason}"
                         );
                         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                         delay_ms = config.backoff.next_delay_ms(delay_ms);

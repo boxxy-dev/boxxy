@@ -1371,7 +1371,7 @@ impl PointerInputState {
         // Ctrl + Wheel always zooms (even when a TUI app owns MOUSE_MODE).
         if ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo {
             let v_dy = ev.unrouted_dy.unwrap_or(ev.dy);
-            let steps = ev.ticks.unwrap_or_else(|| v_dy / 40.0);
+            let steps = ev.ticks.unwrap_or(v_dy / 40.0);
             if ev.phase == GesturePhase::Ended {
                 self.scroll_accumulator = 0.0;
             }

@@ -107,6 +107,8 @@ pub(crate) async fn claim_or_forward(
 ) -> zbus::Result<Option<Connection>> {
     let conn = zbus::connection::Builder::session()
         .serve_at(OBJECT_PATH, Spotlight)
+        // Keeps quick toggles and hides in order.
+        .serve_calls_sequentially(true)
         .build()
         .await?;
     let name = boxxy_sys_utils::spotlight_app_id();

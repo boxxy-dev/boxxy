@@ -11,6 +11,15 @@ use rmcp::transport::streamable_http_client::{
 #[error("{0}")]
 pub struct PermanentConfigError(pub String);
 
+/// The cause of `err`, including the client error that `StreamableHttpError::Client` does not expose
+/// as its `source()`.
+fn cause_of<'a>(err: &'a (dyn StdError + 'static)) -> Option<&'a (dyn StdError + 'static)> {
+    match err.downcast_ref::<StreamableHttpError<reqwest::Error>>() {
+        Some(StreamableHttpError::Client(client_err)) => Some(client_err),
+        _ => err.source(),
+    }
+}
+
 /// Walks an error tree, descending into [`ClientInitializeError`] branches
 /// (which do not expose `#[source]` directly) as well as standard `Error::source()` chains.
 fn find_in_error_tree<'a, T>(
@@ -41,7 +50,7 @@ fn find_in_error_tree<'a, T>(
                 _ => {}
             }
         }
-        current = err.source();
+        current = cause_of(err);
     }
     None
 }
@@ -55,11 +64,6 @@ pub fn is_connection_refused(source: Option<&(dyn StdError + 'static)>) -> bool 
     find_in_error_tree(root, &|err| {
         if let Some(io_err) = err.downcast_ref::<std::io::Error>()
             && io_err.kind() == std::io::ErrorKind::ConnectionRefused
-        {
-            return Some(());
-        }
-        if let Some(req_err) = err.downcast_ref::<reqwest::Error>()
-            && req_err.is_connect()
         {
             return Some(());
         }
@@ -191,6 +195,30 @@ pub fn find_auth_error_detail(source: Option<&(dyn StdError + 'static)>) -> Opti
     })
 }
 
+/// The innermost cause of `err` for the log. Leaves out errors that name the URL, because its query
+/// may hold an API key.
+#[must_use]
+pub fn loggable_cause(err: &anyhow::Error) -> Option<String> {
+    find_in_error_tree(err.as_ref(), &|cause| {
+        let names_url = cause.is::<reqwest::Error>() || cause.is::<PermanentConfigError>();
+        (cause_of(cause).is_none() && !names_url && !cause.is::<ClientInitializeError>())
+            .then(|| cause.to_string())
+    })
+}
+
+/// Appends the innermost cause to `message`. A `reqwest::Error` only says that the request failed,
+/// not that the certificate was invalid or the host unknown.
+fn with_root_cause(message: String, source: &(dyn StdError + 'static)) -> String {
+    let root = std::iter::successors(Some(source), |&err| cause_of(err))
+        .last()
+        .map_or_default(ToString::to_string);
+    if root.is_empty() || message.contains(&root) {
+        message
+    } else {
+        format!("{message}: {root}")
+    }
+}
+
 /// Formats a [`ClientInitializeError`] with full transport, `HttpStatusError` (`Retry-After`),
 /// response-size limit, and 401/403 `WWW-Authenticate` challenge details, unwrapping `LegacyFallbackFailed`.
 #[must_use]
@@ -239,7 +267,7 @@ pub fn format_client_init_error(err: &ClientInitializeError) -> String {
                     "MCP HTTP response body exceeded maximum size ({max_size} bytes) during {context}"
                 );
             }
-            err.to_string()
+            with_root_cause(err.to_string(), error.error.as_ref())
         }
         _ => err.to_string(),
     }
@@ -308,6 +336,7 @@ pub fn format_service_error(err: &ServiceError) -> String {
         if let Some(max_size) = find_response_body_too_large(Some(dyn_err.error.as_ref())) {
             return format!("MCP HTTP response body exceeded maximum size ({max_size} bytes)");
         }
+        return with_root_cause(err.to_string(), dyn_err.error.as_ref());
     }
     err.to_string()
 }

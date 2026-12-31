@@ -672,8 +672,8 @@ mod tests {
             .unwrap();
 
         let distinct = store.get_distinct_session_character_ids().await.unwrap();
-        assert!(distinct.contains(&"char-uuid-b".to_string()));
-        assert!(distinct.contains(&"char-uuid-c".to_string()));
+        assert!(distinct.iter().any(|i| i == "char-uuid-b"));
+        assert!(distinct.iter().any(|i| i == "char-uuid-c"));
 
         // Self-migration is a safe no-op
         assert_eq!(

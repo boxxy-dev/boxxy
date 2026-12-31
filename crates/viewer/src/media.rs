@@ -280,27 +280,19 @@ pub(crate) async fn load_remote(
     if let Some(cached) = load_disk_cached_thumbnail(&disk_key).await {
         return Some(cached.into());
     }
-    let mut response = http_client(policy)?.get(url).send().await.ok()?;
+    let response = http_client(policy)?.get(url).send().await.ok()?;
     if !response.status().is_success() {
         log::warn!("Cannot fetch a picture: HTTP {}", response.status());
         return None;
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len > max_bytes as u64)
-    {
-        log::warn!("Cannot fetch a picture larger than {max_bytes} bytes");
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        // Servers may leave the length out, or get it wrong.
-        if bytes.len() + chunk.len() > max_bytes {
-            log::warn!("Cannot fetch a picture larger than {max_bytes} bytes");
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = boxxy_sys_utils::read_body(response, max_bytes)
+        .await
+        .inspect_err(|err| {
+            if matches!(err, boxxy_sys_utils::ReadBodyError::TooLarge(_)) {
+                log::warn!("Cannot fetch a picture: {err}");
+            }
+        })
+        .ok()?;
     decode(bytes, spec, &disk_key).await
 }
 

@@ -829,9 +829,9 @@ pub trait Handler {
 }
 
 bitflags! {
-    /// A set of [`kitty keyboard protocol'] modes.
+    /// A set of [`kitty keyboard protocol`] modes.
     ///
-    /// [`kitty keyboard protocol']: https://sw.kovidgoyal.net/kitty/keyboard-protocol
+    /// [`kitty keyboard protocol`]: https://sw.kovidgoyal.net/kitty/keyboard-protocol
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct KeyboardModes : u8 {
         /// No keyboard protocol mode is set.

@@ -241,9 +241,9 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
     let reqs_phase1 = ws.llm.main_requests();
     assert_eq!(reqs_phase1.len(), 2);
     let p1_tools = reqs_phase1[0].tool_names();
-    assert!(p1_tools.contains(&"docs_srv__lookup_reference".to_string()));
-    assert!(!p1_tools.contains(&"search_mcp_tools".to_string()));
-    assert!(!p1_tools.contains(&"call_mcp_tool".to_string()));
+    assert!(p1_tools.iter().any(|i| i == "docs_srv__lookup_reference"));
+    assert!(!p1_tools.iter().any(|i| i == "search_mcp_tools"));
+    assert!(!p1_tools.iter().any(|i| i == "call_mcp_tool"));
     assert!(
         !reqs_phase1[0]
             .system_prompt_text()
@@ -353,11 +353,15 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
     let p2_tools = p2_first.tool_names();
 
     // Pinned `always_inline` server stays inline; bulky `scene_studio` tools are deferred!
-    assert!(p2_tools.contains(&"docs_srv__lookup_reference".to_string()));
-    assert!(p2_tools.contains(&"search_mcp_tools".to_string()));
-    assert!(p2_tools.contains(&"call_mcp_tool".to_string()));
-    assert!(!p2_tools.contains(&"scene_studio__render_mesh_preview".to_string()));
-    assert!(!p2_tools.contains(&"scene_studio__scene_helper_1".to_string()));
+    assert!(p2_tools.iter().any(|i| i == "docs_srv__lookup_reference"));
+    assert!(p2_tools.iter().any(|i| i == "search_mcp_tools"));
+    assert!(p2_tools.iter().any(|i| i == "call_mcp_tool"));
+    assert!(
+        !p2_tools
+            .iter()
+            .any(|i| i == "scene_studio__render_mesh_preview")
+    );
+    assert!(!p2_tools.iter().any(|i| i == "scene_studio__scene_helper_1"));
 
     let p2_sys = p2_first.system_prompt_text();
     assert!(
@@ -478,7 +482,8 @@ async fn mcp_adaptive_inline_and_deferred_catalog_discovery_workflow() {
     assert!(
         cold_req
             .tool_names()
-            .contains(&"docs_srv__lookup_reference".to_string())
+            .iter()
+            .any(|i| i == "docs_srv__lookup_reference")
             && cold_req
                 .system_prompt_text()
                 .contains("- scene_studio (11 tools)"),

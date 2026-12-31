@@ -11,6 +11,7 @@ mod account;
 mod config_dir;
 pub mod dev_mode;
 pub mod env;
+mod http_body;
 pub mod memory;
 mod platform;
 mod remote;
@@ -28,6 +29,7 @@ pub use dev_mode::{
     is_ephemeral_mode, prepare_dev_environment, sanitize_instance_slug, seed_config_tree_from,
     should_sync_settings, spotlight_app_id,
 };
+pub use http_body::{ReadBodyError, read_body};
 pub use memory::{
     DEFAULT_IDLE_TRIM_DELAY, release_free_memory, schedule_idle_memory_trim, tune_allocator,
 };

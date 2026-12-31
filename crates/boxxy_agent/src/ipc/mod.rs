@@ -11,7 +11,7 @@ pub use agent_service::AgentInterface;
 pub use proxy::*;
 pub use session_manager::ClawSessionManager;
 
-pub(crate) use broadcasters::{emit_mcp_status_changed, emit_pending_tasks_changed};
+pub(crate) use broadcasters::{agent_emitter, emit_mcp_status_changed, emit_pending_tasks_changed};
 
 use crate::daemon::DaemonCore;
 use anyhow::Result;
@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, watch};
 use zbus::{Connection, connection::Builder};
+
+/// Where the daemon serves [`AgentInterface`].
+pub const AGENT_OBJECT_PATH: &str = "/dev/boxxy/Agent";
 
 /// Default method timeout for short-lived daemon control/status D-Bus connections
 /// (`+doctor`, `+agent`, `singleton`, and `agent_deployer`) so a wedged process
@@ -118,7 +121,7 @@ pub async fn start_services_with_options(
 
     let mut builder = Builder::session()
         .serve_at(
-            "/dev/boxxy/Agent",
+            AGENT_OBJECT_PATH,
             AgentInterface {
                 core: core.clone(),
                 client_count_tx: client_count_tx.clone(),
