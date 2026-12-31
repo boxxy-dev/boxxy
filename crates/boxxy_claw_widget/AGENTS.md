@@ -35,6 +35,7 @@ Surface-agnostic, native Rune Claw drawer UI crate. Owns `Proposal`, `OverlaySta
 - `Proposal::rule` is what "Always allow" would allow. Without one, there is no third button. The host must work it out again when `proposal_text` changes.
 - `TerminalOverlayState::proposal_text` is what runs, not the text the engine proposed. The host copies the field into it on `ComposerEvent::ProposalEdited`, and refills the field when `proposal_changed` is set.
 - A finished side question never opens its dialog: an open dialog shows the answer, a closed one only marks the button `BTW Ready`. `BtwProgress` text replaces the text so far.
+- Text fields in `/incognito` set `El::private_input`, so that input methods don't learn from them. The composer does so as soon as its text starts with the command.
 - Tips and the second Escape use absolute deadlines (`tick(now)` / `next_due()`); an idle drawer asks for no frames.
 - Picker cards are buttons with `.checked()`, not radios: Rune radios select on focus and ignore Enter.
 - `overlay_font_scale` (`0.60..=2.20`) scopes strictly to drawer conversation content and composer text while keeping chrome buttons fixed.

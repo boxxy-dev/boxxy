@@ -73,6 +73,7 @@ pub fn terminal_overlay_view<S: 'static>(
         bottom = bottom.child(proposal_card_view(
             proposal,
             composer,
+            state.incognito,
             &kit,
             move |s, tx| {
                 on_accept(s, OverlayAction::AcceptProposal, tx);
@@ -87,6 +88,7 @@ pub fn terminal_overlay_view<S: 'static>(
             state.placeholder(),
             state.overlay_font_scale,
             avail_width - 2.0 * SIDE_PADDING,
+            state.incognito,
             kit,
             move |s, a, tx| on_msg(s, OverlayAction::MsgBar(a), tx),
         ))

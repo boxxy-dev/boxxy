@@ -36,6 +36,7 @@
 ## Releases
 - `.github/workflows/nightly.yml` (started by hand) builds in a Fedora 44 container with `scripts/build_release.sh` and replaces the `nightly` release. `scripts/install.sh` and the updaters of the GTK version and this one all read that release, so the archive's name and folders are fixed.
 - The script refuses a build that needs a newer glibc than allowed (2.43 of Fedora 44 for `boxxy-terminal`, 2.39 for `boxxy-agent`) or any library besides glibc and libgcc, has the wrong commit or layout, does not start, or is over 100 MB (the GTK updater gives up after 120 seconds).
+- `cargo install-app` builds the working tree with the same script and installs it with `scripts/install.sh`, over the user's installed Boxxy. Only run it when the user asks for that.
 
 ## Theme Policy (GTK Themes Dropped)
 - **Kept:** `Boxxy Dark`, `Boxxy Light`, `Follow System (Boxxy Dark / Light)`, Custom Accent Color overrides, Community Themes v2 (`<slug>/{manifest.toml,THEME.toml,custom.toml}`) and legacy v1 `.toml`, and all 889 compiled Terminal ANSI Palettes.
@@ -76,3 +77,4 @@
 - **`crates/boxxy_claw_ui` (`boxxy-claw-ui`)**: Native Rune virtualized `TurnTrace` conversation timeline (`El::virtual_rows`), trailing FIFO follow-up prompt queue rows, and `ClawSidebar` (character and reminders, or past conversations with their menu). See `crates/boxxy_claw_ui/AGENTS.md`.
 - **`crates/command_palette` (`boxxy-command-palette`)**: Native Rune searchable `Ctrl+Shift+P` Command Palette (`El::virtual_rows`, tiered + `frizbee` SIMD fuzzy scoring, 43 of the 54 shortcut actions with their live keys, 13 Preferences deep-links, and dynamic bookmarks). See `crates/command_palette/AGENTS.md`.
 - **`crates/boxxy_bookmarks` (`boxxy-bookmarks`)**: Script bookmarks manager (`bookmarks.json` + in-memory cache + `BOOKMARKS_EVENT_BUS`), `{{{var}}}` parser, `BookmarksSidebar` (search, `⋮` menu, drag to reorder), `BookmarkEditor` with "Generate with AI", and runtime `BookmarkPromptForm`. See `crates/boxxy_bookmarks/AGENTS.md`.
+- **`crates/xtask` (`xtask`)**: Development commands behind Cargo aliases (`cargo install-app`). Never shipped. See `crates/xtask/AGENTS.md`.

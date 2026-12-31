@@ -304,6 +304,7 @@ impl<F> DialogCx<'_, F> {
                 "Ask anything about this session… (@file to attach context)",
                 tok.popover_fg.alpha(0.5),
             )
+            .private_input(is_incognito_character(&self.state.agent.character_id))
             .on_edit_opt(binding.ask_lens())
             .on_input_change(send(|| AskEvent::Edited))
             .on_input_selection(send(|| AskEvent::CaretMoved))

@@ -5,6 +5,8 @@ dev-sync = "run -p boxxy-app -- --dev --sync-settings"
 dev-ephemeral = "run -p boxxy-app -- --ephemeral"
 dev-agent-ephemeral = "run -p boxxy-agent -- --ephemeral"
 test-headless = "test --workspace"
+# Builds a release from this folder and installs it over the installed Boxxy.
+install-app = "run -q -p xtask -- install-app"
 
 # `-p <package>` uses the same features as `--workspace`, so it doesn't compile the dependencies
 # again. Needs nightly; stable ignores it.

@@ -1,5 +1,6 @@
 //! The composer row: `+`, the text field, what is loading, and the Sleep and Vibe icons.
 
+use boxxy_claw_protocol::SlashCommand;
 use boxxy_core_widgets::{AutocompletePopover, TactileButton, TactileTone};
 use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
 use rune::{
@@ -98,12 +99,14 @@ const COMPLETIONS_WIDTH: f32 = 540.0;
 
 /// Renders the `MsgBar` composer row and optional floating `AutocompletePopover`.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn msgbar_view<S: 'static>(
     state: &MsgBarState,
     composer: Option<&ComposerBinding<'_, S>>,
     placeholder: String,
     font_scale: f32,
     avail_width: f32,
+    incognito: bool,
     kit: &Kit,
     on_action: impl Fn(&mut S, MsgBarAction, &mut Tx) + Clone + 'static,
 ) -> El {
@@ -134,12 +137,19 @@ pub fn msgbar_view<S: 'static>(
 
     let input_style = TextStyle::new(font_size, 400.0).lh(font_size * 1.4);
     let field_key = composer_field_key(pane_id);
+    // The message can follow `/incognito` in the same text, before the mode is on.
+    let private = incognito
+        || matches!(
+            SlashCommand::parse(&edit.text),
+            Some((SlashCommand::Incognito, _))
+        );
     let mut field = text_input(edit, input_style)
         .key(field_key.clone())
         .label("Message")
         .w_full()
         .color(tok.card_fg)
-        .placeholder(placeholder, tok.card_fg.alpha(0.5));
+        .placeholder(placeholder, tok.card_fg.alpha(0.5))
+        .private_input(private);
     field = with_mentions(field, edit, &tok);
     let mut input_el = el()
         .key("msgbar-input-box")

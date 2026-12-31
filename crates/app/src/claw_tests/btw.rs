@@ -276,3 +276,33 @@ fn a_long_answer_scrolls_inside_the_window() {
         "{answer:?}"
     );
 }
+
+#[test]
+fn input_methods_do_not_learn_from_incognito() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-incognito-typing");
+    h.open_drawer();
+    h.type_str("hello");
+    h.frame();
+    assert!(!h.rt.core().ime_private());
+    for _ in 0.."hello".len() {
+        h.key(Key::Backspace, PLAIN);
+    }
+    h.type_str("/incognito my secret");
+    h.frame();
+    assert!(h.rt.core().ime_private(), "before it is sent");
+
+    h.key(Key::Enter, PLAIN);
+    h.frame();
+    assert_eq!(h.text(), "");
+    h.type_str("more");
+    h.frame();
+    assert!(h.rt.core().ime_private());
+
+    h.key(Key::Text("b".into()), CTRL_SHIFT);
+    h.frame();
+    assert_eq!(h.page(), Some(BtwPage::Ask));
+    h.type_str("why");
+    h.frame();
+    assert!(h.rt.core().ime_private(), "side questions too");
+}

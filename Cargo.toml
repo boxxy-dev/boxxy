@@ -35,6 +35,7 @@ members = [
     "crates/boxxy_claw_ui",
     "crates/command_palette",
     "crates/boxxy_bookmarks",
+    "crates/xtask",
 ]
 
 [workspace.package]

@@ -4,6 +4,8 @@
 # and its folders must stay as they are. Writes to the current folder.
 #
 # Usage: GIT_HASH=<commit> scripts/build_release.sh
+#
+# `cargo install-app` sets BOXXY_LOCAL_BUILD=1, as its archive only has to run on this system.
 set -euo pipefail
 
 # The glibc of Fedora 44, which builds the release. Older systems can't run the app. The agent of
@@ -57,7 +59,9 @@ for program in boxxy-terminal boxxy-agent; do
         [[ " $ALLOWED_LIBS " == *" $lib "* ]] || fail "$program needs $lib, which users may not have"
     done
 
-    scripts/check_glibc.sh "$file" "${MAX_GLIBC[$program]}"
+    if [ "${BOXXY_LOCAL_BUILD:-}" != 1 ]; then
+        scripts/check_glibc.sh "$file" "${MAX_GLIBC[$program]}"
+    fi
     echo "$program: $(tr '\n' ' ' <<<"$libs")"
 done
 

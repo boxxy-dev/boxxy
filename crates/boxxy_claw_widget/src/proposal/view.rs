@@ -28,6 +28,7 @@ fn script_preview(script: &str) -> String {
 pub(crate) fn proposal_card_view<S: 'static>(
     proposal: &Proposal,
     binding: Option<&ComposerBinding<'_, S>>,
+    incognito: bool,
     kit: &Kit,
     on_accept: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -141,6 +142,7 @@ pub(crate) fn proposal_card_view<S: 'static>(
         .w_full()
         .color(tok.card_fg)
         .placeholder(placeholder, tok.card_fg.alpha(0.5))
+        .private_input(incognito)
         .on_edit_opt(binding.proposal_lens())
         .on_input_change(move |s: &mut S, tx: &mut Tx| {
             on_change(s, ComposerEvent::ProposalEdited, tx);

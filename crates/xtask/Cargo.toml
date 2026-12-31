@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Development commands behind the aliases in .cargo/config.toml."
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
