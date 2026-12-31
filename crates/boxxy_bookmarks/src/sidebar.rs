@@ -6,15 +6,14 @@ use std::rc::Rc;
 use crate::parser::BookmarkTemplate;
 use crate::{Bookmark, ScriptLanguage};
 use boxxy_core_widgets::{
-    EditField, MenuLead, RenameLabels, TactileButton, TactileTone, item_menu, menu_item,
-    rename_item, rename_row,
+    EditField, MenuLead, RenameLabels, SearchLabels, TactileButton, TactileTone, item_menu,
+    menu_item, rename_item, rename_row, search_field,
 };
 use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
 use rune::{
-    Align, Color, Cursor, Drag, El, HasPopup, Key, Phase, ScrollSpec, Side, TextEdit, Tx, col, el,
-    row, text,
+    Align, Color, Cursor, Drag, El, HasPopup, Phase, ScrollSpec, Side, Tx, col, el, row, text,
 };
-use rune_kit::{Kit, TextInput};
+use rune_kit::Kit;
 use uuid::Uuid;
 
 const SCROLL_KEY: &str = "bookmarks-scroll";
@@ -281,7 +280,20 @@ pub fn bookmarks_sidebar_view<S: 'static>(
 
     let mut page = page;
     if let Some(field) = search {
-        page = page.child(search_bar(field, kit, &tok, on_action.clone()));
+        page = page.child(search_field(
+            SearchLabels {
+                key: "bookmarks-search",
+                placeholder: "Search bookmarks...",
+                label: "Search bookmarks",
+                scroll_key: SCROLL_KEY,
+            },
+            field,
+            kit,
+            {
+                let on_action = on_action.clone();
+                move |s, query, tx| on_action(s, BookmarksSidebarAction::Search(query), tx)
+            },
+        ));
     }
     let list = if state.found.is_empty() {
         col()
@@ -329,97 +341,6 @@ pub fn bookmarks_sidebar_view<S: 'static>(
             .boxxy_scroll_bar(&tok)
     };
     page.child(list).child(new.w_full())
-}
-
-fn search_bar<S: 'static>(
-    field: &EditField<'_, S>,
-    kit: &Kit,
-    tok: &BoxxyTokens,
-    on_action: impl Fn(&mut S, BookmarksSidebarAction, &mut Tx) + Clone + 'static,
-) -> El {
-    let clear = {
-        let (access, on_action) = (field.access.clone(), on_action.clone());
-        move |s: &mut S, tx: &mut Tx| {
-            let edit = access(s);
-            let focused = edit.focused;
-            *edit = TextEdit::new("");
-            edit.focused = focused;
-            on_action(s, BookmarksSidebarAction::Search(String::new()), tx);
-        }
-    };
-    let (access, read, peek) = (
-        field.access.clone(),
-        field.access.clone(),
-        field.access.clone(),
-    );
-    let on_escape = clear.clone();
-    let input = TextInput::new(field.edit)
-        .plain()
-        .width(None)
-        .height(24.0)
-        .text_style(type_scale::BODY.lh(20.0))
-        .placeholder("Search bookmarks...")
-        .label("Search bookmarks")
-        .on_edit(move |s: &mut S| access(s))
-        .on_change(move |s: &mut S, tx| {
-            let query = read(s).text.clone();
-            on_action(s, BookmarksSidebarAction::Search(query), tx);
-            tx.scroll_to(SCROLL_KEY, 0.0, 0.0);
-        })
-        .on_key_preview(move |s: &mut S, ev, tx| {
-            let edit = peek(s);
-            if ev.key != Key::Escape || edit.is_composing() {
-                return false;
-            }
-            if edit.text.is_empty() {
-                tx.blur();
-            } else {
-                on_escape(s, tx);
-            }
-            true
-        })
-        .build(kit)
-        .key("bookmarks-search")
-        .grow(1.0)
-        .min_w(0.0);
-    let mut bar = row()
-        .key("bookmarks-search-bar")
-        .w_full()
-        .min_h(32.0)
-        // The field adds its own space before the text.
-        .px(9.0)
-        .items_center()
-        .radius(kit.radius.md)
-        .fill(tok.field(tok.card_bg, tok.sidebar_bg))
-        .border(tok.border_width, tok.field_border(field.edit.focused))
-        .box_shadow(tok.shadow_entry)
-        .child(boxxy_gpa::icon_el(
-            "boxxy-edit-find-symbolic",
-            13.5,
-            tok.card_fg.alpha(0.68),
-        ))
-        .child(input);
-    if !field.edit.text.is_empty() {
-        bar = bar.child(
-            el().key("bookmarks-search-clear")
-                .role("button")
-                .label("Clear search")
-                .focusable(true)
-                .press_on_return()
-                .size(20.0, 20.0)
-                .hit_slop(4.0)
-                .center()
-                .radius(10.0)
-                .hover_fill(tok.window_bg)
-                .on_press(clear)
-                .child(boxxy_gpa::icon_el(
-                    "boxxy-entry-clear-symbolic",
-                    11.5,
-                    tok.card_fg.alpha(0.75),
-                )),
-        );
-    }
-    bar
 }
 
 fn row_key(id: Uuid) -> String {

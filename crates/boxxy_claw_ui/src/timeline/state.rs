@@ -117,6 +117,8 @@ pub enum TimelineAction {
     Viewer(RowId, ViewerPart, ViewerAction),
     /// Copy the exchange this row belongs to.
     Copy(RowId),
+    /// Go on from this answer in a copy of the conversation.
+    Branch(RowId),
     /// The view moved more than a screen above the end, or came back.
     FarFromEnd(bool),
     SendQueued(Uuid),
@@ -128,6 +130,10 @@ pub enum TimelineAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimelineEffect {
     Copy(String),
+    /// Copy the conversation without its last prompts, this many, and their answers.
+    Branch {
+        later_prompts: usize,
+    },
     Viewer(ViewerEffect),
 }
 
@@ -314,6 +320,14 @@ impl ConversationTimelineState {
                 self.copied.start(row, CopyTarget::Exchange);
                 self.touch(row);
                 return Some(TimelineEffect::Copy(text));
+            }
+            TimelineAction::Branch(row) => {
+                let at = self.full_rows.iter().position(|r| r.id == row)?;
+                let later = self.full_rows[at..].iter();
+                let later_prompts = later
+                    .filter(|r| matches!(r.data, PersistentClawRow::User { .. }))
+                    .count();
+                return Some(TimelineEffect::Branch { later_prompts });
             }
             TimelineAction::FarFromEnd(far) => {
                 if self.far_from_end != far {

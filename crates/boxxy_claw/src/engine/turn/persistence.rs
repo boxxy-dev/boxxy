@@ -149,7 +149,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
     let total_cost_for_db = state_lock.total_cost_usd;
     let model_id = host_model
         .as_ref()
-        .map_or_else(String::new, |m| format!("{m:?}"));
+        .map_or_else(String::new, boxxy_models::ModelProvider::format_label);
 
     // Extract the session's first user query from `history` (stripping dynamic context blocks)
     // so that if Turn 1 was interrupted/rejected before completion, the title is still generated
@@ -288,6 +288,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
                     } else {
                         let _ = store.update_session_title(&session_id_for_db, &title).await;
                         log::info!("Generated session title for {session_id_for_db}: {title}");
+                        let _ = tx_ui.send(ClawEngineEvent::TitleChanged(title)).await;
                     }
                 }
                 Err(e) => {

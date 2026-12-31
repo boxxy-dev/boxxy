@@ -16,6 +16,7 @@ pub mod item_menu;
 pub mod labeled_row;
 pub mod option_row;
 pub mod portrait;
+pub mod search_field;
 pub mod slider;
 pub mod spinner;
 pub mod stories;
@@ -45,6 +46,7 @@ pub use rune_kit::headless::SelectOptionState;
 pub use rune_kit::{
     ComboboxOption, ComboboxState, Hsv, Placement, SelectOption, SelectState, root as kit_root,
 };
+pub use search_field::{SearchLabels, search_field};
 pub use slider::tactile_slider;
 pub use spinner::boxxy_spinner;
 pub use stories::{

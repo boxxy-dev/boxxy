@@ -99,7 +99,10 @@ fn classify_window_route(act: WindowAction) -> InterceptedWindowRoute {
             CharacterPickerAction::OpenBoxxyStore => InterceptedWindowRoute::PassThrough(
                 WindowAction::OpenStore(StoreOpenRequest::Default),
             ),
-            CharacterPickerAction::SelectCharacter(_) => InterceptedWindowRoute::PassThrough(act),
+            CharacterPickerAction::SelectCharacter(_)
+            | CharacterPickerAction::Resume(_)
+            | CharacterPickerAction::Choose(_)
+            | CharacterPickerAction::ShowHistory => InterceptedWindowRoute::PassThrough(act),
         },
         WindowAction::Toast(ToastAction::DaemonTarget {
             ref toast_id,

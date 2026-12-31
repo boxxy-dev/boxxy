@@ -761,13 +761,87 @@ fn docked_sidebar_spans_full_height_beside_the_headerbar() {
     assert_eq!(header[1], 0.0);
     assert_eq!(header[0] + header[2], 1200.0);
 
-    let widths =
-        ["claw", "bookmarks", "colors"].map(|t| element_rect(&rt, &format!("sidebar-tab-{t}")));
-    assert!(
-        widths
-            .iter()
-            .all(|r| (r[2] - widths[0][2]).abs() < 0.5 && r[3] >= 48.0)
-    );
+    // Its icons line up with the buttons of the HeaderBar.
+    let toggle = element_rect(&rt, "hdr-sidebar-toggle");
+    for tab in ["claw", "bookmarks", "colors"] {
+        let icon = element_rect(&rt, &format!("sidebar-tab-{tab}"));
+        assert_eq!([icon[1], icon[3]], [toggle[1], toggle[3]], "{tab}");
+    }
+}
+
+#[test]
+fn a_closed_sidebar_leaves_the_tabs_clickable() {
+    let mut win = demo_window_state();
+    win.sidebar_open = true;
+    let mut rt = sidebar_harness(win, (1200.0, 700.0));
+    let (x, y) = rt.find("hdr-sidebar-toggle").expect("toggle");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    let tabs = element_rect(&rt, "boxxy-tab-bar");
+    let tab = (tabs[0] + tabs[2] * 0.375, tabs[1] + tabs[3] * 0.5);
+    assert!(tab.0 < SIDEBAR_DEFAULT_WIDTH + 100.0);
+    rt.pointer_down(tab.0, tab.1);
+    rt.pointer_up(tab.0, tab.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.borrow().active_tab_idx, 1);
+}
+
+#[test]
+fn the_icon_of_the_shown_page_closes_the_sidebar() {
+    let mut win = demo_window_state();
+    win.sidebar_open = true;
+    win.sidebar_tab = SidebarTab::Claw;
+    let mut rt = sidebar_harness(win, (1200.0, 700.0));
+    for (key, open) in [("sidebar-tab-colors", true), ("sidebar-tab-colors", false)] {
+        let (x, y) = rt.find(key).expect("icon");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        let win = rt.state.borrow();
+        assert_eq!(
+            (win.sidebar_open, win.sidebar_tab),
+            (open, SidebarTab::Colors)
+        );
+    }
+}
+
+#[test]
+fn a_card_about_the_conversation_below_the_pointer_shows_beside_the_sidebar() {
+    let mut win = demo_window_state();
+    win.sidebar_open = true;
+    win.sidebar_tab = SidebarTab::Claw;
+    win.claw_sidebar = boxxy_claw_ui::demo_sidebar_state(chrono::Utc::now());
+    win.claw_sidebar.history_open = true;
+    let ids: Vec<String> = win.claw_sidebar.past_sessions[..2]
+        .iter()
+        .map(|s| s.session_id.clone())
+        .collect();
+    let mut rt = sidebar_harness(win, (1200.0, 700.0));
+    for id in &ids {
+        let (x, y) = rt.find(&format!("past-sess-{id}")).expect("row");
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let card = element_rect(&rt, &format!("past-card-{id}"));
+        assert!(card[0] >= SIDEBAR_DEFAULT_WIDTH, "{card:?}");
+    }
+    assert!(!has_element(&rt, &format!("past-card-{}", ids[0])));
+    rt.pointer_move(900.0, 600.0);
+    settle(&mut rt);
+    assert!(!has_element(&rt, &format!("past-card-{}", ids[1])));
+}
+
+#[test]
+fn a_narrow_sidebar_keeps_its_page_icons_beside_the_toggle() {
+    let mut win = demo_window_state();
+    win.sidebar_open = true;
+    win.sidebar_width = SIDEBAR_MIN_WIDTH;
+    let rt = sidebar_harness(win, (1200.0, 700.0));
+    let toggle = element_rect(&rt, "hdr-sidebar-toggle");
+    let claw = element_rect(&rt, "sidebar-tab-claw");
+    let colors = element_rect(&rt, "sidebar-tab-colors");
+    assert!(toggle[0] + toggle[2] <= claw[0], "{toggle:?} {claw:?}");
+    assert!(colors[0] + colors[2] <= SIDEBAR_MIN_WIDTH, "{colors:?}");
 }
 
 #[test]
@@ -802,7 +876,8 @@ fn the_sidebar_slides_with_the_content_beside_it() {
         let (x, y) = rt.find("hdr-sidebar-toggle").expect("toggle");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
-        let mut moving = 0;
+        let (mut moving, mut headers) = (0, 0);
+        let mut last_tabs = element_rect(&rt, "boxxy-tab-bar")[0];
         for _ in 0..12 {
             rt.frame(1.0 / 60.0);
             let dock = element_rect(&rt, "window-sidebar-dock");
@@ -812,10 +887,34 @@ fn the_sidebar_slides_with_the_content_beside_it() {
                 "{dock:?} {content:?}"
             );
             moving += usize::from(dock[0] < -1.0);
+            // Nothing crosses the toggle, whose left edge stays.
+            let toggle = element_rect(&rt, "hdr-sidebar-toggle");
+            let end = toggle[0] + toggle[2];
+            assert!((toggle[0] - 8.0).abs() < 0.1, "{toggle:?}");
+            assert!((39.9..56.1).contains(&toggle[2]), "{toggle:?}");
+            let tabs = element_rect(&rt, "boxxy-tab-bar");
+            assert!(end <= tabs[0] + 0.5, "{toggle:?} {tabs:?}");
+            let step = tabs[0] - last_tabs;
+            assert!(if opening { step > -0.1 } else { step < 0.1 }, "{step}");
+            assert!(step.abs() < 90.0, "a jump of {step}");
+            last_tabs = tabs[0];
+            // The page's name stays in place while its icons keep to the sidebar's edge.
+            if has_element(&rt, "sidebar-switcher") {
+                let title = element_rect(&rt, "sidebar-title");
+                assert!((title[0] - end).abs() < 1.0, "{title:?} {toggle:?}");
+                let icon = element_rect(&rt, "sidebar-tab-colors");
+                let gap = dock[0] + dock[2] - icon[0] - icon[2];
+                assert!((13.0..31.0).contains(&gap), "{gap}");
+                headers += 1;
+            }
         }
-        assert!(moving > 5);
+        assert!(moving > 5 && headers > 5, "{moving} {headers}");
         settle(&mut rt);
         assert_eq!(has_element(&rt, "window-sidebar"), opening);
+        assert_eq!(has_element(&rt, "sidebar-switcher"), opening);
+        let toggle = element_rect(&rt, "hdr-sidebar-toggle");
+        let width = if opening { 56.0 } else { 40.0 };
+        assert_eq!(toggle, [8.0, 6.0, width, 32.0]);
     }
 }
 

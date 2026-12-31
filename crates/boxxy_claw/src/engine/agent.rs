@@ -723,6 +723,10 @@ pub async fn create_claw_agent(
             current_dir: current_dir.to_string(),
             approval: approval_handler.clone(),
         })
+        .tool(crate::memories::ConversationSearchTool {
+            db: db.clone(),
+            approval: approval_handler.clone(),
+        })
         .tool(ActivateSkillTool {
             pane_id: pane_id.clone(),
             approval: approval_handler.clone(),

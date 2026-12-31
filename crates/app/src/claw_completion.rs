@@ -18,10 +18,14 @@ use boxxy_terminal::PickerSources;
 
 use crate::live::LiveSession;
 use crate::live_claw::ClawUpdate;
+use crate::live_history::purge_deleted;
 
 /// Older lists of conversations are read again while they are in use.
 const SESSIONS_TTL: Duration = Duration::from_secs(2);
-const MAX_SESSIONS: i64 = 10;
+/// More than anyone looks through, and still quick to read.
+pub(crate) const MAX_SESSIONS: i64 = 1_000;
+/// Conversations that `/resume` suggests.
+const MAX_SUGGESTED: usize = 50;
 
 /// The last conversations, as every composer suggests them.
 #[derive(Default)]
@@ -50,6 +54,7 @@ impl ResumeSessions {
 
     /// Shows `sessions` without reading the database.
     pub(crate) fn preload(&mut self, sessions: Vec<Session>) {
+        self.read_at = Some(Instant::now());
         self.requested += 1;
         self.listed = self.requested;
         self.sessions = sessions;
@@ -57,7 +62,11 @@ impl ResumeSessions {
 
     fn rows(&mut self, sources: &PickerSources) -> Rc<[ResumeSessionSummary]> {
         if !self.sources.as_ref().is_some_and(|s| s.is_same(sources)) {
-            self.rows = self.sessions.iter().map(|s| summary(s, sources)).collect();
+            let sessions = self.sessions.iter().filter(|s| !s.archived);
+            self.rows = sessions
+                .take(MAX_SUGGESTED)
+                .map(|s| summary(s, sources))
+                .collect();
             self.sources = Some(sources.clone());
         }
         self.rows.clone()
@@ -68,6 +77,8 @@ impl ResumeSessions {
 pub(crate) struct SessionOwner<'a> {
     pub character: Option<&'a CharacterInfo>,
     pub in_use: SessionUse,
+    /// The conversation that keeps the character busy.
+    pub busy_with: Option<String>,
 }
 
 impl<'a> SessionOwner<'a> {
@@ -90,7 +101,15 @@ impl<'a> SessionOwner<'a> {
                 SessionUse::Busy { background }
             }
         });
-        Self { character, in_use }
+        let busy_with = claim
+            .filter(|_| matches!(in_use, SessionUse::Busy { .. }))
+            .map(|claim| claim.session_id.clone())
+            .filter(|id| !id.is_empty());
+        Self {
+            character,
+            in_use,
+            busy_with,
+        }
     }
 
     pub(crate) fn name(&self, session: &Session) -> String {
@@ -170,7 +189,7 @@ impl LiveSession {
         }
     }
 
-    fn read_sessions(&self) {
+    pub(crate) fn read_sessions(&self) {
         {
             let resume = self.resume_sessions.borrow();
             let fresh = resume.read_at.is_some_and(|at| at.elapsed() < SESSIONS_TTL);
@@ -191,10 +210,13 @@ impl LiveSession {
         };
         let updates = self.updates();
         async move {
+            if let Err(err) = purge_deleted().await {
+                log::warn!("Failed to delete past conversations: {err:#}");
+            }
             let sessions = async {
                 let db = boxxy_db::Db::new().await?;
                 boxxy_db::store::Store::new(db.pool())
-                    .get_recent_active_sessions(MAX_SESSIONS)
+                    .get_all_conversations(MAX_SESSIONS)
                     .await
             };
             let sessions = sessions.await.unwrap_or_else(|err| {

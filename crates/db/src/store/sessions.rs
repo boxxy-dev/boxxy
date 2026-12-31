@@ -1,4 +1,4 @@
-use crate::models::{Session, SessionUpsert};
+use crate::models::{ConversationMatch, Session, SessionUpsert};
 use crate::store::Store;
 use anyhow::Result;
 
@@ -12,6 +12,9 @@ impl Store<'_> {
         Ok(())
     }
 
+    /// Saves the state of a session. A new one takes its pin from here; after that only
+    /// [`Self::set_session_pinned`] changes it, so that a turn does not undo a pin set elsewhere.
+    /// Going on with an archived conversation takes it out of the archive.
     pub async fn upsert_session(&self, session: &SessionUpsert<'_>) -> Result<()> {
         sqlx::query(
             r"
@@ -31,7 +34,7 @@ impl Store<'_> {
                 agent_name = excluded.agent_name,
                 last_cwd = excluded.last_cwd,
                 model_id = excluded.model_id,
-                pinned = excluded.pinned,
+                archived_at = NULL,
                 total_tokens = excluded.total_tokens,
                 context_tokens = excluded.context_tokens,
                 total_cost_usd = excluded.total_cost_usd,
@@ -113,76 +116,131 @@ impl Store<'_> {
         Ok(session)
     }
 
+    /// The conversations in which something was said: pinned ones first, then the newest.
+    /// `limit` counts those that are not pinned. Archived ones are only among them if asked for.
     pub async fn get_recent_active_sessions(&self, limit: i64) -> Result<Vec<Session>> {
+        self.list_conversations(limit, false).await
+    }
+
+    /// [`Self::get_recent_active_sessions`], also with the archived ones.
+    pub async fn get_all_conversations(&self, limit: i64) -> Result<Vec<Session>> {
+        self.list_conversations(limit, true).await
+    }
+
+    async fn list_conversations(&self, limit: i64, archived: bool) -> Result<Vec<Session>> {
         if limit <= 0 {
             return Ok(Vec::new());
         }
 
         // Walk `idx_sessions_pinned_updated` directly in `updated_at DESC` order using `EXISTS`
         // so SQLite stops scanning unpinned sessions as soon as `limit` active rows are found,
-        // and compute `message_count` from the covering `idx_claw_events_session_id` index
-        // without reading large `event_json` heap pages or allocating `history_json`.
+        // and do not allocate `history_json`. `message_count` leaves out tool calls and commands:
+        // the search index has one `docsize` row for each message, so none has to be parsed.
         let records = sqlx::query_as::<_, Session>(
-            r"
-            SELECT * FROM (
-                SELECT
-                    s.id,
-                    s.name,
-                    NULL AS history_json,
-                    NULL AS pending_tasks_json,
-                    s.agent_name,
-                    s.character_id,
-                    s.character_display_name,
-                    s.last_cwd,
-                    s.title,
-                    s.model_id,
-                    s.pinned,
-                    s.total_tokens,
-                    s.context_tokens,
-                    s.total_cost_usd,
-                    s.last_dream_at,
-                    s.created_at,
-                    s.updated_at,
-                    (SELECT COUNT(*) FROM claw_events e WHERE e.session_id = s.id) AS message_count
-                FROM sessions s
-                WHERE s.pinned = true
-                  AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
-                ORDER BY s.updated_at DESC
+            r#"
+            WITH picked AS (
+                SELECT * FROM (
+                    SELECT s.id FROM sessions s
+                    WHERE s.pinned = true
+                      AND s.trashed_at IS NULL
+                      AND (?1 OR s.archived_at IS NULL)
+                      AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT s.id FROM sessions s
+                    WHERE s.pinned = false
+                      AND s.trashed_at IS NULL
+                      AND (?1 OR s.archived_at IS NULL)
+                      AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
+                    ORDER BY s.updated_at DESC
+                    LIMIT ?2
+                )
             )
-            UNION ALL
-            SELECT * FROM (
-                SELECT
-                    s.id,
-                    s.name,
-                    NULL AS history_json,
-                    NULL AS pending_tasks_json,
-                    s.agent_name,
-                    s.character_id,
-                    s.character_display_name,
-                    s.last_cwd,
-                    s.title,
-                    s.model_id,
-                    s.pinned,
-                    s.total_tokens,
-                    s.context_tokens,
-                    s.total_cost_usd,
-                    s.last_dream_at,
-                    s.created_at,
-                    s.updated_at,
-                    (SELECT COUNT(*) FROM claw_events e WHERE e.session_id = s.id) AS message_count
-                FROM sessions s
-                WHERE s.pinned = false
-                  AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
-                ORDER BY s.updated_at DESC
-                LIMIT ?
-            )
-            ORDER BY pinned DESC, updated_at DESC
-            ",
+            SELECT
+                s.id,
+                s.name,
+                NULL AS history_json,
+                NULL AS pending_tasks_json,
+                s.agent_name,
+                s.character_id,
+                s.character_display_name,
+                s.last_cwd,
+                s.title,
+                s.model_id,
+                s.pinned,
+                s.total_tokens,
+                s.context_tokens,
+                s.total_cost_usd,
+                s.last_dream_at,
+                s.created_at,
+                s.updated_at,
+                (SELECT COUNT(*) FROM claw_events e
+                 JOIN claw_events_fts_docsize m ON m.id = e.id
+                 WHERE e.session_id = s.id) AS message_count,
+                s.archived_at IS NOT NULL AS archived,
+                (SELECT substr(json_extract(e.event_json, '$.User.content'), 1, 200)
+                 FROM claw_events e
+                 WHERE e.session_id = s.id AND e.event_json LIKE '{"User"%'
+                   AND json_valid(e.event_json)
+                 ORDER BY e.id DESC LIMIT 1) AS last_prompt
+            FROM picked p
+            JOIN sessions s ON s.id = p.id
+            ORDER BY s.pinned DESC, s.updated_at DESC
+            "#,
         )
+        .bind(archived)
         .bind(limit)
         .fetch_all(self.pool)
         .await?;
         Ok(records)
+    }
+
+    /// Conversations in which all words of `text` were said in one message, the newest first.
+    /// The last word may be unfinished.
+    pub async fn search_conversations(
+        &self,
+        text: &str,
+        limit: i64,
+    ) -> Result<Vec<ConversationMatch>> {
+        let query = prefix_query(text);
+        if query.is_empty() || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        // The bare `excerpt` comes from the row with the highest id, the latest message.
+        let mut found = sqlx::query_as::<_, ConversationMatch>(
+            r"
+            WITH hits AS MATERIALIZED (
+                SELECT f.rowid AS id, snippet(claw_events_fts, 0, '', '', '…', 14) AS excerpt
+                FROM claw_events_fts f
+                WHERE claw_events_fts MATCH ?
+                ORDER BY f.rowid DESC
+                LIMIT 2000
+            ),
+            latest AS (
+                SELECT e.session_id, MAX(h.id) AS id, h.excerpt
+                FROM hits h
+                JOIN claw_events e ON e.id = h.id
+                GROUP BY e.session_id
+            )
+            SELECT
+                s.id AS session_id, s.title, s.character_display_name, s.last_cwd, s.updated_at,
+                l.excerpt
+            FROM latest l
+            JOIN sessions s ON s.id = l.session_id
+            WHERE s.trashed_at IS NULL
+            ORDER BY s.updated_at DESC
+            LIMIT ?
+            ",
+        )
+        .bind(query)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await?;
+        for hit in &mut found {
+            hit.excerpt = hit.excerpt.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        Ok(found)
     }
 
     /// Returns the most recently updated persisted session for `character_id` that has at least
@@ -219,6 +277,8 @@ impl Store<'_> {
                 (SELECT COUNT(*) FROM claw_events e WHERE e.session_id = s.id) AS message_count
             FROM sessions s
             WHERE s.character_id = ?
+              AND s.archived_at IS NULL
+              AND s.trashed_at IS NULL
               AND EXISTS (SELECT 1 FROM claw_events e WHERE e.session_id = s.id)
             ORDER BY s.updated_at DESC, s.rowid DESC
             LIMIT 1
@@ -250,6 +310,45 @@ impl Store<'_> {
         Ok(records.into_iter().map(|(json,)| json).collect())
     }
 
+    /// Saves a copy of a session as `branch`, with this title and history and only these events.
+    /// What the original cost stays with it.
+    pub async fn branch_session(
+        &self,
+        id: &str,
+        branch: &str,
+        title: &str,
+        history_json: &str,
+        events: &[String],
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r"
+            INSERT INTO sessions (
+                id, name, character_id, character_display_name, title,
+                history_json, agent_name, last_cwd, model_id, updated_at
+            )
+            SELECT ?, name, character_id, character_display_name, ?,
+                ?, agent_name, last_cwd, model_id, CURRENT_TIMESTAMP
+            FROM sessions WHERE id = ?
+            ",
+        )
+        .bind(branch)
+        .bind(title)
+        .bind(history_json)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        for event in events {
+            sqlx::query("INSERT INTO claw_events (session_id, event_json) VALUES (?, ?)")
+                .bind(branch)
+                .bind(event)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn clear_claw_events(&self, session_id: &str) -> Result<()> {
         sqlx::query("DELETE FROM claw_events WHERE session_id = ?")
             .bind(session_id)
@@ -265,6 +364,41 @@ impl Store<'_> {
             .execute(self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Puts a conversation into the archive or takes it out, without changing its age.
+    pub async fn set_session_archived(&self, session_id: &str, archived: bool) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET archived_at = CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE id = ?",
+        )
+        .bind(archived)
+        .bind(session_id)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Hides a conversation until [`Self::purge_trashed_sessions`] deletes it, or brings it back.
+    pub async fn set_session_trashed(&self, session_id: &str, trashed: bool) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET trashed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE id = ?",
+        )
+        .bind(trashed)
+        .bind(session_id)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes the conversations that were trashed at least `secs` ago.
+    pub async fn purge_trashed_sessions(&self, secs: u32) -> Result<u64> {
+        let done = sqlx::query(
+            "DELETE FROM sessions WHERE trashed_at <= datetime('now', ? || ' seconds')",
+        )
+        .bind(format!("-{secs}"))
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     pub async fn delete_session(&self, session_id: &str) -> Result<()> {
@@ -499,6 +633,19 @@ impl Store<'_> {
     }
 }
 
+/// An FTS5 query for messages with all words of `text`, the last one as a prefix.
+fn prefix_query(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("\"{w}\""))
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    format!("{}*", words.join(" "))
+}
+
 fn prettify_character_label(raw: &str) -> String {
     raw.split(['-', ' '])
         .filter(|w| !w.is_empty())
@@ -566,7 +713,10 @@ mod tests {
             .unwrap()
             .expect("Session should exist");
         assert_eq!(updated.title.as_deref(), Some("Updated Title"));
-        assert!(updated.pinned);
+        assert!(
+            !updated.pinned,
+            "saving a turn must not change the pin of a session that exists"
+        );
         assert_eq!(updated.total_tokens, 42);
         assert_eq!(updated.context_tokens, 21);
         assert!((updated.total_cost_usd - 0.05).abs() < 1e-9);
@@ -597,7 +747,7 @@ mod tests {
         let recent = store.get_recent_active_sessions(10).await.unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].id, session_id);
-        assert_eq!(recent[0].message_count, 2);
+        assert_eq!(recent[0].message_count, 0, "nobody said anything");
 
         store.clear_claw_events(session_id).await.unwrap();
         assert_eq!(
@@ -952,5 +1102,126 @@ mod tests {
             .unwrap()
             .expect("latest beta session");
         assert_eq!(latest_beta.id, "sess_beta_1");
+    }
+
+    #[tokio::test]
+    async fn a_branch_is_a_copy_up_to_a_point() {
+        let db = crate::Db::new_in_memory().await.expect("db");
+        let store = Store::new(db.pool());
+        store
+            .ensure_session_exists("a", "kuro", "Kuro", "/work")
+            .await
+            .expect("session");
+        for event in ["{\"n\":1}", "{\"n\":2}"] {
+            store.add_claw_event("a", event).await.expect("event");
+        }
+        let kept = ["{\"n\":1}".to_string()];
+        store
+            .branch_session("a", "b", "Two", "[]", &kept)
+            .await
+            .expect("branch");
+        let branch = store.get_session("b").await.expect("read").expect("branch");
+        assert_eq!(branch.character_id, "kuro");
+        assert_eq!(branch.title.as_deref(), Some("Two"));
+        assert_eq!(branch.last_cwd.as_deref(), Some("/work"));
+        assert_eq!(store.get_claw_events("b").await.expect("events"), kept);
+        assert_eq!(store.get_claw_events("a").await.expect("events").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn conversations_are_archived_trashed_and_brought_back() {
+        let db = Db::new_in_memory().await.unwrap();
+        let store = Store::new(db.pool());
+        for id in ["a", "b"] {
+            store
+                .ensure_session_exists(id, "kuro", "Kuro", "/work")
+                .await
+                .unwrap();
+            for event in [
+                r#"{"User":{"pane_id":"p","content":"Fix it"}}"#,
+                r#"{"Diagnosis":{"pane_id":"p","content":"Done"}}"#,
+                r#"{"ToolCall":{"pane_id":"p","tool_name":"ls","result":"a"}}"#,
+                "broken",
+            ] {
+                store.add_claw_event(id, event).await.unwrap();
+            }
+        }
+        let ids = async |archived| -> Vec<String> {
+            let list = if archived {
+                store.get_all_conversations(10).await
+            } else {
+                store.get_recent_active_sessions(10).await
+            };
+            list.unwrap().into_iter().map(|s| s.id).collect()
+        };
+
+        let list = store.get_recent_active_sessions(10).await.unwrap();
+        assert_eq!(list[0].last_prompt.as_deref(), Some("Fix it"));
+        assert_eq!(list[0].message_count, 2, "without the tool call");
+
+        store.set_session_archived("a", true).await.unwrap();
+        assert_eq!(ids(false).await, ["b"]);
+        assert_eq!(ids(true).await.len(), 2);
+        let latest = store.get_latest_session_for_character("kuro").await;
+        assert_eq!(latest.unwrap().unwrap().id, "b");
+
+        store.set_session_trashed("b", true).await.unwrap();
+        assert_eq!(ids(true).await, ["a"]);
+        assert_eq!(store.purge_trashed_sessions(60).await.unwrap(), 0);
+        store.set_session_trashed("b", false).await.unwrap();
+        assert_eq!(ids(false).await, ["b"]);
+
+        store.set_session_trashed("b", true).await.unwrap();
+        assert_eq!(store.purge_trashed_sessions(0).await.unwrap(), 1);
+        assert!(store.get_session("b").await.unwrap().is_none());
+        assert!(store.get_session("a").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn what_was_said_can_be_searched() {
+        let db = Db::new_in_memory().await.unwrap();
+        let store = Store::new(db.pool());
+        let say = async |id: &str, kind: &str, text: &str| {
+            store
+                .ensure_session_exists(id, "kuro", "Kuro", "/work")
+                .await
+                .unwrap();
+            let event = serde_json::json!({ kind: { "pane_id": "p", "content": text } });
+            store.add_claw_event(id, &event.to_string()).await.unwrap();
+        };
+        say("a", "User", "Why does the borrow checker complain?").await;
+        say("a", "Diagnosis", "The checker sees two borrows.\nDrop one.").await;
+        say("b", "User", "Rename the branch").await;
+        say("b", "SystemMessage", "borrow").await;
+        store.add_claw_event("b", "{}").await.unwrap();
+
+        let find = async |text: &str| store.search_conversations(text, 10).await.unwrap();
+        let found = find("check").await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].session_id, "a");
+        assert_eq!(
+            found[0].excerpt, "The checker sees two borrows. Drop one.",
+            "the latest message, on one line"
+        );
+        assert_eq!(find("borrow checker").await.len(), 1);
+        assert!(find("checker branch").await.is_empty());
+        for odd in ["", "  ", "\"", "NOT", "a* OR (", "-"] {
+            let _ = find(odd).await;
+        }
+
+        store.set_session_trashed("a", true).await.unwrap();
+        assert!(find("checker").await.is_empty());
+        store.delete_session("a").await.unwrap();
+        store.clear_claw_events("b").await.unwrap();
+        for text in ["checker", "branch"] {
+            let left: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM claw_events_fts WHERE claw_events_fts MATCH ?",
+            )
+            .bind(text)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(left, 0, "deleted messages leave the index");
+        }
     }
 }

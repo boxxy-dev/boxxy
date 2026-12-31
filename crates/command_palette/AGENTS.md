@@ -1,7 +1,7 @@
 # boxxy-command-palette Agents & Architecture
 
 ## Responsibilities
-Searchable `Ctrl+Shift+P` Command Palette overlay on Rune. Provides the 65 built-in commands: 43 of the 54 `ShortcutId` actions with their live chords (all but the palette itself and the ten tab-number actions, as in GTK), commands without a shortcut such as `Open in Files` and the shader switches, all 13 Preferences category deep-links (`pref.*`), dynamic script bookmarks (`bookmark.*`), `Welcome Screen`, `What's New`, `Boxxy News`, and `Check for Asset Updates`, backed by a tiered lexical + `frizbee` SIMD fuzzy scorer and virtualized `El::virtual_rows` rendering.
+Searchable `Ctrl+Shift+P` Command Palette overlay on Rune. Provides the 66 built-in commands: 44 of the 55 `ShortcutId` actions with their live chords (all but the palette itself and the ten tab-number actions, as in GTK), commands without a shortcut such as `Open in Files` and the shader switches, all 13 Preferences category deep-links (`pref.*`), script bookmarks (`bookmark.*`), up to 100 past conversations, `Welcome Screen`, `What's New`, `Boxxy News`, and `Check for Asset Updates`, backed by a tiered lexical + `frizbee` SIMD fuzzy scorer and virtualized `El::virtual_rows` rendering.
 
 ## Module Layout
 - **`src/catalog.rs`**: Pure-Rust `CommandItem`, `CommandKind`, `PreferencesCategorySpec`, `PREFERENCES_CATEGORIES` (all 13 categories), and `builtin_commands()`.

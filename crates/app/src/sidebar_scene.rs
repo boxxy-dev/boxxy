@@ -24,48 +24,54 @@ pub(crate) enum SidebarScene {
     /// The menu with its name field and its characters open.
     MenuOpen,
     Active,
+    /// The conversations during one of them.
+    History,
+    /// The card about one of them.
+    Card,
     Commands,
     Incognito,
 }
 
+fn here() -> String {
+    let dir = std::env::current_dir().unwrap_or_default();
+    dir.to_string_lossy().into_owned()
+}
+
 pub(crate) fn demo_sessions() -> Vec<Session> {
-    let session = |id: &str, title: &str, character: &str, messages, hours, pinned| Session {
+    let here = &here();
+    let session = |id: &str, title: &str, character: &str, messages, hours, dir: &str| Session {
         id: id.into(),
         name: character.into(),
-        history_json: None,
-        pending_tasks_json: None,
         agent_name: Some(character.into()),
         character_id: character.into(),
         character_display_name: String::new(),
-        last_cwd: None,
         title: Some(title.into()),
-        model_id: None,
-        pinned,
-        total_tokens: 0,
-        context_tokens: 0,
-        total_cost_usd: 0.0,
-        last_dream_at: None,
-        created_at: None,
+        pinned: id == "s1",
+        last_cwd: Some(dir.into()),
+        last_prompt: Some("Can you take a look at this?".into()),
         updated_at: Some(
             (Utc::now() - TimeDelta::hours(hours))
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string(),
         ),
         message_count: messages,
+        context_tokens: messages * 1_550,
+        total_cost_usd: messages as f64 * 0.012,
+        ..Session::default()
     };
     vec![
-        session("s1", "Port the sidebar to Rune", "levi-kujo", 48, 3, true),
+        session("s1", "Port the sidebar to Rune", "levi-kujo", 48, 3, here),
         session(
             "s2",
             "Explain the borrow checker error in the parser",
             "kuro",
             12,
             5,
-            false,
+            here,
         ),
-        session("s3", "Nightly build", "niko-una", 1, 26, false),
-        session("s4", "", "a-deleted-character", 7, 200, false),
-        session("s5", "Shell aliases", "kuro-chibi", 5, 400, false),
+        session("s3", "Nightly build", "niko-una", 1, 26, here),
+        session("s4", "", "a-deleted-character", 7, 200, "/srv/website"),
+        session("s5", "Shell aliases", "kuro-chibi", 5, 400, here),
     ]
 }
 
@@ -94,7 +100,11 @@ pub(crate) fn show_sidebar(s: &mut BootstrapState, scene: SidebarScene) {
         };
         if matches!(
             scene,
-            SidebarScene::Active | SidebarScene::Commands | SidebarScene::Incognito
+            SidebarScene::Active
+                | SidebarScene::History
+                | SidebarScene::Card
+                | SidebarScene::Commands
+                | SidebarScene::Incognito
         ) {
             let _ = reduce(
                 pane,
@@ -131,10 +141,21 @@ pub(crate) fn show_sidebar(s: &mut BootstrapState, scene: SidebarScene) {
     if scene != SidebarScene::Empty {
         s.live.resume_sessions.borrow_mut().preload(demo_sessions());
     }
-    if let Some(pane_id) = pane_id {
-        s.live.sidebar.borrow_mut().preload(pane_id, &sources);
-    }
+    let preload = || {
+        if let Some(pane_id) = pane_id.clone() {
+            s.live.sidebar.borrow_mut().preload(pane_id, &sources);
+        }
+    };
+    preload();
     s.live.fill_claw_sidebar();
+    if matches!(scene, SidebarScene::History | SidebarScene::Card) {
+        s.live.window.borrow_mut().claw_sidebar.history_open = true;
+        preload();
+        s.live.fill_claw_sidebar();
+    }
+    if scene == SidebarScene::Card {
+        s.live.window.borrow_mut().claw_sidebar.hovered = Some("s3".to_string());
+    }
     if matches!(scene, SidebarScene::Menu | SidebarScene::MenuOpen) {
         let id = "s1".to_string();
         let mut actions = vec![PastSessionAction::OpenMenu(id)];
@@ -310,5 +331,24 @@ pub(crate) fn show_store(s: &mut BootstrapState, tab: StoreTab, asking: bool) {
     };
     if let Some(question) = question {
         store.apply(question);
+    }
+}
+
+/// The first screen of the drawer with past conversations.
+pub(crate) fn show_recent(s: &mut BootstrapState) {
+    s.live.resume_sessions.borrow_mut().preload(demo_sessions());
+    show_picker(s);
+}
+
+/// A resumed conversation that was in another folder.
+pub(crate) fn show_folder_offer(s: &mut BootstrapState) {
+    show_sidebar(s, SidebarScene::Active);
+    let mut win = s.live.window.borrow_mut();
+    win.sidebar_open = false;
+    let pane = win
+        .active_tab_mut()
+        .and_then(|t| t.terminal.active_pane_mut());
+    if let Some(pane) = pane {
+        pane.aux_mut().claw_overlay.folder_offer = Some("/srv/website".into());
     }
 }

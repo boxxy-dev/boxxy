@@ -562,6 +562,7 @@ impl AppWindowState {
         match action {
             WindowAction::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                self.claw_sidebar.hovered = None;
             }
             WindowAction::OpenSidebarMenu { x, y } => self.open_sidebar_menu(x, y),
             WindowAction::DismissSidebarMenu => self.sidebar_menu.dismiss(),
@@ -588,6 +589,7 @@ impl AppWindowState {
             }
             WindowAction::SetSidebarTab(tab) => {
                 self.sidebar_tab = tab;
+                self.claw_sidebar.hovered = None;
             }
             WindowAction::ClawSidebar(sa) => {
                 self.claw_sidebar.apply_action(sa, chrono::Utc::now());
@@ -700,6 +702,9 @@ impl AppWindowState {
                 }
                 ToastAction::OpenUpdate(offer) => {
                     let _ = self.apply_update_action(&UpdateAction::Open(offer));
+                }
+                ToastAction::RestoreConversation { toast_id, .. } => {
+                    let _ = self.toast_region.dismiss(&toast_id);
                 }
                 ToastAction::Hover { id, over } => self.toast_region.hover(id, over),
                 ToastAction::JumpToTabPane {

@@ -14,6 +14,13 @@ pub(crate) enum Converse {
     Character(String),
     /// Go on with one from outside.
     Companion(Companion),
+    /// Pick who to talk to.
+    Choose,
+    /// Go on with a past one, perhaps with someone else.
+    Session {
+        session_id: String,
+        character_id: Option<String>,
+    },
 }
 
 impl LiveSession {
@@ -31,6 +38,14 @@ impl LiveSession {
         self.with_claw_pane(&pane_id, tx, |pane| match with {
             Converse::Character(id) => pane.start_claw_with(id),
             Converse::Companion(companion) => pane.take_over_claw_session(companion),
+            Converse::Choose => {
+                pane.open_claw_with_extracted_text(None);
+                Vec::new()
+            }
+            Converse::Session {
+                session_id,
+                character_id,
+            } => pane.resume_claw_session(&session_id, character_id),
         });
         tx.focus_window(self.window.borrow().window_id.clone());
     }

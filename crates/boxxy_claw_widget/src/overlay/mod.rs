@@ -34,6 +34,7 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
                 avatar: None,
                 tooltip: None,
                 in_use: false,
+                session_id: None,
                 model: CardModel {
                     label: "claude-sonnet-4".to_string(),
                     thinking: Some("Medium".to_string()),
@@ -51,6 +52,7 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
                 avatar: None,
                 tooltip: None,
                 in_use: false,
+                session_id: None,
                 model: CardModel {
                     label: "gpt-5.2".to_string(),
                     thinking: Some("High".to_string()),

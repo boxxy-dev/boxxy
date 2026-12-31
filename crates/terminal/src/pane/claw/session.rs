@@ -247,6 +247,10 @@ impl PaneState {
             from_agent: false,
         };
         self.keep_draft(id, draft, effect == SlashSubmitEffect::StartsTurn);
+        if effect == SlashSubmitEffect::StartsTurn {
+            // The conversation goes on here.
+            self.overlay_mut().folder_offer = None;
+        }
         self.send_claw(Outgoing::Prompt(prompt));
         match effect {
             SlashSubmitEffect::StartsTurn => {
@@ -504,6 +508,7 @@ impl PaneState {
         overlay.set_idle();
         overlay.has_session = has_session || has_rows;
         overlay.incognito &= has_session;
+        overlay.folder_offer = None;
         self.set_claw_active(has_session);
     }
 

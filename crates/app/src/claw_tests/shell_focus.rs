@@ -148,7 +148,12 @@ fn space_types_in_the_shell_after_the_sidebar_was_used() {
         h.press(tab);
         h.assert_space_reaches_the_shell(tab);
     }
-    h.press("sb-models-btn");
+    h.press("sidebar-tab-claw");
+    assert!(!h.rt.state.live.window.borrow().sidebar_open);
+    h.assert_space_reaches_the_shell("closing the sidebar");
+    h.rt.state.live.window.borrow_mut().sidebar_open = true;
+    h.wait(0.5);
+    h.press("sb-models-claw-row");
     assert!(h.rt.state.live_model_selector.is_open());
     h.key(Key::Escape, PLAIN);
     h.wait(0.6);

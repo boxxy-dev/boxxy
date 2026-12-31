@@ -57,6 +57,7 @@ pub const PUBLIC_PLUS_ACTIONS: &[(&str, &str)] = &[
     ),
     ("+new-window", "Open a new Boxxy Terminal window"),
     ("+new-tab", "Open a new tab in the active Boxxy window"),
+    ("+continue", "Go on with the last conversation"),
     (
         "+help",
         "Show help for Boxxy Terminal or a specific +action",

@@ -57,6 +57,7 @@ fn activation_payload_roundtrips_cli_launch_request_and_xdg_token() {
         replace_existing: false,
         gapplication_service: false,
         dev: DevFlags::default().into(),
+        continue_last: false,
     };
     let payload = ActivationPayload {
         request: req,
@@ -1413,6 +1414,32 @@ fn end_to_end_model_selection_preferences_roundtrip_and_all_entry_points() {
     rt.update(|s, _| {
         let mut win = s.live.window.borrow_mut();
         win.sidebar_open = true;
+        let pane = win
+            .active_tab_mut()
+            .and_then(|t| t.terminal.active_pane_mut())
+            .expect("pane");
+        // The list of models shows during a conversation.
+        pane.is_claw_active = true;
+        let _ = boxxy_terminal::reduce(
+            pane,
+            boxxy_claw_protocol::ClawEngineEvent::Identity {
+                agent_name: "Levi".into(),
+                character_id: "levi-kujo".into(),
+                pinned: false,
+                web_search_enabled: false,
+                vibe_enabled: false,
+                total_tokens: 0,
+                context_tokens: 0,
+                context_window: None,
+                total_cost_usd: 0.0,
+            },
+        );
+    });
+    rt.frame(t);
+    t += 0.016;
+    let live = rt.state.live.clone();
+    rt.update(move |_, _| {
+        live.fill_claw_sidebar();
     });
     rt.frame(t);
     t += 0.016;
@@ -1429,7 +1456,14 @@ fn end_to_end_model_selection_preferences_roundtrip_and_all_entry_points() {
         ModelDialogTab::Dreams
     );
 
-    rt.update(|s, _| s.live_model_selector.close());
+    rt.update(|s, _| {
+        s.live_model_selector.close();
+        let mut win = s.live.window.borrow_mut();
+        let tab = win.active_tab_mut().expect("tab");
+        let pane = tab.terminal.active_pane_mut().expect("pane");
+        pane.is_claw_active = false;
+        pane.aux = None;
+    });
     rt.frame(t);
     t += 0.016;
 

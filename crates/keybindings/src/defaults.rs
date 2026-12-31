@@ -17,7 +17,7 @@ pub struct ActionSpec {
     pub keywords: &'static [&'static str],
 }
 
-pub const ACTION_SPECS: [ActionSpec; 54] = [
+pub const ACTION_SPECS: [ActionSpec; 55] = [
     // ── General ──────────────────────────────────────────────────────────────
     ActionSpec {
         id: ShortcutId::NewWindow,
@@ -156,6 +156,23 @@ pub const ACTION_SPECS: [ActionSpec; 54] = [
         default_triggers: &[],
         implicit_aliases: &[],
         keywords: &["scripts", "snippets"],
+    },
+    ActionSpec {
+        id: ShortcutId::History,
+        category: ShortcutCategory::General,
+        scope: ActionScope::GlobalWindow,
+        title: "Conversation History",
+        action_name: "win.history",
+        default_triggers: &["Ctrl+Shift+H"],
+        implicit_aliases: &[],
+        keywords: &[
+            "past conversations",
+            "sessions",
+            "resume",
+            "continue",
+            "search",
+            "claw",
+        ],
     },
     // ── Terminal ─────────────────────────────────────────────────────────────
     ActionSpec {

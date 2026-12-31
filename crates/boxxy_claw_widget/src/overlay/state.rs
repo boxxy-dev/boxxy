@@ -31,6 +31,8 @@ pub enum OverlayAction {
     Picker(CharacterPickerAction),
     MsgBar(MsgBarAction),
     Btw(BtwAction),
+    /// Whether to go to the folder of the resumed conversation.
+    AnswerFolderOffer(bool),
     /// Answer to the Vibe Mode question: whether to trust the folder.
     AnswerVibePrompt(bool),
 }
@@ -79,6 +81,8 @@ pub struct TerminalOverlayState {
     /// The field must be filled again, because the proposal is new.
     pub proposal_changed: bool,
     pub vibe_prompt: Option<VibePrompt>,
+    /// The folder of the resumed conversation, while the shell is in another one.
+    pub folder_offer: Option<String>,
     /// While set, a second Escape before this time interrupts the turn.
     pub(super) escape_armed_until: Option<f64>,
 }
@@ -111,6 +115,7 @@ impl TerminalOverlayState {
             proposal_text: String::new(),
             proposal_changed: false,
             vibe_prompt: None,
+            folder_offer: None,
             escape_armed_until: None,
         }
     }
@@ -295,6 +300,7 @@ impl TerminalOverlayState {
     /// Resets session state cleanly when closing/exiting the drawer.
     pub fn reset_for_exit(&mut self) {
         self.close();
+        self.folder_offer = None;
         self.set_idle();
     }
 
@@ -345,6 +351,10 @@ impl TerminalOverlayState {
                     self.msgbar.queue(ComposerOp::Focus);
                 }
             },
+            OverlayAction::AnswerFolderOffer(_) => {
+                self.folder_offer = None;
+                self.msgbar.queue(ComposerOp::Focus);
+            }
             OverlayAction::AnswerVibePrompt(_) => {
                 self.vibe_prompt = None;
                 self.msgbar.queue(ComposerOp::Focus);

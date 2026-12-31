@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
 pub struct Session {
     pub id: String,
     pub name: String,
@@ -27,6 +27,23 @@ pub struct Session {
     pub updated_at: Option<String>,
     #[sqlx(default)]
     pub message_count: i64,
+    #[sqlx(default)]
+    pub archived: bool,
+    /// The start of what the user said last.
+    #[sqlx(default)]
+    pub last_prompt: Option<String>,
+}
+
+/// A conversation in which a searched text was said.
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct ConversationMatch {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub character_display_name: String,
+    pub last_cwd: Option<String>,
+    pub updated_at: Option<String>,
+    /// The part of the message around the text, on one line.
+    pub excerpt: String,
 }
 
 /// Typed payload for [`crate::store::Store::upsert_session`], avoiding error-prone

@@ -170,7 +170,7 @@ fn every_shortcut_is_listed_except_the_palette_and_tab_numbers() {
 #[test]
 fn dynamic_bookmarks_and_headless_runtime_activation_work() {
     let mut state = CommandPaletteState::new();
-    state.set_dynamic_commands(vec![CommandItem::bookmark(
+    state.set_bookmarks(vec![CommandItem::bookmark(
         "Deploy Staging",
         "deploy_staging.sh",
         "deploy_staging.sh",

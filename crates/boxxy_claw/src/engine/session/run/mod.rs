@@ -440,7 +440,7 @@ impl ClawSession {
                 let model_id = settings
                     .resolve_character_model(&self.character_id)
                     .as_ref()
-                    .map_or_default(|m| format!("{m:?}"));
+                    .map_or_default(boxxy_models::ModelProvider::format_label);
 
                 let db_for_persistence = self.db.clone();
                 let character_id_for_db = self.character_id.clone();
@@ -467,6 +467,8 @@ impl ClawSession {
                                 total_cost_for_db,
                             )
                             .await;
+                        // Saving leaves the pin of a session that exists alone.
+                        let _ = store.set_session_pinned(&session_id_for_db, pinned).await;
                     }
                 });
                 drop(state_lock);

@@ -35,6 +35,9 @@ pub struct LaunchRequest {
     pub hold: bool,
     pub title: Option<String>,
     pub replace_existing: bool,
+    /// Go on with the last conversation.
+    #[serde(default)]
+    pub continue_last: bool,
     #[serde(default)]
     pub gapplication_service: bool,
 }
@@ -66,7 +69,7 @@ impl LaunchRequest {
 
         // When no `-e` command, `--hold`, or `--title` is present, emit standard flags so
         // forwarding works seamlessly even if an older pre-upgrade Boxxy window is currently open.
-        if self.command.is_none() && !self.hold && self.title.is_none() {
+        if self.command.is_none() && !self.hold && self.title.is_none() && !self.continue_last {
             match self.target {
                 LaunchTarget::Default => {}
                 LaunchTarget::NewWindow => out.push("--new-window".to_string()),
@@ -180,6 +183,10 @@ struct LaunchCli {
     #[arg(short = 'd', long = "working-directory", value_name = "DIR")]
     working_directory: Option<PathBuf>,
 
+    /// Go on with the last conversation in a new tab.
+    #[arg(long = "continue", conflicts_with_all = ["new_window", "present"])]
+    continue_last: bool,
+
     /// Keep the terminal pane open after the `-e` command exits.
     #[arg(long)]
     hold: bool,
@@ -286,6 +293,7 @@ pub fn build_completion_command(bin_name: &str) -> clap::Command {
         .subcommand(
             clap::Command::new("+new-tab").about("Open a new tab in the active Boxxy window"),
         )
+        .subcommand(clap::Command::new("+continue").about("Go on with the last conversation"))
         .subcommand(
             clap::Command::new("+help").about("Show help for Boxxy Terminal or a specific +action"),
         )
@@ -324,14 +332,10 @@ where
     if let Some((pos_idx, plus_raw)) = find_first_plus_token(&head) {
         let action_name = &plus_raw[1..];
 
-        // `+new-window` and `+new-tab` are Ghostty-compatible launch aliases.
-        if action_name == "new-window" || action_name == "new-tab" {
+        // These are launches: `+new-window` and `+new-tab` are named as in Ghostty.
+        if let Some(flag) = launch_flag(action_name) {
             let mut rewritten = head;
-            rewritten[pos_idx] = if action_name == "new-window" {
-                OsString::from("--new-window")
-            } else {
-                OsString::from("--tab")
-            };
+            rewritten[pos_idx] = OsString::from(flag);
             return parse_launch_tokens(&bin_name, &rewritten, command_tail, base_cwd, style);
         }
 
@@ -356,6 +360,16 @@ where
     }
 
     parse_launch_tokens(&bin_name, &head, command_tail, base_cwd, style)
+}
+
+/// The option that an action which opens the terminal stands for.
+fn launch_flag(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "new-window" => "--new-window",
+        "new-tab" => "--tab",
+        "continue" => "--continue",
+        _ => return None,
+    })
 }
 
 /// Parses forwarded `gio::ApplicationCommandLine` arguments inside the primary GTK process.
@@ -383,11 +397,10 @@ where
     let (mut head, command_tail) = split_command_tail(&args)?;
 
     if let Some((pos_idx, plus_raw)) = find_first_plus_token(&head) {
-        match &plus_raw[1..] {
-            "new-window" => head[pos_idx] = OsString::from("--new-window"),
-            "new-tab" => head[pos_idx] = OsString::from("--tab"),
-            other => return Err(format!("unexpected remote action '+{other}'")),
-        }
+        let action = &plus_raw[1..];
+        let flag =
+            launch_flag(action).ok_or_else(|| format!("unexpected remote action '+{action}'"))?;
+        head[pos_idx] = OsString::from(flag);
     }
 
     let cli = LaunchCli::try_parse_from(&head).map_err(|e| e.to_string())?;
@@ -437,6 +450,13 @@ fn parse_launch_tokens(
         }
     };
 
+    if cli.continue_last && command_tail.is_some() {
+        eprintln!(
+            "{} '-e/--command' cannot be combined with '+continue'.",
+            style.red("error:")
+        );
+        return ParseOutcome::Exit(ExitCode::from(2));
+    }
     ParseOutcome::Launch(build_launch_request(cli, command_tail, base_cwd))
 }
 
@@ -461,7 +481,8 @@ fn build_launch_request(
         .or_else(|| {
             // If `-e <cmd>` is invoked from a shell without an explicit `-d`, run the
             // command in the caller's current directory rather than an unrelated tab's CWD.
-            if command_tail.is_some() {
+            // `+continue` starts there too when there is no conversation yet.
+            if command_tail.is_some() || cli.continue_last {
                 base_cwd
                     .map(Path::to_path_buf)
                     .or_else(|| std::env::current_dir().ok())
@@ -488,6 +509,7 @@ fn build_launch_request(
         hold: cli.hold,
         title,
         replace_existing: cli.gapplication_replace,
+        continue_last: cli.continue_last,
         gapplication_service: cli.gapplication_service,
     }
 }
@@ -608,6 +630,13 @@ fn handle_plus_help(
                 OsString::from("--help"),
             ];
             return dispatch_headless_action(bin_name, &synth, 1, stripped, style);
+        } else if stripped == "continue" {
+            println!(
+                "Usage: {bin_name} +continue [dir]\n\n\
+                 Go on with the last conversation, whatever folder it was in.\n\
+                 Without one, pick a character in [dir] or the current folder."
+            );
+            return ParseOutcome::Exit(ExitCode::SUCCESS);
         } else if stripped == "new-window" || stripped == "new-tab" {
             println!(
                 "Usage: {bin_name} +{stripped} [options] [dir] [-e <command> [args...]]\n\n\

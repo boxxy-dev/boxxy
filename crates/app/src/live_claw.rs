@@ -60,7 +60,8 @@ pub(crate) enum ClawUpdate {
         attempt: u64,
         message: String,
     },
-    ChangeDir {
+    /// Whether the folder of a resumed conversation still exists.
+    FolderChecked {
         pane_id: String,
         path: String,
         exists: bool,
@@ -92,7 +93,7 @@ impl ClawUpdate {
             | Self::Opened { pane_id, .. }
             | Self::Reattached { pane_id, .. }
             | Self::LinkLost { pane_id, .. }
-            | Self::ChangeDir { pane_id, .. }
+            | Self::FolderChecked { pane_id, .. }
             | Self::FilesRead { pane_id, .. }
             | Self::StartShell { pane_id, .. } => Some(pane_id),
             Self::FilesListed | Self::SessionsListed { .. } | Self::Sidebar(_) => None,
@@ -321,6 +322,12 @@ impl LiveSession {
                 attempt,
                 event,
             } => {
+                if matches!(
+                    event,
+                    ClawEngineEvent::TitleChanged(_) | ClawEngineEvent::DiagnosisComplete { .. }
+                ) {
+                    self.history.borrow_mut().stale = true;
+                }
                 self.with_claw_pane(&pane_id, tx, |pane| {
                     if pane.claw_mut().session.accepts(attempt) {
                         reduce(pane, event)
@@ -362,18 +369,14 @@ impl LiveSession {
             } => {
                 self.with_claw_pane(&pane_id, tx, |pane| pane.claw_link_lost(attempt, message));
             }
-            ClawUpdate::ChangeDir {
+            ClawUpdate::FolderChecked {
                 pane_id,
                 path,
                 exists,
             } => {
                 self.with_claw_pane(&pane_id, tx, |pane| {
-                    // A program may have gone full-screen while the folder was checked.
-                    if pane.is_full_screen() {
-                        return vec![skipped_folder_switch()];
-                    }
                     if exists {
-                        pane.write_to_pty(cd_command(&path));
+                        pane.offer_folder(path);
                         return Vec::new();
                     }
                     vec![ClawEffect::Notify {
@@ -391,7 +394,7 @@ impl LiveSession {
             ClawUpdate::SessionsListed { request, sessions } => {
                 self.sessions_listed(inputs, request, sessions);
             }
-            ClawUpdate::Sidebar(update) => self.sidebar_updated(update),
+            ClawUpdate::Sidebar(update) => self.sidebar_updated(update, tx),
             ClawUpdate::StartShell {
                 tab_id,
                 pane_id,
@@ -445,7 +448,24 @@ impl LiveSession {
                     pane.send_claw(Outgoing::Scrollback { request_id, text });
                 }
             }
-            ClawEffect::ChangeDir(path) => self.change_dir(pane_id, path),
+            ClawEffect::CheckFolder(path) => self.check_folder(pane_id, path),
+            ClawEffect::ChangeDir(path) => {
+                let busy = self.window.borrow().pane(pane_id).is_none_or(|pane| {
+                    pane.is_full_screen() || !pane.write_to_pty(cd_command(&path))
+                });
+                if busy {
+                    self.notify(
+                        "Folder switch skipped".to_string(),
+                        Some("The terminal is busy.".to_string()),
+                    );
+                }
+            }
+            ClawEffect::Branch {
+                session_id,
+                later_prompts,
+            } => self.branch_session(pane_id, session_id, later_prompts),
+            ClawEffect::ChooseCharacter(id) => self.choose_character(id, tx),
+            ClawEffect::ShowHistory => self.show_history(tx),
             ClawEffect::FocusPane => {
                 let mut win = self.window.borrow_mut();
                 let tab = win
@@ -603,14 +623,14 @@ impl LiveSession {
         });
     }
 
-    fn change_dir(&self, pane_id: &str, path: String) {
+    fn check_folder(&self, pane_id: &str, path: String) {
         let updates = self.updates();
         let pane_id = pane_id.to_string();
         boxxy_sys_utils::runtime().spawn(async move {
             let exists = tokio::fs::metadata(&path)
                 .await
                 .is_ok_and(|meta| meta.is_dir());
-            updates.claw(ClawUpdate::ChangeDir {
+            updates.claw(ClawUpdate::FolderChecked {
                 pane_id,
                 path,
                 exists,
@@ -718,13 +738,6 @@ impl LiveSession {
             is_reminder,
             in_view,
         });
-    }
-}
-
-fn skipped_folder_switch() -> ClawEffect {
-    ClawEffect::Notify {
-        title: "Folder switch skipped".to_string(),
-        body: Some("Session resumed, but the terminal is busy.".to_string()),
     }
 }
 

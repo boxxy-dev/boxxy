@@ -7,6 +7,7 @@
 pub mod btw;
 pub mod character_picker;
 pub mod claw_indicator;
+mod folder_offer;
 pub mod msgbar;
 pub mod overlay;
 pub mod proposal;
@@ -23,7 +24,7 @@ pub use btw::{
 };
 pub use character_picker::{
     CardModel, CharacterCardModel, CharacterPickerAction, CharacterPickerState, ModelsLink,
-    character_picker_view,
+    RecentConversation, character_picker_view,
 };
 pub use claw_indicator::{ClawIndicatorState, IndicatorAction, claw_thinking_pill_view};
 pub use msgbar::{

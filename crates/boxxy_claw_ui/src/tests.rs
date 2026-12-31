@@ -289,6 +289,27 @@ fn copying_pairs_the_prompt_with_its_answer() {
 }
 
 #[test]
+fn a_branch_leaves_out_the_prompts_after_its_answer() {
+    let mut timeline = ConversationTimelineState::new(mii());
+    for row in [
+        prompt("One"),
+        answer("First", vec![]),
+        prompt("Two"),
+        answer("Second", vec![]),
+    ] {
+        timeline.push_row(row);
+    }
+    let mut later = |row: usize| {
+        let id = timeline.full_rows[row].id;
+        match timeline.apply_action(TimelineAction::Branch(id)) {
+            Some(TimelineEffect::Branch { later_prompts }) => later_prompts,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!((later(1), later(3)), (1, 0));
+}
+
+#[test]
 fn the_copy_button_shows_a_tick_for_a_while() {
     let mut timeline = ConversationTimelineState::new(mii());
     timeline.push_row(prompt("Hello"));
@@ -434,9 +455,15 @@ fn claw_sidebar_renders_three_rows_with_multi_round_interval_card() {
         |s: &ClawSidebarState, cx| {
             let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
             let ts = Utc::now();
-            claw_sidebar_view(s, ts, &kit, move |st: &mut ClawSidebarState, act, _| {
-                st.apply_action(act, ts);
-            })
+            claw_sidebar_view(
+                s,
+                None,
+                ts,
+                &kit,
+                move |st: &mut ClawSidebarState, act, _| {
+                    st.apply_action(act, ts);
+                },
+            )
         },
         (290.0, 760.0),
         env,
@@ -514,6 +541,7 @@ fn show_sidebar(state: ClawSidebarState, width: f32) -> Runtime<(ClawSidebarStat
             let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
             claw_sidebar_view(
                 &s.0,
+                None,
                 Utc::now(),
                 &kit,
                 |st: &mut (ClawSidebarState, Vec<String>), act, _| {

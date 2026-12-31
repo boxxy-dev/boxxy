@@ -17,8 +17,13 @@ pub use character_style::{prettify_character_name, resolve_character_display_nam
 pub use sidebar::{
     ClawSidebarState, McpServerRow, SidebarAction, SidebarAgent, SidebarModels, claw_sidebar_view,
     commands::{CommandAction, demo_commands, has_running_command},
-    demo_sidebar_state, past_session_menu_view,
-    past_sessions::{OtherCharacter, PastSessionAction, PastSessionItem, SessionMenu, SessionUse},
+    demo_sidebar_state,
+    history::{HistoryFilter, HistoryState},
+    past_session_card_view, past_session_menu_view,
+    past_sessions::{
+        OtherCharacter, PastSessionAction, PastSessionItem, SessionGroup, SessionMenu,
+        SessionStatus, SessionUse,
+    },
     tasks::{TaskAction, has_running_task},
 };
 pub use timeline::{

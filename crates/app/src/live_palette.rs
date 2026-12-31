@@ -3,7 +3,8 @@
 #![forbid(unsafe_code)]
 
 use boxxy_command_palette::{
-    CommandActivation, CommandPaletteState, EXECUTE_BOOKMARK_ACTION, OPEN_PREFERENCES_PAGE_ACTION,
+    CommandActivation, CommandPaletteState, EXECUTE_BOOKMARK_ACTION, OPEN_CONVERSATION_ACTION,
+    OPEN_PREFERENCES_PAGE_ACTION,
 };
 use boxxy_keybindings::{ShortcutId, keymap, spec_for};
 use boxxy_model_selection::GlobalModelSelectorHost;
@@ -38,6 +39,7 @@ pub(crate) enum PaletteRoute {
     ReloadShaders,
     AssetUpdates,
     Bookmark(Uuid),
+    Conversation(String),
 }
 
 impl PaletteRoute {
@@ -54,6 +56,7 @@ impl PaletteRoute {
             "win.boxxy-news" => Self::Window(WindowAction::OpenBoxxyNews),
             "win.asset-updates" => Self::AssetUpdates,
             EXECUTE_BOOKMARK_ACTION => Self::Bookmark(parameter?.parse().ok()?),
+            OPEN_CONVERSATION_ACTION => Self::Conversation(parameter?.to_string()),
             _ => Self::Shortcut(
                 ShortcutId::ALL
                     .into_iter()
@@ -118,6 +121,7 @@ impl LiveSession {
                 self.notify_switch("Reloaded custom shaders");
             }
             PaletteRoute::Bookmark(id) => self.run_bookmark(id),
+            PaletteRoute::Conversation(id) => self.go_on_with(id, None, tx),
             PaletteRoute::AssetUpdates => self.open_asset_updates(),
         }
     }

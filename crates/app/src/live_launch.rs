@@ -17,6 +17,8 @@ pub(crate) struct ShellLaunch {
     pub(crate) title: Option<String>,
     /// The pane stays open after its program has ended.
     pub(crate) hold: bool,
+    /// Go on with the last conversation.
+    pub(crate) continue_last: bool,
 }
 
 impl From<LaunchRequest> for ShellLaunch {
@@ -28,6 +30,7 @@ impl From<LaunchRequest> for ShellLaunch {
             command: request.command,
             title: request.title,
             hold: request.hold,
+            continue_last: request.continue_last,
         }
     }
 }
@@ -50,6 +53,12 @@ impl LiveSession {
         } = payload;
         let target = request.target;
         let mut shell = ShellLaunch::from(request);
+        if shell.continue_last {
+            let window_id = self.window.borrow().window_id.clone();
+            windows::raise(&window_id, token);
+            self.continue_last(shell.cwd, false);
+            return;
+        }
         match target {
             LaunchTarget::Present => {}
             LaunchTarget::NewTab => self.open_tab(shell),

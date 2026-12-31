@@ -14,6 +14,7 @@ pub mod env;
 mod http_body;
 pub mod memory;
 mod platform;
+mod project;
 mod remote;
 mod runtime;
 mod tool_output;
@@ -38,6 +39,7 @@ pub use platform::{
     detect_package_type, is_flatpak, is_system_managed_path, is_user_managed_path,
     read_process_footprint, set_process_name,
 };
+pub use project::find_project_root;
 pub use remote::{
     LocationContext, fetch_exchange_rates, fetch_location_context, get_exchange_rate,
     get_location_context,

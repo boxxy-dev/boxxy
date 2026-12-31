@@ -1,5 +1,5 @@
-//! Canonical Command Palette catalog: 43 of the 54 `ShortcutId` actions with live chords,
-//! all 13 Preferences deep-links (`pref.*`), dynamic bookmarks (`bookmark.*`), and meta/diagnostics.
+//! Canonical Command Palette catalog: 44 of the 55 `ShortcutId` actions with live chords,
+//! all 13 Preferences deep-links (`pref.*`), bookmarks (`bookmark.*`), past conversations, and meta/diagnostics.
 
 use boxxy_keybindings::Chord;
 
@@ -8,6 +8,9 @@ pub const OPEN_PREFERENCES_PAGE_ACTION: &str = "win.open-preferences-page";
 
 /// Runs the bookmark named by the parameter.
 pub const EXECUTE_BOOKMARK_ACTION: &str = "win.execute-bookmark";
+
+/// Goes on with the conversation named by the parameter.
+pub const OPEN_CONVERSATION_ACTION: &str = "win.open-conversation";
 
 /// Metadata for one of the 13 top-level categories in `Preferences`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +255,8 @@ pub enum CommandKind {
     PreferencesCategory,
     /// User-defined script bookmark (`bookmark.*` subtitle).
     Bookmark,
+    /// A past conversation.
+    Conversation,
 }
 
 /// A single actionable item registered in [`crate::CommandPaletteState`].
@@ -315,6 +320,26 @@ impl CommandItem {
             shortcut: None,
             keywords: vec!["bookmark".to_string(), "script".to_string(), filename_owned],
             kind: CommandKind::Bookmark,
+        }
+    }
+
+    /// Creates an entry that goes on with a past conversation. `details` says whose it is.
+    #[must_use]
+    pub fn conversation(
+        title: impl AsRef<str>,
+        details: impl Into<String>,
+        session_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: format!("Conversation: {}", title.as_ref()),
+            subtitle: Some(details.into()),
+            action: OPEN_CONVERSATION_ACTION.to_string(),
+            parameter: Some(session_id.into()),
+            shortcut: None,
+            keywords: ["conversation", "history", "resume"]
+                .map(String::from)
+                .into(),
+            kind: CommandKind::Conversation,
         }
     }
 
@@ -472,6 +497,7 @@ pub fn builtin_commands() -> Vec<CommandItem> {
         Id::ToggleClawCodeBlocks,
         Some("Toggle Claw Code & Diff Blocks"),
     ));
+    items.push(cmd_for_id(&km, Id::History, None));
     items.push(cmd_for_id(&km, Id::Bookmarks, None));
     items.push(cmd_for_id(&km, Id::ModelSelection, None));
     items.push(cmd_for_id(&km, Id::BoxxyStore, None));

@@ -58,6 +58,11 @@ pub enum ToastKind {
         title: String,
         body: Option<String>,
     },
+    /// A conversation was deleted, which can be undone while this shows.
+    Deleted {
+        session_id: String,
+        title: String,
+    },
 }
 
 impl ToastKind {
@@ -65,7 +70,7 @@ impl ToastKind {
         match self {
             Self::Info { body: None, .. } => 3.0,
             Self::Info { .. } | Self::Character(_) => 6.0,
-            Self::Daemon { .. } | Self::News { .. } | Self::Update(_) => 7.0,
+            Self::Daemon { .. } | Self::News { .. } | Self::Update(_) | Self::Deleted { .. } => 7.0,
         }
     }
 }
@@ -106,6 +111,11 @@ pub enum ToastAction {
         article_id: String,
     },
     OpenUpdate(UpdateOffer),
+    /// Bring a deleted conversation back.
+    RestoreConversation {
+        toast_id: String,
+        session_id: String,
+    },
 }
 
 /// The toasts of a window, oldest first.
@@ -205,6 +215,11 @@ impl ToastRegionState {
     pub fn push_info(&mut self, title: String, body: Option<String>, dedup_key: Option<&str>) {
         let key = dedup_key.map(str::to_string);
         self.push_kind(ToastKind::Info { title, body }, key, false);
+    }
+
+    /// Offers to undo the deletion of a conversation.
+    pub fn push_deleted(&mut self, session_id: String, title: String) {
+        self.push_kind(ToastKind::Deleted { session_id, title }, None, false);
     }
 
     /// Tells about a reminder or a finished task, unless the user has just seen the task finish.

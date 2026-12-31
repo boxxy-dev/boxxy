@@ -1,7 +1,9 @@
-//! The window's Claw sidebar: who the active pane talks to and its reminders, or past
-//! conversations when there is none, above the models, context and MCP servers in use.
+//! The window's Claw sidebar: who the active pane talks to and its reminders, or the history of
+//! conversations, above the models, context and MCP servers in use.
 
+mod character;
 pub mod commands;
+pub mod history;
 pub mod past_sessions;
 mod rules;
 pub mod tasks;
@@ -10,23 +12,22 @@ use boxxy_claw_protocol::{
     CommandInfo, IntervalPhase, IntervalSchedule, ProjectRuleFile, ProjectRules, PromptCache,
     ScheduledTask, SessionUsage, TaskStatus, TaskType, format_number_with_commas,
 };
-use boxxy_core_widgets::{EditField, SIDEBAR_PORTRAIT_SIZE, SidebarPortraitFrame};
-use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
+use boxxy_core_widgets::EditField;
+use boxxy_themes::{BoxxyTokens, boxxy_tokens, type_scale};
+use character::{hero_view, page_button};
 use chrono::{DateTime, TimeDelta, Utc};
 use commands::{CommandAction, commands_view};
+use history::{HistoryState, history_header};
 use past_sessions::{
-    OtherCharacter, PastSessionAction, PastSessionItem, SessionMenu, SessionUse,
-    past_sessions_view, session_menu_view,
+    OtherCharacter, PastSessionAction, PastSessionItem, SessionGroup, SessionMenu, SessionStatus,
+    SessionUse, past_sessions_view, session_card_view, session_menu_view,
 };
 use rune::{Align, El, Pixels, Tx, col, el, row, text};
 use rune_kit::Kit;
 use tasks::{TaskAction, tasks_section_view};
 use uuid::Uuid;
 
-use crate::character_style::{Speaker, round_avatar};
-
-const AVATAR_SIZE: f32 = 84.0;
-const BADGE_SIZE: f32 = 26.0;
+use crate::character_style::Speaker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarAction {
@@ -38,6 +39,8 @@ pub enum SidebarAction {
     Task(TaskAction),
     Command(CommandAction),
     PastSession(PastSessionAction),
+    /// Show the conversations instead of the character, or the character again.
+    ShowHistory(bool),
 }
 
 /// The character the active pane talks to.
@@ -82,14 +85,25 @@ pub struct ClawSidebarState {
     pub project_rules: ProjectRules,
     /// What the conversation has cost, or `None` while it is free.
     pub spent: Option<String>,
+    /// The user wants to see the conversations during one.
+    pub history_open: bool,
+    pub history: HistoryState,
     pub past_sessions: Vec<PastSessionItem>,
     pub menu: Option<SessionMenu>,
+    /// The conversation below the pointer.
+    pub hovered: Option<String>,
     pub models: SidebarModels,
     pub dream_status: &'static str,
     pub mcp_servers: Vec<McpServerRow>,
 }
 
 impl ClawSidebarState {
+    /// Whether the list of conversations shows. Without a character there is nothing else.
+    #[must_use]
+    pub const fn shows_history(&self) -> bool {
+        self.agent.is_none() || self.history_open
+    }
+
     /// Applies what an action changes here. The app carries out the rest.
     pub fn apply_action(&mut self, action: SidebarAction, now: DateTime<Utc>) {
         match action {
@@ -101,6 +115,11 @@ impl ClawSidebarState {
             SidebarAction::Task(TaskAction::Dismiss(id)) => self.tasks.retain(|t| t.id != id),
             SidebarAction::Task(TaskAction::DismissAll) => self.tasks.clear(),
             SidebarAction::PastSession(action) => self.apply_past_session(action),
+            SidebarAction::ShowHistory(open) => {
+                self.history_open = open;
+                self.menu = None;
+                self.hovered = None;
+            }
             SidebarAction::Command(CommandAction::Dismiss(id)) => {
                 self.commands.retain(|c| c.id != id);
             }
@@ -122,6 +141,14 @@ impl ClawSidebarState {
                 });
                 return;
             }
+            PastSessionAction::Choose(session_id) => {
+                self.menu = Some(SessionMenu {
+                    session_id,
+                    choosing_character: true,
+                    ..SessionMenu::default()
+                });
+                return;
+            }
             PastSessionAction::ToggleRename => {
                 if let Some(menu) = &mut self.menu {
                     menu.renaming = !menu.renaming;
@@ -135,23 +162,49 @@ impl ClawSidebarState {
                 return;
             }
             PastSessionAction::SetPinned { session_id, pinned } => {
+                // An unpinned one stays in place until the app knows where it belongs.
                 if let Some(item) = self.past_session_mut(&session_id) {
                     item.pinned = pinned;
+                    if pinned && item.group != SessionGroup::Found {
+                        item.group = item.group.min(SessionGroup::Pinned);
+                    }
                 }
-                // The database lists pinned conversations first.
-                self.past_sessions.sort_by_key(|s| !s.pinned);
+                self.past_sessions.sort_by_key(|s| s.group);
             }
             PastSessionAction::Rename { session_id, title } => {
                 if let Some(item) = self.past_session_mut(&session_id) {
                     item.title = title;
                 }
             }
-            PastSessionAction::Delete(id) => self.past_sessions.retain(|s| s.session_id != id),
+            PastSessionAction::Delete(id)
+            | PastSessionAction::SetArchived { session_id: id, .. } => {
+                self.past_sessions.retain(|s| s.session_id != id);
+            }
+            PastSessionAction::Search(query) => {
+                self.history.filter.query = query;
+                self.history.filter.pages = 0;
+            }
+            PastSessionAction::ShowArchived(archived) => {
+                self.history.filter.archived = archived;
+                self.history.filter.pages = 0;
+            }
+            PastSessionAction::ShowMore => self.history.filter.pages += 1,
+            PastSessionAction::Hover { session_id, over } => {
+                // The next row may say so first.
+                if over {
+                    self.hovered = Some(session_id);
+                } else if self.hovered.as_ref() == Some(&session_id) {
+                    self.hovered = None;
+                }
+                return;
+            }
             PastSessionAction::Resume(_)
+            | PastSessionAction::RegenerateTitle(_)
             | PastSessionAction::ContinueWith { .. }
             | PastSessionAction::CloseMenu => {}
         }
         self.menu = None;
+        self.hovered = None;
     }
 
     fn past_session_mut(&mut self, id: &str) -> Option<&mut PastSessionItem> {
@@ -163,6 +216,7 @@ impl ClawSidebarState {
 #[must_use]
 pub fn claw_sidebar_view<S: 'static>(
     state: &ClawSidebarState,
+    search: Option<&EditField<'_, S>>,
     now: DateTime<Utc>,
     kit: &Kit,
     on_action: impl Fn(&mut S, SidebarAction, &mut Tx) + Clone + 'static,
@@ -174,8 +228,23 @@ pub fn claw_sidebar_view<S: 'static>(
         .h_full()
         .min_h(0.0)
         .gap(12.0);
-    if let Some(agent) = &state.agent {
-        root = root.child(hero_view(state, agent, kit, &tok));
+    let page_button = state.agent.as_ref().map(|agent| {
+        let (on_switch, history) = (on_action.clone(), state.shows_history());
+        page_button(agent, history, kit, &tok).on_press(move |s: &mut S, tx: &mut Tx| {
+            on_switch(s, SidebarAction::ShowHistory(!history), tx);
+        })
+    });
+    if let Some(agent) = state.agent.as_ref().filter(|_| !state.shows_history()) {
+        let corner = row()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .justify_end()
+            .children(page_button);
+        root = root.child(
+            el().w_full()
+                .child(hero_view(state, agent, kit, &tok))
+                .child(corner),
+        );
         let on_task = on_action.clone();
         root = root.child(if agent.incognito {
             el().grow(1.0)
@@ -193,12 +262,25 @@ pub fn claw_sidebar_view<S: 'static>(
         });
     } else {
         let on_session = on_action.clone();
-        root = root.child(past_sessions_view(
-            &state.past_sessions,
-            state.menu.as_ref(),
-            &tok,
-            move |s, a, tx| on_session(s, SidebarAction::PastSession(a), tx),
-        ));
+        let on_session = move |s: &mut S, a, tx: &mut Tx| {
+            on_session(s, SidebarAction::PastSession(a), tx);
+        };
+        root = root
+            .children(history_header(
+                &state.history,
+                search,
+                page_button,
+                kit,
+                &tok,
+                on_session.clone(),
+            ))
+            .child(past_sessions_view(
+                &state.past_sessions,
+                &state.history,
+                state.menu.as_ref(),
+                &tok,
+                on_session,
+            ));
     }
     root.child(footer_view(state, &tok, on_action))
 }
@@ -211,7 +293,7 @@ pub fn past_session_menu_view<S: 'static>(
     kit: &Kit,
     on_action: impl Fn(&mut S, SidebarAction, &mut Tx) + Clone + 'static,
 ) -> Option<El> {
-    let menu = state.menu.as_ref().filter(|_| state.agent.is_none())?;
+    let menu = state.menu.as_ref().filter(|_| state.shows_history())?;
     let mut sessions = state.past_sessions.iter();
     let item = sessions.find(|s| s.session_id == menu.session_id)?;
     Some(session_menu_view(
@@ -223,104 +305,16 @@ pub fn past_session_menu_view<S: 'static>(
     ))
 }
 
-fn hero_view(state: &ClawSidebarState, agent: &SidebarAgent, kit: &Kit, tok: &BoxxyTokens) -> El {
-    let name = &agent.speaker.name;
-    let accent = parse_rune_color(&agent.speaker.color_hex, tok.accent);
-    let picture = if let Some(portrait) = &agent.portrait {
-        SidebarPortraitFrame::new("sidebar-portrait", name)
-            .accent(accent)
-            .pixels(Some(portrait.clone()))
-            .build(kit)
-    } else {
-        round_avatar(agent.speaker.avatar.as_ref(), name, accent, AVATAR_SIZE).key("sidebar-avatar")
-    };
-    // Sleeping matters more than Vibe Mode, which does nothing meanwhile.
-    let badge = if agent.incognito {
-        None
-    } else if agent.sleep {
-        Some(("boxxy-bedtime-symbolic", tok.warning_text))
-    } else {
-        agent
-            .vibe
-            .then_some(("boxxy-vibe-symbolic", tok.highlight_readable))
-    };
-    let mut framed = el().child(picture);
-    if let Some((icon, color)) = badge {
-        let (x, y) = if agent.portrait.is_some() {
-            (
-                SIDEBAR_PORTRAIT_SIZE.0 - BADGE_SIZE - 8.0,
-                SIDEBAR_PORTRAIT_SIZE.1 - BADGE_SIZE - 8.0,
-            )
-        } else {
-            (AVATAR_SIZE - BADGE_SIZE, AVATAR_SIZE - BADGE_SIZE)
-        };
-        framed = framed.child(
-            el().absolute(x, y)
-                .size(BADGE_SIZE, BADGE_SIZE)
-                .radius(BADGE_SIZE / 2.0)
-                .center()
-                .fill(tok.window_bg)
-                .border(1.5, color.alpha(0.5))
-                .child(boxxy_gpa::icon_el(icon, 14.0, color)),
-        );
-    }
-
-    let dim = |label: String| {
-        text(label)
-            .shrink()
-            .wrap()
-            .align(Align::Center)
-            .font(type_scale::CAPTION)
-            .color(tok.sidebar_fg.alpha(0.55))
-    };
-    let mut hero = col()
-        .key("claw-sidebar-hero")
-        .w_full()
-        .pt(4.0)
-        .gap(10.0)
-        .items_center()
-        .child(framed)
-        .child(
-            text(name)
-                .shrink()
-                .wrap()
-                .align(Align::Center)
-                .font(type_scale::TITLE_2)
-                .color(agent.speaker.title_color(tok)),
-        );
-    if !agent.duties.is_empty() {
-        hero = hero.child(
-            text(&agent.duties)
-                .shrink()
-                .align(Align::Center)
-                .max_lines(4)
-                .font(type_scale::BODY)
-                .color(tok.sidebar_fg.alpha(0.55)),
-        );
-    }
-    if agent.incognito {
-        return hero.child(dim("Incognito Mode  •  Ephemeral".to_string()));
-    }
-    let on_off = |on| if on { "On" } else { "Off" };
-    let counted = |n: u64, one, many| {
-        format!(
-            "{} {}",
-            format_number_with_commas(n),
-            if n == 1 { one } else { many }
-        )
-    };
-    hero.child(dim(format!(
-        "Vibe {}  •  Sleep {}  •  Pin {}  •  Web {}",
-        on_off(agent.vibe),
-        on_off(agent.sleep),
-        on_off(agent.pinned),
-        on_off(agent.web_search),
-    )))
-    .child(dim(format!(
-        "🧠 {}  •  🛠️ {}",
-        counted(state.memories, "Memory", "Memories"),
-        counted(state.usage.tools_used, "Tool", "Tools"),
-    )))
+/// The card about the conversation below the pointer, for the root of the window.
+#[must_use]
+pub fn past_session_card_view(state: &ClawSidebarState, kit: &Kit) -> Option<El> {
+    let id = state
+        .hovered
+        .as_ref()
+        .filter(|_| state.menu.is_none() && state.shows_history())?;
+    let mut sessions = state.past_sessions.iter();
+    let item = sessions.find(|s| s.session_id == *id)?;
+    Some(session_card_view(item, kit))
 }
 
 fn footer_view<S: 'static>(
@@ -332,6 +326,9 @@ fn footer_view<S: 'static>(
         let on_action = on_action.clone();
         move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx)
     };
+    if state.shows_history() {
+        return compact_footer_view(state, tok, on_action);
+    }
     let models = &state.models;
     let dream_status = match state.dream_status {
         "" => "Idle",
@@ -358,34 +355,7 @@ fn footer_view<S: 'static>(
         .child(value_row("Search", models.search, tok));
     if let Some(reason) = &models.broken {
         models_box = models_box.child(
-            row()
-                .key("sb-models-broken-banner")
-                .role("button")
-                .label("Default model broken, fix")
-                .help(reason.clone())
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .gap(6.0)
-                .items_center()
-                .radius(6.0)
-                .fill(tok.warning_bg.alpha(0.18))
-                .hover_fill(tok.warning_bg.alpha(0.28))
-                .on_press(press(SidebarAction::OpenModelSelection))
-                .child(boxxy_gpa::icon_el(
-                    "boxxy-dialog-warning-symbolic",
-                    13.0,
-                    tok.warning_text,
-                ))
-                .child(
-                    text("Default model broken · Fix…")
-                        .shrink()
-                        .truncate()
-                        .font(type_scale::CAPTION)
-                        .color(tok.warning_text),
-                ),
+            broken_model_row(reason, tok).on_press(press(SidebarAction::OpenModelSelection)),
         );
     }
 
@@ -441,6 +411,75 @@ fn footer_view<S: 'static>(
                 )
         }));
     footer.child(mcp)
+}
+
+fn broken_model_row(reason: &str, tok: &BoxxyTokens) -> El {
+    row()
+        .key("sb-models-broken-banner")
+        .role("button")
+        .label("Default model broken, fix")
+        .help(reason.to_string())
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .px(8.0)
+        .py(4.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .fill(tok.warning_bg.alpha(0.18))
+        .hover_fill(tok.warning_bg.alpha(0.28))
+        .child(boxxy_gpa::icon_el(
+            "boxxy-dialog-warning-symbolic",
+            13.0,
+            tok.warning_text,
+        ))
+        .child(
+            text("Default model broken · Fix…")
+                .shrink()
+                .truncate()
+                .font(type_scale::CAPTION)
+                .color(tok.warning_text),
+        )
+}
+
+/// One line for the models and one for the MCP servers, so the list of conversations has room.
+fn compact_footer_view<S: 'static>(
+    state: &ClawSidebarState,
+    tok: &BoxxyTokens,
+    on_action: impl Fn(&mut S, SidebarAction, &mut Tx) + Clone + 'static,
+) -> El {
+    let press = |action: SidebarAction| {
+        let on_action = on_action.clone();
+        move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx)
+    };
+    let mut footer = col().key("claw-sidebar-footer").w_full().gap(10.0);
+    if let Some(reason) = &state.models.broken {
+        footer = footer.child(
+            broken_model_row(reason, tok).on_press(press(SidebarAction::OpenModelSelection)),
+        );
+    }
+    let connected = state.mcp_servers.iter().filter(|s| s.connected).count();
+    let mcp = match state.mcp_servers.len() {
+        0 => "None".to_string(),
+        all => format!("{connected} of {all} connected"),
+    };
+    footer = footer.child(
+        model_row("sb-models-claw-row", "Model", &state.models.claw, tok)
+            .hit_slop_xy(0.0, 5.0)
+            .on_press(press(SidebarAction::OpenModelSelection)),
+    );
+    footer.child(
+        value_row("MCP", &mcp, tok)
+            .key("sb-mcp-row")
+            .role("button")
+            .label(format!("MCP servers: {mcp}"))
+            .help("Configure MCP Servers")
+            .focusable(true)
+            .press_on_return()
+            .hit_slop_xy(0.0, 5.0)
+            .on_press(press(SidebarAction::OpenMcpSettings)),
+    )
 }
 
 fn context_view(state: &ClawSidebarState, tok: &BoxxyTokens) -> El {
@@ -544,6 +583,7 @@ pub fn demo_sidebar_state(now: DateTime<Utc>) -> ClawSidebarState {
         paused_remaining_ms: None,
     };
     ClawSidebarState {
+        hovered: None,
         agent: Some(SidebarAgent {
             character_id: "niko-una".to_string(),
             speaker: Speaker {
@@ -597,6 +637,11 @@ pub fn demo_sidebar_state(now: DateTime<Utc>) -> ClawSidebarState {
             .to_vec(),
         },
         spent: Some("$0.14".to_string()),
+        history_open: false,
+        history: HistoryState {
+            archived: 3,
+            ..HistoryState::default()
+        },
         past_sessions: demo_past_sessions(),
         menu: None,
         models: SidebarModels {
@@ -624,50 +669,60 @@ fn demo_past_sessions() -> Vec<PastSessionItem> {
             avatar: None,
         })
         .into();
-    let session = |id: &str, title: &str, agent: &str, color: &str, messages, pinned, in_use| {
-        PastSessionItem {
+    let session =
+        |id: &str, title: &str, agent: &str, color: &str, group, in_use| PastSessionItem {
             session_id: id.to_string(),
             title: title.to_string(),
             agent_name: agent.to_string(),
             color_hex: color.to_string(),
-            avatar: None,
-            messages,
             age: "3h".to_string(),
-            pinned,
+            pinned: group == SessionGroup::Pinned,
+            group,
             in_use,
             others: others.clone(),
-        }
-    };
+            ..PastSessionItem::default()
+        };
     let busy = SessionUse::Busy { background: false };
     let active = SessionUse::Active { background: true };
+    let (green, violet) = ("#7ec868", "#7C5CFF");
     vec![
-        session(
-            "s1",
-            "Port the sidebar",
-            "Niko Una",
-            "#7ec868",
-            48,
-            true,
-            active,
-        ),
-        session(
-            "s2",
-            "Explain the borrow checker error",
-            "Niko Una",
-            "#7ec868",
-            1,
-            false,
-            busy,
-        ),
+        PastSessionItem {
+            status: Some(SessionStatus::Working),
+            ..session(
+                "s1",
+                "Port the sidebar",
+                "Niko Una",
+                green,
+                SessionGroup::Now,
+                active,
+            )
+        },
+        PastSessionItem {
+            busy_with: Some("s1".to_string()),
+            ..session(
+                "s2",
+                "Explain the borrow checker error",
+                "Niko Una",
+                green,
+                SessionGroup::Pinned,
+                busy,
+            )
+        },
         session(
             "s3",
             "Nightly build",
             "Kuro",
-            "#7C5CFF",
-            12,
-            false,
+            violet,
+            SessionGroup::Today,
             SessionUse::Free,
         ),
-        session("s4", "", "Kuro", "#7C5CFF", 2, false, SessionUse::Free),
+        session(
+            "s4",
+            "",
+            "Kuro",
+            violet,
+            SessionGroup::Older,
+            SessionUse::Free,
+        ),
     ]
 }

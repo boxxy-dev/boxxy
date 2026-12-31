@@ -39,6 +39,7 @@ use crate::claw_completion::ResumeSessions;
 use crate::live_appearance::{AppearanceUpdate, WindowGlass, is_glass, random_tab_color};
 use crate::live_claw::{ClawOpener, ClawUpdate};
 use crate::live_close::{CoveringHosts, ShellRunner, ShellUpdate};
+use crate::live_history::{HistorySync, SessionChange};
 use crate::live_launch::ShellLaunch;
 use crate::live_news::{NewsRunner, NewsUpdate};
 use crate::live_prefs::PrefsUpdate;
@@ -220,6 +221,7 @@ pub(crate) struct LiveSession {
     pub(crate) resume_sessions: Rc<RefCell<ResumeSessions>>,
     /// What the Claw sidebar was last filled from.
     pub(crate) sidebar: Rc<RefCell<SidebarSync>>,
+    pub(crate) history: Rc<RefCell<HistorySync>>,
     /// Bookmarks to offer once the shell of their new tab runs, by pane id.
     pub(crate) waiting_bookmarks: Rc<RefCell<Vec<(String, Uuid)>>>,
     pub(crate) claw_timer_due: Rc<Cell<Option<f64>>>,
@@ -305,6 +307,7 @@ impl LiveSession {
             checked_model: Rc::default(),
             resume_sessions: Rc::default(),
             sidebar: Rc::default(),
+            history: Rc::default(),
             waiting_bookmarks: Rc::default(),
             claw_opener: Rc::new(RefCell::new(Rc::new(Self::open_claw_session))),
             shell_runner: Rc::new(RefCell::new(Rc::new(Self::run_on_daemon))),
@@ -543,7 +546,10 @@ impl LiveSession {
             .active_tab()
             .map(|t| (t.meta.id.clone(), t.terminal.active_pane_id.clone()));
         if let Some((tab_id, pane_id)) = target {
-            self.spawn_pty_for(tab_id, pane_id, cwd, cmd);
+            self.spawn_pty_for(tab_id, pane_id, cwd.clone(), cmd);
+        }
+        if std::mem::take(&mut self.history.borrow_mut().continue_at_start) {
+            self.continue_last(cwd, true);
         }
     }
 
@@ -839,6 +845,8 @@ impl LiveSession {
         }
         changed |= self.window.borrow_mut().tick_pane_drag(now);
         changed |= self.sync_characters();
+        changed |= self.sync_recent_conversations();
+        changed |= self.sync_palette_conversations(palette);
         changed |= self.tick_claw_timers(now, tx);
         changed |= self.tick_tab_bells(now, tx);
         changed |= self.sync_claw_sidebar(now, tx);
@@ -1010,6 +1018,7 @@ impl LiveSession {
     pub(crate) fn set_first_shell(&self, shell: ShellLaunch) {
         self.initial_working_dir.replace(shell.cwd);
         self.initial_command.replace(shell.command);
+        self.history.borrow_mut().continue_at_start = shell.continue_last;
         let tab = &mut self.window.borrow_mut().tabs[0];
         tab.meta.custom_title = shell.title;
         if let Some(pane) = tab.terminal.active_pane_mut() {
@@ -1069,6 +1078,11 @@ impl LiveSession {
             }
             WindowAction::BackgroundShells(act) => self.handle_background_shells(act),
             WindowAction::Update(act) => self.handle_update_action(act),
+            WindowAction::Toast(ToastAction::RestoreConversation { ref session_id, .. }) => {
+                let change = SessionChange::Trash(session_id.clone(), false);
+                self.window.borrow_mut().apply_action(action);
+                self.change_session(change);
+            }
             WindowAction::Toast(ToastAction::OpenUpdate(offer)) => {
                 self.handle_update_action(UpdateAction::Open(offer));
             }

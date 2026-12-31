@@ -5,7 +5,7 @@ Boxxy's foundational neo-brutalist Rune UI widget library built on top of `rune`
 
 ## Module Layout
 - **`src/tactile.rs`**: Tactile vs. flush primitives:
-  - `TactileButton` (`Default`, `Suggested`, `Secondary`, `Highlight`, `Destructive`, `Flat`; roomy `34pt` standard for every text button, `.compact_btn()` only for controls embedded in another frame, `.switcher()` `48pt` icon-over-label mode toggles, `.header_icon()` `40×32pt`, `.icon_only()` `28×28pt` (`ICON_BUTTON_SIZE`), the standard for `−`, `+`, remove and other icon buttons at the end of a row, `2pt` `ink_border`, `(2,3)` hard offset shadow, instant hover snap, `(1,1)` active press depression).
+  - `TactileButton` (`Default`, `Suggested`, `Secondary`, `Highlight`, `Destructive`, `Flat`; roomy `34pt` standard for every text button, `.compact_btn()` only for controls embedded in another frame, `.header_icon()` `40×32pt`, `.icon_only()` `28×28pt` (`ICON_BUTTON_SIZE`), the standard for `−`, `+`, remove and other icon buttons at the end of a row, `2pt` `ink_border`, `(2,3)` hard offset shadow, instant hover snap, `(1,1)` active press depression).
   - `PillCtaButton` (`10pt` radius, `(3,4)` shadow lifting to `(4,5)` on hover).
   - `LinkedStrip` (outer `.border_layout()` + inner `(radius - border_width)` rounded clip, unified `(2,3)` shadow, `2pt` inner `ink_border` dividers, zero per-segment shadows).
   - `BoxedList` & `BoxedRow` (`8pt` radius, `2pt` `ink_border` with `.border_layout()`, inner `6pt` rounded clip, `(2,3)` shadow, transparent resting row fills, recessed `1.5pt` row grooves).
@@ -19,6 +19,7 @@ Boxxy's foundational neo-brutalist Rune UI widget library built on top of `rune`
 - **`src/dialog_toast.rs`**: `DialogToast`, a short message at the bottom of a dialog (Store and Preferences). The host calls `tick` and wakes at `due`.
 - **`src/spinner.rs`**: `boxxy_spinner`, the working indicator of the Claw drawer and the bookmark editor.
 - **`src/item_menu.rs`**: The menu behind a sidebar row's `⋮` (`item_menu`, `menu_item`, `rename_item`, `rename_row`) and `EditField`, a text field whose `TextEdit` the app owns.
+- **`src/search_field.rs`**: `search_field`, the search above a sidebar list (Bookmarks and conversations).
 - **`src/entry_row.rs`**: Libadwaita `AdwEntryRow` & `AdwPasswordEntryRow` parity rows for `BoxedList`:
   - `BoxedEntryRow` & `BoxedPasswordRow` (`PasswordFieldState` — single vertically centered `type_scale::BODY` title when empty & unfocused, transitioning cleanly on click/focus/content to `14pt`-aligned stacked `type_scale::SUBTITLE` caption label above a borderless `.plain()` `rune_kit::TextInput`, trailing Edit `✎` focus button, Reveal `👁` toggle, optional destructive Trash `🗑` button, `Enter` commit, and `Escape` blur/cancel).
 - **`src/color_picker.rs`**: `ColorSwatchPicker` & `ColorSwatchPickerState` (`28×28pt` tactile swatch trigger opening an anchored `Popover` wrapping `rune_kit::ColorPicker` + `Hsv` 2D saturation/brightness square, hue slider, `#rrggbb` hex field, and curated preset swatches. `.filled()` shows the color on a whole `40×28pt` trigger, and `.on_reset()` adds a "Use Default" button to the popover).

@@ -8,6 +8,7 @@ use rune_kit::Kit;
 use super::action_row::overlay_action_row;
 use super::{OverlayAction, TerminalOverlayState};
 use crate::character_picker::character_picker_view;
+use crate::folder_offer::folder_offer_view;
 use crate::msgbar::{
     composer::{ComposerBinding, ComposerEvent},
     plus_menu::plus_menu_view,
@@ -79,6 +80,12 @@ pub fn terminal_overlay_view<S: 'static>(
                 on_accept(s, OverlayAction::AcceptProposal, tx);
             },
         ));
+    }
+    if let Some(dir) = &state.folder_offer {
+        let on_answer = on_action.clone();
+        bottom = bottom.child(folder_offer_view(dir, kit, move |s, switch, tx| {
+            on_answer(s, OverlayAction::AnswerFolderOffer(switch), tx);
+        }));
     }
     let on_msg = on_action.clone();
     bottom = bottom

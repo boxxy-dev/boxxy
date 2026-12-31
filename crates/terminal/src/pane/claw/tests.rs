@@ -1012,7 +1012,7 @@ fn window_requests_become_effects() {
     assert!(matches!(one(Ev::FocusPane), ClawEffect::FocusPane));
     assert!(matches!(
         one(Ev::RequestCwdSwitch { path: "/x".into() }),
-        ClawEffect::ChangeDir(p) if p == "/x"
+        ClawEffect::CheckFolder(p) if p == "/x"
     ));
     assert!(matches!(
         one(Ev::RequestScrollback {

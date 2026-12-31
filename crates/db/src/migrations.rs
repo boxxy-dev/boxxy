@@ -84,6 +84,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "../migrations/20261209000001_add_mcp_tool_cache.sql"
         )),
     },
+    Migration {
+        id: "20261231000001_add_conversation_history",
+        foreign_keys: true,
+        up: MigrationUp::Sql(include_str!(
+            "../migrations/20261231000001_add_conversation_history.sql"
+        )),
+    },
 ];
 
 enum BootstrapState {
@@ -811,6 +818,9 @@ mod tests {
             INSERT INTO sessions (id, name, pinned, cleared_at, total_tokens)
                 VALUES ('s1', 'Niko', NULL, '2026-01-01', NULL);
             INSERT INTO claw_events (session_id, event_json) VALUES ('s1', '{"ok":true}');
+            INSERT INTO claw_events (session_id, event_json) VALUES ('s1', 'not json');
+            INSERT INTO claw_events (session_id, event_json)
+                VALUES ('s1', '{"User":{"pane_id":"p","content":"Why is the borrow checker angry?"}}');
             INSERT INTO interactions (session_id, project_path, content, processing_state)
                 VALUES ('s1', 'src/module', 'Refactored parser traits', NULL);
             INSERT INTO memories (key, project_path, content, verified, pinned)
@@ -839,7 +849,12 @@ mod tests {
         assert_eq!(fresh_fp, migrated_fp);
 
         // Verify all user rows survived the table rebuilds intact and FTS5 passes integrity-check
-        for fts in ["interactions_fts", "memories_fts", "skills_fts"] {
+        for fts in [
+            "interactions_fts",
+            "memories_fts",
+            "skills_fts",
+            "claw_events_fts",
+        ] {
             sqlx::raw_sql(AssertSqlSafe(format!(
                 "INSERT INTO {fts}({fts}) VALUES ('integrity-check')"
             )))
@@ -849,7 +864,10 @@ mod tests {
         }
 
         let store = crate::store::Store::new(&v15_pool);
-        assert_eq!(store.get_claw_events("s1").await.unwrap().len(), 1);
+        assert_eq!(store.get_claw_events("s1").await.unwrap().len(), 3);
+        // Conversations from before the upgrade can be searched
+        let found = store.search_conversations("borrow", 5).await.unwrap();
+        assert_eq!(found.len(), 1);
         assert_eq!(
             store.get_recent_msgbar_history(5).await.unwrap()[0].attachments_json,
             "[]"

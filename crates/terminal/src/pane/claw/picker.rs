@@ -8,7 +8,7 @@ use boxxy_claw_protocol::characters::{
     load_coherent_registry,
 };
 use boxxy_claw_ui::character_style::{cached_avatar, cached_portrait, full_character_title};
-use boxxy_claw_widget::{CardModel, CharacterCardModel, ModelsLink};
+use boxxy_claw_widget::{CardModel, CharacterCardModel, ModelsLink, RecentConversation};
 use boxxy_settings::{ModelConfigState, Settings};
 
 use super::PaneState;
@@ -44,12 +44,17 @@ impl PickerSources {
             && self.images == other.images
     }
 
-    fn is_taken(&self, character_id: &str, pane_id: &str) -> bool {
-        self.claims.iter().any(|claim| {
+    /// Who else holds the character.
+    fn claim(&self, character_id: &str, pane_id: &str) -> Option<&CharacterClaim> {
+        self.claims.iter().find(|claim| {
             claim.holder_kind == HolderKind::Pane
                 && claim.character_id == character_id
                 && claim.holder_id != pane_id
         })
+    }
+
+    fn is_taken(&self, character_id: &str, pane_id: &str) -> bool {
+        self.claim(character_id, pane_id).is_some()
     }
 
     /// `current` while it can still be used, else the first free character.
@@ -66,6 +71,7 @@ impl PickerSources {
 
     fn card(&self, info: &CharacterInfo, pane_id: &str) -> CharacterCardModel {
         let id = &info.config.id;
+        let claim = self.claim(id, pane_id);
         CharacterCardModel {
             id: id.clone(),
             name: full_character_title(info),
@@ -81,7 +87,10 @@ impl PickerSources {
             portrait: cached_portrait(info),
             avatar: cached_avatar(info),
             tooltip: card_tooltip(info),
-            in_use: self.is_taken(id, pane_id),
+            in_use: claim.is_some(),
+            session_id: claim
+                .map(|c| c.session_id.clone())
+                .filter(|s| !s.is_empty()),
             model: card_model(&self.settings, id),
             has_custom_override: self.settings.has_custom_character_model(id),
             greeting: info.deterministic_greeting(pane_id).map(str::to_string),
@@ -124,6 +133,40 @@ impl PaneState {
         picker.models_link = models_link(&sources.settings, picker.selected_id.as_deref());
         self.sync_btw_agent();
         true
+    }
+
+    /// Whether the drawer shows what to start with.
+    #[must_use]
+    pub fn shows_claw_picker(&self) -> bool {
+        self.is_claw_drawer_visible()
+            && self.claw_timeline().is_none()
+            && self
+                .aux
+                .as_ref()
+                .is_some_and(|a| a.claw_overlay.shows_picker())
+    }
+
+    /// Shows the last conversations above the cards. `character` is who the last of
+    /// them was with, and is selected unless the user has picked someone or it is busy.
+    pub fn show_recent_conversations(
+        &mut self,
+        recent: Vec<RecentConversation>,
+        character: Option<&str>,
+        has_history: bool,
+    ) {
+        let picker = &mut self.overlay_mut().picker;
+        picker.recent = recent;
+        picker.has_history = has_history;
+        if picker.chosen {
+            return;
+        }
+        let mut cards = picker.cards.iter();
+        let card = cards.find(|c| Some(c.id.as_str()) == character && !c.in_use);
+        if let Some(id) = card.map(|c| c.id.clone()) {
+            picker.selected_id = Some(id);
+            self.sync_picker_selection();
+            self.sync_btw_agent();
+        }
     }
 
     /// Updates what depends on the selected card.

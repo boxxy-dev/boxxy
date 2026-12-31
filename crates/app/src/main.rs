@@ -12,14 +12,17 @@ mod claw_scene;
 mod claw_zoom;
 mod glass_scene;
 mod harness;
+mod history_rows;
 mod keys;
 mod live;
 mod live_appearance;
 mod live_bookmarks;
+mod live_branch;
 mod live_characters;
 mod live_claw;
 mod live_close;
 mod live_converse;
+mod live_history;
 mod live_launch;
 mod live_media;
 mod live_news;
@@ -288,7 +291,7 @@ impl Default for BootstrapState {
             false,
         );
         let mut palette_demo = boxxy_command_palette::CommandPaletteState::new();
-        palette_demo.set_dynamic_commands(
+        palette_demo.set_bookmarks(
             [
                 ("Deploy Staging", "deploy_staging.sh"),
                 (
@@ -876,6 +879,7 @@ fn view(state: &BootstrapState, cx: &mut Cx<BootstrapState>) -> El {
             let sb = sb_slot.get_or_insert_with(|| boxxy_claw_ui::demo_sidebar_state(now));
             let sidebar_el = boxxy_claw_ui::claw_sidebar_view(
                 sb,
+                None,
                 now,
                 &kit,
                 move |s: &mut BootstrapState, act, _| {
@@ -1530,6 +1534,8 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 claw_scene::show_btw(s, claw_scene::BtwScene::Unread);
             }),
             ("claw-live-picker", claw_scene::show_picker),
+            ("claw-live-recent", sidebar_scene::show_recent),
+            ("claw-live-folder", sidebar_scene::show_folder_offer),
             ("claw-live-rows", |s| claw_scene::show_every_row(s, false)),
             ("claw-live-rows-open", |s| {
                 claw_scene::show_every_row(s, true);
@@ -1544,6 +1550,10 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
                 show_sidebar(s, SidebarScene::MenuOpen);
             }),
             ("sidebar-active", |s| show_sidebar(s, SidebarScene::Active)),
+            ("sidebar-history", |s| {
+                show_sidebar(s, SidebarScene::History);
+            }),
+            ("sidebar-card", |s| show_sidebar(s, SidebarScene::Card)),
             ("sidebar-commands", |s| {
                 show_sidebar(s, SidebarScene::Commands);
             }),

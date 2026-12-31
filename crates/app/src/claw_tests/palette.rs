@@ -142,7 +142,12 @@ fn typing_and_arrow_keys_drive_the_palette() {
     assert_eq!(h.choice(), "New Window");
 
     // Up wraps to the end, which scrolls into view.
-    let last = "Check for Asset Updates";
+    let last = {
+        let palette = &h.rt.state.live_palette;
+        let item = palette.visible_item(palette.visible_count() - 1);
+        item.expect("command").title.clone()
+    };
+    let last = last.as_str();
     assert!(!h.is_on_screen(last));
     h.key(Key::Up, PLAIN);
     h.wait(1.0);

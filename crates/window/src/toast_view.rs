@@ -211,6 +211,14 @@ pub fn toast_region_view<S: 'static>(
             let open = ToastAction::OpenUpdate(offer.clone());
             (line(title, &tok), Some((label, open)))
         }
+        ToastKind::Deleted { session_id, title } => {
+            let restore = ToastAction::RestoreConversation {
+                toast_id: id.clone(),
+                session_id: session_id.clone(),
+            };
+            let content = line(&format!("Deleted “{title}”"), &tok);
+            (content, Some(("Undo", restore)))
+        }
         ToastKind::Info {
             title,
             body: Some(body),

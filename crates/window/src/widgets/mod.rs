@@ -8,7 +8,8 @@ pub mod sidebar_resize;
 pub mod tab_overview;
 
 pub use sidebar_colors::{
-    COLORS_PANE_KEY, ColorsSidebarState, PaletteAction, SidebarTab, window_sidebar_body_view,
+    COLORS_PANE_KEY, ColorsSidebarState, PaletteAction, SIDEBAR_HEADER_ICONS_WIDTH, SIDEBAR_SLIDE,
+    SidebarTab, window_sidebar_body_view, window_sidebar_header_view,
 };
 pub use sidebar_resize::{fit_sidebar_width, sidebar_resize_handle};
 pub use tab_overview::{

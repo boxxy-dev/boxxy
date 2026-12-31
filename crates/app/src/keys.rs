@@ -1,4 +1,4 @@
-//! Complete keyboard, 54-action `boxxy-keybindings`, Kitty `CSI u` (`repeat` / `release` /
+//! Complete keyboard, 55-action `boxxy-keybindings`, Kitty `CSI u` (`repeat` / `release` /
 //! `key_base`), non-Latin XKB fallback, and Wayland / desktop IME (`zwp_text_input_v3`)
 //! pipeline for `LiveSession`.
 
@@ -29,7 +29,7 @@ use crate::live_launch::ShellLaunch;
 
 impl LiveSession {
     /// Window-wide capture-phase key handler (`App::on_key_capture`):
-    /// resolves all 54 `boxxy-keybindings` actions (honoring `FocusContext`, `TerminalInputMode`,
+    /// resolves all 55 `boxxy-keybindings` actions (honoring `FocusContext`, `TerminalInputMode`,
     /// `performable:Ctrl+C`, and non-Latin XKB layout fallback) and modal `Escape` dismissal
     /// before child controls consume the key.
     pub(crate) fn handle_key_capture<S: 'static>(
@@ -162,7 +162,10 @@ impl LiveSession {
                     return true;
                 }
                 // The sidebar's search and palettes take it, also beside an open drawer.
-                if tx.focus_within("bookmarks-search") || tx.focus_within(COLORS_PANE_KEY) {
+                if tx.focus_within("bookmarks-search")
+                    || tx.focus_within("history-search")
+                    || tx.focus_within(COLORS_PANE_KEY)
+                {
                     return false;
                 }
                 if let Some(tab) = win.active_tab_mut()
@@ -464,7 +467,7 @@ impl LiveSession {
         false
     }
 
-    /// Executes any of the 54 `boxxy-keybindings` [`ShortcutId`] actions.
+    /// Executes any of the 55 `boxxy-keybindings` [`ShortcutId`] actions.
     pub(crate) fn execute_shortcut_id<S: 'static>(
         &self,
         id: ShortcutId,
@@ -533,6 +536,7 @@ impl LiveSession {
                 win.sidebar_open = true;
                 win.sidebar_tab = SidebarTab::Bookmarks;
             }
+            ShortcutId::History => self.show_history(tx),
 
             // ── Terminal ─────────────────────────────────────────────────────
             ShortcutId::Copy => {

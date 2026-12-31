@@ -183,7 +183,34 @@ fn past_conversations_are_renamed_pinned_and_deleted() {
     h.press("past-menu-s3");
     h.press("past-menu-delete");
     assert!(!h.has("past-open-s3"));
-    h.wait_until("it is deleted", |_| saved("s3").is_none());
+    let listed = |id: &str| {
+        boxxy_sys_utils::runtime().block_on(async {
+            let db = Db::new().await.expect("db");
+            let list = Store::new(db.pool()).get_all_conversations(100).await;
+            list.expect("list").iter().any(|s| s.id == id)
+        })
+    };
+    h.wait_until("it is deleted", |_| !listed("s3"));
+    let toast = {
+        let win = h.rt.state.live.window.borrow();
+        win.toast_region.shown().expect("toast").id.clone()
+    };
+    h.press(&format!("toast-action-{toast}"));
+    h.wait_until("it is back", |h| h.has("past-open-s3"));
+    assert!(listed("s3"));
+
+    h.press("past-menu-s5");
+    h.press("past-menu-archive");
+    h.wait_until("it is in the archive", |h| {
+        !h.has("past-open-s5") && h.has("history-archive-open")
+    });
+    h.press("history-archive-open");
+    h.wait_until("the archive shows", |h| h.has("past-open-s5"));
+    assert!(!h.has("past-open-s1"));
+    h.press("past-menu-s5");
+    h.press("past-menu-archive");
+    h.press("history-archive-close");
+    h.wait_until("it is out again", |h| h.has("past-open-s5"));
 
     // Escape closes the menu, not the sidebar.
     h.press("past-menu-s1");
@@ -212,8 +239,7 @@ fn a_past_conversation_continues_in_the_pane() {
     assert_eq!(goal(&h), None);
 
     // Someone else can take over.
-    h.press("past-menu-s2");
-    h.press("past-menu-continue");
+    assert!(h.has("past-menu-go-to"));
     assert!(!h.has("past-menu-char-kuro"));
     h.press("past-menu-char-levi-kujo");
     assert_eq!(goal(&h), Some(("s2".into(), Some("levi-kujo".into()))));
@@ -222,6 +248,127 @@ fn a_past_conversation_continues_in_the_pane() {
     let _sent = h.ready();
     assert!(h.has("claw-sidebar-hero") && h.has("sb-context-panel"));
     assert!(h.shows("1,200 tokens") && h.shows("12% used") && h.shows("$0.50"));
+
+    // A branch goes on in its place.
+    let live = h.rt.state.live.clone();
+    let (id, session) = (h.pane_id(), {
+        let win = live.window.borrow();
+        let pane = win.pane(&h.pane_id()).expect("pane");
+        let claw = pane.claw.as_ref().expect("claw");
+        claw.session.id().expect("session").to_string()
+    });
+    boxxy_sys_utils::runtime().block_on(async {
+        let db = Db::new().await.expect("db");
+        let store = Store::new(db.pool());
+        let saved = store.ensure_session_exists(&session, "levi-kujo", "Levi", "");
+        saved.await.expect("session");
+    });
+    live.branch_session(&id, session.clone(), 0);
+    h.wait_until("the branch is opened", |h| {
+        goal(h).is_some_and(|(id, _)| id != "s2" && id != session)
+    });
+}
+
+#[test]
+fn the_last_conversation_continues_in_a_new_tab() {
+    let _serial = serial();
+    let mut h = past_harness("claw-continue");
+    let archive = |ids: &[&str]| {
+        boxxy_sys_utils::runtime().block_on(async {
+            let db = Db::new().await.expect("db");
+            for id in ids {
+                let store = Store::new(db.pool());
+                store.set_session_archived(id, true).await.expect("archive");
+            }
+        });
+    };
+    archive(&["s1", "s2", "s3", "s4"]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let pane = h.pane_id();
+    h.rt.state.live.continue_last(Some(cwd.clone()), false);
+    h.wait_until("it has a tab", |h| h.pane_id() != pane);
+    let goal = h.opened.borrow().last().expect("request").goal.clone();
+    assert!(matches!(goal, OpenGoal::Resume { session_id, .. } if session_id == "s5"));
+
+    archive(&["s5"]);
+    let pane = h.pane_id();
+    let opened = h.opened.borrow().len();
+    h.rt.state.live.continue_last(Some(cwd), false);
+    h.wait_until("the characters show", |h| h.pane_id() != pane);
+    assert_eq!(h.opened.borrow().len(), opened);
+    h.assert_drawer_open(true);
+}
+
+#[test]
+fn the_first_screen_offers_the_last_four_conversations() {
+    let _serial = serial();
+    let mut h = past_harness("claw-recent");
+    let live = h.rt.state.live.clone();
+    live.window.borrow_mut().sidebar_open = false;
+    // Saved within one second, they have no order in the database.
+    live.resume_sessions.borrow_mut().preload(demo_sessions());
+    h.open_drawer();
+    h.wait_until("they are offered", |h| h.has("picker-recent-s1"));
+    assert!(h.has("picker-recent-s2") && h.has("picker-recent-s4"));
+    assert!(!h.has("picker-recent-s5"));
+
+    // Kuro is busy, so someone else can go on with this one.
+    h.press("picker-recent-s2");
+    h.wait_until("the menu opens", |h| h.has("past-menu-char-levi-kujo"));
+    assert!(h.opened.borrow().is_empty());
+}
+
+#[test]
+fn a_search_finds_names_and_what_was_said() {
+    let _serial = serial();
+    let mut h = past_harness("claw-sidebar-search");
+    boxxy_sys_utils::runtime().block_on(async {
+        let db = Db::new().await.expect("db");
+        let event = r#"{"User":{"pane_id":"p","content":"Why is the nightly image so big?"}}"#;
+        let store = Store::new(db.pool());
+        store.add_claw_event("s5", event).await.expect("event");
+    });
+    h.press("history-search");
+    h.type_str("nightly");
+    h.wait_until("both are found", |h| {
+        h.has("past-open-s3") && h.has("past-open-s5")
+    });
+    assert!(!h.has("past-open-s1"));
+    assert!(h.shows("Why is the nightly image so big?"));
+    h.key(Key::Escape, PLAIN);
+    h.wait_until("all are back", |h| h.has("past-open-s1"));
+    h.assert_pty_silent();
+}
+
+#[test]
+fn the_history_shows_during_a_conversation() {
+    let _serial = serial();
+    let mut h = past_harness("claw-sidebar-pages");
+    h.press("past-open-s1");
+    let sent = h.ready();
+    assert!(h.has("claw-sidebar-hero") && !h.has("past-open-s5"));
+    h.press("claw-page-button");
+    h.wait_until("conversations are listed", |h| h.has("past-open-s5"));
+    assert!(!h.has("claw-sidebar-hero") && !h.has("sb-models-panel"));
+    h.press("claw-page-button");
+    assert!(h.has("claw-sidebar-hero") && !h.has("past-open-s5"));
+    h.press("claw-page-button");
+    h.wait_until("they are back", |h| h.has("past-open-s5"));
+
+    // A turn is not interrupted for another conversation.
+    let pane = h.pane_id();
+    h.event(ClawEngineEvent::AgentThinking {
+        is_thinking: true,
+        agent_name: "Levi".into(),
+        character_id: "levi-kujo".into(),
+    });
+    h.press("past-open-s5");
+    h.wait_until("it has a tab of its own", |h| h.pane_id() != pane);
+    let request = h.opened.borrow().last().expect("request").clone();
+    assert_eq!(request.pane_id, h.pane_id());
+    assert!(matches!(request.goal, OpenGoal::Resume { session_id, .. } if session_id == "s5"));
+    drop(sent);
 }
 
 #[test]
@@ -283,6 +430,10 @@ fn the_sidebar_agrees_with_the_drawer_and_controls_reminders() {
 
     // Countdowns tick only while they can be seen.
     let ticking = |h: &Harness| h.rt.state.live.sidebar.borrow().tick_due.is_some();
+    assert!(ticking(&h));
+    h.press("claw-page-button");
+    assert!(!ticking(&h), "the conversations have no countdowns");
+    h.press("claw-page-button");
     assert!(ticking(&h));
     h.rt.state.live.window.borrow_mut().sidebar_open = false;
     h.wait(0.5);
@@ -528,11 +679,11 @@ fn escape_belongs_to_whatever_has_the_keyboard_beside_the_sidebar() {
         ("sidebar-tab-bookmarks", "bookmarks-search"),
         ("sidebar-tab-colors", "sidebar-colors-search"),
     ] {
+        h.press(tab);
         for drawer in [false, true] {
             if drawer {
                 h.open_drawer();
             }
-            h.press(tab);
             h.press(field);
             h.type_str("zz");
             h.clear_pty();

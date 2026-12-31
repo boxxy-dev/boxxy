@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     total_cost_usd REAL NOT NULL DEFAULT 0.0,
     last_dream_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    archived_at DATETIME,
+    trashed_at DATETIME
 );
 
 CREATE TABLE IF NOT EXISTS claw_events (
@@ -235,4 +237,35 @@ BEGIN
     VALUES ('delete', old.rowid, old.name, old.description, old.triggers, old.content);
     INSERT INTO skills_fts(rowid, name, description, triggers, content)
     VALUES (new.rowid, new.name, new.description, new.triggers, new.content);
+END;
+
+-- What the user and the characters said, without tool calls and commands
+CREATE VIEW claw_event_text AS
+SELECT
+    id,
+    session_id,
+    COALESCE(
+        json_extract(event_json, '$.User.content'),
+        json_extract(event_json, '$.Diagnosis.content'),
+        json_extract(event_json, '$.Suggested.diagnosis')
+    ) AS body
+FROM claw_events
+WHERE json_valid(event_json)
+  AND (event_json LIKE '{"User"%' OR event_json LIKE '{"Diagnosis"%' OR event_json LIKE '{"Suggested"%');
+
+CREATE VIRTUAL TABLE claw_events_fts USING fts5(
+    body,
+    content='claw_event_text',
+    content_rowid='id'
+);
+
+CREATE TRIGGER claw_events_ai AFTER INSERT ON claw_events BEGIN
+    INSERT INTO claw_events_fts(rowid, body)
+    SELECT id, body FROM claw_event_text WHERE id = new.id AND body IS NOT NULL;
+END;
+
+-- Before, because the view can no longer read the row afterwards
+CREATE TRIGGER claw_events_bd BEFORE DELETE ON claw_events BEGIN
+    INSERT INTO claw_events_fts(claw_events_fts, rowid, body)
+    SELECT 'delete', id, body FROM claw_event_text WHERE id = old.id AND body IS NOT NULL;
 END;

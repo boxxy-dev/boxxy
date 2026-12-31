@@ -8,8 +8,9 @@ pub mod palette;
 pub mod search;
 
 pub use catalog::{
-    CommandItem, CommandKind, EXECUTE_BOOKMARK_ACTION, OPEN_PREFERENCES_PAGE_ACTION,
-    PREFERENCES_CATEGORIES, PreferencesCategorySpec, builtin_commands,
+    CommandItem, CommandKind, EXECUTE_BOOKMARK_ACTION, OPEN_CONVERSATION_ACTION,
+    OPEN_PREFERENCES_PAGE_ACTION, PREFERENCES_CATEGORIES, PreferencesCategorySpec,
+    builtin_commands,
 };
 pub use palette::{
     CommandActivation, CommandPaletteAction, CommandPaletteState, command_palette_view,

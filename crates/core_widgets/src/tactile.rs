@@ -49,8 +49,6 @@ pub enum TactileSize {
     HeaderIcon,
     /// `28×28pt` icon button at the end of a row (`−`, `+`, remove).
     Icon,
-    /// Top-level mode switcher (`min_h: 48pt`) with the icon stacked above a bold label.
-    Switcher,
 }
 
 impl TactileTone {
@@ -152,6 +150,15 @@ impl TactileButton {
         }
     }
 
+    /// Like [`Self::header_icon`], for a picture that the caller adds as a child.
+    #[must_use]
+    pub fn header_picture(key: impl Into<String>, a11y_label: impl Into<String>) -> Self {
+        Self {
+            icon_name: None,
+            ..Self::header_icon(key, "", a11y_label)
+        }
+    }
+
     /// Creates the standard `28×28pt` icon button for the end of a row.
     #[must_use]
     pub fn icon_only(
@@ -190,13 +197,6 @@ impl TactileButton {
         self
     }
 
-    /// Stacks the icon above the label for top-level mode switchers (`Claw` | `Bookmarks` | `Colors`).
-    #[must_use]
-    pub const fn switcher(mut self) -> Self {
-        self.size = TactileSize::Switcher;
-        self
-    }
-
     #[must_use]
     pub const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -216,7 +216,8 @@ impl TactileButton {
         self
     }
 
-    /// For a button in a header bar whose text is `fg`. The soft style then only fills it on hover.
+    /// For a button in a header bar whose text is `fg`. A flat one, and any in a style
+    /// with bare header buttons, is then only filled on hover.
     #[must_use]
     pub const fn in_header(mut self, fg: Color) -> Self {
         self.header_fg = Some(fg);
@@ -234,7 +235,8 @@ impl TactileButton {
     pub fn build(self, kit: &Kit) -> El {
         let tok = boxxy_tokens(kit);
         let bare_fg = self.header_fg.filter(|_| {
-            tok.bare_header_buttons() && self.tone == TactileTone::Default && !self.selected
+            self.tone == TactileTone::Flat
+                || tok.bare_header_buttons() && self.tone == TactileTone::Default && !self.selected
         });
         let (fill, fg, hover_fill, press_fill) = match bare_fg {
             Some(fg) => (
@@ -247,16 +249,12 @@ impl TactileButton {
         };
         let is_flat = self.tone == TactileTone::Flat || bare_fg.is_some();
 
-        let mut content = if self.size == TactileSize::Switcher {
-            col().w_full().min_w(0.0).items_center().center().gap(2.0)
-        } else {
-            // The label is cut off if the caller lets the button shrink.
-            row().shrink().min_w(0.0).items_center().center().gap(6.0)
-        };
+        // The label is cut off if the caller lets the button shrink.
+        let mut content = row().shrink().min_w(0.0).items_center().center().gap(6.0);
         if let Some(ref ic) = self.icon_name {
             let icon_size = match self.size {
                 TactileSize::Compact | TactileSize::Icon => 14.0,
-                TactileSize::Standard | TactileSize::HeaderIcon | TactileSize::Switcher => 16.0,
+                TactileSize::Standard | TactileSize::HeaderIcon => 16.0,
             };
             content = content.child(boxxy_gpa::icon_el(
                 ic,
@@ -265,14 +263,13 @@ impl TactileButton {
             ));
         }
         if let Some(text_label) = self.label.as_deref().filter(|l| !l.is_empty()) {
-            let font = match self.size {
-                TactileSize::Compact
-                | TactileSize::Standard
-                | TactileSize::HeaderIcon
-                | TactileSize::Icon => type_scale::HEADING,
-                TactileSize::Switcher => type_scale::em(0.75, 700.0),
-            };
-            content = content.child(text(text_label).shrink().truncate().font(font).color(fg));
+            content = content.child(
+                text(text_label)
+                    .shrink()
+                    .truncate()
+                    .font(type_scale::HEADING)
+                    .color(fg),
+            );
         }
 
         let accessible_name = self
@@ -297,7 +294,6 @@ impl TactileButton {
             TactileSize::Compact => btn.min_h(24.0).px(8.0).py(2.0),
             TactileSize::HeaderIcon => btn.size(HEADER_ICON_WIDTH, HEADER_ICON_HEIGHT),
             TactileSize::Icon => btn.size(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE),
-            TactileSize::Switcher => btn.min_h(48.0).px(4.0).py(5.0),
         };
 
         if !is_flat {

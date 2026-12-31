@@ -70,7 +70,19 @@ pub enum ClawEffect {
         offset_lines: usize,
         request_id: Uuid,
     },
+    /// See whether the folder of a resumed conversation still exists, then offer to go there.
+    CheckFolder(String),
+    /// Go to a folder that exists.
     ChangeDir(String),
+    /// Go on in a copy of the conversation without its last prompts and their answers.
+    Branch {
+        session_id: String,
+        later_prompts: usize,
+    },
+    /// Ask in the sidebar who goes on with this conversation.
+    ChooseCharacter(String),
+    /// Show all conversations in the sidebar.
+    ShowHistory,
     FocusPane,
     SpawnAgent {
         location: SpawnLocation,

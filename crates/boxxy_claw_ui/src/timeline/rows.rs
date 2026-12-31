@@ -79,6 +79,7 @@ pub(crate) struct Header {
     pub(crate) working: bool,
     pub(crate) extra: Option<El>,
     pub(crate) can_copy: bool,
+    pub(crate) can_branch: bool,
     /// Dims a row that is not part of the conversation yet.
     pub(crate) dimmed: bool,
 }
@@ -91,6 +92,10 @@ impl<F> RowCx<'_, F> {
         let copyable = || Header {
             can_copy: true,
             ..Header::default()
+        };
+        let answer = || Header {
+            can_branch: true,
+            ..copyable()
         };
         match data {
             PersistentClawRow::SystemMessage { .. } => {
@@ -132,14 +137,14 @@ impl<F> RowCx<'_, F> {
             }
             PersistentClawRow::Diagnosis { trace, .. } => {
                 let body = self.agent_body(trace, None);
-                self.frame(&self.agent(data), copyable(), body)
+                self.frame(&self.agent(data), answer(), body)
             }
             PersistentClawRow::Suggested { command, trace, .. } => {
                 let mut body = self.agent_body(trace, None);
                 if !command.is_empty() {
                     body.push(self.command_line(command));
                 }
-                self.frame(&self.agent(data), copyable(), body)
+                self.frame(&self.agent(data), answer(), body)
             }
             PersistentClawRow::FileDiff { .. } => {
                 let body = self.viewer(ViewerPart::Body).into_iter().collect();
@@ -225,10 +230,42 @@ impl<F> RowCx<'_, F> {
             line = line.child(working_dots(speaker.tint(&self.tok)));
         }
         line = line.children(header.extra.clone()).child(el().grow(1.0));
+        if header.can_branch {
+            line = line.child(self.branch_button());
+        }
         if header.can_copy {
             line = line.child(self.copy_button());
         }
         line
+    }
+
+    fn branch_button<S: 'static>(&self) -> El
+    where
+        F: Fn(&mut S, TimelineAction, &mut Tx) + Clone + 'static,
+    {
+        let (id, on_action) = (self.id, self.on_action.clone());
+        self.header_button("branch", "Branch from here")
+            .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, TimelineAction::Branch(id), tx))
+            .child(boxxy_gpa::icon_el(
+                "boxxy-git-branch-symbolic",
+                16.0,
+                self.tok.window_fg,
+            ))
+            .group_opacity(0.0, 0.75)
+    }
+
+    fn header_button(&self, name: &str, label: &str) -> El {
+        el().key(format!("{}-{name}", self.id.key()))
+            .role("button")
+            .label(label)
+            .help(label)
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .size(28.0, 28.0)
+            .radius(14.0)
+            .center()
+            .hover_fill(self.tok.window_fg.alpha(0.08))
     }
 
     fn copy_button<S: 'static>(&self) -> El
@@ -237,22 +274,13 @@ impl<F> RowCx<'_, F> {
     {
         let copied = self.timeline.copied.shows(self.id);
         let (id, on_action) = (self.id, self.on_action.clone());
-        let button = el()
-            .key(format!("{}-copy", id.key()))
-            .role("button")
+        let button = self
+            .header_button("copy", "Copy prompt and response")
             .label(if copied {
                 "Copied"
             } else {
                 "Copy prompt and response"
             })
-            .help("Copy prompt and response")
-            .focusable(true)
-            .press_on_return()
-            .cursor(Cursor::Pointer)
-            .size(28.0, 28.0)
-            .radius(14.0)
-            .center()
-            .hover_fill(self.tok.window_fg.alpha(0.08))
             .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, TimelineAction::Copy(id), tx))
             .child(boxxy_gpa::icon_el(
                 if copied {

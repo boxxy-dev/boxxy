@@ -2,6 +2,7 @@ use super::instructions::{MAX_FILE_BYTES, MAX_TOTAL_BYTES, byte_budget, load_fro
 use super::*;
 use boxxy_models::ModelProvider;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 struct Home {

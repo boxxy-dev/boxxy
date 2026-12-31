@@ -1,18 +1,31 @@
-//! Past conversations, shown while the pane has none, and the menu behind each one's `⋮`.
+//! The list of conversations, in groups, and the menu behind each one's `⋮`.
 
 use std::rc::Rc;
 
 use boxxy_core_widgets::{
     EditField, MenuLead, RenameLabels, item_menu, menu_item, rename_item, rename_row,
 };
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
-use rune::{Align, Color, El, HasPopup, Pixels, ScrollSpec, Side, Tx, col, el, row, text};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, parse_rune_color, type_scale};
+use rune::{
+    Align, Anim, Color, El, HasPopup, Pixels, ScrollSpec, Side, Spring, Transition, Tx, col, el,
+    row, text,
+};
 use rune_kit::Kit;
 
+use super::history::{HistoryState, history_links};
 use crate::character_style::round_avatar;
+
+pub(super) const LIST_SCROLL_KEY: &str = "past-sessions-scroll";
 
 /// Characters look the same size in the list and in "Continue with…".
 const AVATAR_SIZE: f32 = 22.0;
+/// Shows on the avatar that the character is in this conversation, or in another one.
+const DOT_SIZE: f32 = 9.0;
+
+/// How long the pointer rests on a row before its card shows.
+const CARD_DELAY: f32 = 0.45;
+const CARD_WIDTH: f32 = 340.0;
+const CARD_AVATAR_SIZE: f32 = 34.0;
 
 const RENAME: RenameLabels<'static> = RenameLabels {
     prefix: "past",
@@ -27,8 +40,44 @@ pub enum SessionUse {
     Free,
     /// This conversation is open in a pane, or in the background.
     Active { background: bool },
-    /// The character is busy with another conversation, so this one cannot be resumed.
+    /// The character is busy with another conversation, so someone else has to continue this one.
     Busy { background: bool },
+}
+
+/// The heading a conversation is listed under.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SessionGroup {
+    Now,
+    Pinned,
+    Today,
+    Yesterday,
+    Week,
+    #[default]
+    Older,
+    /// A search result, without a heading.
+    Found,
+}
+
+impl SessionGroup {
+    const fn heading(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Now => "Now",
+            Self::Pinned => "Pinned",
+            Self::Today => "Today",
+            Self::Yesterday => "Yesterday",
+            Self::Week => "Previous 7 days",
+            Self::Older => "Older",
+            Self::Found => return None,
+        })
+    }
+}
+
+/// What an open conversation is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    /// It waits for the user to approve something.
+    NeedsYou,
+    Working,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,10 +88,23 @@ pub struct PastSessionItem {
     pub agent_name: String,
     pub color_hex: String,
     pub avatar: Option<Pixels>,
-    pub messages: i64,
     pub age: String,
+    /// Empty for the home folder.
+    pub folder: String,
+    /// What was said about the searched text.
+    pub excerpt: String,
+    /// What the card shows on hover: names and values.
+    pub facts: Vec<(&'static str, String)>,
     pub pinned: bool,
+    pub archived: bool,
+    pub group: SessionGroup,
     pub in_use: SessionUse,
+    pub status: Option<SessionStatus>,
+    /// The conversation shown in the active pane.
+    pub is_current: bool,
+    /// The conversation that the character is in instead. It can be left for this one if `in_use`
+    /// says that the character is free.
+    pub busy_with: Option<String>,
     /// Who else could continue it.
     pub others: Rc<[OtherCharacter]>,
 }
@@ -66,6 +128,7 @@ pub struct SessionMenu {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PastSessionAction {
+    /// Continue it here, or go to where it is open.
     Resume(String),
     ContinueWith {
         session_id: String,
@@ -79,11 +142,27 @@ pub enum PastSessionAction {
         session_id: String,
         title: String,
     },
+    SetArchived {
+        session_id: String,
+        archived: bool,
+    },
+    /// Let the model name it again.
+    RegenerateTitle(String),
     Delete(String),
     OpenMenu(String),
+    /// Open the menu with the characters that could continue it.
+    Choose(String),
     CloseMenu,
     ToggleRename,
     ToggleCharacters,
+    Search(String),
+    ShowArchived(bool),
+    ShowMore,
+    /// The pointer came to a row, or left it.
+    Hover {
+        session_id: String,
+        over: bool,
+    },
 }
 
 impl PastSessionItem {
@@ -95,27 +174,54 @@ impl PastSessionItem {
     }
 
     fn summary(&self) -> String {
-        let prefix = match self.in_use {
-            SessionUse::Busy { background: true } => "In Background • ",
-            SessionUse::Busy { background: false } => "In Use • ",
-            SessionUse::Free | SessionUse::Active { .. } => "",
+        let state = match (self.status, self.in_use) {
+            (Some(SessionStatus::NeedsYou), _) => "Needs you",
+            (Some(SessionStatus::Working), _) => "Working…",
+            (None, _) if self.is_current => "In this pane",
+            (None, SessionUse::Active { background: true }) => "In background",
+            (None, SessionUse::Active { background: false }) => "Open",
+            (None, SessionUse::Busy { .. }) => "Busy elsewhere",
+            (None, SessionUse::Free) => self.age.as_str(),
         };
-        let word = if self.messages == 1 { "msg" } else { "msgs" };
-        format!(
-            "{prefix}{} • {} {word} • {}",
-            self.agent_name, self.messages, self.age
-        )
+        let parts = [self.agent_name.as_str(), state, self.folder.as_str()];
+        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(" • ")
     }
 
-    const fn help(&self) -> Option<&'static str> {
+    /// The card's facts for a screen reader.
+    fn facts_text(&self) -> String {
+        let facts = self
+            .facts
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"));
+        facts.collect::<Vec<_>>().join(", ")
+    }
+
+    /// What the dot on the avatar means.
+    const fn use_label(&self) -> Option<&'static str> {
+        Some(match self.in_use {
+            SessionUse::Free => return None,
+            _ if self.is_current => "In this pane",
+            SessionUse::Active { background: true } => "In background",
+            SessionUse::Active { background: false } => "Open",
+            SessionUse::Busy { .. } => "In another conversation",
+        })
+    }
+
+    const fn dot_color(&self, tok: &BoxxyTokens) -> Option<Color> {
         match self.in_use {
             SessionUse::Free => None,
-            SessionUse::Active { background: true } => Some("Reattach active background session"),
-            SessionUse::Active { background: false } => Some("Focus active session"),
-            SessionUse::Busy { background: true } => {
-                Some("Character is already running in the background")
-            }
-            SessionUse::Busy { background: false } => Some("Character is currently in use"),
+            SessionUse::Active { .. } => Some(tok.success_text),
+            SessionUse::Busy { .. } => Some(tok.warning_text),
+        }
+    }
+
+    /// The end of the row.
+    fn trailing(&self) -> &str {
+        match self.status {
+            Some(SessionStatus::NeedsYou) => "Needs you",
+            Some(SessionStatus::Working) => "Working…",
+            None => &self.age,
         }
     }
 }
@@ -123,10 +229,12 @@ impl PastSessionItem {
 /// The list, or a placeholder while it is empty.
 pub(super) fn past_sessions_view<S: 'static>(
     sessions: &[PastSessionItem],
+    history: &HistoryState,
     menu: Option<&SessionMenu>,
     tok: &BoxxyTokens,
     on_action: impl Fn(&mut S, PastSessionAction, &mut Tx) + Clone + 'static,
 ) -> El {
+    let links = history_links(history, tok, on_action.clone());
     if sessions.is_empty() {
         return col()
             .key("past-sessions-empty")
@@ -138,16 +246,29 @@ pub(super) fn past_sessions_view<S: 'static>(
             .center()
             .child(boxxy_gpa::icon_el("boxxyclaw", 72.0, tok.sidebar_fg))
             .child(
-                text("Conversations will appear here")
+                text(history.empty_text())
                     .shrink()
                     .wrap()
                     .align(Align::Center)
                     .font(type_scale::BODY)
                     .color(tok.sidebar_fg.alpha(0.55)),
-            );
+            )
+            .children(links.into_iter().map(El::justify_center));
+    }
+    let mut rows = Vec::with_capacity(sessions.len() + 6);
+    let mut group = None;
+    for item in sessions {
+        if group != Some(item.group) {
+            if let Some(heading) = item.group.heading() {
+                rows.push(group_heading(heading, group.is_none(), tok));
+            }
+            group = Some(item.group);
+        }
+        let menu_open = menu.is_some_and(|m| m.session_id == item.session_id);
+        rows.push(session_row(item, menu_open, tok, on_action.clone()));
     }
     col()
-        .key("past-sessions-scroll")
+        .key(LIST_SCROLL_KEY)
         .label("Past conversations")
         .w_full()
         .grow(1.0)
@@ -160,12 +281,24 @@ pub(super) fn past_sessions_view<S: 'static>(
                 .pr(4.0)
                 .pb(4.0)
                 .gap(2.0)
-                .children(sessions.iter().map(|item| {
-                    let menu_open = menu.is_some_and(|m| m.session_id == item.session_id);
-                    session_row(item, menu_open, tok, on_action.clone())
-                })),
+                .children(rows)
+                .children(links),
         )
         .boxxy_scroll_bar(tok)
+}
+
+fn group_heading(label: &str, first: bool, tok: &BoxxyTokens) -> El {
+    text(label)
+        .role("heading")
+        .px(8.0)
+        .pt(if first { 0.0 } else { 10.0 })
+        .pb(2.0)
+        .font(type_scale::CAPTION_HEADING)
+        .color(tok.sidebar_fg.alpha(0.6))
+}
+
+fn row_key(session_id: &str) -> String {
+    format!("past-sess-{session_id}")
 }
 
 fn menu_button_key(session_id: &str) -> String {
@@ -182,70 +315,93 @@ fn session_row<S: 'static>(
     // The open menu keeps its row highlighted.
     let on_row = |c: Color| if menu_open { tok.hover_fg } else { c };
 
-    let mut meta = row()
-        .w_full()
-        .gap(6.0)
-        .items_center()
-        .child(round_avatar(
-            item.avatar.as_ref(),
-            &item.agent_name,
-            parse_rune_color(&item.color_hex, tok.accent),
-            AVATAR_SIZE,
-        ))
-        .child(
-            text(item.summary())
-                .shrink()
-                .truncate()
-                .font(type_scale::CAPTION)
-                .color(on_row(tok.sidebar_fg.alpha(0.55)))
-                .group_color(tok.hover_fg),
-        );
-    if item.pinned {
-        meta = meta.child(
-            boxxy_gpa::icon_el("boxxy-view-pin-symbolic", 14.0, on_row(tok.accent))
-                .group_color(tok.hover_fg),
-        );
-    }
-    if matches!(item.in_use, SessionUse::Active { .. }) {
-        meta = meta.child(
-            boxxy_gpa::icon_el("boxxy-vibe-symbolic", 14.0, on_row(tok.success_text))
-                .group_color(tok.hover_fg),
-        );
-    }
+    let shown = |rest| if menu_open { 1.0 } else { rest };
 
-    let mut body = col()
+    let mut avatar = el().child(round_avatar(
+        item.avatar.as_ref(),
+        &item.agent_name,
+        parse_rune_color(&item.color_hex, tok.accent),
+        AVATAR_SIZE,
+    ));
+    if let Some(color) = item.dot_color(tok) {
+        let at = AVATAR_SIZE - DOT_SIZE + 2.0;
+        avatar = avatar.child(
+            el().absolute(at, at)
+                .size(DOT_SIZE, DOT_SIZE)
+                .radius(DOT_SIZE / 2.0)
+                .fill(color)
+                .border(tok.thin_border, tok.sidebar_bg),
+        );
+    }
+    let mut lines = col().grow(1.0).min_w(0.0).gap(2.0).child(
+        text(item.shown_title())
+            .shrink()
+            .truncate()
+            .font(type_scale::BODY)
+            .color(on_row(tok.sidebar_fg))
+            .group_color(tok.hover_fg),
+    );
+    if !item.excerpt.is_empty() {
+        lines = lines.child(
+            text(&item.excerpt)
+                .shrink()
+                .max_lines(2)
+                .font(type_scale::CAPTION)
+                .color(on_row(tok.sidebar_fg.alpha(0.7)))
+                .group_color(tok.hover_fg),
+        );
+    }
+    let mut trailing = row().gap(5.0).items_center();
+    // The heading says it otherwise.
+    if item.pinned && item.group != SessionGroup::Pinned {
+        trailing = trailing.child(boxxy_gpa::icon_el(
+            "boxxy-view-pin-symbolic",
+            12.0,
+            tok.accent,
+        ));
+    }
+    let trailing = trailing.child(text(item.trailing()).font(type_scale::CAPTION).color(
+        if item.status == Some(SessionStatus::NeedsYou) {
+            tok.warning_text
+        } else {
+            tok.sidebar_fg.alpha(0.55)
+        },
+    ));
+
+    let mut body = row()
         .key(format!("past-open-{}", item.session_id))
         .grow(1.0)
         .min_w(0.0)
-        .gap(4.0)
-        .pl(8.0)
-        .py(7.0)
+        .min_h(34.0)
+        .gap(8.0)
+        .items_center()
+        .px(8.0)
+        .py(5.0)
         .role("button")
         .label(format!("{}, {}", item.shown_title(), item.summary()))
-        .child(
-            text(item.shown_title())
-                .shrink()
-                .truncate()
-                .font(type_scale::BODY)
-                .color(on_row(tok.sidebar_fg))
-                .group_color(tok.hover_fg),
-        )
-        .child(meta);
-    if let Some(help) = item.help() {
-        body = body.help(help);
-    }
+        .description(item.facts_text())
+        .child(avatar)
+        .child(lines)
+        // The menu button takes its place.
+        .child(el().group_opacity(1.0 - shown(0.0), 0.0).child(trailing));
+    let id = item.session_id.clone();
+    let (on_row_press, action) = (
+        on_action.clone(),
+        if busy {
+            PastSessionAction::Choose(id)
+        } else {
+            PastSessionAction::Resume(id)
+        },
+    );
+    body = body
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut S, tx: &mut Tx| on_row_press(s, action.clone(), tx));
     if busy {
-        body = body.opacity(0.5).disabled(true);
-    } else {
-        let (on_resume, id) = (on_action.clone(), item.session_id.clone());
-        body = body
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_resume(s, PastSessionAction::Resume(id.clone()), tx);
-            });
+        body = body.opacity(0.7);
     }
 
+    let (hovered, on_hover) = (item.session_id.clone(), on_action.clone());
     let id = item.session_id.clone();
     let mut dots = el()
         .key(menu_button_key(&item.session_id))
@@ -280,14 +436,20 @@ fn session_row<S: 'static>(
         .group_color(tok.window_fg),
     );
 
-    let shown = |rest| if menu_open { 1.0 } else { rest };
+    let mut highlight = el().absolute(0.0, 0.0).w_full().h_full().radius(10.0);
+    if item.is_current {
+        highlight = highlight.fill(tok.accent.alpha(0.16));
+    }
     row()
-        .key(format!("past-sess-{}", item.session_id))
+        .key(row_key(&item.session_id))
         .w_full()
-        .pr(6.0)
-        .gap(6.0)
         .items_center()
         .hover_group()
+        .on_hover_change(move |s: &mut S, over, tx: &mut Tx| {
+            let session_id = hovered.clone();
+            on_hover(s, PastSessionAction::Hover { session_id, over }, tx);
+        })
+        .child(highlight)
         .child(
             el().absolute(0.0, 0.0)
                 .w_full()
@@ -299,7 +461,76 @@ fn session_row<S: 'static>(
                 .group_opacity(shown(0.0), 1.0),
         )
         .child(body)
-        .child(el().group_opacity(shown(0.0), 1.0).child(dots))
+        .child(
+            row()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pr(4.0)
+                .items_center()
+                .justify_end()
+                .child(el().group_opacity(shown(0.0), 1.0).child(dots)),
+        )
+}
+
+/// What there is to know about the conversation below the pointer, beside its row. Belongs at the
+/// window's root, like the menu.
+pub(super) fn session_card_view(item: &PastSessionItem, kit: &Kit) -> El {
+    let tok = boxxy_tokens(kit);
+    let dim = tok.popover_fg.alpha(0.6);
+    let mut who = col().grow(1.0).min_w(0.0).gap(1.0).child(
+        text(&item.agent_name)
+            .shrink()
+            .truncate()
+            .font(type_scale::HEADING)
+            .color(tok.popover_fg),
+    );
+    if let (Some(label), Some(color)) = (item.use_label(), item.dot_color(&tok)) {
+        who = who.child(text(label).font(type_scale::CAPTION).color(color));
+    }
+    let facts = item.facts.iter().map(|(name, value)| {
+        row()
+            .w_full()
+            .gap(12.0)
+            .child(text(*name).w(76.0).font(type_scale::CAPTION).color(dim))
+            .child(
+                text(value)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .shrink()
+                    .max_lines(3)
+                    .font(type_scale::CAPTION)
+                    .color(tok.popover_fg),
+            )
+    });
+    col()
+        .key(format!("past-card-{}", item.session_id))
+        .role("tooltip")
+        .label(format!("About {}", item.shown_title()))
+        .w(CARD_WIDTH)
+        .px(12.0)
+        .py(12.0)
+        .gap(10.0)
+        .radius(kit.radius.md)
+        .surface(&tok, Surface::Popup)
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_center()
+                .child(round_avatar(
+                    item.avatar.as_ref(),
+                    &item.agent_name,
+                    parse_rune_color(&item.color_hex, tok.accent),
+                    CARD_AVATAR_SIZE,
+                ))
+                .child(who),
+        )
+        .child(col().w_full().gap(5.0).children(facts))
+        .enter_delay(CARD_DELAY)
+        .transition(Transition::opacity())
+        .transition_motion(Spring::new(0.15, 0.0), Anim::INSTANT)
+        .anchored_fit(row_key(&item.session_id), Side::Right, Align::Start, 24.0)
 }
 
 /// The open conversation menu. Belongs at the window's root, so the sidebar does not clip it.
@@ -318,7 +549,21 @@ pub(super) fn session_menu_view<S: 'static>(
     };
     let id = || item.session_id.clone();
 
-    let mut list = item_menu("past-menu", "Conversation Options", kit).child(
+    let mut list = item_menu("past-menu", "Conversation Options", kit);
+    let busy = matches!(item.in_use, SessionUse::Busy { .. });
+    if let Some(other) = item.busy_with.as_ref().filter(|_| busy) {
+        list = list.child(
+            menu_item(
+                "past-menu-go-to",
+                MenuLead::Icon("boxxy-right-symbolic"),
+                &format!("Go to Where {} Is", item.agent_name),
+                tok.popover_fg,
+                &tok,
+            )
+            .on_press(press(PastSessionAction::Resume(other.clone()))),
+        );
+    }
+    list = list.child(
         menu_item(
             "past-menu-pin",
             MenuLead::Icon("boxxy-view-pin-symbolic"),
@@ -360,6 +605,16 @@ pub(super) fn session_menu_view<S: 'static>(
             }));
         }
     }
+    list = list.child(
+        menu_item(
+            "past-menu-regenerate",
+            MenuLead::Icon("boxxy-view-refresh-symbolic"),
+            "Regenerate Title",
+            tok.popover_fg,
+            &tok,
+        )
+        .on_press(press(PastSessionAction::RegenerateTitle(id()))),
+    );
 
     if !active && !item.others.is_empty() {
         list = list.child(
@@ -416,6 +671,26 @@ pub(super) fn session_menu_view<S: 'static>(
             );
         }
     }
+
+    let archive = menu_item(
+        "past-menu-archive",
+        MenuLead::Icon("boxxy-folder-open-symbolic"),
+        if item.archived {
+            "Move Out of Archive"
+        } else {
+            "Archive Conversation"
+        },
+        tok.popover_fg,
+        &tok,
+    );
+    list = list.child(if active {
+        archive.disabled(true).opacity(0.45)
+    } else {
+        archive.on_press(press(PastSessionAction::SetArchived {
+            session_id: id(),
+            archived: !item.archived,
+        }))
+    });
 
     let delete = menu_item(
         "past-menu-delete",

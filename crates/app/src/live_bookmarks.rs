@@ -75,7 +75,7 @@ impl LiveSession {
             let bookmark = &e.bookmark;
             CommandItem::bookmark(&bookmark.name, &bookmark.filename, bookmark.id.to_string())
         });
-        palette.set_dynamic_commands(commands.collect());
+        palette.set_bookmarks(commands.collect());
         self.window
             .borrow_mut()
             .bookmarks_sidebar

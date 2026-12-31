@@ -31,3 +31,5 @@ Organized into focused domain submodules re-exported from `src/lib.rs`:
 
 ### No Lock Poisoning
 Uses `parking_lot::RwLock` (`const fn RwLock::new(...)`) for `CLI_OVERRIDES`, `LOCATION_CACHE`, and `EXCHANGE_RATES_CACHE` to avoid lock poisoning and `OnceLock` indirection on read paths.
+
+- `project.rs`: `find_project_root` (nearest `.git`, never `$HOME` or above), shared by the engine and the conversation history.

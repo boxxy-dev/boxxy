@@ -3,8 +3,8 @@
 use boxxy_claw_protocol::ClawMessage;
 use boxxy_claw_ui::{TimelineAction, TimelineEffect};
 use boxxy_claw_widget::{
-    ComposerOp, EscapeOutcome, IndicatorAction, MsgBarAction, OverlayAction, OverlayState,
-    Proposal, fill_template,
+    CharacterPickerAction, ComposerOp, EscapeOutcome, IndicatorAction, MsgBarAction, OverlayAction,
+    OverlayState, Proposal, fill_template,
 };
 
 use super::{ClawEffect, Outgoing, PROMPT_SNAPSHOT_LINES, PaneState};
@@ -56,6 +56,23 @@ impl PaneState {
                 | MsgBarAction::TogglePin
                 | MsgBarAction::ToggleWebSearch),
             ) => self.toggle_claw_option(toggle),
+            OverlayAction::AnswerFolderOffer(switch) => {
+                let dir = self.overlay_mut().folder_offer.clone();
+                self.overlay_mut().apply_action(action);
+                dir.filter(|_| switch)
+                    .map(ClawEffect::ChangeDir)
+                    .into_iter()
+                    .collect()
+            }
+            OverlayAction::Picker(CharacterPickerAction::Resume(id)) => {
+                self.resume_claw_session(&id, None)
+            }
+            OverlayAction::Picker(CharacterPickerAction::Choose(id)) => {
+                vec![ClawEffect::ChooseCharacter(id)]
+            }
+            OverlayAction::Picker(CharacterPickerAction::ShowHistory) => {
+                vec![ClawEffect::ShowHistory]
+            }
             OverlayAction::Picker(action) => {
                 self.overlay_mut()
                     .apply_action(OverlayAction::Picker(action));
@@ -219,15 +236,40 @@ impl PaneState {
         true
     }
 
+    fn branch(&mut self, later_prompts: usize) -> Vec<ClawEffect> {
+        let busy = !matches!(self.overlay_mut().overlay_state, OverlayState::Idle);
+        let refusal = if self.overlay_mut().incognito {
+            Some("Incognito conversations are not saved.")
+        } else if busy {
+            Some("Try again when the current turn is over.")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            return vec![ClawEffect::notify("Cannot branch now", reason)];
+        }
+        let session = self.claw.as_ref().and_then(|c| c.session.id());
+        let session_id = session.map(str::to_string);
+        session_id
+            .map(|session_id| ClawEffect::Branch {
+                session_id,
+                later_prompts,
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// Applies an action from a conversation row.
     pub fn apply_claw_timeline_action(&mut self, action: TimelineAction) -> Vec<ClawEffect> {
         let msg = match action {
             TimelineAction::Toggle(..)
             | TimelineAction::Viewer(..)
             | TimelineAction::Copy(_)
+            | TimelineAction::Branch(_)
             | TimelineAction::FarFromEnd(_) => {
                 return match self.timeline_mut().apply_action(action) {
                     Some(TimelineEffect::Copy(text)) => vec![ClawEffect::Copy(text)],
+                    Some(TimelineEffect::Branch { later_prompts }) => self.branch(later_prompts),
                     Some(TimelineEffect::Viewer(effect)) => vec![ClawEffect::Viewer(effect)],
                     None => Vec::new(),
                 };

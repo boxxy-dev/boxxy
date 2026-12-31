@@ -4,34 +4,35 @@
 #![forbid(unsafe_code)]
 
 use std::future::Future;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use boxxy_claw_protocol::characters::{
-    CharacterClaim, CharacterInfo, INCOGNITO_COLOR, INCOGNITO_DISPLAY_NAME, INCOGNITO_DUTIES,
-    MCP_STATUS_CACHE, find_available_characters_in, find_character_exact, is_incognito_character,
+    CLAIMS_CACHE, CharacterClaim, CharacterInfo, INCOGNITO_COLOR, INCOGNITO_DISPLAY_NAME,
+    INCOGNITO_DUTIES, MCP_STATUS_CACHE, find_character_exact, is_incognito_character,
     subscribe_mcp_status_changes, update_mcp_status_cache,
 };
 use boxxy_claw_protocol::{ClawMessage, SessionUsage, format_currency_amount};
 use boxxy_claw_ui::character_style::{
-    Speaker, cached_avatar, cached_portrait, character_images_revision, format_relative_age,
+    Speaker, cached_avatar, cached_portrait, character_images_revision,
 };
 use boxxy_claw_ui::{
-    CommandAction, McpServerRow, OtherCharacter, PastSessionAction, PastSessionItem, SidebarAction,
-    SidebarAgent, SidebarModels, TaskAction, has_running_command, has_running_task,
-    prettify_character_name, resolve_character_display_name,
+    CommandAction, McpServerRow, PastSessionAction, SidebarAction, SidebarAgent, SidebarModels,
+    TaskAction, has_running_command, has_running_task, prettify_character_name,
+    resolve_character_display_name,
 };
 use boxxy_db::Db;
-use boxxy_db::models::Session;
+use boxxy_db::models::ConversationMatch;
 use boxxy_db::store::Store;
 use boxxy_settings::{Currency, Settings};
 use boxxy_terminal::{ClawEffect, PaneState, PickerSources, try_get_agent};
 use boxxy_window::{AppWindowState, SidebarTab};
 use rune::{Tx, WakeKey};
 
-use crate::claw_completion::SessionOwner;
+use crate::history_rows::{RowSources, open_sessions};
 use crate::live::LiveSession;
 use crate::live_claw::ClawUpdate;
+use crate::live_converse::Converse;
+use crate::live_history::SessionChange;
 
 /// Counts down the reminders and counts up the running commands in the sidebar.
 const WAKE_SIDEBAR_TASKS: WakeKey = WakeKey::new(0xB0CC_0603);
@@ -43,6 +44,29 @@ pub(crate) enum SidebarUpdate {
     DreamStatus(&'static str),
     /// Exchange rates or MCP connections are newer.
     Refresh,
+    /// Conversations in which `query` was said.
+    Found {
+        query: String,
+        hits: Vec<ConversationMatch>,
+    },
+    /// Go on with a conversation in a new tab, in its folder if that still exists.
+    OpenInTab {
+        session_id: String,
+        character_id: Option<String>,
+        cwd: Option<String>,
+    },
+    /// A copy of the conversation `from`, by its id, for the pane that showed it.
+    Branched {
+        pane_id: String,
+        from: String,
+        branch: Result<String, String>,
+    },
+    /// Go on with the last conversation. Without one, the characters show in `cwd`.
+    ContinueLast {
+        session_id: Option<String>,
+        cwd: String,
+        at_start: bool,
+    },
 }
 
 /// What the sidebar was last filled from.
@@ -53,8 +77,10 @@ pub(crate) struct SidebarSync {
     /// The character registry when conversations were last read.
     #[allow(clippy::type_complexity)]
     listed: Option<(Arc<Vec<CharacterInfo>>, Arc<Vec<CharacterClaim>>)>,
-    /// The conversations, and what their rows were built from.
-    rows: Option<(u64, PickerSources)>,
+    /// The conversations were on show.
+    history_shown: bool,
+    /// What their rows were built from.
+    rows: Option<RowSources>,
     footer: Option<FooterSources>,
     /// The usage when memories were last counted.
     counted: Option<SessionUsage>,
@@ -69,6 +95,7 @@ impl SidebarSync {
         self.shown = Some(pane_id);
         self.listed = Some((sources.catalog.clone(), sources.claims.clone()));
         self.counting = true;
+        self.history_shown = true;
     }
 }
 
@@ -89,25 +116,6 @@ impl FooterSources {
     }
 }
 
-/// An edit of a past conversation.
-enum SessionChange {
-    Pin(String, bool),
-    Rename(String, String),
-    Delete(String),
-}
-
-impl SessionChange {
-    async fn save(self) -> anyhow::Result<()> {
-        let db = Db::new().await?;
-        let store = Store::new(db.pool());
-        match self {
-            Self::Pin(id, pinned) => store.set_session_pinned(&id, pinned).await,
-            Self::Rename(id, title) => store.rename_session_title(&id, &title).await,
-            Self::Delete(id) => store.delete_session(&id).await,
-        }
-    }
-}
-
 impl LiveSession {
     /// Brings the sidebar up to date while it shows. Returns `true` when it must redraw.
     pub(crate) fn sync_claw_sidebar(&self, now: f64, tx: &mut Tx) -> bool {
@@ -115,7 +123,7 @@ impl LiveSession {
         let win = self.window.borrow();
         let sync = &mut *self.sidebar.borrow_mut();
         let ticking = is_visible(&win)
-            && win.claw_sidebar.agent.is_some()
+            && !win.claw_sidebar.shows_history()
             && (has_running_task(&win.claw_sidebar.tasks)
                 || has_running_command(&win.claw_sidebar.commands));
         if !ticking {
@@ -146,6 +154,7 @@ impl LiveSession {
             return false;
         }
         let win = &mut *win;
+        let open = open_sessions(win);
         let Some(pane) = win
             .tabs
             .get(win.active_tab_idx)
@@ -177,13 +186,19 @@ impl LiveSession {
             .as_ref()
             .map_or_else(String::new, |a| a.character_id.clone());
         let ended = state.agent.is_some() && agent.is_none();
+        // A conversation starts with its character.
+        if state.agent.is_none() && agent.is_some() {
+            state.history_open = false;
+        }
         if !same_agent(state.agent.as_ref(), agent.as_ref()) {
             state.agent = agent;
             changed = true;
         }
 
         if state.agent.is_some() {
-            state.menu = None;
+            if !state.shows_history() {
+                state.menu = None;
+            }
             let claw = pane.claw.as_deref();
             let usage = claw.map_or_else(SessionUsage::default, |c| c.usage);
             let tasks = claw.map_or(&[][..], |c| &c.tasks);
@@ -219,20 +234,34 @@ impl LiveSession {
         } else {
             state.tasks.clear();
             state.commands.clear();
+        }
+
+        let history_shown = state.shows_history();
+        let opened = !std::mem::replace(&mut sync.history_shown, history_shown);
+        if history_shown {
+            let stale = std::mem::take(&mut self.history.borrow_mut().stale);
             let registry = (sources.catalog.clone(), sources.claims.clone());
             let unread = sync.listed.as_ref().is_none_or(|(catalog, claims)| {
                 !Arc::ptr_eq(catalog, &registry.0) || !Arc::ptr_eq(claims, &registry.1)
             });
-            if switched || ended || unread {
+            if switched || ended || unread || (opened && was_shown) || stale {
                 sync.listed = Some(registry);
                 let list = self.relist_sessions();
                 boxxy_sys_utils::runtime().spawn(list);
             }
-            changed |= self.fill_past_sessions(sync, state, &sources);
+            let current = pane.claw.as_ref().and_then(|c| c.session.id());
+            let from = self.row_sources(
+                &state.history.filter,
+                open,
+                current.map(str::to_string),
+                &pane.id,
+                &sources,
+            );
+            changed |= self.fill_history(sync, state, from);
         }
 
         let footer = FooterSources {
-            settings: sources.settings.clone(),
+            settings: sources.settings,
             mcp: MCP_STATUS_CACHE.load_full(),
             character_id,
             web_search,
@@ -254,22 +283,17 @@ impl LiveSession {
     }
 
     /// Rebuilds the rows when something in them changed. An open menu keeps them as they are.
-    fn fill_past_sessions(
+    fn fill_history(
         &self,
         sync: &mut SidebarSync,
         state: &mut boxxy_claw_ui::ClawSidebarState,
-        sources: &PickerSources,
+        from: RowSources,
     ) -> bool {
-        let resume = self.resume_sessions.borrow();
-        let same = sync
-            .rows
-            .as_ref()
-            .is_some_and(|(read, s)| *read == resume.revision() && s.is_same(sources));
-        if same || state.menu.is_some() {
+        if state.menu.is_some() || sync.rows.as_ref().is_some_and(|rows| rows.is_same(&from)) {
             return false;
         }
-        sync.rows = Some((resume.revision(), sources.clone()));
-        state.past_sessions = past_session_rows(resume.sessions(), sources);
+        (state.past_sessions, state.history) = self.build_history(&from);
+        sync.rows = Some(from);
         true
     }
 
@@ -308,6 +332,11 @@ impl LiveSession {
                     self.notify(format!("Could not open {path}"), Some(e.to_string()));
                 }
             }
+            SidebarAction::ShowHistory(_) => self
+                .window
+                .borrow_mut()
+                .claw_sidebar
+                .apply_action(action, chrono::Utc::now()),
             // The window opens these.
             SidebarAction::OpenModelSelection
             | SidebarAction::OpenDreamsModelSelection
@@ -317,31 +346,81 @@ impl LiveSession {
 
     fn handle_past_session(&self, action: PastSessionAction, tx: &mut Tx) {
         match action {
-            PastSessionAction::Resume(id) => self.resume_past_session(&id, None, tx),
+            PastSessionAction::Resume(id) => self.go_on_with(id, None, tx),
             PastSessionAction::ContinueWith {
                 session_id,
                 character_id,
-            } => self.resume_past_session(&session_id, Some(character_id), tx),
+            } => self.go_on_with(session_id, Some(character_id), tx),
             PastSessionAction::SetPinned { session_id, pinned } => {
+                // An open conversation keeps its own copy of the pin.
+                self.post_to_session(&session_id, &ClawMessage::TogglePin(pinned), tx);
                 self.change_session(SessionChange::Pin(session_id, pinned));
             }
             PastSessionAction::Rename { session_id, title } => {
                 self.change_session(SessionChange::Rename(session_id, title));
             }
-            PastSessionAction::Delete(id) => self.change_session(SessionChange::Delete(id)),
-            PastSessionAction::OpenMenu(_)
+            PastSessionAction::SetArchived {
+                session_id,
+                archived,
+            } => self.change_session(SessionChange::Archive(session_id, archived)),
+            PastSessionAction::RegenerateTitle(id) => self.regenerate_title(id),
+            PastSessionAction::Delete(id) => self.delete_session(id),
+            PastSessionAction::Hover { .. }
+            | PastSessionAction::OpenMenu(_)
+            | PastSessionAction::Choose(_)
+            | PastSessionAction::Search(_)
+            | PastSessionAction::ShowArchived(_)
+            | PastSessionAction::ShowMore
             | PastSessionAction::CloseMenu
             | PastSessionAction::ToggleRename
             | PastSessionAction::ToggleCharacters => {}
         }
     }
 
-    fn resume_past_session(&self, id: &str, character_id: Option<String>, tx: &mut Tx) {
-        if let Some(pane_id) = self.active_pane_id() {
+    /// Goes on with a conversation in the active pane, or goes to where it is open. A turn that is
+    /// running in the pane is not interrupted, so then it gets a new tab.
+    pub(crate) fn go_on_with(&self, id: String, character_id: Option<String>, tx: &mut Tx) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        let (current, busy) = {
+            let mut win = self.window.borrow_mut();
+            win.claw_sidebar.history_open = false;
+            let open = open_sessions(&win);
+            let claw = win.pane(&pane_id).and_then(|p| p.claw.as_deref());
+            let current = claw.and_then(|c| c.session.id()).map(str::to_string);
+            let status = open.iter().find(|(id, _)| Some(id) == current.as_ref());
+            (current, status.is_some_and(|(_, status)| status.is_some()))
+        };
+        if current.as_ref() == Some(&id) {
             self.with_claw_pane(&pane_id, tx, |pane| {
-                pane.resume_claw_session(id, character_id)
+                pane.reveal_claw_drawer();
+                Vec::new()
             });
+            return;
         }
+        let is_open = CLAIMS_CACHE.load().iter().any(|c| c.session_id == id);
+        if busy && !is_open {
+            self.open_session_in_tab(id, character_id);
+            return;
+        }
+        self.with_claw_pane(&pane_id, tx, |pane| {
+            pane.resume_claw_session(&id, character_id)
+        });
+    }
+
+    /// Sends to a conversation if a pane of any window has it.
+    fn post_to_session(&self, id: &str, msg: &ClawMessage, tx: &mut Tx) {
+        let owner = CLAIMS_CACHE
+            .load()
+            .iter()
+            .find(|c| c.session_id == id)
+            .map(|c| c.holder_id.clone());
+        let Some(pane_id) = owner else {
+            return;
+        };
+        let live = self.window_of_pane(&pane_id);
+        live.run_claw_effect(&pane_id, ClawEffect::Post(msg.clone()), tx);
     }
 
     pub(crate) fn active_pane_id(&self) -> Option<String> {
@@ -349,18 +428,7 @@ impl LiveSession {
         Some(win.active_tab()?.terminal.active_pane_id.clone())
     }
 
-    /// Changes a conversation in the database, then lists them all again.
-    fn change_session(&self, change: SessionChange) {
-        let list = self.relist_sessions();
-        boxxy_sys_utils::runtime().spawn(async move {
-            if let Err(err) = change.save().await {
-                log::warn!("Failed to change a past conversation: {err:#}");
-            }
-            list.await;
-        });
-    }
-
-    pub(crate) fn sidebar_updated(&self, update: SidebarUpdate) {
+    pub(crate) fn sidebar_updated(&self, update: SidebarUpdate, tx: &mut Tx) {
         let mut win = self.window.borrow_mut();
         let sync = &mut *self.sidebar.borrow_mut();
         match update {
@@ -372,6 +440,35 @@ impl LiveSession {
             }
             SidebarUpdate::DreamStatus(status) => win.claw_sidebar.dream_status = status,
             SidebarUpdate::Refresh => {}
+            SidebarUpdate::Found { query, hits } => self.messages_found(&query, hits),
+            SidebarUpdate::OpenInTab {
+                session_id,
+                character_id,
+                cwd,
+            } => {
+                drop(win);
+                let with = Converse::Session {
+                    session_id,
+                    character_id,
+                };
+                self.converse(with, cwd.unwrap_or_default(), false, tx);
+            }
+            SidebarUpdate::Branched {
+                pane_id,
+                from,
+                branch,
+            } => {
+                drop(win);
+                self.branched(&pane_id, &from, branch, tx);
+            }
+            SidebarUpdate::ContinueLast {
+                session_id,
+                cwd,
+                at_start,
+            } => {
+                drop(win);
+                self.last_found(session_id, cwd, at_start, tx);
+            }
         }
     }
 
@@ -564,49 +661,6 @@ fn mcp_rows(sources: &FooterSources) -> Vec<McpServerRow> {
                 .mcp
                 .iter()
                 .any(|(name, connected)| *name == server.name && *connected),
-        })
-        .collect()
-}
-
-fn past_session_rows(sessions: &[Session], sources: &PickerSources) -> Vec<PastSessionItem> {
-    let free: Vec<OtherCharacter> =
-        find_available_characters_in(&sources.catalog, &sources.claims, None)
-            .into_iter()
-            .filter(|c| !is_incognito_character(&c.config.id))
-            .map(|c| OtherCharacter {
-                id: c.config.id.clone(),
-                name: resolve_character_display_name(c),
-                color_hex: c.config.color.clone(),
-                avatar: cached_avatar(c),
-            })
-            .collect();
-    sessions
-        .iter()
-        .map(|session| {
-            let owner = SessionOwner::find(session, sources);
-            let current = owner
-                .character
-                .map_or(session.character_id.as_str(), |c| c.config.id.as_str());
-            let others: Rc<[OtherCharacter]> =
-                free.iter().filter(|c| c.id != current).cloned().collect();
-            PastSessionItem {
-                session_id: session.id.clone(),
-                title: session.title.clone().unwrap_or_default(),
-                agent_name: owner.name(session),
-                color_hex: owner
-                    .character
-                    .map_or_else(String::new, |c| c.config.color.clone()),
-                avatar: owner.character.and_then(cached_avatar),
-                messages: session.message_count,
-                age: session
-                    .updated_at
-                    .as_deref()
-                    .and_then(format_relative_age)
-                    .unwrap_or_else(|| "recent".to_string()),
-                pinned: session.pinned,
-                in_use: owner.in_use,
-                others,
-            }
         })
         .collect()
 }

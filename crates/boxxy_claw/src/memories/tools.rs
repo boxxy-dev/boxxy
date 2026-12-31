@@ -226,3 +226,83 @@ impl Tool for MemoryDeleteTool {
         }
     }
 }
+
+#[derive(Deserialize, Serialize)]
+pub struct ConversationSearchArgs {
+    pub query: String,
+}
+
+/// Lets a character look up what was said in the user's past conversations.
+pub struct ConversationSearchTool {
+    pub db: Arc<Mutex<Option<Db>>>,
+    pub approval: Arc<crate::engine::tools::ClawApprovalHandler>,
+}
+
+/// More would rarely help and costs context.
+const MAX_CONVERSATIONS_FOUND: i64 = 10;
+
+impl Tool for ConversationSearchTool {
+    const NAME: &'static str = "search_conversations";
+
+    type Args = ConversationSearchArgs;
+    type Output = String;
+    type Error = MemoryToolError;
+
+    fn description(&self) -> String {
+        "Search the user's past conversations with you and the other characters. Call this when the user refers to something discussed earlier that is not in this conversation or in your memories, such as 'the fix we found last week'. Returns the title, date, folder and an excerpt of each conversation in which one message has all the words."
+            .to_string()
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "One to three distinctive words that were said, e.g. 'borrow checker'"
+                }
+            },
+            "required": ["query"]
+        })
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        self.approval
+            .report_tool_started(Self::NAME.to_string())
+            .await;
+        boxxy_telemetry::track_tool_use(Self::NAME).await;
+        let Some(db) = self.db.lock().await.clone() else {
+            return Err(MemoryToolError::DbUnavailable);
+        };
+        let found = Store::new(db.pool())
+            .search_conversations(&args.query, MAX_CONVERSATIONS_FOUND)
+            .await?;
+        let result = if found.is_empty() {
+            format!("No past conversation has a message with: {}", args.query)
+        } else {
+            let lines = found.iter().map(|hit| {
+                let title = hit.title.as_deref().map_or("", str::trim);
+                format!(
+                    "- \"{}\" with {}, {} UTC, in {}: {}",
+                    if title.is_empty() { "Untitled" } else { title },
+                    hit.character_display_name,
+                    hit.updated_at.as_deref().unwrap_or("unknown date"),
+                    hit.last_cwd
+                        .as_deref()
+                        .filter(|dir| !dir.is_empty())
+                        .unwrap_or("an unknown folder"),
+                    hit.excerpt,
+                )
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        self.approval
+            .report_tool_result(Self::NAME.to_string(), result.clone())
+            .await;
+        Ok(result)
+    }
+}

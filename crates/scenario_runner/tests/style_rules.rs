@@ -21,7 +21,6 @@ const RULES: &[Rule] = &[
         allowed: &[
             ("app/src/main.rs", 1),
             ("boxxy_bookmarks/src/editor.rs", 1),
-            ("boxxy_claw_ui/src/sidebar/mod.rs", 1),
             ("boxxy_claw_ui/src/timeline/rows.rs", 2),
             ("boxxy_claw_ui/src/timeline/user_row.rs", 1),
             ("boxxy_claw_widget/src/btw/view.rs", 1),

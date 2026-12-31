@@ -106,6 +106,6 @@ pub use whats_new_view::{RangeFields, whats_new_dialog_view};
 pub use widgets::{
     COLORS_PANE_KEY, ColorsSidebarState, OVERVIEW_SCROLL_KEY, OverviewCard, PaletteAction,
     SidebarTab, TabOverviewAction, TabOverviewState, overview_card_key, tab_overview_view,
-    window_sidebar_body_view,
+    window_sidebar_body_view, window_sidebar_header_view,
 };
 pub use window_controls::{WindowButtonLayout, WindowControlButton, window_controls_row};

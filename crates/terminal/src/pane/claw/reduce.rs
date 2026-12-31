@@ -94,6 +94,8 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
             pane.is_pinned = on;
             pane.overlay_mut().msgbar.is_pinned = on;
         }
+        // The list of conversations is read again, which the app does.
+        ClawEngineEvent::TitleChanged(_) => {}
         ClawEngineEvent::WebSearchStatusChanged(on) => {
             pane.is_web_search = on;
             pane.overlay_mut().msgbar.is_web_search = on;
@@ -674,7 +676,12 @@ fn apply(pane: &mut PaneState, event: ClawEngineEvent) -> Vec<ClawEffect> {
         }
 
         ClawEngineEvent::FocusPane => return vec![ClawEffect::FocusPane],
-        ClawEngineEvent::RequestCwdSwitch { path } => return vec![ClawEffect::ChangeDir(path)],
+        ClawEngineEvent::RequestCwdSwitch { path } => {
+            pane.overlay_mut().folder_offer = None;
+            if !pane.is_in_folder(&path) {
+                return vec![ClawEffect::CheckFolder(path)];
+            }
+        }
         ClawEngineEvent::RequestScrollback {
             target_pane_id,
             max_lines,

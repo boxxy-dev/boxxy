@@ -3,13 +3,13 @@
 #![forbid(unsafe_code)]
 
 use boxxy_bookmarks::{bookmark_delete_view, bookmark_menu_view, bookmarks_sidebar_view};
-use boxxy_claw_ui::{SidebarAction, past_session_menu_view};
+use boxxy_claw_ui::{SidebarAction, past_session_card_view, past_session_menu_view};
 use boxxy_claw_widget::ClawInputBinding;
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
 use boxxy_store::store_question_view;
 use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
 use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
-use rune::{Color, Edge, El, Spring, TextEdit, Transition, Tx, col, el, row, text};
+use rune::{Color, Edge, El, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
 
 use crate::application_detector::TabIndicatorKind;
@@ -29,16 +29,19 @@ use crate::toast_view::{asset_updates_toast_view, toast_region_view};
 use crate::update_dialog::update_dialog_view;
 use crate::whats_new_view::{RangeFields, whats_new_dialog_view};
 use crate::widgets::{
-    SidebarTab, TabOverviewAction, TabPlace, fit_sidebar_width, header_flight,
-    sidebar_resize_handle, tab_flight, tab_overview_view, window_sidebar_body_view,
+    SIDEBAR_HEADER_ICONS_WIDTH, SIDEBAR_SLIDE, SidebarTab, TabOverviewAction, TabPlace,
+    fit_sidebar_width, header_flight, sidebar_resize_handle, tab_flight, tab_overview_view,
+    window_sidebar_body_view, window_sidebar_header_view,
 };
 use crate::window_controls::{WindowButtonLayout, window_controls_row};
 
 /// Widest average in the development tag, whose text has to be placed before it is measured.
 const DEV_LABEL_CHAR_WIDTH: f32 = 6.5;
 
-/// Rune's own layout spring, which moves the content aside, so the sidebar's edge stays on it.
-const SIDEBAR_SLIDE: Spring = Spring::new(0.3, 0.0);
+/// Space before the buttons in the window's corner.
+const CORNER_INSET: f32 = 8.0;
+/// How much wider the sidebar's button is while the sidebar is open.
+const TOGGLE_STRETCH: f32 = 16.0;
 
 /// Renders the complete Boxxy Terminal MVU window shell (full-height docked sidebar beside the
 /// `HeaderBar` + `BoxxyTabBar` + active `TabTerminalState` column, plus modal dialogs).
@@ -124,9 +127,13 @@ where
 
     let leading_win_w = WindowButtonLayout::width_for(&win.window_buttons.leading);
     let trailing_win_w = WindowButtonLayout::width_for(&win.window_buttons.trailing);
-    let mut left_chrome_w = 16.0 + HEADER_ICON_WIDTH + 36.0;
-    if leading_win_w > 0.0 {
-        left_chrome_w += leading_win_w + 6.0;
+    let mut left_chrome_w = 16.0;
+    // Room for the buttons in the window's corner, which are over the open sidebar otherwise.
+    if !sidebar_open {
+        left_chrome_w += HEADER_ICON_WIDTH + 36.0;
+        if leading_win_w > 0.0 {
+            left_chrome_w += leading_win_w + 6.0;
+        }
     }
     let mut right_chrome_w = 16.0 + HEADER_ICON_WIDTH + 6.0;
     if trailing_win_w > 0.0 {
@@ -141,16 +148,33 @@ where
     if win.bg_shells_dialog.count() > 0 {
         right_chrome_w += 54.0;
     }
+    let corner_room = left_chrome_w - 16.0;
+    let mut corner_w = HEADER_ICON_WIDTH;
+    if leading_win_w > 0.0 {
+        corner_w += leading_win_w + 6.0;
+    }
+    // The button is wider while the sidebar is open, if its page icons leave the room.
+    let toggle_stretch = if sidebar_open {
+        (docked_w - CORNER_INSET - corner_w - SIDEBAR_HEADER_ICONS_WIDTH).clamp(0.0, TOGGLE_STRETCH)
+    } else {
+        0.0
+    };
     let tab_bar_avail = (content_w - left_chrome_w - right_chrome_w).max(160.0);
 
+    let (corner_fg, corner_kit) = if sidebar_open {
+        (tok.sidebar_fg, kit)
+    } else {
+        (header_tok.headerbar_fg, header_kit)
+    };
     let on_sidebar = on_action.clone();
     let sidebar_btn = TactileButton::header_icon(
         "hdr-sidebar-toggle",
         "boxxy-dock-left-symbolic",
         "Toggle Sidebar",
     )
-    .in_header(header_tok.headerbar_fg)
+    .in_header(corner_fg)
     .build(kit)
+    .w(HEADER_ICON_WIDTH + toggle_stretch)
     .keyboard_focus_only()
     .on_press(move |s: &mut S| on_sidebar(s, WindowAction::ToggleSidebar));
 
@@ -249,19 +273,19 @@ where
         .items_center()
         .window_drag();
 
+    let mut corner = row().key("window-corner").gap(6.0).items_center();
     if !win.window_buttons.leading.is_empty() {
-        headerbar = headerbar.child(window_controls_row(
+        corner = corner.child(window_controls_row(
             "hdr-window-controls-leading",
             &win.window_buttons.leading,
             win.is_maximized,
-            header_kit,
+            corner_kit,
             on_window_cmd.clone(),
         ));
     }
-
+    let corner = corner.child(sidebar_btn);
     headerbar = headerbar
-        .child(sidebar_btn)
-        .child(el().key("hdr-tabbar-spacer").w(30.0))
+        .child(el().key("hdr-corner-room").ml(-6.0).w(corner_room))
         .child(tab_bar)
         .child(right_controls);
 
@@ -340,7 +364,13 @@ where
     }
     content_col = content_col.child(body_row);
 
-    let mut layout = row().key("window-layout").w_full().h_full().min_h(0.0);
+    // Painted below the corner and the sidebar's header, but after them for the Tab key.
+    let mut layout = row()
+        .key("window-layout")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .paint_order(-2);
     if sidebar_open {
         let sidebar = col()
             .key("window-sidebar")
@@ -379,8 +409,46 @@ where
         .key(format!("app-window-{}", win.window_id))
         .size(w, h)
         .clip_rounded(0.0)
-        .fill(root_bg)
-        .child(layout);
+        .fill(root_bg);
+    if show_header || sidebar_open {
+        root = root.child(
+            corner
+                .absolute(CORNER_INSET, 0.0)
+                .h(HEADERBAR_HEIGHT)
+                .transition(Transition::identity()),
+        );
+    }
+    // The sidebar's edge uncovers its header beside the corner, so that nothing slides below it.
+    let header_x = CORNER_INSET + corner_w + toggle_stretch;
+    let on_tab = on_action.clone();
+    // The icon of the page that shows closes the sidebar.
+    let active_page = win.sidebar_tab;
+    let mut sidebar_header = window_sidebar_header_view(
+        "sidebar",
+        header_x,
+        docked_w,
+        sidebar_open,
+        win.sidebar_tab,
+        kit,
+        move |s: &mut S, tab| {
+            let action = if tab == active_page {
+                WindowAction::ToggleSidebar
+            } else {
+                WindowAction::SetSidebarTab(tab)
+            };
+            on_tab(s, action);
+        },
+    );
+    if sidebar_open {
+        let on_menu = on_window_cmd.clone();
+        sidebar_header =
+            sidebar_header
+                .window_drag()
+                .on_secondary_press(move |s: &mut S, p, tx: &mut Tx| {
+                    on_menu(s, WindowAction::OpenSidebarMenu { x: p.x, y: p.y }, tx);
+                });
+    }
+    root = root.child(sidebar_header.paint_order(-1)).child(layout);
     root = tab_drop_target(root, win, on_action.clone());
 
     if sidebar_open {
@@ -404,6 +472,7 @@ where
         ) {
             root = root.child(menu);
         }
+        root = root.children(past_session_card_view(&win.claw_sidebar, kit));
     }
 
     let on_bookmark = {
@@ -585,7 +654,7 @@ where
     root.children(toast)
 }
 
-/// Sidebar interior, with footer shortcuts routed to their window-level dialogs.
+/// Sidebar interior below its header. Footer shortcuts go to their window-level dialogs.
 fn sidebar_body<S, F, W>(
     win: &AppWindowState,
     width: f32,
@@ -599,7 +668,6 @@ where
     F: Fn(&mut S, WindowAction) + Clone + 'static,
     W: Fn(&mut S, WindowAction, &mut Tx) + Clone + 'static,
 {
-    let on_tab = on_action.clone();
     let on_claw = on_window_cmd.clone();
     let on_bookmark = on_window_cmd.clone();
     let on_menu = on_window_cmd.clone();
@@ -615,6 +683,9 @@ where
         "sidebar",
         win.sidebar_tab,
         &win.claw_sidebar,
+        claw_inputs
+            .map(ClawInputBinding::history_search_field)
+            .as_ref(),
         &win.colors_sidebar,
         || {
             let search = claw_inputs.map(ClawInputBinding::bookmark_search_field);
@@ -627,7 +698,6 @@ where
             )
         },
         kit,
-        move |s: &mut S, tab| on_tab(s, WindowAction::SetSidebarTab(tab)),
         move |s: &mut S, act, tx: &mut Tx| {
             let models = |open_dreams| WindowAction::OpenModelSelection {
                 character_id: character_id.clone(),

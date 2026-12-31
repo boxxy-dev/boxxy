@@ -588,15 +588,9 @@ fn action_buttons_start_left_and_the_bug_toggles_the_sidebar() {
         found.unwrap_or_else(|| panic!("no {key}")).rect[0]
     };
     let row = left("overlay-action-row");
-    let (bug, okay, btw) = (
-        left("overlay-open-sidebar"),
-        left("overlay-ok"),
-        left("claw-btw-pill"),
-    );
-    assert!(
-        bug - row < 1.0 && bug < okay && okay < btw,
-        "{row} {bug} {okay} {btw}"
-    );
+    let (bug, btw) = (left("overlay-open-sidebar"), left("claw-btw-pill"));
+    assert!(bug - row < 1.0 && bug < btw, "{row} {bug} {btw}");
+    assert!(!h.has("overlay-ok"), "nothing was said yet");
 
     let sidebar = |h: &Harness| {
         let win = h.rt.state.live.window.borrow();
@@ -625,6 +619,9 @@ fn picker_harness(instance: &str) -> Harness {
     let (catalog, claims) = demo_characters();
     update_caches(catalog, claims, 1);
     let mut h = Harness::new(instance);
+    // The last conversation would select its character.
+    let sessions = &h.rt.state.live.resume_sessions;
+    sessions.borrow_mut().preload(Vec::new());
     h.open_drawer();
     h
 }

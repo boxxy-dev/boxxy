@@ -90,6 +90,8 @@ pub(super) fn overlay_action_row<S: 'static>(
                 ));
             }
         }
+        // There is no answer to say "Okay" to yet.
+        OverlayState::Idle if state.shows_picker() => {}
         OverlayState::Idle | OverlayState::Pending => {
             start = start.child(button(
                 TactileButton::new("overlay-ok", "Okay")

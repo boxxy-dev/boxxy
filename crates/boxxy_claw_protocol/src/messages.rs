@@ -441,6 +441,8 @@ pub enum ClawEngineEvent {
         character_id: String,
     },
     PinStatusChanged(bool),
+    /// The conversation got its name.
+    TitleChanged(String),
     WebSearchStatusChanged(bool),
     VibeStatusChanged(bool),
     TaskStatusChanged {
@@ -546,6 +548,7 @@ impl ClawEngineEvent {
             | Self::InjectKeystrokes { .. }
             | Self::RequestCwdSwitch { .. }
             | Self::PinStatusChanged(_)
+            | Self::TitleChanged(_)
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
             | Self::ProjectRulesChanged(_)
@@ -597,6 +600,7 @@ impl ClawEngineEvent {
             | Self::InjectKeystrokes { .. }
             | Self::RequestCwdSwitch { .. }
             | Self::PinStatusChanged(_)
+            | Self::TitleChanged(_)
             | Self::WebSearchStatusChanged(_)
             | Self::VibeStatusChanged(_)
             | Self::ProjectRulesChanged(_)

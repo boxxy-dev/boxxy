@@ -131,23 +131,34 @@ impl CommandPaletteState {
         }
     }
 
-    /// Replaces dynamic commands (e.g. user script bookmarks) incrementally without rebuilding
-    /// static command entries. The selected command stays selected while it still matches.
-    pub fn set_dynamic_commands(&mut self, commands: Vec<CommandItem>) {
-        let current_dynamic = &self.entries[self.static_count..];
-        let unchanged = current_dynamic.len() == commands.len()
-            && current_dynamic
-                .iter()
-                .zip(commands.iter())
-                .all(|(indexed, item)| &indexed.item == item);
-        if unchanged {
+    /// Replaces the bookmarks. The selected command stays selected while it still matches.
+    pub fn set_bookmarks(&mut self, commands: Vec<CommandItem>) {
+        self.replace_dynamic(CommandKind::Bookmark, commands);
+    }
+
+    /// Replaces the past conversations, which are listed last.
+    pub fn set_conversations(&mut self, commands: Vec<CommandItem>) {
+        self.replace_dynamic(CommandKind::Conversation, commands);
+    }
+
+    fn replace_dynamic(&mut self, kind: CommandKind, commands: Vec<CommandItem>) {
+        let dynamic = &self.entries[self.static_count..];
+        let current = dynamic.iter().map(|e| &e.item).filter(|i| i.kind == kind);
+        if current.eq(&commands) {
             return;
         }
 
         let selected = self.selected_item().map(CommandItem::row_key);
-        self.entries.truncate(self.static_count);
-        self.entries
-            .extend(commands.into_iter().map(IndexedEntry::new));
+        let mut others = self.entries.split_off(self.static_count);
+        others.retain(|e| e.item.kind != kind);
+        let new = commands.into_iter().map(IndexedEntry::new);
+        if kind == CommandKind::Conversation {
+            self.entries.extend(others);
+            self.entries.extend(new);
+        } else {
+            self.entries.extend(new);
+            self.entries.extend(others);
+        }
         self.recompute_visible();
         if let Some(pos) = selected.and_then(|key| self.position_of(&key)) {
             self.selected_pos = pos;

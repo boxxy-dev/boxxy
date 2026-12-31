@@ -108,6 +108,20 @@ impl PaneState {
         self.begin_open(goal, false)
     }
 
+    /// Whether the shell is in this folder already.
+    pub(super) fn is_in_folder(&self, dir: &str) -> bool {
+        let here = self.working_dir.as_deref().unwrap_or_default();
+        dir.is_empty() || here.trim_end_matches('/') == dir.trim_end_matches('/')
+    }
+
+    /// Asks whether to go to the folder of the resumed conversation, unless the shell has gone
+    /// there in the meantime.
+    pub fn offer_folder(&mut self, dir: String) {
+        if self.has_claw_session() && !self.is_in_folder(&dir) {
+            self.overlay_mut().folder_offer = Some(dir);
+        }
+    }
+
     /// Continues a past conversation picked outside the composer, perhaps with someone else.
     pub fn resume_claw_session(
         &mut self,

@@ -5,6 +5,47 @@ use rig::message::Message;
 use super::ClawSession;
 use crate::engine::{ClawEngineEvent, PersistentClawRow, context::load_session_context};
 
+/// Conversations that rested for less than this need no reminder.
+const REMIND_AFTER_HOURS: i64 = 4;
+const REMINDED_PROMPT_CHARS: usize = 160;
+
+/// Reminds the user of a conversation that rested for a while: when and where it stopped, and what
+/// was asked last.
+fn where_we_left_off(
+    rows: &[PersistentClawRow],
+    updated_at: Option<&str>,
+    folder: Option<&str>,
+    now: chrono::NaiveDateTime,
+) -> Option<String> {
+    let at = chrono::NaiveDateTime::parse_from_str(updated_at?, "%Y-%m-%d %H:%M:%S").ok()?;
+    let hours = now.signed_duration_since(at).num_hours();
+    if hours < REMIND_AFTER_HOURS {
+        return None;
+    }
+    let asked = rows.iter().rev().find_map(|row| match row {
+        PersistentClawRow::User { content, .. } => {
+            Some(content.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|text| !text.is_empty())
+        }
+        _ => None,
+    })?;
+    let ago = match hours / 24 {
+        0 => format!("{hours} hours ago"),
+        1 => "yesterday".to_string(),
+        days => format!("{days} days ago"),
+    };
+    let folder = folder
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(String::new, |dir| format!(" in {dir}"));
+    let mut quote: String = asked.chars().take(REMINDED_PROMPT_CHARS).collect();
+    if quote.len() < asked.len() {
+        quote.push('…');
+    }
+    Some(format!(
+        "Where we left off {ago}{folder}: you wrote “{quote}”"
+    ))
+}
+
 impl ClawSession {
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_resume_session(
@@ -197,6 +238,7 @@ impl ClawSession {
 
                 self.clear_ui_history().await;
 
+                let mut left_off = None;
                 if let Ok(event_jsons) = store.get_claw_events(&session_id).await {
                     let mut rows: Vec<PersistentClawRow> = event_jsons
                         .into_iter()
@@ -244,6 +286,13 @@ impl ClawSession {
                             row
                         })
                         .collect();
+
+                    left_off = where_we_left_off(
+                        &rows,
+                        session.updated_at.as_deref(),
+                        session.last_cwd.as_deref(),
+                        chrono::Utc::now().naive_utc(),
+                    );
 
                     if switched_character && !rows.is_empty() {
                         let old_pretty = crate::engine::session::roundtable::resolve_host_speaker(
@@ -408,6 +457,12 @@ impl ClawSession {
 
                 self.send_ui(ClawEngineEvent::SystemMessage { text: banner })
                     .await;
+                if let Some(text) = left_off {
+                    let _ = self
+                        .tx_ui
+                        .send(ClawEngineEvent::SystemMessage { text })
+                        .await;
+                }
 
                 if let Some(last_cwd) = session.last_cwd {
                     let _ = self
@@ -538,6 +593,17 @@ impl ClawSession {
         let db_opt = self.db.lock().await.clone();
         if let Some(db) = db_opt {
             let store = boxxy_db::store::Store::new(db.pool());
+            // It may have been pinned from the list while it ran in the background.
+            if let Ok(Some(saved)) = store.get_session(&self.session_id).await
+                && saved.pinned != pinned
+            {
+                self.pinned = saved.pinned;
+                self.state.lock().await.pinned = saved.pinned;
+                let _ = self
+                    .tx_ui
+                    .send(ClawEngineEvent::PinStatusChanged(saved.pinned))
+                    .await;
+            }
             if let Ok(event_jsons) = store.get_claw_events(&self.session_id).await {
                 let rows: Vec<PersistentClawRow> = event_jsons
                     .into_iter()
@@ -592,5 +658,38 @@ impl ClawSession {
                 })
                 .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_conversation_says_where_it_stopped() {
+        let user = |text: &str| PersistentClawRow::User {
+            pane_id: "p".into(),
+            content: text.into(),
+            images: Vec::new(),
+            text_attachments: Vec::new(),
+        };
+        let at = |text| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap();
+        let rows = [user("First"), user("Fix the\n  parser")];
+        let note = |saved, dir, now| where_we_left_off(&rows, Some(saved), dir, at(now));
+        let saved = "2026-01-01 10:00:00";
+        assert_eq!(note(saved, None, "2026-01-01 13:59:00"), None);
+        assert_eq!(note("yesterday", None, "2026-01-01 13:59:00"), None);
+        assert_eq!(
+            note(saved, Some("/work"), "2026-01-02 11:00:00").as_deref(),
+            Some("Where we left off yesterday in /work: you wrote “Fix the parser”")
+        );
+        assert_eq!(
+            note(saved, Some(""), "2026-01-04 11:00:00").as_deref(),
+            Some("Where we left off 3 days ago: you wrote “Fix the parser”")
+        );
+        assert_eq!(
+            where_we_left_off(&[], Some(saved), None, at("2027-01-01 00:00:00")),
+            None
+        );
     }
 }

@@ -100,6 +100,8 @@ pub struct ClawInputHost {
     pub rename: TextEdit,
     /// The search in the sidebar's bookmarks.
     pub bookmark_search: TextEdit,
+    /// The search in the sidebar's conversations.
+    pub history_search: TextEdit,
     /// The search of the Store's tab on show.
     pub store_search: TextEdit,
     /// The search in the Tabs Overview.
@@ -114,6 +116,7 @@ impl Default for ClawInputHost {
             panes: HashMap::new(),
             rename: TextEdit::new(""),
             bookmark_search: TextEdit::new(""),
+            history_search: TextEdit::new(""),
             store_search: TextEdit::new(""),
             tab_search: TextEdit::new(""),
             commit_range: [TextEdit::new(""), TextEdit::new("")],
@@ -197,6 +200,15 @@ impl<'a, S: 'static> ClawInputBinding<'a, S> {
         EditField::new(
             &self.host.bookmark_search,
             rune::edit_access(move |s: &mut S| &mut access(s).bookmark_search),
+        )
+    }
+
+    #[must_use]
+    pub fn history_search_field(&self) -> EditField<'a, S> {
+        let access = self.access.clone();
+        EditField::new(
+            &self.host.history_search,
+            rune::edit_access(move |s: &mut S| &mut access(s).history_search),
         )
     }
 

@@ -8,7 +8,9 @@ use crate::{CharacterAlert, ToastKind, ToastRegionState};
 fn shown(toasts: &ToastRegionState) -> Option<&str> {
     toasts.shown().map(|t| match &t.kind {
         ToastKind::Update(offer) => offer.info.new_commit.as_str(),
-        ToastKind::Info { title, .. } | ToastKind::News { title, .. } => title.as_str(),
+        ToastKind::Info { title, .. }
+        | ToastKind::News { title, .. }
+        | ToastKind::Deleted { title, .. } => title.as_str(),
         ToastKind::Daemon { body, .. } => body.as_str(),
         ToastKind::Character(alert) => alert.message.as_str(),
     })

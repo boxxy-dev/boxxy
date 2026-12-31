@@ -7,12 +7,14 @@ use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use boxxy_core_widgets::TactileButton;
+use boxxy_core_widgets::{EditField, HEADER_ICON_HEIGHT, HEADER_ICON_WIDTH, TactileButton};
 use boxxy_themes::{
     BoxxyChrome, BoxxyTokens, ParsedPaletteStatic, boxxy_tokens, filter_palettes, list_palettes,
     parse_rune_color, type_scale,
 };
-use rune::{Anim, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Spring, Tx, col, el, row, text};
+use rune::{
+    Anim, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Spring, Transition, Tx, col, el, row, text,
+};
 use rune_kit::Kit;
 
 const PALETTE_ROW_HEIGHT: f32 = 36.0;
@@ -278,49 +280,101 @@ fn render_palette_preview_row<S: 'static>(
         .child(swatches)
 }
 
-/// Renders the shared window sidebar interior (3-tab tactile switcher + active tab body).
-/// The switcher row doubles as the sidebar's own header, so its empty areas drag the window.
+/// Rune's own layout spring, which moves the content aside, so the sidebar's edge stays on it.
+pub const SIDEBAR_SLIDE: Spring = Spring::new(0.3, 0.0);
+/// Height of the sidebar's header, which is above its page.
+const SIDEBAR_HEADER_HEIGHT: f32 = 48.0;
+/// Width of the icons that choose the sidebar's page, with the space around them.
+pub const SIDEBAR_HEADER_ICONS_WIDTH: f32 = 3.0 * HEADER_ICON_WIDTH + 2.0 * 6.0 + 12.0 + 6.0;
+
+/// The header of a sidebar that is `width` wide: the name and the icons of its pages, right of
+/// `start`. While the sidebar slides, the icons keep to its edge and the name stays in place until
+/// the edge has passed it. Rune plays no motion of what is inside a leaving element, so the parts
+/// around the name are there while the sidebar is closed, too.
+#[must_use]
+pub fn window_sidebar_header_view<S: 'static>(
+    key_prefix: &str,
+    start: f32,
+    width: f32,
+    open: bool,
+    active_tab: SidebarTab,
+    kit: &Kit,
+    on_switch_tab: impl Fn(&mut S, SidebarTab) + Clone + 'static,
+) -> El {
+    let tok = boxxy_tokens(kit);
+    let travel = width + tok.chrome_border;
+    let closed_by = if open { 0.0 } else { travel };
+
+    let title_w = (width - start - SIDEBAR_HEADER_ICONS_WIDTH).max(0.0);
+    let name = open.then(|| {
+        text(active_tab.label())
+            .shrink()
+            .truncate()
+            .font(type_scale::TITLE_4)
+            .color(tok.sidebar_fg)
+            .transition(Transition::opacity())
+            .transition_motion(SIDEBAR_SLIDE, SIDEBAR_SLIDE)
+    });
+    let title = row()
+        .key(format!("{key_prefix}-title"))
+        .absolute(closed_by, 0.0)
+        .size(title_w, HEADER_ICON_HEIGHT)
+        .pl(10.0)
+        .items_center()
+        .children(name);
+
+    let icons = open.then(|| {
+        let mut icons = row()
+            .key(format!("{key_prefix}-switcher"))
+            .absolute(width - start - SIDEBAR_HEADER_ICONS_WIDTH + 6.0, 6.0)
+            .gap(6.0)
+            .items_center()
+            .transition(Transition::offset(-travel, 0.0).fade_last(0.01))
+            .transition_motion(SIDEBAR_SLIDE, SIDEBAR_SLIDE);
+        for tab in SidebarTab::ALL {
+            let on_tab = on_switch_tab.clone();
+            let key = format!("{key_prefix}-tab-{}", tab.id());
+            icons = icons.child(
+                TactileButton::header_icon(key, tab.icon(), tab.label())
+                    .in_header(tok.sidebar_fg)
+                    .selected(tab == active_tab)
+                    .build(kit)
+                    .help(tab.label())
+                    .on_press(move |s: &mut S| on_tab(s, tab)),
+            );
+        }
+        icons
+    });
+
+    el().key(format!("{key_prefix}-header"))
+        .absolute(start, 0.0)
+        .size((width - start).max(0.0), SIDEBAR_HEADER_HEIGHT)
+        .clip_rounded(0.0)
+        .child(
+            el().absolute(-closed_by, 6.0)
+                .size(title_w, HEADER_ICON_HEIGHT)
+                .clip_rounded(0.0)
+                .child(title),
+        )
+        .children(icons)
+}
+
+/// Renders the active page of the shared window sidebar, below the room for its header.
 #[must_use]
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn window_sidebar_body_view<S: 'static>(
     key_prefix: &str,
     active_tab: SidebarTab,
     claw_state: &boxxy_claw_ui::ClawSidebarState,
+    history_search: Option<&EditField<'_, S>>,
     colors_state: &ColorsSidebarState,
     bookmarks: impl FnOnce() -> El,
     kit: &Kit,
-    on_switch_tab: impl Fn(&mut S, SidebarTab) + Clone + 'static,
     on_claw_action: impl Fn(&mut S, boxxy_claw_ui::SidebarAction, &mut Tx) + Clone + 'static,
     on_filter_change: impl Fn(&mut S, String) + Clone + 'static,
     on_palette: impl Fn(&mut S, PaletteAction) + Clone + 'static,
 ) -> El {
     let tok = boxxy_tokens(kit);
-
-    // 1. Tactile 3-button mode switcher (`Claw` | `Bookmarks` | `Colors`).
-    let mut switcher = row()
-        .key(format!("{key_prefix}-switcher"))
-        .w_full()
-        .px(8.0)
-        .pt(6.0)
-        .pb(16.0)
-        .gap(6.0)
-        .items_center()
-        .window_drag();
-
-    for tab in SidebarTab::ALL {
-        let is_selected = tab == active_tab;
-        let on_tab = on_switch_tab.clone();
-        switcher = switcher.child(
-            TactileButton::new(format!("{key_prefix}-tab-{}", tab.id()), tab.label())
-                .icon(tab.icon())
-                .switcher()
-                .selected(is_selected)
-                .build(kit)
-                .w(0.0)
-                .grow(1.0)
-                .on_press(move |s: &mut S| on_tab(s, tab)),
-        );
-    }
 
     let body = match active_tab {
         SidebarTab::Colors => {
@@ -509,6 +563,7 @@ pub fn window_sidebar_body_view<S: 'static>(
             .min_h(0.0)
             .child(boxxy_claw_ui::claw_sidebar_view(
                 claw_state,
+                history_search,
                 chrono::Utc::now(),
                 kit,
                 on_claw_action,
@@ -516,13 +571,12 @@ pub fn window_sidebar_body_view<S: 'static>(
         SidebarTab::Bookmarks => bookmarks(),
     };
 
-    col().w_full().h_full().min_h(0.0).child(switcher).child(
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .px(12.0)
-            .pb(12.0)
-            .child(body),
-    )
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .px(12.0)
+        .pt(SIDEBAR_HEADER_HEIGHT)
+        .pb(12.0)
+        .child(body)
 }

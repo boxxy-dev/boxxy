@@ -24,7 +24,7 @@ crates/db/
         ├── assets.rs       # find_referenced_names: single-pass streaming SIMD memmem asset file-name lookups across conversation text columns (+doctor)
         ├── broadcasts.rs   # Transactional Boxxy News reconciliation, 4-row cache cap, permanent per-UUID receipts
         ├── mcp_cache.rs    # Secret-free fingerprinted MCP tool catalog cache CRUD & TTL/staleness pruning
-        ├── sessions.rs     # Sessions, transactional character migration, pending tasks, claw_events
+        ├── sessions.rs     # Sessions, transactional character migration, pending tasks, claw_events, search in messages, archive, trash, branches
         ├── memories.rs     # Long-term facts, candidate reinforcement, promotion, conflict demotion, FTS5, hygiene
         ├── interactions.rs # Episodic summaries, dreaming state transitions, embeddings, FTS5 search
         ├── skills.rs       # Diff-aware transactional sync_skills & weighted FTS5 search
@@ -71,3 +71,9 @@ CREATE TABLE IF NOT EXISTS migration (
   - `skills_fts` (`name`, `description`, `triggers`, `content`, `content_rowid='rowid'`), joined on `m.rowid = f.rowid` and ranked with `bm25(skills_fts, 10.0, 5.0, 8.0, 1.0)`.
 - **Column-Scoped `AFTER UPDATE OF ... WHEN ...` Triggers**: `memories_au`, `interactions_au`, and `skills_au` fire strictly when indexed text columns actually change, avoiding FTS5 delete+retokenize churn when `access_count`, `last_accessed_at`, `verified`, `pinned`, or `processing_state` are updated on hot paths.
 - **Memory Protection & Hierarchical Scoping Invariants**: `upsert_dream_candidate` never overwrites `content` on `verified`, `pinned`, `manual_sync`, `preference`, or `system` memories; `demote_memory_by_key` resets both `observation_count = 0` and `confidence_score = 0.0` while refusing to demote protected or `pinned` rows. All memory and episodic interaction queries (`get_pinned_memories`, `get_bootstrap_memories`, `get_memories_for_scope`, `search_memories`, `search_provisional_memories`, `search_interactions`) enforce `substr`-based hierarchical directory scoping (`push_scope_filter` / `push_scope_rank` in `store/mod.rs`), inheriting `'global'` and same-project ancestor/child directories while strictly isolating unrelated workspaces (and never treating root `'/'` or `_`/`%` characters as wildcards).
+
+## Conversation history
+- `get_all_conversations` lists what the sidebar shows, `search_conversations` looks through what was said (`claw_events_fts`, filled by triggers from the view `claw_event_text`).
+- `archived_at` hides a conversation until someone goes on with it. `trashed_at` is a deletion that can still be undone; `purge_trashed_sessions` makes it final.
+- After the first save only `set_session_pinned` changes a pin, so a running turn cannot undo a pin set in the sidebar.
+- `branch_session` copies a session with fewer events. What the original cost stays with it.

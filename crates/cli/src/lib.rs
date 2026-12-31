@@ -117,6 +117,19 @@ mod tests {
     }
 
     #[test]
+    fn continue_is_about_the_folder_of_the_caller() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let req = parse_launch(&["boxxy-terminal", "+continue"], tmp.path());
+        assert!(req.continue_last);
+        assert_eq!(req.working_dir.as_deref(), Some(tmp.path()));
+        let args = ["boxxy-terminal", "+continue", "-e", "ls"];
+        assert!(matches!(
+            parse_and_dispatch(args, Some(tmp.path())),
+            ParseOutcome::Exit(_)
+        ));
+    }
+
+    #[test]
     fn launch_parses_dev_isolation_flags_and_gapplication_replace() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let cfg = tmp.path().join("isolated-cfg");
