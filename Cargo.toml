@@ -106,13 +106,13 @@ unused_self = "allow"
 useless_let_if_seq = "allow"
 
 [workspace.dependencies]
-# Rune UI framework (pinned dev revision: 64f2b7c1ce1d2d074028677a861c920e2dcb64ec)
-rune = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec", features = ["native-file-dialog"] }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec", default-features = false, features = ["code-editor", "extra-widgets", "menu"] }
-rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec" }
-rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec" }
-rune-register = { git = "https://github.com/anomalyco/rune", rev = "64f2b7c1ce1d2d074028677a861c920e2dcb64ec" }
+# Rune UI framework (pinned dev revision: c136049a5c497a4d310222edb371b208baa542b8)
+rune = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8", features = ["native-file-dialog"] }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8", default-features = false, features = ["code-editor", "extra-widgets", "menu"] }
+rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8" }
+rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8" }
+rune-register = { git = "https://github.com/anomalyco/rune", rev = "c136049a5c497a4d310222edb371b208baa542b8" }
 
 # Workspace crates
 boxxy-asset-updater = { path = "crates/asset_updater" }
