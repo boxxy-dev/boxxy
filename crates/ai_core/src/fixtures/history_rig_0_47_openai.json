@@ -1,0 +1,125 @@
+[
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Check the parser module"
+      },
+      {
+        "type": "image",
+        "data": {
+          "type": "base64",
+          "value": "aGVsbG8="
+        },
+        "media_type": "png"
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "reasoning",
+        "text": "**Checking the parser**\n\nLook at the module first.",
+        "native": {
+          "item": {
+            "encrypted_content": "c3ludGhldGlj",
+            "id": "rs_1",
+            "summary": [
+              {
+                "text": "**Checking the parser**\n\nLook at the module first.",
+                "type": "summary_text"
+              }
+            ],
+            "type": "reasoning"
+          },
+          "fingerprint": "68fa83761ebfe27e",
+          "blob_slot": "/encrypted_content"
+        }
+      },
+      {
+        "type": "toolcall",
+        "id": {
+          "provider": "call_42"
+        },
+        "function": {
+          "name": "inspect_module",
+          "arguments": {
+            "module": "parser"
+          }
+        },
+        "native": {
+          "item": {
+            "arguments": "{\"module\":\"parser\"}",
+            "call_id": "call_42",
+            "id": "fc_1",
+            "name": "inspect_module",
+            "status": "completed",
+            "type": "function_call"
+          },
+          "fingerprint": "448f94d01c64f0c6"
+        }
+      }
+    ],
+    "origin": {
+      "api": "openai.responses",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "response_model": "gpt-6.2-sol",
+      "response_id": "resp_1"
+    },
+    "stop": "tool_use"
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "toolresult",
+        "call": {
+          "provider": "call_42"
+        },
+        "name": "inspect_module",
+        "content": [
+          {
+            "type": "text",
+            "text": "module `parser` ok"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Parser module verified.",
+        "native": {
+          "item": {
+            "content": [
+              {
+                "annotations": [],
+                "text": "Parser module verified.",
+                "type": "output_text"
+              }
+            ],
+            "id": "msg_2",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          },
+          "fingerprint": "6ceec84bdd4a020a"
+        }
+      }
+    ],
+    "origin": {
+      "api": "openai.responses",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "response_model": "gpt-6.2-sol",
+      "response_id": "resp_2"
+    },
+    "stop": "stop"
+  }
+]

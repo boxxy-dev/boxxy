@@ -57,8 +57,9 @@ pub async fn summarize_wake_delta<S: std::hash::BuildHasher + Send + Sync>(
                 Ok(summary.trim().to_string())
             }
             Ok(Err(e)) => {
-                super::report_dreams_model_failure("wake summary", &format!("{e:#}"));
-                Err(format!("LLM Error: {e}"))
+                let detail = boxxy_ai_core::describe_prompt_error(&e);
+                super::report_dreams_model_failure("wake summary", &detail);
+                Err(format!("LLM Error: {detail}"))
             }
             Err(_) => Err("Summarization timed out.".to_string()),
         }

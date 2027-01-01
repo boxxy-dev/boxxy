@@ -57,7 +57,7 @@
 - **`crates/preferences` (`boxxy-preferences`)**: GNOME integration installers and the lazy 13-category Rune Preferences `SplitView` UI (`PreferencesDialogHost` + global search + zero GTK themes). See `crates/preferences/AGENTS.md`.
 - **`crates/models` (`boxxy-models`)**: Dynamic catalog-driven AI model types, `AiProvider` registry, and single-flight `LiveModelsCache`, without any UI. See `crates/models/AGENTS.md`.
 - **`crates/model_selection` (`boxxy-model-selection`)**: Native Rune `SingleModelSelector` + `GlobalModelSelectorDialog` (`GlobalModelSelectorHost`). See `crates/model_selection/AGENTS.md`.
-- **`crates/ai_core` (`boxxy-ai-core`)**: Unified `rig 0.47` multi-provider LLM client, OAuth (`ChatGPT`/`Copilot`), native search, image generation, and tier-aware pricing. See `crates/ai_core/AGENTS.md`.
+- **`crates/ai_core` (`boxxy-ai-core`)**: Unified `rig 0.48` multi-provider LLM client, OAuth (`ChatGPT`/`Copilot`), native search, image generation, and tier-aware pricing. See `crates/ai_core/AGENTS.md`.
 - **`crates/boxxy_mcp` (`boxxy-mcp`)**: Direct `rmcp` MCP client manager, adaptive inline/deferred catalog planner, SQLite cache port, and `rig` tool bridge. See `crates/boxxy_mcp/AGENTS.md`.
 - **`crates/boxxy_claw_protocol` (`boxxy-claw-protocol`)**: D-Bus DTOs, Characters v2 & Skills v2 loaders, `ArcSwap` caches, and `TurnTraceItem` coalescing. See `crates/boxxy_claw_protocol/AGENTS.md`.
 - **`crates/core_toolbox` (`boxxy-core-toolbox`)**: Agent file/search/process/system/HTTP/Tavily tools, `BLACKLIST.md`, `/undo` snapshots, and `ApprovalHandler`. See `crates/core_toolbox/AGENTS.md`.

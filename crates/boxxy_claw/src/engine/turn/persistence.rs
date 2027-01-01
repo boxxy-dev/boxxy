@@ -65,8 +65,8 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
     let api_keys_lock = state_lock.api_keys.clone();
     let ollama_url_lock = state_lock.ollama_url.clone();
 
-    // Token-budget & exchange-boundary compaction (OpenCode V2 + rig 0.47 pattern):
-    // Measure against the model's `input_limit` (`limit.input` in rig 0.47, falling back to `context_window`)
+    // Token-budget & exchange-boundary compaction (OpenCode V2 + rig 0.48 pattern):
+    // Measure against the model's `input_limit` (`limit.input` in rig 0.48, falling back to `context_window`)
     // so models with dedicated output reserves (like GPT-6.1's 922k input limit inside its 1.05M window)
     // compact at 75% (or < 16k headroom) before exceeding the API's maximum input limit.
     // Never cut inside a tool-call loop (`find_safe_exchange_cut`), and always retain at least
@@ -294,7 +294,7 @@ pub async fn perform_persistence(ctx: PersistenceContext, state: Arc<Mutex<Sessi
                 Err(e) => {
                     crate::engine::summarization::report_dreams_model_failure(
                         "session title",
-                        &format!("{e:#}"),
+                        &boxxy_ai_core::describe_prompt_error(&e),
                     );
                     // Allow retry on a subsequent turn if transient network/API failure occurred
                     state_for_title.lock().await.title_requested = false;

@@ -189,13 +189,7 @@ pub fn classify_media_or_payload_error(err_text: &str) -> Option<MediaOrPayloadF
 /// [`rig::error::ErrorReport`] before falling back to formatted error strings.
 #[must_use]
 pub fn classify_prompt_error(err: &rig::completion::PromptError) -> Option<MediaOrPayloadFailure> {
-    let report_opt: Option<std::borrow::Cow<'_, rig::error::ErrorReport>> = match err {
-        rig::completion::PromptError::Provider(p) => Some(std::borrow::Cow::Owned(p.report())),
-        rig::completion::PromptError::Report(r) => Some(std::borrow::Cow::Borrowed(r)),
-        _ => None,
-    };
-
-    if let Some(report) = report_opt {
+    if let Some(report) = boxxy_ai_core::prompt_error_report(err) {
         if let Some(code) = report.code.as_deref()
             && let Some(hit) = classify_media_or_payload_error(code)
         {

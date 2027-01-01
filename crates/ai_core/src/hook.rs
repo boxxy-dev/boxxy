@@ -3,8 +3,8 @@
 use crate::context_log::{self, ContextLog};
 use parking_lot::Mutex;
 use rig::agent::hook::{
-    AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent,
-    HookContext, ModelTurnAction, ModelTurnFinished,
+    AgentHook, CompletionCallEvent, DispatchAction, DispatchEvent, HookAction, HookContext,
+    ModelTurnFinished, RequestPatch, RetryRequest,
 };
 use rig::completion::{Message, ToolDefinition};
 use rig::wasm_compat::WasmCompatSend;
@@ -203,7 +203,7 @@ impl AgentHook for ModelContextHook {
         &self,
         _ctx: &HookContext,
         event: CompletionCallEvent<'_>,
-    ) -> impl Future<Output = CompletionCallAction> + WasmCompatSend {
+    ) -> impl Future<Output = HookAction<RequestPatch>> + WasmCompatSend {
         // Format synchronously from borrowed slices only when explicitly enabled so standard
         // turns never clone `self.preamble`, `event.prompt`, or `event.history`.
         let formatted_log = boxxy_sys_utils::env::debug_context().then(|| {
@@ -232,7 +232,7 @@ impl AgentHook for ModelContextHook {
             if let Some(payload) = formatted_log {
                 log::info!(target: "model-context", "{payload}");
             }
-            CompletionCallAction::Continue
+            HookAction::Continue
         }
     }
 
@@ -240,7 +240,7 @@ impl AgentHook for ModelContextHook {
         &self,
         _ctx: &HookContext,
         event: ModelTurnFinished<'_>,
-    ) -> impl Future<Output = ModelTurnAction> + WasmCompatSend {
+    ) -> impl Future<Output = HookAction<RetryRequest>> + WasmCompatSend {
         if boxxy_sys_utils::env::debug_context() {
             let count = |n: Option<u64>| n.map_or_else(|| "?".to_string(), |n| n.to_string());
             log::info!(
@@ -252,7 +252,7 @@ impl AgentHook for ModelContextHook {
                 count(event.usage.output_tokens),
             );
         }
-        async { ModelTurnAction::Continue }
+        async { HookAction::Continue }
     }
 
     fn on_dispatch(

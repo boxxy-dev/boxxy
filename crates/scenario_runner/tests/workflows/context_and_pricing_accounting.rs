@@ -1,4 +1,4 @@
-//! E2E Workflow 19: Sidebar Context Window & Pricing Accounting Parity (`OpenCode` + `rig 0.47`):
+//! E2E Workflow 19: Sidebar Context Window & Pricing Accounting Parity (`OpenCode` + `rig 0.48`):
 //! - Per-call long-context tier isolation vs single-call `> 272k` tier activation & cached-input discounts
 //! - Turn-0 `/btw` side-channel cost accumulation without polluting active `context_tokens` / `% used`
 //! - Mid-turn billed step salvage (`InFlightTranscriptHook::on_model_turn_finished`) on proposal rejection

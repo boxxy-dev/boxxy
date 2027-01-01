@@ -203,7 +203,10 @@ pub async fn flush_history(
             }
         }
         Err(e) => {
-            super::report_dreams_model_failure("memory flush", &format!("{e:#}"));
+            super::report_dreams_model_failure(
+                "memory flush",
+                &boxxy_ai_core::describe_prompt_error(&e),
+            );
         }
     }
 

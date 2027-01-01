@@ -902,12 +902,12 @@ mod tests {
         }
         .footprint(&serde_json::from_value(json!({ "command": "uname -a" })).unwrap());
 
-        assert!(!read_pane.conflicts_with(&read_scrollback));
-        assert!(!read_pane.conflicts_with(&list_agents));
-        assert!(!list_tasks.conflicts_with(&activate_skill));
-        assert!(read_pane.conflicts_with(&terminal_exec));
-        assert!(read_scrollback.conflicts_with(&sys_shell));
-        assert!(terminal_exec.conflicts_with(&sys_shell));
-        assert!(read_pane.conflicts_with(&prepare_char));
+        assert!(!read_pane.must_wait([&read_scrollback]));
+        assert!(!read_pane.must_wait([&list_agents]));
+        assert!(!list_tasks.must_wait([&activate_skill]));
+        assert!(read_pane.must_wait([&terminal_exec]));
+        assert!(read_scrollback.must_wait([&sys_shell]));
+        assert!(terminal_exec.must_wait([&sys_shell]));
+        assert!(read_pane.must_wait([&prepare_char]));
     }
 }

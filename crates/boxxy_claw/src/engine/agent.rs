@@ -21,8 +21,8 @@ use boxxy_core_toolbox::{
 };
 use rig::agent::Agent;
 use rig::agent::hook::{
-    AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent,
-    HookContext, ModelTurnAction, ModelTurnFinished,
+    AgentHook, CompletionCallEvent, DispatchAction, DispatchEvent, HookAction, HookContext,
+    ModelTurnFinished, RequestPatch, RetryRequest,
 };
 use rig::message::Message;
 use rig::tool::server::ToolServer;
@@ -48,7 +48,7 @@ impl AgentHook for InFlightTranscriptHook {
         &self,
         _ctx: &HookContext,
         event: CompletionCallEvent<'_>,
-    ) -> impl Future<Output = CompletionCallAction> + WasmCompatSend {
+    ) -> impl Future<Output = HookAction<RequestPatch>> + WasmCompatSend {
         let mut committed = Vec::with_capacity(event.history.len() + 1);
         committed.extend(event.history.iter().cloned());
         committed.push(Arc::new(event.prompt.clone()));
@@ -61,14 +61,14 @@ impl AgentHook for InFlightTranscriptHook {
             guard.turn_start_idx = self.turn_start_idx;
             guard.active_status = Some("Thinking…".to_string());
         }
-        async { CompletionCallAction::Continue }
+        async { HookAction::Continue }
     }
 
     fn on_model_turn_finished(
         &self,
         _ctx: &HookContext,
         event: ModelTurnFinished<'_>,
-    ) -> impl Future<Output = ModelTurnAction> + WasmCompatSend {
+    ) -> impl Future<Output = HookAction<RetryRequest>> + WasmCompatSend {
         if event.usage.is_reported() {
             let enriched = boxxy_ai_core::enrich_usage_with_endpoints_cost(
                 event.usage,
@@ -94,7 +94,7 @@ impl AgentHook for InFlightTranscriptHook {
                 guard.settled_cost_usd += step_cost;
             }
         }
-        async { ModelTurnAction::Continue }
+        async { HookAction::Continue }
     }
 }
 
@@ -307,9 +307,7 @@ impl ClawAgent {
         }
 
         let res = final_res.ok_or_else(|| {
-            rig::completion::PromptError::Provider(rig::error::ProviderError::Provider(
-                "BTW stream terminated before FinalResponse".to_string(),
-            ))
+            boxxy_ai_core::provider_failure("BTW stream terminated before FinalResponse")
         })?;
 
         let duration = start.elapsed();
@@ -585,9 +583,7 @@ impl ClawAgent {
                 }
 
                 final_res.ok_or_else(|| {
-                    rig::completion::PromptError::Provider(rig::error::ProviderError::Provider(
-                        "Agent stream terminated before FinalResponse".to_string(),
-                    ))
+                    boxxy_ai_core::provider_failure("Agent stream terminated before FinalResponse")
                 })
             } else {
                 self.agent
@@ -1006,7 +1002,7 @@ pub async fn create_claw_agent(
 
     let tool_handle = tool_server.run();
     let tools_summary = boxxy_sys_utils::env::debug_context()
-        .then(|| boxxy_ai_core::summarize_tool_definitions(tool_handle.snapshot().definitions()));
+        .then(|| boxxy_ai_core::summarize_tool_definitions(&tool_handle.snapshot().definitions()));
 
     // --- Load Base Prompt ---
     let mut final_preamble =
@@ -1084,7 +1080,7 @@ pub async fn create_claw_agent(
     let mut builder = model
         .into_agent_builder()
         .preamble(&final_preamble)
-        .default_max_turns(100)
+        .max_turns(100)
         .add_hook(
             ModelContextHook::new(&final_preamble)
                 .with_conversation(format!(

@@ -78,7 +78,6 @@ pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde
 ///
 /// Uses [`rig::agent::AgentBuilder::provider_tool`] (`OpenAI`, Anthropic) or
 /// `additional_params` (Gemini).
-#[must_use]
 pub fn attach_native_search(
     mut builder: rig::agent::AgentBuilder,
     provider: &ModelProvider,

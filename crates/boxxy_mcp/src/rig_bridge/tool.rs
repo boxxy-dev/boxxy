@@ -477,7 +477,7 @@ mod tests {
         };
 
         let rig_tool = dyn_mcp_tool.to_dynamic_tool().unwrap();
-        let tool_handle = ToolServer::new().dynamic_tools(vec![rig_tool]).run();
+        let tool_handle = ToolServer::new().tools(vec![rig_tool]).run();
         let mut ctx = ToolContext::default();
         let result = tool_handle
             .toolset()
@@ -591,7 +591,7 @@ mod tests {
         };
 
         let rig_tool = dyn_mcp_tool.to_dynamic_tool().expect("valid dynamic tool");
-        let tool_handle = ToolServer::new().dynamic_tools(vec![rig_tool]).run();
+        let tool_handle = ToolServer::new().tools(vec![rig_tool]).run();
         let mut ctx = ToolContext::default();
         let result1 = tool_handle
             .toolset()
@@ -690,7 +690,7 @@ mod tests {
         };
 
         let rig_tool = dyn_mcp_tool.to_dynamic_tool().expect("valid dynamic tool");
-        let tool_handle = ToolServer::new().dynamic_tools(vec![rig_tool]).run();
+        let tool_handle = ToolServer::new().tools(vec![rig_tool]).run();
         let mut ctx = ToolContext::default();
         let result = tool_handle
             .toolset()

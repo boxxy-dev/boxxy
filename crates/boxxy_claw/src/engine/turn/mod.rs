@@ -1363,7 +1363,7 @@ pub fn spawn_turn(
                 let _ = tx_ui.send(event).await;
 
                 if let Some(request_id) = delegate_reply_id {
-                    let err_res = format!("Error: {e}");
+                    let err_res = format!("Error: {}", boxxy_ai_core::describe_prompt_error(&e));
                     workspace
                         .complete_delegated_task(request_id, err_res.clone())
                         .await;
@@ -1395,66 +1395,41 @@ pub(super) fn format_turn_error(err: &rig::completion::PromptError) -> String {
                 idle.as_secs()
             )
         }
-        rig::completion::PromptError::Provider(
-            rig::error::ProviderError::InvalidAuthentication(resp),
-        ) => format!(
-            "**Authentication Failed:** The provider rejected your API key or credentials.\n\nPlease verify your API key in **Preferences -> APIs**.\n```\n{resp}\n```"
-        ),
         _ => {
-            let report_opt: Option<std::borrow::Cow<'_, rig::error::ErrorReport>> = match err {
-                rig::completion::PromptError::Provider(p) => {
-                    Some(std::borrow::Cow::Owned(p.report()))
-                }
-                rig::completion::PromptError::Report(r) => Some(std::borrow::Cow::Borrowed(r)),
-                _ => None,
-            };
+            let detail = boxxy_ai_core::describe_prompt_error(err);
+            if detail.contains("does not support tools") {
+                return NO_TOOLS_GUIDANCE.to_string();
+            }
 
-            if let Some(report) = report_opt {
-                if report.message.contains("does not support tools")
-                    || report
-                        .provider_response_body()
-                        .is_some_and(|b| b.contains("does not support tools"))
-                {
-                    return NO_TOOLS_GUIDANCE.to_string();
-                }
-
+            if let Some(report) = boxxy_ai_core::prompt_error_report(err) {
                 if matches!(report.http_status, Some(401 | 403)) {
                     let status = report.http_status.unwrap_or(401);
                     return format!(
-                        "**Authentication Failed (HTTP {status}):** Please verify your API key and permissions in **Preferences -> APIs**.\n```\n{}\n```",
-                        report.message
+                        "**Authentication Failed (HTTP {status}):** Please verify your API key and permissions in **Preferences -> APIs**.\n```\n{detail}\n```"
                     );
                 }
 
                 if report.http_status == Some(413) {
                     return format!(
-                        "**Request Payload Too Large (HTTP 413):** This prompt or attachment exceeded the provider's maximum request size.\n\nTry attaching smaller files or run `/clear` to trim older context.\n```\n{}\n```",
-                        report.message
+                        "**Request Payload Too Large (HTTP 413):** This prompt or attachment exceeded the provider's maximum request size.\n\nTry attaching smaller files or run `/clear` to trim older context.\n```\n{detail}\n```"
                     );
                 }
 
                 if report.is_context_overflow() {
                     return format!(
-                        "**Context Window Exceeded:** This conversation or prompt exceeds the model's context limit.\n\nRun `/clear` to start a fresh context or switch to a larger-context model.\n```\n{}\n```",
-                        report.message
+                        "**Context Window Exceeded:** This conversation or prompt exceeds the model's context limit.\n\nRun `/clear` to start a fresh context or switch to a larger-context model.\n```\n{detail}\n```"
                     );
                 }
 
                 if let Some(wait) = report.retry_after(std::time::SystemTime::now()) {
                     let secs = wait.as_secs().max(1);
                     return format!(
-                        "**Rate Limited:** Provider asked to retry after {secs}s.\n```\n{}\n```",
-                        report.message
+                        "**Rate Limited:** Provider asked to retry after {secs}s.\n```\n{detail}\n```"
                     );
                 }
             }
 
-            let raw = format!("{err}");
-            if raw.contains("does not support tools") {
-                NO_TOOLS_GUIDANCE.to_string()
-            } else {
-                format!("**Boxxy-Claw encountered an error:**\n```\n{raw}\n```")
-            }
+            format!("**Boxxy-Claw encountered an error:**\n```\n{detail}\n```")
         }
     }
 }
@@ -1602,10 +1577,22 @@ mod tests {
         assert!(rate_msg.contains("Rate Limited"));
         assert!(rate_msg.contains("retry after 12s"));
 
-        let no_tools = PromptError::Provider(ProviderError::Provider(
-            "registry.ollama.ai/library/gemma2 does not support tools".to_string(),
-        ));
+        let no_tools = boxxy_ai_core::provider_failure(
+            "registry.ollama.ai/library/gemma2 does not support tools",
+        );
         assert!(format_turn_error(&no_tools).contains("does not support tool calling"));
+
+        for (status, body, expected) in [
+            (401, "invalid x-api-key", "Authentication Failed (HTTP 401)"),
+            (400, "`top_k` is not supported", "encountered an error"),
+        ] {
+            let failed = PromptError::Provider(ProviderError::from_http_response(
+                rig::http_client::StatusCode::from_u16(status).unwrap(),
+                format!(r#"{{"error":{{"message":"{body}"}}}}"#),
+            ));
+            let msg = format_turn_error(&failed);
+            assert!(msg.contains(expected) && msg.contains(body), "{msg}");
+        }
     }
 
     #[test]

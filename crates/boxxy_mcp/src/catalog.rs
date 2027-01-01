@@ -154,7 +154,7 @@ impl McpCatalogPlan {
         mut tool_server: rig::tool::server::ToolServer,
     ) -> (rig::tool::server::ToolServer, String, u64) {
         if !self.inline_tools.is_empty() {
-            tool_server = tool_server.dynamic_tools(self.inline_tools);
+            tool_server = tool_server.tools(self.inline_tools);
         }
         if let Some((search_tool, call_tool)) = self.discovery_tools {
             tool_server = tool_server.tool(search_tool).tool(call_tool);

@@ -2,6 +2,7 @@
 
 use crate::catalog::enrich_prompt_response_usage;
 use crate::credentials::AiCredentials;
+use crate::error::provider_failure;
 use crate::hook::ModelContextHook;
 use crate::providers::{build_provider_model_with_options, configure_agent_builder};
 use crate::search::{append_citations_to_output, attach_native_search};
@@ -59,7 +60,7 @@ impl BoxxyAgent {
     }
 
     fn provider_err(msg: &str) -> PromptError {
-        PromptError::Provider(rig::error::ProviderError::Provider(msg.to_owned()))
+        provider_failure(msg)
     }
 
     fn finalize_response(&self, res: PromptResponse) -> AgentTurnOutput {
@@ -194,9 +195,7 @@ impl BoxxyAgent {
         }
 
         let Some(res) = final_res else {
-            let err = PromptError::Provider(rig::error::ProviderError::Provider(
-                "Model stream ended before FinalResponse".to_owned(),
-            ));
+            let err = provider_failure("Model stream ended before FinalResponse");
             log_debug_error(&err);
             return Err(err);
         };
@@ -964,7 +963,7 @@ mod tests {
         let agent = crate::configure_agent_builder(
             rig::agent::AgentBuilder::new(model)
                 .preamble("System instructions")
-                .default_max_turns(4)
+                .max_turns(4)
                 .tool_server_handle(tool_handle),
             &provider,
             reasoning,
@@ -1031,5 +1030,131 @@ mod tests {
             assert_eq!(fn_out["output"], "module `parser` ok");
             assert_eq!(fn_out["status"], "completed");
         }
+    }
+
+    /// Serves `replies` (status line, extra headers, JSON body) in order and returns the requests.
+    async fn spawn_json_server(
+        replies: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> (String, Arc<parking_lot::Mutex<Vec<serde_json::Value>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("local addr"));
+        let bodies = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let captured = Arc::clone(&bodies);
+        tokio::spawn(async move {
+            for (status, headers, reply) in replies {
+                let (mut socket, _) = listener.accept().await.expect("accept client");
+                let body = read_http_json_request(&mut socket).await;
+                captured.lock().push(body);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write response");
+            }
+        });
+        (base, bodies)
+    }
+
+    const ANTHROPIC_REPLY: &str = r#"{"id":"msg_9","type":"message","role":"assistant","model":"claude-sonnet-5","content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":2}}"#;
+    const OPENAI_REPLY: &str = r#"{"id":"resp_9","object":"response","model":"gpt-6.2-sol","status":"completed","output":[{"type":"message","id":"msg_9","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Done.","annotations":[]}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}"#;
+
+    fn anthropic_agent(base: &str) -> Agent {
+        let provider =
+            ModelProvider::Anthropic(boxxy_models::AnthropicModel::new("claude-sonnet-5"), None);
+        let model = rig::providers::anthropic::AnthropicConfig::new("sk-synthetic-test")
+            .with_base_url(base)
+            .client()
+            .completion("claude-sonnet-5");
+        configure_agent_builder(
+            rig::agent::AgentBuilder::new(model)
+                .max_tokens(1_000)
+                .tool_server_handle(
+                    rig::tool::server::ToolServer::new()
+                        .tool(InspectModuleTool)
+                        .run(),
+                ),
+            &provider,
+            None,
+            &[],
+            None,
+            false,
+        )
+        .build()
+    }
+
+    #[tokio::test]
+    async fn conversations_saved_with_rig_0_47_continue_with_their_reasoning_and_tool_calls() {
+        let load = |json: &str| -> Vec<Message> {
+            let history = serde_json::from_str(json).expect("0.47 history loads");
+            let saved: serde_json::Value = serde_json::from_str(json).expect("fixture JSON");
+            assert_eq!(
+                serde_json::to_value(&history).expect("history serializes"),
+                saved
+            );
+            history
+        };
+
+        let (base, bodies) = spawn_json_server(vec![("200 OK", "", OPENAI_REPLY)]).await;
+        let model = rig::providers::openai::OpenAIConfig::new("sk-synthetic-test")
+            .with_base_url(format!("{base}/v1"))
+            .client()
+            .completion("gpt-6.2-sol");
+        rig::agent::AgentBuilder::new(model)
+            .tool(InspectModuleTool)
+            .build()
+            .prompt("Go on")
+            .history(load(include_str!("fixtures/history_rig_0_47_openai.json")))
+            .await
+            .expect("OpenAI takes the old history");
+        let sent = bodies.lock()[0].to_string();
+        for part in ["c3ludGhldGlj", "call_42", "module `parser` ok", "aGVsbG8="] {
+            assert!(sent.contains(part), "missing {part}: {sent}");
+        }
+
+        let (base, bodies) = spawn_json_server(vec![("200 OK", "", ANTHROPIC_REPLY)]).await;
+        anthropic_agent(&base)
+            .prompt("Go on")
+            .history(load(include_str!(
+                "fixtures/history_rig_0_47_anthropic.json"
+            )))
+            .await
+            .expect("Anthropic takes the old history");
+        let sent = bodies.lock()[0].to_string();
+        for part in ["c2lnbmF0dXJl", "toolu_42", "module `parser` ok", "aGVsbG8="] {
+            assert!(sent.contains(part), "missing {part}: {sent}");
+        }
+    }
+
+    #[tokio::test]
+    async fn retries_an_overloaded_provider_but_not_a_rate_limit() {
+        const OVERLOADED: &str =
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
+        const LIMITED: &str =
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"Slow down"}}"#;
+
+        let (base, bodies) = spawn_json_server(vec![
+            ("529 Overloaded", "", OVERLOADED),
+            ("200 OK", "", ANTHROPIC_REPLY),
+        ])
+        .await;
+        let res = anthropic_agent(&base).prompt("hi").await.expect("retried");
+        assert_eq!(res.output(), "Done.");
+        assert_eq!(bodies.lock().len(), 2);
+
+        let (base, bodies) = spawn_json_server(vec![(
+            "429 Too Many Requests",
+            "Retry-After: 3600\r\n",
+            LIMITED,
+        )])
+        .await;
+        let err = anthropic_agent(&base)
+            .prompt("hi")
+            .await
+            .expect_err("a rate limit is reported at once");
+        assert_eq!(bodies.lock().len(), 1);
+        assert_eq!(crate::describe_prompt_error(&err), "HTTP 429: Slow down");
     }
 }

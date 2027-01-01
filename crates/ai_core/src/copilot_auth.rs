@@ -447,7 +447,7 @@ async fn fetch_copilot_models_with_context(
         .connect(http.clone())
         .list_models()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::error::describe_provider_error(&e))?;
 
     let slugs: Vec<String> = list
         .iter()

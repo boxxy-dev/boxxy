@@ -4,7 +4,7 @@ use boxxy_models::{
     CustomModelConfig, ModelProvider, OpenAiCompatibleEndpoint, catalog_get_spec,
     resolve_any_catalog_spec,
 };
-use rig::catalog::{ModelSpec, Pricing, Rates};
+use rig::catalog::{ModelSpec, Pricing};
 use rig::completion::{Cost, Usage};
 
 /// Finds a custom endpoint's model configuration by trimmed provider name and model ID.
@@ -223,85 +223,18 @@ fn valid_rate(rate: Option<f64>) -> Option<f64> {
     rate.filter(|r| r.is_finite() && *r >= 0.0)
 }
 
-/// Finds the highest-threshold context tier in `spec.details.cost` exceeded by `input_tokens`,
-/// matching `OpenCode`'s `SessionUsage.calculateCost` (`context > tier.size`, descending by `size`).
-fn matching_context_tier(spec: &ModelSpec, input_tokens: u64) -> Option<Rates> {
-    if let Some(best) = spec
-        .details
-        .cost
-        .tiers
-        .iter()
-        .filter(|t| t.tier.kind == "context" && input_tokens > t.tier.size)
-        .max_by_key(|t| t.tier.size)
-    {
-        return Some(best.rates);
-    }
-
-    if spec.details.cost.tiers.is_empty() && input_tokens > 200_000 {
-        return spec.details.cost.context_over_200k;
-    }
-
-    None
-}
-
-/// Calculates USD cost for a single completion `Usage` from `spec`, applying long-context
-/// `tiers` (`> 100k` / `> 200k` / `> 272k`), `context_over_200k`, and separate `reasoning`
-/// rates when present in `spec.details.cost`.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "LLM token counters stay well within f64's exact 53-bit integer mantissa"
-)]
-fn calculate_catalog_cost(spec: &ModelSpec, usage: &Usage) -> Option<Cost> {
-    let base = spec.pricing.as_ref()?;
-    let input_tokens = usage.input_tokens?;
-    let output_tokens = usage.output_tokens?;
-
-    let tier = matching_context_tier(spec, input_tokens);
-    let input_rate = tier
-        .and_then(|t| valid_rate(t.input))
-        .or_else(|| valid_rate(Some(base.input)))?;
-    let output_rate = tier
-        .and_then(|t| valid_rate(t.output))
-        .or_else(|| valid_rate(Some(base.output)))?;
-    let cache_read_rate = tier
-        .and_then(|t| valid_rate(t.cache_read))
-        .or_else(|| valid_rate(base.cache_read));
-    let cache_write_rate = tier
-        .and_then(|t| valid_rate(t.cache_write))
-        .or_else(|| valid_rate(base.cache_write));
-    let reasoning_rate = tier
-        .and_then(|t| valid_rate(t.reasoning))
-        .or_else(|| valid_rate(spec.details.cost.reasoning));
-
-    let mut effective_pricing = Pricing::new(input_rate, output_rate);
-    if let Some(cr) = cache_read_rate {
-        effective_pricing = effective_pricing.with_cache_read(cr);
-    }
-    if let Some(cw) = cache_write_rate {
-        effective_pricing = effective_pricing.with_cache_write(cw);
-    }
-
-    let reasoning_tokens = usage.reasoning_tokens.unwrap_or(0).min(output_tokens);
-    let Some(r_rate) = reasoning_rate.filter(|_| reasoning_tokens > 0) else {
-        return effective_pricing
-            .cost(usage)
-            .filter(|c| c.total.is_finite() && c.total >= 0.0);
-    };
-
-    // Split output into visible vs reasoning tokens when the catalog lists a distinct reasoning rate.
-    let visible_output = output_tokens.saturating_sub(reasoning_tokens);
-    let mut visible_only = *usage;
-    visible_only.output_tokens = Some(visible_output);
-    let mut base_cost = effective_pricing.cost(&visible_only)?;
-    let reasoning_usd = (reasoning_tokens as f64) * r_rate / 1_000_000.0;
-    let combined_out = base_cost.output.unwrap_or(0.0) + reasoning_usd;
-    let combined_total = base_cost.total + reasoning_usd;
-    if !combined_total.is_finite() || combined_total < 0.0 {
-        return None;
-    }
-    base_cost.total = combined_total;
-    base_cost = base_cost.output(combined_out);
-    Some(base_cost)
+/// Local servers and flat-rate subscriptions, which never charge per token, even if a gateway
+/// reports a cost.
+const fn is_unmetered(provider: &ModelProvider) -> bool {
+    matches!(
+        provider,
+        ModelProvider::Ollama(_)
+            | ModelProvider::LlamaCpp(_)
+            | ModelProvider::OpenCodeGo(_, _)
+            | ModelProvider::ChatGpt(_, _)
+            | ModelProvider::Copilot(_, _)
+            | ModelProvider::ZaiCoding(_, _)
+    )
 }
 
 /// Populates `usage.cost` when the model's pricing is known in [`rig::catalog::Catalog::builtin`].
@@ -317,7 +250,7 @@ pub fn enrich_usage_with_catalog_cost(usage: Usage, provider: &Option<ModelProvi
 /// Resolution order:
 /// 1. Custom `OpenAiCompatibleEndpoint` model pricing overrides (or `$0.00` when `endpoint.zero_cost` is true),
 /// 2. Valid provider-reported `usage.cost` on the wire (including an authoritative `$0.00`),
-/// 3. Tier-aware fallback pricing from [`rig::catalog::Catalog::builtin`] (`tiers` / `context_over_200k` / `reasoning`).
+/// 3. Fallback pricing from [`rig::catalog::Catalog::builtin`], with its long-context prices.
 #[must_use]
 pub fn enrich_usage_with_endpoints_cost(
     mut usage: Usage,
@@ -328,18 +261,7 @@ pub fn enrich_usage_with_endpoints_cost(
         return usage;
     };
 
-    // Local Ollama / llama.cpp and flat-rate subscription models (ChatGPT, GitHub Copilot,
-    // OpenCode Go, Z.ai Coding Plan) never incur per-token USD charges, even if an upstream
-    // gateway wire includes a synthetic cost field.
-    if matches!(
-        p,
-        ModelProvider::Ollama(_)
-            | ModelProvider::LlamaCpp(_)
-            | ModelProvider::OpenCodeGo(_, _)
-            | ModelProvider::ChatGpt(_, _)
-            | ModelProvider::Copilot(_, _)
-            | ModelProvider::ZaiCoding(_, _)
-    ) {
+    if is_unmetered(p) {
         usage.cost = None;
         return usage;
     }
@@ -376,35 +298,10 @@ pub fn enrich_usage_with_endpoints_cost(
         usage.cost = None;
     }
 
-    let spec_opt = resolve_catalog_spec(p);
-
-    // When a provider wire omits `cost`, Rig's `ReplyFold::response` pre-populates `usage.cost`
-    // using `spec.pricing.cost(&usage)` (base tier only, ignoring `tiers` and `details.cost.reasoning`).
-    // Detect that exact base-tier prefill (plus Anthropic's local cache-TTL prefill) whenever
-    // long-context tiers or distinct reasoning rates apply so tiered catalog pricing takes effect,
-    // while keeping genuine wire-reported gateway costs (`Cost::from_total`, including `$0.00`) intact.
-    if let Some(spec) = spec_opt {
-        let needs_extended_pricing = usage
-            .input_tokens
-            .is_some_and(|in_tok| matching_context_tier(spec, in_tok).is_some())
-            || (spec.details.cost.reasoning.is_some() && usage.reasoning_tokens.unwrap_or(0) > 0);
-        if needs_extended_pricing {
-            let is_rig_base_prefill = usage.cost.is_some()
-                && spec.pricing.as_ref().and_then(|base| base.cost(&usage)) == usage.cost;
-            if is_rig_base_prefill || matches!(p, ModelProvider::Anthropic(_, _)) {
-                usage.cost = None;
-            }
-        }
-    }
-
-    if usage.cost.is_some() {
-        return usage;
-    }
-
-    if let Some(spec) = spec_opt
-        && let Some(cost) = calculate_catalog_cost(spec, &usage)
-    {
-        usage.cost = Some(cost);
+    if usage.cost.is_none() {
+        usage.cost = resolve_catalog_spec(p)
+            .and_then(|spec| spec.pricing.as_ref()?.cost(&usage))
+            .filter(|c| c.total.is_finite() && c.total >= 0.0);
     }
     usage
 }
@@ -429,15 +326,7 @@ pub fn enrich_prompt_response_usage(
     let Some(p) = provider.as_ref() else {
         return res.usage;
     };
-    if matches!(
-        p,
-        ModelProvider::Ollama(_)
-            | ModelProvider::LlamaCpp(_)
-            | ModelProvider::OpenCodeGo(_, _)
-            | ModelProvider::ChatGpt(_, _)
-            | ModelProvider::Copilot(_, _)
-            | ModelProvider::ZaiCoding(_, _)
-    ) {
+    if is_unmetered(p) {
         let mut cleared = res.usage;
         cleared.cost = None;
         return cleared;
@@ -699,16 +588,15 @@ mod tests {
             "expected $0.7725 mixed per-call cost, got {total_mixed}"
         );
 
-        // 4. Anthropic decoder pre-filled base-tier cost is superseded when >100k tier applies on Haiku 5.5
-        //    (base $0.10/$0.50; >100k tier $0.50/$2.50 -> 150k input + 2k output = $0.075 + $0.005 = $0.080).
+        // 4. Haiku 5.5: base $0.10/$0.50; >100k tier $0.50/$2.50 -> 150k input + 2k output
+        //    = $0.075 + $0.005 = $0.080.
         let haiku_55 = Some(ModelProvider::Anthropic(
             AnthropicModel::new("claude-haiku-5-5"),
             None,
         ));
-        let mut prefilled = Usage::new().input_tokens(150_000).output_tokens(2_000);
-        prefilled.cost = Some(Cost::from_total(0.016)); // stale base-tier prefill
-        let re_priced = enrich_usage_with_catalog_cost(prefilled, &haiku_55);
-        let haiku_total = re_priced.cost.expect("anthropic tiered cost").total;
+        let haiku_usage = Usage::new().input_tokens(150_000).output_tokens(2_000);
+        let haiku_priced = enrich_usage_with_catalog_cost(haiku_usage, &haiku_55);
+        let haiku_total = haiku_priced.cost.expect("anthropic tiered cost").total;
         assert!(
             (haiku_total - 0.080).abs() < 1e-6,
             "expected $0.080 >100k Haiku 5.5 cost, got {haiku_total}"

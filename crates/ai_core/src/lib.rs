@@ -1,5 +1,5 @@
 //! Unified AI provider abstraction, catalog/cost resolution, native search, and agent runtime
-//! built on `rig-core` (`0.47.2`).
+//! built on `rig-core` (`0.48.0`).
 
 mod agent;
 mod catalog;
@@ -7,6 +7,7 @@ mod chatgpt_auth;
 mod context_log;
 mod copilot_auth;
 mod credentials;
+mod error;
 mod hook;
 mod image_gen;
 mod providers;
@@ -37,6 +38,10 @@ pub use copilot_auth::{
     sign_in_copilot_oauth, sign_out_copilot_oauth,
 };
 pub use credentials::AiCredentials;
+pub use error::{
+    describe_error_report, describe_prompt_error, describe_provider_error, prompt_error_report,
+    provider_failure,
+};
 pub use hook::{ModelContextHook, summarize_tool_definitions};
 pub use image_gen::{
     GeneratedImage, ImageAspectRatio, ImageGenParams, generate_image_with_base_url,

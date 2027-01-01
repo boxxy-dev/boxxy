@@ -1,15 +1,16 @@
-//! Unified multi-provider image generation (`generate_image_with_provider`) built on `rig-core` (`0.47.1`).
+//! Unified multi-provider image generation (`generate_image_with_provider`) built on `rig-core` (`0.48.0`).
 //!
 //! Bridges character-assigned [`ModelProvider`] credentials onto native image generation endpoints
 //! (`Gemini`, `OpenAI`, `xAI`, `MiniMax`, and `OpenRouter` multimodal chat completions) while
 //! handling per-provider dimension, `response_format`, and reference-image wire quirks.
 
 use crate::credentials::AiCredentials;
+use crate::error::describe_provider_error;
 use base64::Engine as _;
 use boxxy_models::{ModelProvider, catalog_get_spec, resolve_any_catalog_spec};
 use rig::catalog::ModelSpec;
 use rig::completion::{Cost, Usage};
-use rig::image_generation::ImageGenerationRequestBuilder;
+use rig::image_generation::ImageGenerationRequest;
 use rig::message::{DocumentSourceKind, Image, ImageMediaType};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -472,11 +473,11 @@ pub async fn generate_image_with_base_url(
             let model = cfg.client().image_generation(target_model);
 
             let (w, h) = params.aspect_ratio.gemini_dimensions();
-            let mut builder = ImageGenerationRequestBuilder::new(params.prompt)
+            let mut builder = ImageGenerationRequest::new(params.prompt)
                 .width(w)
                 .height(h)
                 .additional_params(
-                    rig::providers::gemini::image_generation::ImageOptions::new()
+                    rig::providers::gemini::image_generation::ImageConfig::new()
                         .aspect_ratio(params.aspect_ratio.as_ratio_str())
                         .params(),
                 );
@@ -489,10 +490,12 @@ pub async fn generate_image_with_base_url(
                 });
             }
 
-            let resp = model
-                .call(builder.build())
-                .await
-                .map_err(|e| format!("Gemini image generation failed: {e}"))?;
+            let resp = model.call(builder).await.map_err(|e| {
+                format!(
+                    "Gemini image generation failed: {}",
+                    describe_provider_error(&e)
+                )
+            })?;
             let model_used = resp.model.unwrap_or_else(|| target_model.to_owned());
             let spec = catalog_get_spec("gcp.gemini", &model_used)
                 .or_else(|| catalog_get_spec("gcp.gemini", target_model));
@@ -520,15 +523,16 @@ pub async fn generate_image_with_base_url(
 
             // Never use rig's 256x256 default (rejected by gpt-image-2) and never pass `response_format`.
             let (w, h) = params.aspect_ratio.openai_dimensions();
-            let req = ImageGenerationRequestBuilder::new(params.prompt)
+            let req = ImageGenerationRequest::new(params.prompt)
                 .width(w)
-                .height(h)
-                .build();
+                .height(h);
 
-            let resp = model
-                .call(req)
-                .await
-                .map_err(|e| format!("OpenAI image generation failed: {e}"))?;
+            let resp = model.call(req).await.map_err(|e| {
+                format!(
+                    "OpenAI image generation failed: {}",
+                    describe_provider_error(&e)
+                )
+            })?;
             let model_used = resp.model.unwrap_or_else(|| target_model.to_owned());
             let spec = catalog_get_spec("openai", &model_used)
                 .or_else(|| catalog_get_spec("openai", target_model));
@@ -552,16 +556,16 @@ pub async fn generate_image_with_base_url(
             }
             let model = cfg.client().image_generation(target_model);
 
-            let req = ImageGenerationRequestBuilder::new(params.prompt)
-                .additional_params(json!({
-                    "aspect_ratio": params.aspect_ratio.as_ratio_str(),
-                }))
-                .build();
+            let req = ImageGenerationRequest::new(params.prompt).additional_params(json!({
+                "aspect_ratio": params.aspect_ratio.as_ratio_str(),
+            }));
 
-            let resp = model
-                .call(req)
-                .await
-                .map_err(|e| format!("xAI image generation failed: {e}"))?;
+            let resp = model.call(req).await.map_err(|e| {
+                format!(
+                    "xAI image generation failed: {}",
+                    describe_provider_error(&e)
+                )
+            })?;
             let model_used = resp.model.unwrap_or_else(|| target_model.to_owned());
             let spec = catalog_get_spec("xai", &model_used)
                 .or_else(|| catalog_get_spec("xai", target_model));
@@ -586,15 +590,16 @@ pub async fn generate_image_with_base_url(
             let model = cfg.client().image_generation(target_model);
 
             let (w, h) = params.aspect_ratio.minimax_dimensions();
-            let req = ImageGenerationRequestBuilder::new(params.prompt)
+            let req = ImageGenerationRequest::new(params.prompt)
                 .width(w)
-                .height(h)
-                .build();
+                .height(h);
 
-            let resp = model
-                .call(req)
-                .await
-                .map_err(|e| format!("MiniMax image generation failed: {e}"))?;
+            let resp = model.call(req).await.map_err(|e| {
+                format!(
+                    "MiniMax image generation failed: {}",
+                    describe_provider_error(&e)
+                )
+            })?;
             let model_used = resp.model.unwrap_or_else(|| target_model.to_owned());
             let spec = catalog_get_spec("minimax", &model_used)
                 .or_else(|| catalog_get_spec("minimax", target_model));

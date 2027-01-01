@@ -137,18 +137,18 @@ mod tests {
         for a in &reads {
             for b in &reads {
                 assert!(
-                    !a.conflicts_with(b),
+                    !a.must_wait([*b]),
                     "expected read-only tools not to conflict: {a:?} vs {b:?}"
                 );
             }
         }
 
         // Mutating and approval-gated tools strictly serialize against reads and each other
-        assert!(file_read.conflicts_with(&replace_in_file));
-        assert!(file_read.conflicts_with(&file_write));
-        assert!(file_read.conflicts_with(&file_delete));
-        assert!(file_read.conflicts_with(&get_clipboard));
-        assert!(file_write.conflicts_with(&get_clipboard));
-        assert!(replace_in_file.conflicts_with(&get_clipboard));
+        assert!(file_read.must_wait([&replace_in_file]));
+        assert!(file_read.must_wait([&file_write]));
+        assert!(file_read.must_wait([&file_delete]));
+        assert!(file_read.must_wait([&get_clipboard]));
+        assert!(file_write.must_wait([&get_clipboard]));
+        assert!(replace_in_file.must_wait([&get_clipboard]));
     }
 }

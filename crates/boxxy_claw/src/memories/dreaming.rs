@@ -138,10 +138,9 @@ impl DreamOrchestrator {
             )
         };
 
-        let (response, _, _) = agent
-            .prompt(&prompt)
-            .await
-            .map_err(|e| anyhow::anyhow!("LLM Error: {e:?}"))?;
+        let (response, _, _) = agent.prompt(&prompt).await.map_err(|e| {
+            anyhow::anyhow!("LLM Error: {}", boxxy_ai_core::describe_prompt_error(&e))
+        })?;
 
         let (promoted_memories, patterns) =
             self.apply_dream_response(&interactions, &response).await?;

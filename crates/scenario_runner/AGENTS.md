@@ -3,7 +3,7 @@
 ## Overview
 
 `scenario-runner` is Boxxy's GTK-free, deterministic End-to-End (E2E) workflow test harness (`crates/scenario_runner`). Instead of relying on live external LLM API keys or untyped YAML fixtures, it drives the **real** headless Boxxy stack in standard `cargo test` runs:
-- Real `ClawSession` actors (`boxxy-claw`), `rig 0.47` streaming + tool concurrency, and `WorkspaceRegistry`
+- Real `ClawSession` actors (`boxxy-claw`), `rig 0.48` streaming + tool concurrency, and `WorkspaceRegistry`
 - Real `ClawSubsystem` (`boxxy-agent`) sharing a single `AgentState` with `PtyRegistry`
 - Real `boxxy-db` SQLite WAL + FTS5 persistence inside a process-isolated `TempDir` config root
 - Real Linux POSIX PTYs (`/bin/bash` + `OSC 7` / `OSC 133` shell integration + 4 MB detached `RingBuffer`)

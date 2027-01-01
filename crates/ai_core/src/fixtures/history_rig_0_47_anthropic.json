@@ -1,0 +1,110 @@
+[
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Check the parser module"
+      },
+      {
+        "type": "image",
+        "data": {
+          "type": "base64",
+          "value": "aGVsbG8="
+        },
+        "media_type": "png"
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "reasoning",
+        "text": "Look at the module first.",
+        "native": {
+          "item": {
+            "signature": "c2lnbmF0dXJl",
+            "thinking": "Look at the module first.",
+            "type": "thinking"
+          },
+          "fingerprint": "63e682545f3afef2",
+          "blob_slot": "/signature"
+        }
+      },
+      {
+        "type": "toolcall",
+        "id": {
+          "provider": "toolu_42"
+        },
+        "function": {
+          "name": "inspect_module",
+          "arguments": {
+            "module": "parser"
+          }
+        },
+        "native": {
+          "item": {
+            "id": "toolu_42",
+            "input": {
+              "module": "parser"
+            },
+            "name": "inspect_module",
+            "type": "tool_use"
+          },
+          "fingerprint": "59acd8e37e6198cb"
+        }
+      }
+    ],
+    "origin": {
+      "api": "anthropic.messages",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5",
+      "response_model": "claude-sonnet-5",
+      "response_id": "msg_1"
+    },
+    "stop": "tool_use"
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "toolresult",
+        "call": {
+          "provider": "toolu_42"
+        },
+        "name": "inspect_module",
+        "content": [
+          {
+            "type": "text",
+            "text": "module `parser` ok"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Parser module verified.",
+        "native": {
+          "item": {
+            "text": "Parser module verified.",
+            "type": "text"
+          },
+          "fingerprint": "6ceec84bdd4a020a"
+        }
+      }
+    ],
+    "origin": {
+      "api": "anthropic.messages",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5",
+      "response_model": "claude-sonnet-5",
+      "response_id": "msg_2"
+    },
+    "stop": "stop"
+  }
+]

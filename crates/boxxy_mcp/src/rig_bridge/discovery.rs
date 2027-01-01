@@ -285,8 +285,8 @@ mod tests {
             arguments: None,
         });
 
-        assert!(!fp_s1.conflicts_with(&fp_s2));
-        assert!(fp_s1.conflicts_with(&fp_call));
+        assert!(!fp_s1.must_wait([&fp_s2]));
+        assert!(fp_s1.must_wait([&fp_call]));
     }
 
     #[tokio::test]

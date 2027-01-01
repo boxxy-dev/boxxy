@@ -18,6 +18,10 @@ pub use boxxy_models::{fetch_llamacpp_models, fetch_openai_compatible_models};
 use rig::completion::Reasoning;
 
 /// Type-erased completion model or live signed-in credential handler (`SignedInModel`).
+#[expect(
+    clippy::large_enum_variant,
+    reason = "built once per agent and consumed right away"
+)]
 pub enum ProviderModelBackend {
     Static(rig::DynModel<rig::operation::Completion>),
     SignedIn(rig::serve::ErasedHandler),
@@ -25,7 +29,6 @@ pub enum ProviderModelBackend {
 
 impl ProviderModelBackend {
     /// Constructs a [`rig::agent::AgentBuilder`] wired to this model backend.
-    #[must_use]
     pub fn into_agent_builder(self) -> rig::agent::AgentBuilder {
         match self {
             Self::Static(dyn_model) => rig::agent::AgentBuilder::new(dyn_model),
@@ -257,9 +260,20 @@ const fn supports_session_cache_key(provider: &ModelProvider) -> bool {
     )
 }
 
+/// Retries a model call that an overloaded provider or a broken connection ended, before any
+/// text or tool call of it was used.
+///
+/// Rate limits and timeouts are left out: rig waits as long as `Retry-After` says without any
+/// limit, and a stalled stream has already kept the user waiting for minutes.
+fn turn_retry_policy() -> rig::driver::RetryPolicy {
+    rig::driver::RetryPolicy::new(2).on([
+        rig::error::FailureClass::Overloaded,
+        rig::error::FailureClass::Transport,
+    ])
+}
+
 /// Applies Boxxy's portable caching, finish-reason scoping, budget `max_tokens` headroom,
 /// and `OpenAI` reasoning-summary configuration onto a [`rig::agent::AgentBuilder`].
-#[must_use]
 pub fn configure_agent_builder(
     mut builder: rig::agent::AgentBuilder,
     provider: &ModelProvider,
@@ -295,17 +309,21 @@ pub fn configure_agent_builder(
 
     builder = builder
         .options(gen_options)
-        .accept_unknown_finish_reasons(needs_relaxed_finish_reasons(provider));
+        .accept_unknown_finish_reasons(needs_relaxed_finish_reasons(provider))
+        .turn_retry(turn_retry_policy());
 
     if is_effort && matches!(provider, ModelProvider::OpenAi(_, _)) {
-        builder = builder.provider_option(
-            rig::providers::openai::extension::OpenAiOptions::new()
-                .reasoning_summary(rig::providers::openai::extension::ReasoningSummary::Auto),
+        builder = builder.opt(
+            rig::providers::openai::extension::REASONING_SUMMARY,
+            rig::providers::openai::extension::ReasoningSummary::Auto,
         );
     }
 
     if let Some(tokens) = ollama_context_tokens(provider) {
-        builder = builder.additional_params(serde_json::json!({ "num_ctx": tokens }));
+        builder = builder.opt(
+            rig::providers::ollama::extension::NUM_CTX,
+            u32::try_from(tokens).unwrap_or(u32::MAX),
+        );
     }
 
     if let ModelProvider::OpenRouter(cfg) = provider {
@@ -313,23 +331,19 @@ pub fn configure_agent_builder(
         let session_id = (!stateless)
             .then(|| session_cache_key.map(str::trim).filter(|k| !k.is_empty()))
             .flatten();
-        if !routed_providers.is_empty() || session_id.is_some() {
-            let mut or_opts = rig::providers::openrouter::extension::OpenRouterOptions::new();
-            if !routed_providers.is_empty() {
-                let prefs = if routed_providers.len() == 1 {
-                    rig::providers::openrouter::extension::ProviderPreferences::new()
-                        .only(routed_providers)
-                } else {
-                    rig::providers::openrouter::extension::ProviderPreferences::new()
-                        .order(routed_providers.clone())
-                        .only(routed_providers)
-                };
-                or_opts = or_opts.provider(prefs);
-            }
-            if let Some(sid) = session_id {
-                or_opts = or_opts.session_id(sid);
-            }
-            builder = builder.provider_option(or_opts);
+        if !routed_providers.is_empty() {
+            let prefs = if routed_providers.len() == 1 {
+                rig::providers::openrouter::extension::ProviderPreferences::new()
+                    .only(routed_providers)
+            } else {
+                rig::providers::openrouter::extension::ProviderPreferences::new()
+                    .order(routed_providers.clone())
+                    .only(routed_providers)
+            };
+            builder = builder.opt(rig::providers::openrouter::extension::PROVIDER, prefs);
+        }
+        if let Some(sid) = session_id {
+            builder = builder.opt(rig::providers::openrouter::extension::SESSION_ID, sid);
         }
     }
 

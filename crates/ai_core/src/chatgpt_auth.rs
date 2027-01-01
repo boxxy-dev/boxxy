@@ -408,7 +408,7 @@ pub async fn refresh_chatgpt_account_models() -> Result<Vec<String>, String> {
 
     let slugs = rig::client::chatgpt_models::account_models(&context, &http)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::error::describe_provider_error(&e))?;
     set_chatgpt_account_models(Some(slugs.clone()));
     Ok(slugs)
 }

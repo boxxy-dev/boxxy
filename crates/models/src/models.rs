@@ -62,6 +62,7 @@ fn is_selectable_chat_model(catalog: &Catalog, _vendor: &str, spec: &ModelSpec) 
         || id.contains("-live")
         || id.contains("-realtime")
         || id.contains("-tts")
+        || id.contains("-voice")
         || id.contains("-customtools")
         || id.contains("deep-research")
         || id.contains("computer-use")
@@ -1563,7 +1564,6 @@ impl OpenAiCompatibleEndpoint {
             "glm-5.3",
             "glm-5.3-flash",
             "kimi-k3",
-            "kimi-k2.7-code",
             "gpt-6-luna",
             "gpt-5.6-luna",
             "grok-4.7",
@@ -2211,7 +2211,9 @@ mod tests {
                 .iter()
                 .any(|m| m.api_name() == "gemini-4-hydrogen")
         );
-        assert!(gemini_all.iter().any(|m| m.api_name() == "gemini-4-argon"));
+        assert!(gemini_all.iter().any(|m| m.api_name() == "gemini-helium"));
+        // Deprecated upstream, so it is no longer offered.
+        assert!(!gemini_all.iter().any(|m| m.api_name() == "gemini-4-argon"));
         assert!(
             gemini_all
                 .iter()
@@ -2367,11 +2369,7 @@ mod tests {
                 .is_some_and(|m| m.api_name().starts_with("kimi-k3"))
         );
         assert!(moonshot_all.iter().any(|m| m.api_name() == "kimi-k3"));
-        assert!(
-            moonshot_all
-                .iter()
-                .any(|m| m.api_name() == "kimi-k2.7-code")
-        );
+        assert!(moonshot_all.iter().any(|m| m.api_name() == "kimi-k3.1-pro"));
         let kimi_k3 = MoonshotModel::new("kimi-k3");
         assert_eq!(kimi_k3.to_string(), "Kimi K3");
         assert!(kimi_k3.supports_thinking());
@@ -2400,12 +2398,12 @@ mod tests {
         assert_eq!(glm_53.to_string(), "GLM-5.3");
         assert!(glm_53.supports_thinking());
 
-        // Mistral catalog includes Codestral and Mistral Large (non-disableable reasoning in 0.47)
+        // Mistral catalog includes Mistral 5 Flash and Mistral Large (non-disableable reasoning in 0.48)
         let mistral_all = MistralModel::all();
         assert!(
             mistral_all
                 .iter()
-                .any(|m| m.api_name() == "codestral-latest")
+                .any(|m| m.api_name() == "mistral-5-flash")
         );
         assert!(
             mistral_all
@@ -2425,7 +2423,7 @@ mod tests {
         assert!(
             minimax_all
                 .first()
-                .is_some_and(|m| m.api_name().starts_with("MiniMax-M3"))
+                .is_some_and(|m| m.api_name().starts_with("MiniMax-M4"))
         );
         assert!(minimax_all.iter().any(|m| m.api_name() == "MiniMax-M3"));
         assert!(
@@ -2696,7 +2694,7 @@ mod tests {
             start.elapsed().as_millis() < 50,
             "Preset metadata resolution should be sub-millisecond after catalog init"
         );
-        // In rig 0.47, `opencode-go` is a native vendor in Catalog::builtin(), so
+        // In rig 0.48, `opencode-go` is a native vendor in Catalog::builtin(), so
         // `opencode-go/deepseek-v4.1-flash` resolves directly to its catalog entry,
         // while an unlisted prefix falls back to the bare alias (`deepseek-flash`).
         let prefixed = resolve_any_catalog_spec("opencode-go/deepseek-v4.1-flash")
