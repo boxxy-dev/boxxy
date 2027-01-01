@@ -303,6 +303,17 @@ impl AppWindowState {
             && self.bookmarks_sidebar.menu.is_some()
     }
 
+    /// The pane on show with the open menu of one of the last conversations.
+    #[must_use]
+    pub fn pane_with_session_menu(&self) -> Option<&PaneState> {
+        let mut panes = self.active_tab()?.terminal.panes.values();
+        panes.find(|pane| {
+            let aux = pane.aux.as_ref();
+            aux.is_some_and(|a| a.claw_overlay.picker.open_menu().is_some())
+                && pane.shows_claw_picker()
+        })
+    }
+
     #[must_use]
     pub fn is_headerbar_visible(&self) -> bool {
         if !self.hide_headerbar {

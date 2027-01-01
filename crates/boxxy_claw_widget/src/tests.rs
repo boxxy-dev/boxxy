@@ -246,3 +246,39 @@ fn placeholder_names_the_character_while_it_works() {
         "Message Some One… (Enter to queue · Esc Esc to interrupt)"
     );
 }
+
+#[test]
+fn the_model_on_a_portrait_stays_put_when_the_character_is_selected() {
+    let mut state = demo_overlay_state(true);
+    state.picker.recent = vec![RecentConversation::default()];
+    let mut rt = Runtime::new(
+        state,
+        |s: &TerminalOverlayState, cx| {
+            let kit = build_boxxy_kit("boxxy-dark", false, None, cx.system_dark());
+            let on_action = |st: &mut TerminalOverlayState, act, _: &mut rune::Tx| {
+                st.apply_action(act);
+            };
+            terminal_overlay_view(s, 780.0, &kit, None, None, on_action)
+        },
+        (820.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let badges = |rt: &Runtime<TerminalOverlayState>| -> Vec<_> {
+        let elements = rt.elements().into_iter();
+        elements
+            .filter(|e| e.path.contains("/char-card-model-"))
+            .map(|e| (e.path, e.rect))
+            .collect()
+    };
+    let before = badges(&rt);
+    assert!(!before.is_empty());
+
+    let (x, y) = rt.find("char-card-levi-kujo").expect("card");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.find("char-card-check-levi-kujo").is_some());
+    // With another path it would be a new one that fades in.
+    assert_eq!(badges(&rt), before);
+}

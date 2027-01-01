@@ -112,6 +112,7 @@ impl LiveSession {
                 // Rune closes these, also over an open drawer.
                 let win = self.window.borrow();
                 if win.is_bookmark_menu_open()
+                    || win.pane_with_session_menu().is_some()
                     || win.bookmarks_sidebar.deleting.is_some()
                     || win.bookmark_editor_open
                 {
@@ -815,6 +816,7 @@ impl LiveSession {
             || win.tab_overview.open
             || win.has_open_dialog()
             || win.is_bookmark_menu_open()
+            || win.pane_with_session_menu().is_some()
             || win.is_context_menu_open()
             || win
                 .active_tab()

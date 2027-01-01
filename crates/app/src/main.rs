@@ -1535,6 +1535,7 @@ fn build_app(initial_req: Option<boxxy_cli::LaunchRequest>) -> App<BootstrapStat
             }),
             ("claw-live-picker", claw_scene::show_picker),
             ("claw-live-recent", sidebar_scene::show_recent),
+            ("claw-live-recent-menu", sidebar_scene::show_recent_menu),
             ("claw-live-folder", sidebar_scene::show_folder_offer),
             ("claw-live-rows", |s| claw_scene::show_every_row(s, false)),
             ("claw-live-rows-open", |s| {

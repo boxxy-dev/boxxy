@@ -92,7 +92,6 @@ impl PickerSources {
                 .map(|c| c.session_id.clone())
                 .filter(|s| !s.is_empty()),
             model: card_model(&self.settings, id),
-            has_custom_override: self.settings.has_custom_character_model(id),
             greeting: info.deterministic_greeting(pane_id).map(str::to_string),
         }
     }
@@ -152,11 +151,9 @@ impl PaneState {
         &mut self,
         recent: Vec<RecentConversation>,
         character: Option<&str>,
-        has_history: bool,
     ) {
         let picker = &mut self.overlay_mut().picker;
         picker.recent = recent;
-        picker.has_history = has_history;
         if picker.chosen {
             return;
         }

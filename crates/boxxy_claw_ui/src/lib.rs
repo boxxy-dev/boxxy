@@ -22,7 +22,7 @@ pub use sidebar::{
     past_session_card_view, past_session_menu_view,
     past_sessions::{
         OtherCharacter, PastSessionAction, PastSessionItem, SessionGroup, SessionMenu,
-        SessionStatus, SessionUse,
+        SessionStatus, SessionUse, session_menu_button, session_menu_view,
     },
     tasks::{TaskAction, has_running_task},
 };

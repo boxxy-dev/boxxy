@@ -6,7 +6,9 @@ use boxxy_bookmarks::{
 };
 use boxxy_claw_protocol::characters::{CharacterClaim, HolderKind, update_caches};
 use boxxy_claw_protocol::{ClawEngineEvent, SessionUsage};
-use boxxy_claw_ui::{PastSessionAction, SidebarAction, demo_commands, demo_sidebar_state};
+use boxxy_claw_ui::{
+    PastSessionAction, SessionMenu, SidebarAction, demo_commands, demo_sidebar_state,
+};
 use boxxy_db::models::Session;
 use boxxy_store::{StoreAction, StoreOpenRequest, StoreTab};
 use boxxy_terminal::{PickerSources, reduce};
@@ -338,6 +340,20 @@ pub(crate) fn show_store(s: &mut BootstrapState, tab: StoreTab, asking: bool) {
 pub(crate) fn show_recent(s: &mut BootstrapState) {
     s.live.resume_sessions.borrow_mut().preload(demo_sessions());
     show_picker(s);
+}
+
+/// The same with the menu of one of them open.
+pub(crate) fn show_recent_menu(s: &mut BootstrapState) {
+    show_recent(s);
+    s.live.sync_recent_conversations();
+    let mut win = s.live.window.borrow_mut();
+    let pane = win
+        .active_tab_mut()
+        .and_then(|t| t.terminal.active_pane_mut());
+    if let Some(pane) = pane {
+        let menu = &mut pane.aux_mut().claw_overlay.picker.menu;
+        SessionMenu::update(menu, &PastSessionAction::OpenMenu("s1".to_string()));
+    }
 }
 
 /// A resumed conversation that was in another folder.

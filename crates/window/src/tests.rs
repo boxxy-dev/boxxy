@@ -826,6 +826,18 @@ fn a_card_about_the_conversation_below_the_pointer_shows_beside_the_sidebar() {
         assert!(card[0] >= SIDEBAR_DEFAULT_WIDTH, "{card:?}");
     }
     assert!(!has_element(&rt, &format!("past-card-{}", ids[0])));
+
+    // Not over the menu button, but again beside it.
+    let card = format!("past-card-{}", ids[1]);
+    let row = rt.find(&format!("past-sess-{}", ids[1])).expect("row");
+    let (x, y) = rt.find(&format!("past-menu-{}", ids[1])).expect("button");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(!has_element(&rt, &card));
+    rt.pointer_move(row.0, row.1);
+    settle(&mut rt);
+    assert!(has_element(&rt, &card));
+
     rt.pointer_move(900.0, 600.0);
     settle(&mut rt);
     assert!(!has_element(&rt, &format!("past-card-{}", ids[1])));

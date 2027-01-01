@@ -20,7 +20,7 @@ use commands::{CommandAction, commands_view};
 use history::{HistoryState, history_header};
 use past_sessions::{
     OtherCharacter, PastSessionAction, PastSessionItem, SessionGroup, SessionMenu, SessionStatus,
-    SessionUse, past_sessions_view, session_card_view, session_menu_view,
+    SessionUse, menu_button_key, past_sessions_view, session_card_view, session_menu_view,
 };
 use rune::{Align, El, Pixels, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -133,34 +133,10 @@ impl ClawSidebarState {
     }
 
     fn apply_past_session(&mut self, action: PastSessionAction) {
+        if SessionMenu::update(&mut self.menu, &action) {
+            return;
+        }
         match action {
-            PastSessionAction::OpenMenu(session_id) => {
-                self.menu = Some(SessionMenu {
-                    session_id,
-                    ..SessionMenu::default()
-                });
-                return;
-            }
-            PastSessionAction::Choose(session_id) => {
-                self.menu = Some(SessionMenu {
-                    session_id,
-                    choosing_character: true,
-                    ..SessionMenu::default()
-                });
-                return;
-            }
-            PastSessionAction::ToggleRename => {
-                if let Some(menu) = &mut self.menu {
-                    menu.renaming = !menu.renaming;
-                }
-                return;
-            }
-            PastSessionAction::ToggleCharacters => {
-                if let Some(menu) = &mut self.menu {
-                    menu.choosing_character = !menu.choosing_character;
-                }
-                return;
-            }
             PastSessionAction::SetPinned { session_id, pinned } => {
                 // An unpinned one stays in place until the app knows where it belongs.
                 if let Some(item) = self.past_session_mut(&session_id) {
@@ -201,7 +177,11 @@ impl ClawSidebarState {
             PastSessionAction::Resume(_)
             | PastSessionAction::RegenerateTitle(_)
             | PastSessionAction::ContinueWith { .. }
-            | PastSessionAction::CloseMenu => {}
+            | PastSessionAction::CloseMenu
+            | PastSessionAction::OpenMenu(_)
+            | PastSessionAction::Choose(_)
+            | PastSessionAction::ToggleRename
+            | PastSessionAction::ToggleCharacters => {}
         }
         self.menu = None;
         self.hovered = None;
@@ -299,6 +279,7 @@ pub fn past_session_menu_view<S: 'static>(
     Some(session_menu_view(
         item,
         menu,
+        menu_button_key(&item.session_id),
         rename,
         kit,
         move |s, a, tx| on_action(s, SidebarAction::PastSession(a), tx),

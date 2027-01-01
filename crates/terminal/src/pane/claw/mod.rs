@@ -33,8 +33,8 @@ use std::rc::Rc;
 use boxxy_claw_protocol::{
     ClawMessage, CommandInfo, CommandRule, ProjectRules, ScheduledTask, SessionUsage, SpawnLocation,
 };
-use boxxy_claw_ui::ConversationTimelineState;
 use boxxy_claw_ui::character_style::Speaker;
+use boxxy_claw_ui::{ConversationTimelineState, PastSessionAction};
 use boxxy_claw_widget::{BtwState, ComposerDraft, OverlayState, Proposal, TerminalOverlayState};
 use boxxy_viewer::{StructuredViewerState, ViewerEffect};
 use boxxy_vte::engine::event_loop::Msg as VteLoopMsg;
@@ -81,6 +81,8 @@ pub enum ClawEffect {
     },
     /// Ask in the sidebar who goes on with this conversation.
     ChooseCharacter(String),
+    /// Pin, rename, archive or delete a past conversation, or find a new title for it.
+    ChangePastSession(PastSessionAction),
     /// Show all conversations in the sidebar.
     ShowHistory,
     FocusPane,

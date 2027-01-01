@@ -40,7 +40,6 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
                     thinking: Some("Medium".to_string()),
                     ..CardModel::default()
                 },
-                has_custom_override: false,
                 greeting: Some("Ready to ship zero-copy Rune frames whenever you are!".to_string()),
             },
             CharacterCardModel {
@@ -58,7 +57,6 @@ pub fn demo_overlay_state(show_picker: bool) -> TerminalOverlayState {
                     thinking: Some("High".to_string()),
                     ..CardModel::default()
                 },
-                has_custom_override: true,
                 greeting: Some("Point me at the stack trace.".to_string()),
             },
         ],

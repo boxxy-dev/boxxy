@@ -326,31 +326,31 @@ pub(crate) fn recent_conversations(
         .first()
         .and_then(|s| SessionOwner::find(s, sources).character)
         .map(|c| c.config.id.clone());
+    let from = RowSources {
+        revision: 0,
+        sources: sources.clone(),
+        filter: HistoryFilter::default(),
+        found: 0,
+        open: Vec::new(),
+        current: None,
+        pane_id: String::new(),
+    };
+    let free = free_characters(sources);
     let recent = latest
         .into_iter()
         .take(MAX_RECENT)
         .map(|s| {
-            let owner = SessionOwner::find(s, sources);
-            let status = match owner.in_use {
-                SessionUse::Free => s
-                    .updated_at
-                    .as_deref()
-                    .and_then(format_relative_age)
-                    .unwrap_or_else(|| "recent".to_string()),
+            let item = history_row(s, &from, &free);
+            let status = match item.in_use {
+                SessionUse::Free => item.age.clone(),
                 SessionUse::Active { background: true } => "In background".to_string(),
                 SessionUse::Active { background: false } => "Open".to_string(),
                 SessionUse::Busy { .. } => "Busy elsewhere".to_string(),
             };
             RecentConversation {
-                session_id: s.id.clone(),
                 title: display_title(s),
-                character: owner.name(s),
-                color_hex: owner
-                    .character
-                    .map_or_else(String::new, |c| c.config.color.clone()),
-                avatar: owner.character.and_then(cached_avatar),
                 status,
-                busy: matches!(owner.in_use, SessionUse::Busy { .. }),
+                item,
             }
         })
         .collect();

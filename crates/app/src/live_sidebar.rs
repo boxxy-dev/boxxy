@@ -344,7 +344,7 @@ impl LiveSession {
         }
     }
 
-    fn handle_past_session(&self, action: PastSessionAction, tx: &mut Tx) {
+    pub(crate) fn handle_past_session(&self, action: PastSessionAction, tx: &mut Tx) {
         match action {
             PastSessionAction::Resume(id) => self.go_on_with(id, None, tx),
             PastSessionAction::ContinueWith {

@@ -102,6 +102,7 @@ fn classify_window_route(act: WindowAction) -> InterceptedWindowRoute {
             CharacterPickerAction::SelectCharacter(_)
             | CharacterPickerAction::Resume(_)
             | CharacterPickerAction::Choose(_)
+            | CharacterPickerAction::Conversation(_)
             | CharacterPickerAction::ShowHistory => InterceptedWindowRoute::PassThrough(act),
         },
         WindowAction::Toast(ToastAction::DaemonTarget {

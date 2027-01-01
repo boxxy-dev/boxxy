@@ -203,10 +203,9 @@ impl LiveSession {
                 recents.insert(pane_id.clone(), (revision, sources.clone()));
             }
             let resume = self.resume_sessions.borrow();
-            let has_history = resume.sessions().iter().any(|s| !s.archived);
             let (recent, character) = recent_conversations(resume.sessions(), &sources);
             if let Some(pane) = self.window.borrow_mut().pane_mut(&pane_id) {
-                pane.show_recent_conversations(recent, character.as_deref(), has_history);
+                pane.show_recent_conversations(recent, character.as_deref());
                 changed = true;
             }
         }

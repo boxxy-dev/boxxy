@@ -1,7 +1,7 @@
 //! What the drawer's buttons do.
 
 use boxxy_claw_protocol::ClawMessage;
-use boxxy_claw_ui::{TimelineAction, TimelineEffect};
+use boxxy_claw_ui::{PastSessionAction, SessionMenu, TimelineAction, TimelineEffect};
 use boxxy_claw_widget::{
     CharacterPickerAction, ComposerOp, EscapeOutcome, IndicatorAction, MsgBarAction, OverlayAction,
     OverlayState, Proposal, fill_template,
@@ -70,6 +70,9 @@ impl PaneState {
             OverlayAction::Picker(CharacterPickerAction::Choose(id)) => {
                 vec![ClawEffect::ChooseCharacter(id)]
             }
+            OverlayAction::Picker(CharacterPickerAction::Conversation(action)) => {
+                self.apply_recent_action(action)
+            }
             OverlayAction::Picker(CharacterPickerAction::ShowHistory) => {
                 vec![ClawEffect::ShowHistory]
             }
@@ -87,6 +90,24 @@ impl PaneState {
         };
         self.sync_claw_badge();
         effects
+    }
+
+    /// Applies what was pressed in the menu of one of the last conversations.
+    fn apply_recent_action(&mut self, action: PastSessionAction) -> Vec<ClawEffect> {
+        let menu = &mut self.overlay_mut().picker.menu;
+        if SessionMenu::update(menu, &action) {
+            return Vec::new();
+        }
+        *menu = None;
+        match action {
+            PastSessionAction::CloseMenu => Vec::new(),
+            PastSessionAction::Resume(id) => self.resume_claw_session(&id, None),
+            PastSessionAction::ContinueWith {
+                session_id,
+                character_id,
+            } => self.resume_claw_session(&session_id, Some(character_id)),
+            action => vec![ClawEffect::ChangePastSession(action)],
+        }
     }
 
     /// Asks the agent about the command that failed, which costs nothing until now.

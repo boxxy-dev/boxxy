@@ -320,6 +320,67 @@ fn the_first_screen_offers_the_last_four_conversations() {
 }
 
 #[test]
+fn the_last_conversations_have_the_menu_of_the_sidebar() {
+    let _serial = serial();
+    let mut h = past_harness("claw-recent-menu");
+    let live = h.rt.state.live.clone();
+    // Saved within one second, they have no order, so only four are left to offer.
+    live.change_session(crate::live_history::SessionChange::Archive(
+        "s5".into(),
+        true,
+    ));
+    h.wait_until("one is archived", |h| !h.has("past-open-s5"));
+    live.window.borrow_mut().sidebar_open = false;
+    h.open_drawer();
+    h.wait_until("they are offered", |h| h.has("picker-recent-s1"));
+    let dots = |h: &Harness, id: &str| format!("picker-menu-{}-{id}", h.pane_id());
+
+    // Escape closes the menu, not the drawer.
+    let key = dots(&h, "s1");
+    h.press(&key);
+    assert!(h.has("past-menu-pin") && h.has("past-menu-delete"));
+    assert!(live.window.borrow().keyboard_elsewhere);
+    h.key(Key::Escape, PLAIN);
+    h.wait(0.4);
+    assert!(!h.has("past-menu-pin"));
+    h.assert_drawer_open(true);
+
+    h.press(&key);
+    h.press("past-menu-rename");
+    h.type_str("Sidebar");
+    h.key(Key::Enter, PLAIN);
+    h.wait_until("the new name shows", |h| h.shows("Sidebar"));
+    assert!(!h.has("past-menu-pin"), "saving closes the menu");
+    assert_eq!(
+        saved("s1").and_then(|s| s.title).as_deref(),
+        Some("Sidebar")
+    );
+
+    h.press(&key);
+    h.press("past-menu-pin");
+    h.wait_until("it is unpinned", |_| saved("s1").is_some_and(|s| !s.pinned));
+
+    h.press(&key);
+    h.press("past-menu-delete");
+    h.wait_until("it is gone", |h| !h.has("picker-recent-s1"));
+
+    // Someone else goes on with it, in this pane.
+    let key = dots(&h, "s2");
+    h.press(&key);
+    h.press("past-menu-continue");
+    h.press("past-menu-char-levi-kujo");
+    let request = h.opened.borrow().last().expect("request").clone();
+    assert_eq!(request.pane_id, h.pane_id());
+    assert!(matches!(
+        request.goal,
+        OpenGoal::Resume { session_id, character_id, .. }
+            if session_id == "s2" && character_id.as_deref() == Some("levi-kujo")
+    ));
+    assert!(!live.window.borrow().sidebar_open);
+    h.assert_pty_silent();
+}
+
+#[test]
 fn a_search_finds_names_and_what_was_said() {
     let _serial = serial();
     let mut h = past_harness("claw-sidebar-search");

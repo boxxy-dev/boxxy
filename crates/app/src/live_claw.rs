@@ -470,6 +470,7 @@ impl LiveSession {
                 later_prompts,
             } => self.branch_session(pane_id, session_id, later_prompts),
             ClawEffect::ChooseCharacter(id) => self.choose_character(id, tx),
+            ClawEffect::ChangePastSession(action) => self.handle_past_session(action, tx),
             ClawEffect::ShowHistory => self.show_history(tx),
             ClawEffect::FocusPane => {
                 let mut win = self.window.borrow_mut();

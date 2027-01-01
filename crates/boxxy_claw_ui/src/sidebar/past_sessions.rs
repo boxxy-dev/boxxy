@@ -126,6 +126,34 @@ pub struct SessionMenu {
     pub choosing_character: bool,
 }
 
+impl SessionMenu {
+    /// Opens `menu` or opens and closes its parts. Returns `false` if `action` is about something
+    /// else.
+    pub fn update(menu: &mut Option<Self>, action: &PastSessionAction) -> bool {
+        match action {
+            PastSessionAction::OpenMenu(id) | PastSessionAction::Choose(id) => {
+                *menu = Some(Self {
+                    session_id: id.clone(),
+                    renaming: false,
+                    choosing_character: matches!(action, PastSessionAction::Choose(_)),
+                });
+            }
+            PastSessionAction::ToggleRename => {
+                if let Some(menu) = menu {
+                    menu.renaming = !menu.renaming;
+                }
+            }
+            PastSessionAction::ToggleCharacters => {
+                if let Some(menu) = menu {
+                    menu.choosing_character = !menu.choosing_character;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PastSessionAction {
     /// Continue it here, or go to where it is open.
@@ -301,8 +329,37 @@ fn row_key(session_id: &str) -> String {
     format!("past-sess-{session_id}")
 }
 
-fn menu_button_key(session_id: &str) -> String {
+pub(super) fn menu_button_key(session_id: &str) -> String {
     format!("past-menu-{session_id}")
+}
+
+/// The `⋮` of a conversation, in `color` until the pointer is on it. Without what a press does.
+#[must_use]
+pub fn session_menu_button(key: String, menu_open: bool, color: Color, tok: &BoxxyTokens) -> El {
+    let mut dots = el()
+        .key(key)
+        .role("button")
+        .label("Conversation Options")
+        .has_popup(HasPopup::Menu)
+        .expanded(menu_open)
+        .focusable(true)
+        .press_on_return()
+        .size(28.0, 28.0)
+        .radius(14.0)
+        .center()
+        .hover_group()
+        .hover_fill(tok.window_bg);
+    if menu_open {
+        dots = dots.fill(tok.window_bg);
+    }
+    dots.child(
+        boxxy_gpa::icon_el(
+            "boxxy-view-more-symbolic",
+            16.0,
+            if menu_open { tok.window_fg } else { color },
+        )
+        .group_color(tok.window_fg),
+    )
 }
 
 fn session_row<S: 'static>(
@@ -401,40 +458,22 @@ fn session_row<S: 'static>(
         body = body.opacity(0.7);
     }
 
+    // Not on the row, so that the card goes away over the menu button.
     let (hovered, on_hover) = (item.session_id.clone(), on_action.clone());
+    body = body.on_hover_change(move |s: &mut S, over, tx: &mut Tx| {
+        let session_id = hovered.clone();
+        on_hover(s, PastSessionAction::Hover { session_id, over }, tx);
+    });
     let id = item.session_id.clone();
-    let mut dots = el()
-        .key(menu_button_key(&item.session_id))
-        .role("button")
-        .label("Conversation Options")
-        .help("Conversation Options")
-        .has_popup(HasPopup::Menu)
-        .expanded(menu_open)
-        .focusable(true)
-        .press_on_return()
-        .size(28.0, 28.0)
-        .radius(14.0)
-        .center()
-        .hover_group()
-        .hover_fill(tok.window_bg)
-        .on_press(move |s: &mut S, tx: &mut Tx| {
-            on_action(s, PastSessionAction::OpenMenu(id.clone()), tx);
-        });
-    if menu_open {
-        dots = dots.fill(tok.window_bg);
-    }
-    let dots = dots.child(
-        boxxy_gpa::icon_el(
-            "boxxy-view-more-symbolic",
-            16.0,
-            if menu_open {
-                tok.window_fg
-            } else {
-                tok.hover_fg
-            },
-        )
-        .group_color(tok.window_fg),
-    );
+    let dots = session_menu_button(
+        menu_button_key(&item.session_id),
+        menu_open,
+        tok.hover_fg,
+        tok,
+    )
+    .on_press(move |s: &mut S, tx: &mut Tx| {
+        on_action(s, PastSessionAction::OpenMenu(id.clone()), tx);
+    });
 
     let mut highlight = el().absolute(0.0, 0.0).w_full().h_full().radius(10.0);
     if item.is_current {
@@ -445,10 +484,6 @@ fn session_row<S: 'static>(
         .w_full()
         .items_center()
         .hover_group()
-        .on_hover_change(move |s: &mut S, over, tx: &mut Tx| {
-            let session_id = hovered.clone();
-            on_hover(s, PastSessionAction::Hover { session_id, over }, tx);
-        })
         .child(highlight)
         .child(
             el().absolute(0.0, 0.0)
@@ -533,10 +568,13 @@ pub(super) fn session_card_view(item: &PastSessionItem, kit: &Kit) -> El {
         .anchored_fit(row_key(&item.session_id), Side::Right, Align::Start, 24.0)
 }
 
-/// The open conversation menu. Belongs at the window's root, so the sidebar does not clip it.
-pub(super) fn session_menu_view<S: 'static>(
+/// The open conversation menu, below the button with the key `anchor`. Belongs at the window's
+/// root, so that nothing clips it.
+#[must_use]
+pub fn session_menu_view<S: 'static>(
     item: &PastSessionItem,
     menu: &SessionMenu,
+    anchor: String,
     rename: Option<&EditField<'_, S>>,
     kit: &Kit,
     on_action: impl Fn(&mut S, PastSessionAction, &mut Tx) + Clone + 'static,
@@ -705,11 +743,6 @@ pub(super) fn session_menu_view<S: 'static>(
         delete.on_press(press(PastSessionAction::Delete(id())))
     });
 
-    list.anchored_fit(
-        menu_button_key(&item.session_id),
-        Side::Bottom,
-        Align::Center,
-        4.0,
-    )
-    .modal_tx(true, press(PastSessionAction::CloseMenu))
+    list.anchored_fit(anchor, Side::Bottom, Align::Center, 4.0)
+        .modal_tx(true, press(PastSessionAction::CloseMenu))
 }

@@ -11,6 +11,7 @@ mod folder_offer;
 pub mod msgbar;
 pub mod overlay;
 pub mod proposal;
+pub mod recent_conversations;
 pub mod state;
 pub mod tips;
 pub mod vibe_prompt;
@@ -24,7 +25,7 @@ pub use btw::{
 };
 pub use character_picker::{
     CardModel, CharacterCardModel, CharacterPickerAction, CharacterPickerState, ModelsLink,
-    RecentConversation, character_picker_view,
+    character_picker_view,
 };
 pub use claw_indicator::{ClawIndicatorState, IndicatorAction, claw_thinking_pill_view};
 pub use msgbar::{
@@ -53,6 +54,7 @@ pub use overlay::{
     TerminalOverlayState, demo_overlay_state, terminal_overlay_view,
 };
 pub use proposal::{Proposal, fill_template, proposal_field_key};
+pub use recent_conversations::{RecentConversation, recent_menu_view};
 pub use state::{OverlayMode, OverlayState};
 pub use tips::{PENDING_TIPS, TIPS, TipsCycleState};
 pub use vibe_prompt::{VibePrompt, vibe_prompt_view};

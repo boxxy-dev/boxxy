@@ -4,10 +4,12 @@
 
 use boxxy_bookmarks::{bookmark_delete_view, bookmark_menu_view, bookmarks_sidebar_view};
 use boxxy_claw_ui::{SidebarAction, past_session_card_view, past_session_menu_view};
-use boxxy_claw_widget::ClawInputBinding;
+use boxxy_claw_widget::{ClawInputBinding, OverlayAction, recent_menu_view};
 use boxxy_core_widgets::{HEADER_ICON_WIDTH, TactileButton};
 use boxxy_store::store_question_view;
-use boxxy_terminal::{Direction, PaneState, tab_preview_view, tab_terminal_view_with_tx};
+use boxxy_terminal::{
+    Direction, PaneAction, PaneState, TabAction, tab_preview_view, tab_terminal_view_with_tx,
+};
 use boxxy_themes::{BoxxyChrome, Surface, boxxy_tokens, type_scale};
 use rune::{Color, Edge, El, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -473,6 +475,23 @@ where
             root = root.child(menu);
         }
         root = root.children(past_session_card_view(&win.claw_sidebar, kit));
+    }
+
+    if let Some(pane) = win.pane_with_session_menu()
+        && let Some(aux) = &pane.aux
+    {
+        let (on_menu, pane_id) = (on_window_cmd.clone(), pane.id.clone());
+        let rename = claw_inputs.map(ClawInputBinding::rename_field);
+        root = root.children(recent_menu_view(
+            &aux.claw_overlay.picker,
+            &pane.id,
+            rename.as_ref(),
+            kit,
+            move |s: &mut S, act, tx: &mut Tx| {
+                let action = PaneAction::ClawOverlay(pane_id.clone(), OverlayAction::Picker(act));
+                on_menu(s, WindowAction::Terminal(TabAction::Pane(action)), tx);
+            },
+        ));
     }
 
     let on_bookmark = {

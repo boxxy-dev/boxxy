@@ -58,6 +58,7 @@ pub fn terminal_overlay_view<S: 'static>(
         avail_width,
         kit,
         conversation,
+        composer.map_or("", |c| c.pane_id()),
         on_action.clone(),
     ));
 
@@ -156,6 +157,7 @@ fn overlay_body<S: 'static>(
     avail_width: f32,
     kit: &Kit,
     conversation: Option<El>,
+    pane_id: &str,
     on_action: impl Fn(&mut S, OverlayAction, &mut Tx) + Clone + 'static,
 ) -> El {
     let tok = boxxy_tokens(kit);
@@ -165,7 +167,7 @@ fn overlay_body<S: 'static>(
     }
     if state.shows_picker() {
         let width = (avail_width - 32.0).clamp(200.0, MAX_PICKER_WIDTH);
-        let picker = character_picker_view(&state.picker, width, kit, move |s, a, tx| {
+        let picker = character_picker_view(&state.picker, pane_id, width, kit, move |s, a, tx| {
             on_action(s, OverlayAction::Picker(a), tx);
         });
         return body
