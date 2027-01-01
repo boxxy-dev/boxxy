@@ -17,7 +17,10 @@ pub use boxxy_claw_protocol::FileDiff;
 pub use clipboard::{GetClipboardTool, SetClipboardTool};
 pub use file::{FileDeleteTool, FileReadTool, FileWriteTool, ListDirectoryTool, ReplaceInFileTool};
 pub use network::HttpFetchTool;
-pub use search::{TavilyProvider, WebSearchTool};
+pub use search::{
+    OpenCodeSearchProvider, TavilyProvider, WebSearchTool, check_opencode_search,
+    opencode_search_enabled, opencode_search_revision,
+};
 pub use system::{GetSystemInfoTool, KillProcessTool, ListProcessesTool, RunBackgroundCommandTool};
 pub use workspace_search::{GlobSearchTool, GrepSearchTool};
 

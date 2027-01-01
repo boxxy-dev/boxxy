@@ -499,6 +499,12 @@ impl ClawSession {
 
         let after = boxxy_settings::Settings::load();
         let resolved_claw_model = after.resolve_character_model(&self.character_id);
+        crate::engine::agent_config::check_active_search(
+            &after,
+            resolved_claw_model.as_ref(),
+            web_search_enabled,
+        )
+        .await;
         let resolved_memory_model = after.effective_memory_model();
         let (new_claw, new_memory, new_search) = (
             model_label(&resolved_claw_model),
@@ -770,6 +776,12 @@ impl ClawSession {
             })
             .await;
 
+        crate::engine::agent_config::check_active_search(
+            &settings,
+            resolved_claw_model.as_ref(),
+            web_search_enabled,
+        )
+        .await;
         let banner = crate::engine::agent_config::format_session_models_banner_for_character(
             &settings,
             &self.character_id,

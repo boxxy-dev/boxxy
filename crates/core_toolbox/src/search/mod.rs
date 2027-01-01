@@ -1,4 +1,5 @@
-//! Web search abstraction (`SearchProvider`), `WebSearchTool`, and `TavilyProvider`.
+//! Web search abstraction (`SearchProvider`), `WebSearchTool`, `TavilyProvider` and
+//! `OpenCodeSearchProvider`.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +54,13 @@ pub enum SearchError {
     ConfigError(String),
 }
 
+pub mod opencode;
 pub mod tavily;
 pub mod tool;
 
+pub use opencode::{
+    OpenCodeSearchProvider, check_opencode_search, opencode_search_enabled,
+    opencode_search_revision,
+};
 pub use tavily::TavilyProvider;
 pub use tool::WebSearchTool;

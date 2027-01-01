@@ -433,6 +433,12 @@ impl ClawSession {
                 let session_type = if self.pinned { "pinned" } else { "normal" };
                 boxxy_telemetry::track_session_resume(session_type).await;
 
+                crate::engine::agent_config::check_active_search(
+                    &settings,
+                    resolved_claw_model.as_ref(),
+                    web_search_enabled,
+                )
+                .await;
                 let banner =
                     crate::engine::agent_config::format_session_models_banner_for_character(
                         &settings,

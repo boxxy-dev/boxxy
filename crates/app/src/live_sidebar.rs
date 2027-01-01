@@ -20,9 +20,13 @@ use boxxy_claw_ui::{
     TaskAction, has_running_command, has_running_task, prettify_character_name,
     resolve_character_display_name,
 };
+use boxxy_core_toolbox::{
+    TavilyProvider, check_opencode_search, opencode_search_enabled, opencode_search_revision,
+};
 use boxxy_db::Db;
 use boxxy_db::models::ConversationMatch;
 use boxxy_db::store::Store;
+use boxxy_models::ModelProvider;
 use boxxy_settings::{Currency, Settings};
 use boxxy_terminal::{ClawEffect, PaneState, PickerSources, try_get_agent};
 use boxxy_window::{AppWindowState, SidebarTab};
@@ -42,7 +46,7 @@ pub(crate) enum SidebarUpdate {
     /// Remembered facts, or none when they could not be counted.
     Memories(Option<u64>),
     DreamStatus(&'static str),
-    /// Exchange rates or MCP connections are newer.
+    /// Exchange rates, MCP connections or what is known about `OpenCode` search are newer.
     Refresh,
     /// Conversations in which `query` was said.
     Found {
@@ -105,6 +109,8 @@ struct FooterSources {
     mcp: Arc<Vec<(String, bool)>>,
     character_id: String,
     web_search: bool,
+    /// Goes up when `OpenCode` search was turned on or off.
+    opencode_search: u64,
 }
 
 impl FooterSources {
@@ -113,6 +119,7 @@ impl FooterSources {
             && Arc::ptr_eq(&self.mcp, &other.mcp)
             && self.character_id == other.character_id
             && self.web_search == other.web_search
+            && self.opencode_search == other.opencode_search
     }
 }
 
@@ -265,8 +272,21 @@ impl LiveSession {
             mcp: MCP_STATUS_CACHE.load_full(),
             character_id,
             web_search,
+            opencode_search: opencode_search_revision(),
         };
-        if !sync.footer.as_ref().is_some_and(|f| f.is_same(&footer)) {
+        let footer_changed = !sync.footer.as_ref().is_some_and(|f| f.is_same(&footer));
+        if switched || footer_changed {
+            let model = footer
+                .settings
+                .resolve_character_model(&footer.character_id);
+            if let Some(key) = opencode_search_key(&footer, model.as_ref()) {
+                self.in_background(async move {
+                    check_opencode_search(&key).await;
+                    Some(SidebarUpdate::Refresh)
+                });
+            }
+        }
+        if footer_changed {
             state.models = sidebar_models(&footer);
             state.mcp_servers = mcp_rows(&footer);
             if footer.settings.currency != Currency::Usd && !sync.rates_requested {
@@ -618,25 +638,36 @@ fn same_agent(a: Option<&SidebarAgent>, b: Option<&SidebarAgent>) -> bool {
     a.map(parts) == b.map(parts)
 }
 
+fn has_tavily_key(settings: &Settings) -> bool {
+    !settings
+        .get_effective_api_key(TavilyProvider::NAME)
+        .is_empty()
+}
+
+/// The `OpenCode` key that would pay for searches, if its workspace allows them.
+fn opencode_search_key(sources: &FooterSources, model: Option<&ModelProvider>) -> Option<String> {
+    let settings = &sources.settings;
+    settings
+        .opencode_search_provider(model, sources.web_search, has_tavily_key(settings))
+        .map(|provider| settings.get_effective_api_key(provider))
+}
+
 fn sidebar_models(sources: &FooterSources) -> SidebarModels {
     let settings = &sources.settings;
     let id = &sources.character_id;
     let not_set = || "Not Set".to_string();
     let model = settings.resolve_character_model(id);
-    let has_tavily_key = !settings.get_effective_api_key("Tavily").trim().is_empty();
-    let search = if !settings.enable_web_search || !sources.web_search {
-        "Off"
-    } else if settings.use_native_search
-        && model
-            .as_ref()
-            .is_some_and(|m| m.prefers_native_search(has_tavily_key))
-    {
-        "Native"
-    } else if has_tavily_key {
-        "Tavily"
-    } else {
-        "Off"
-    };
+    let has_tavily_key = has_tavily_key(settings);
+    let opencode_search = opencode_search_key(sources, model.as_ref())
+        .is_some_and(|key| opencode_search_enabled(&key));
+    let search = settings
+        .web_search_engine(
+            model.as_ref(),
+            sources.web_search,
+            has_tavily_key,
+            opencode_search,
+        )
+        .label();
     SidebarModels {
         claw: model.map_or_else(not_set, |m| {
             if settings.has_custom_character_model(id) {

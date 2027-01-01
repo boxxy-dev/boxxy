@@ -1,12 +1,12 @@
+use boxxy_core_toolbox::{TavilyProvider, check_opencode_search, opencode_search_enabled};
 use boxxy_models::ModelProvider;
+use boxxy_settings::WebSearchEngine;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AgentConfig {
     pub model: Option<ModelProvider>,
     pub character_creator_enabled: bool,
-    pub web_search_master_enabled: bool,
-    pub web_search_local_enabled: bool,
-    pub use_native_search: bool,
+    pub web_search: WebSearchEngine,
     pub mcp_servers: Vec<boxxy_mcp::config::McpServerConfig>,
     pub openai_compatible_endpoints: Vec<boxxy_models::OpenAiCompatibleEndpoint>,
     /// Peer characters `(display_name, slug, provider_name)` in the active catalog whose
@@ -69,17 +69,17 @@ impl AgentConfig {
     #[must_use]
     pub fn from_env(
         settings: &boxxy_settings::Settings,
-        web_search_local_enabled: bool,
+        web_search: WebSearchEngine,
         preamble: String,
     ) -> Self {
-        Self::from_env_for_character(settings, None, web_search_local_enabled, preamble)
+        Self::from_env_for_character(settings, None, web_search, preamble)
     }
 
     #[must_use]
     pub fn from_env_for_character(
         settings: &boxxy_settings::Settings,
         character_id: Option<&str>,
-        web_search_local_enabled: bool,
+        web_search: WebSearchEngine,
         preamble: String,
     ) -> Self {
         let user_name = if settings.user_profile.display_name.trim().is_empty() {
@@ -107,9 +107,7 @@ impl AgentConfig {
         Self {
             model: resolved_model,
             character_creator_enabled,
-            web_search_master_enabled: settings.enable_web_search,
-            web_search_local_enabled,
-            use_native_search: settings.use_native_search,
+            web_search,
             mcp_servers: settings
                 .mcp_servers
                 .iter()
@@ -134,6 +132,44 @@ impl AgentConfig {
     }
 }
 
+/// Which web search `model` uses in a pane whose switch is at `on_here`, with the keys in `creds`.
+///
+/// Asks `OpenCode` whether its search is turned on, when that decides it. This waits only the
+/// first time, at most three seconds.
+pub async fn resolve_web_search(
+    settings: &boxxy_settings::Settings,
+    model: Option<&ModelProvider>,
+    on_here: bool,
+    creds: &boxxy_ai_core::AiCredentials,
+) -> WebSearchEngine {
+    let key = |provider: &str| creds.api_keys.get(provider).map_or("", |key| key.trim());
+    let has_tavily_key = !key(TavilyProvider::NAME).is_empty();
+    let opencode_search = match settings.opencode_search_provider(model, on_here, has_tavily_key) {
+        Some(provider) => check_opencode_search(key(provider)).await,
+        None => false,
+    };
+    settings.web_search_engine(model, on_here, has_tavily_key, opencode_search)
+}
+
+/// Asks `OpenCode` whether its search is turned on, if [`resolve_active_search_label_for_model`]
+/// has to know it for `model`.
+pub async fn check_active_search(
+    settings: &boxxy_settings::Settings,
+    model: Option<&ModelProvider>,
+    on_here: bool,
+) {
+    let has_tavily_key = has_tavily_key(settings);
+    if let Some(provider) = settings.opencode_search_provider(model, on_here, has_tavily_key) {
+        check_opencode_search(&settings.get_effective_api_key(provider)).await;
+    }
+}
+
+fn has_tavily_key(settings: &boxxy_settings::Settings) -> bool {
+    !settings
+        .get_effective_api_key(TavilyProvider::NAME)
+        .is_empty()
+}
+
 /// Dynamically resolves the active web search engine name for a specific `model`
 /// based on the current settings and pane-local web search toggle.
 #[must_use]
@@ -142,27 +178,19 @@ pub fn resolve_active_search_label_for_model(
     model: &Option<ModelProvider>,
     web_search_local_enabled: bool,
 ) -> &'static str {
-    if !settings.enable_web_search || !web_search_local_enabled {
-        return "Off";
-    }
-
-    let has_tavily_key = !settings
-        .get_effective_api_key(boxxy_core_toolbox::TavilyProvider::NAME)
-        .trim()
-        .is_empty();
-    if settings.use_native_search
-        && model
-            .as_ref()
-            .is_some_and(|m| m.prefers_native_search(has_tavily_key))
-    {
-        return "Native";
-    }
-
-    if has_tavily_key {
-        boxxy_core_toolbox::TavilyProvider::NAME
-    } else {
-        "Off"
-    }
+    let model = model.as_ref();
+    let has_tavily_key = has_tavily_key(settings);
+    let opencode_search = settings
+        .opencode_search_provider(model, web_search_local_enabled, has_tavily_key)
+        .is_some_and(|provider| opencode_search_enabled(&settings.get_effective_api_key(provider)));
+    settings
+        .web_search_engine(
+            model,
+            web_search_local_enabled,
+            has_tavily_key,
+            opencode_search,
+        )
+        .label()
 }
 
 /// Dynamically resolves the active web search engine name for a Claw session
@@ -289,7 +317,7 @@ mod tests {
         let custom_cfg = AgentConfig::from_env_for_character(
             &settings,
             Some("char-custom-1"),
-            true,
+            WebSearchEngine::Native,
             "preamble".into(),
         );
         assert_eq!(
@@ -393,8 +421,12 @@ mod tests {
     #[test]
     fn character_creator_tool_flag_tracks_default_off_skill_toggle() {
         let default_settings = boxxy_settings::Settings::default();
-        let cfg_default =
-            AgentConfig::from_env_for_character(&default_settings, None, false, String::new());
+        let cfg_default = AgentConfig::from_env_for_character(
+            &default_settings,
+            None,
+            WebSearchEngine::Off,
+            String::new(),
+        );
         assert!(
             !cfg_default.character_creator_enabled,
             "boxxy-character-creator must be off by default"
@@ -404,8 +436,12 @@ mod tests {
             disabled_skills: vec!["boxxy-theme-creator".to_string()],
             ..boxxy_settings::Settings::default()
         };
-        let cfg_enabled =
-            AgentConfig::from_env_for_character(&enabled_settings, None, false, String::new());
+        let cfg_enabled = AgentConfig::from_env_for_character(
+            &enabled_settings,
+            None,
+            WebSearchEngine::Off,
+            String::new(),
+        );
         assert!(cfg_enabled.character_creator_enabled);
     }
 

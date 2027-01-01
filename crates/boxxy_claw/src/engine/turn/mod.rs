@@ -689,10 +689,23 @@ pub fn spawn_turn(
         } else {
             session_ctx_clone.clone()
         };
+        let api_keys = state.lock().await.api_keys.clone();
+        let creds = crate::engine::agent_config::merge_session_credentials(
+            &settings,
+            &*api_keys.read().await,
+            "",
+        );
+        let web_search = crate::engine::agent_config::resolve_web_search(
+            &settings,
+            settings.resolve_character_model(&character_id).as_ref(),
+            web_search_enabled,
+            &creds,
+        )
+        .await;
         let mut config = crate::engine::agent_config::AgentConfig::from_env_for_character(
             &settings,
             Some(&character_id),
-            web_search_enabled,
+            web_search,
             effective_preamble,
         );
         config.companion_mode = is_companion;

@@ -308,10 +308,17 @@ async fn run_btw_query(params: BtwQueryParams) {
         } else {
             session_ctx
         };
+        let web_search = crate::engine::agent_config::resolve_web_search(
+            &settings,
+            settings.resolve_character_model(&character_id).as_ref(),
+            web_search_enabled,
+            &creds,
+        )
+        .await;
         let mut config = crate::engine::agent_config::AgentConfig::from_env_for_character(
             &settings,
             Some(&character_id),
-            web_search_enabled,
+            web_search,
             effective_preamble,
         );
         // The conversation's own rules, even if a file changed since: reading them again would

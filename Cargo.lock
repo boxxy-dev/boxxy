@@ -470,6 +470,7 @@ dependencies = [
  "boxxy-claw-widget",
  "boxxy-cli",
  "boxxy-command-palette",
+ "boxxy-core-toolbox",
  "boxxy-core-widgets",
  "boxxy-db",
  "boxxy-gpa",

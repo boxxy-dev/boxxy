@@ -476,7 +476,7 @@ where
     let native_search_row = pref_switch_row(
         "pref-apis-native-search",
         "Use Native Model Search",
-        Some("Use built-in search from Gemini, GPT, Claude, or OpenRouter. OpenRouter charges for each search and is only used without a Tavily key."),
+        Some("Use built-in search from Gemini, GPT, Claude, OpenRouter, or OpenCode. OpenRouter and OpenCode charge for each search and are only used without a Tavily key."),
         s.use_native_search,
         kit,
         move |st: &mut S| on_native(st, PreferencesAction::ToggleNativeSearch),

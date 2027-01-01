@@ -34,6 +34,7 @@ boxxy-claw-protocol.workspace = true
 boxxy-claw-ui.workspace = true
 boxxy-claw-widget.workspace = true
 boxxy-command-palette.workspace = true
+boxxy-core-toolbox = { path = "../core_toolbox" }
 boxxy-core-widgets.workspace = true
 boxxy-db.workspace = true
 boxxy-gpa.workspace = true

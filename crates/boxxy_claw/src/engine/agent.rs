@@ -14,11 +14,14 @@ use crate::engine::tools::{ClawApprovalHandler, StopCommandTool, SysShellTool};
 use crate::engine::{ClawEngineEvent, ClawEnvironment};
 use crate::utils::load_prompt_fallback;
 use boxxy_ai_core::{ModelContextHook, ReplyUpdate, build_provider_model, configure_agent_builder};
+use boxxy_core_toolbox::search::SearchProvider;
 use boxxy_core_toolbox::{
     FileDeleteTool, FileReadTool, FileWriteTool, GetClipboardTool, GetSystemInfoTool,
     GlobSearchTool, GrepSearchTool, HttpFetchTool, KillProcessTool, ListDirectoryTool,
-    ListProcessesTool, ReplaceInFileTool, RunBackgroundCommandTool, SetClipboardTool,
+    ListProcessesTool, OpenCodeSearchProvider, ReplaceInFileTool, RunBackgroundCommandTool,
+    SetClipboardTool, TavilyProvider, WebSearchTool,
 };
+use boxxy_settings::WebSearchEngine;
 use rig::agent::Agent;
 use rig::agent::hook::{
     AgentHook, CompletionCallEvent, DispatchAction, DispatchEvent, HookAction, HookContext,
@@ -890,22 +893,20 @@ pub async fn create_claw_agent(
             });
     }
 
-    let tavily_key = creds
-        .api_keys
-        .get(boxxy_core_toolbox::TavilyProvider::NAME)
-        .filter(|key| !key.trim().is_empty());
-    let use_native_search = config.web_search_local_enabled
-        && config.web_search_master_enabled
-        && config.use_native_search
-        && provider.prefers_native_search(tavily_key.is_some());
-
-    if config.web_search_local_enabled
-        && config.web_search_master_enabled
-        && !use_native_search
-        && let Some(tavily_key) = tavily_key
-    {
-        tool_server = tool_server.tool(boxxy_core_toolbox::WebSearchTool {
-            provider: Box::new(boxxy_core_toolbox::TavilyProvider::new(tavily_key.clone())),
+    let search_provider: Option<Box<dyn SearchProvider>> = match config.web_search {
+        WebSearchEngine::Off | WebSearchEngine::Native => None,
+        WebSearchEngine::Tavily => creds
+            .api_keys
+            .get(TavilyProvider::NAME)
+            .map(|key| Box::new(TavilyProvider::new(key.clone())) as _),
+        WebSearchEngine::OpenCode => creds
+            .api_keys
+            .get(provider.provider_name())
+            .map(|key| Box::new(OpenCodeSearchProvider::new(key.clone())) as _),
+    };
+    if let Some(provider) = search_provider {
+        tool_server = tool_server.tool(WebSearchTool {
+            provider,
             approval: approval_handler.clone(),
         });
     }
@@ -1036,7 +1037,7 @@ pub async fn create_claw_agent(
         false,
     );
 
-    if use_native_search {
+    if config.web_search == WebSearchEngine::Native {
         builder = boxxy_ai_core::attach_native_search(builder, provider);
     }
 

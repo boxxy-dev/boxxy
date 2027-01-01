@@ -7,6 +7,7 @@ mod store;
 mod tests;
 mod types;
 mod vibe;
+mod web_search;
 
 pub use app_state::AppState;
 pub use seed::{
@@ -23,3 +24,4 @@ pub use types::{
     PaneMoveHandleMode, PerShaderConfig, ProjectPermissions, UserProfile,
 };
 pub use vibe::{is_home_dir, normalize_vibe_dir_path, validate_vibe_trusted_dir};
+pub use web_search::WebSearchEngine;
