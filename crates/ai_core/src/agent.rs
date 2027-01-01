@@ -6,17 +6,12 @@ use crate::error::provider_failure;
 use crate::hook::ModelContextHook;
 use crate::providers::{build_provider_model_with_options, configure_agent_builder};
 use crate::search::{append_citations_to_output, attach_native_search};
+use crate::stream::{ReplyUpdate, log_debug_error, read_reply};
 use boxxy_models::{ModelProvider, OpenAiCompatibleEndpoint};
-use futures_util::StreamExt as _;
-use rig::agent::{Agent, MultiTurnStreamItem, PromptResponse};
+use rig::agent::{Agent, PromptResponse};
 use rig::completion::{PromptError, Usage};
-use rig::message::{AssistantContent, Message};
-use rig::streaming::{Item, PartKind, StreamEvent};
-use std::collections::HashMap;
+use rig::message::Message;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-const STREAM_EMIT_INTERVAL: Duration = Duration::from_millis(45);
 
 /// Tuple returned by [`BoxxyAgent`] turn methods: `(formatted_output, enriched_usage, committed_messages)`.
 pub type AgentTurnOutput = (String, Option<Usage>, Option<Vec<Message>>);
@@ -126,85 +121,17 @@ impl BoxxyAgent {
         let agent = self.ready_agent().map_err(Self::provider_err)?;
         let msg = prompt.into();
 
-        let mut stream = agent.prompt(msg).history(history).stream();
-        let mut reasoning_starts: HashMap<usize, Instant> = HashMap::new();
-        let mut text_buf = String::new();
-        let mut dirty_text = false;
-        let mut emitted_any_text = false;
-        let mut last_emit = Instant::now()
-            .checked_sub(Duration::from_millis(100))
-            .unwrap_or_else(Instant::now);
-        let mut final_res: Option<PromptResponse> = None;
-
-        while let Some(item_res) = stream.next().await {
-            match item_res {
-                Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(ev))) => match ev {
-                    StreamEvent::Start {
-                        part,
-                        kind: PartKind::Reasoning,
-                        ..
-                    } => {
-                        reasoning_starts.insert(part.index(), Instant::now());
-                    }
-                    StreamEvent::Reasoning { part, .. } => {
-                        // Fallback start timestamp for dialects that stream reasoning deltas
-                        // without an explicit preceding `PartKind::Reasoning` start event.
-                        reasoning_starts
-                            .entry(part.index())
-                            .or_insert_with(Instant::now);
-                    }
-                    StreamEvent::End {
-                        part,
-                        content: AssistantContent::Reasoning(r),
-                    } => {
-                        let dur_ms = reasoning_starts.remove(&part.index()).map_or(0, |t0| {
-                            u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX)
-                        });
-                        on_reasoning_done(r.text, dur_ms);
-                    }
-                    StreamEvent::Text { text, .. } => {
-                        text_buf.push_str(&text);
-                        dirty_text = true;
-                        if last_emit.elapsed() >= STREAM_EMIT_INTERVAL {
-                            last_emit = Instant::now();
-                            dirty_text = false;
-                            emitted_any_text = true;
-                            on_text_delta(&text_buf);
-                        }
-                    }
-                    _ => {}
-                },
-                Ok(MultiTurnStreamItem::ModelTurnRetried { .. }) => {
-                    reasoning_starts.clear();
-                    text_buf.clear();
-                    dirty_text = false;
-                    if emitted_any_text {
-                        emitted_any_text = false;
-                        on_text_delta("");
-                    }
+        let res = read_reply(
+            agent.prompt(msg).history(history).stream(),
+            |update| match update {
+                ReplyUpdate::ReasoningDone { text, duration_ms } => {
+                    on_reasoning_done(text.to_owned(), duration_ms);
                 }
-                Ok(MultiTurnStreamItem::FinalResponse(res)) => {
-                    final_res = Some(res);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    log_debug_error(&e);
-                    return Err(e);
-                }
-            }
-        }
-
-        let Some(res) = final_res else {
-            let err = provider_failure("Model stream ended before FinalResponse");
-            log_debug_error(&err);
-            return Err(err);
-        };
-
-        // Flush any trailing text chunks buffered since the last 45 ms throttle tick.
-        if dirty_text {
-            on_text_delta(&text_buf);
-        }
-
+                ReplyUpdate::Text(text) => on_text_delta(text),
+                ReplyUpdate::ReasoningStarted | ReplyUpdate::Reasoning(_) => {}
+            },
+        )
+        .await?;
         Ok(self.finalize_response(res))
     }
 
@@ -218,15 +145,6 @@ impl BoxxyAgent {
     )]
     pub async fn prompt(&self, prompt: &str) -> Result<AgentTurnOutput, PromptError> {
         self.chat(prompt, Vec::new()).await
-    }
-}
-
-fn log_debug_error(err: &PromptError) {
-    if boxxy_sys_utils::env::debug_context() {
-        log::info!(
-            target: "model-context",
-            "\n=== MODEL ERROR ===\n{err:?}\n===================\n"
-        );
     }
 }
 
@@ -700,7 +618,7 @@ mod tests {
             body
         });
 
-        let creds = AiCredentials::new(HashMap::new(), format!("http://{addr}"));
+        let creds = AiCredentials::new(std::collections::HashMap::new(), format!("http://{addr}"));
         let model = Some(ModelProvider::Ollama("qwen3:8b".to_string()));
         let (reply, ..) = create_agent(&model, &creds, "System")
             .chat("Hello", Vec::new())

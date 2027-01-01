@@ -13,6 +13,7 @@ mod image_gen;
 mod providers;
 mod reasoning;
 mod search;
+mod stream;
 
 pub use agent::{
     AgentOptions, AgentTurnOutput, BoxxyAgent, create_agent, create_agent_with_config,
@@ -60,6 +61,7 @@ pub use search::{
     append_citations_to_output, attach_native_search, collect_url_citations,
     extract_native_search_summary, native_search_additional_params, native_search_provider_tool,
 };
+pub use stream::{ReplyUpdate, read_reply};
 
 #[cfg(test)]
 mod tests {

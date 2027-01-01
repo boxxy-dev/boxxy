@@ -13,7 +13,7 @@ use crate::engine::tools::workspace::{
 use crate::engine::tools::{ClawApprovalHandler, StopCommandTool, SysShellTool};
 use crate::engine::{ClawEngineEvent, ClawEnvironment};
 use crate::utils::load_prompt_fallback;
-use boxxy_ai_core::{ModelContextHook, build_provider_model, configure_agent_builder};
+use boxxy_ai_core::{ModelContextHook, ReplyUpdate, build_provider_model, configure_agent_builder};
 use boxxy_core_toolbox::{
     FileDeleteTool, FileReadTool, FileWriteTool, GetClipboardTool, GetSystemInfoTool,
     GlobSearchTool, GrepSearchTool, HttpFetchTool, KillProcessTool, ListDirectoryTool,
@@ -29,8 +29,6 @@ use rig::tool::server::ToolServer;
 use rig::wasm_compat::WasmCompatSend;
 use std::future::Future;
 use std::sync::Arc;
-
-const BTW_STREAM_INTERVAL: std::time::Duration = std::time::Duration::from_millis(45);
 
 /// Captures the exact committed `Arc<Message>` transcript and per-step billed `Usage`
 /// across an active `chat_streaming` turn so concurrent `/btw` side queries see settled
@@ -184,8 +182,6 @@ impl ClawAgent {
         tx_ui: &async_channel::Sender<ClawEngineEvent>,
     ) -> Result<(String, Option<boxxy_claw_protocol::UsageWrapper>), rig::completion::PromptError>
     {
-        use futures_util::StreamExt as _;
-
         let start = std::time::Instant::now();
         let msg = prompt.into();
         let supports_wire_tool_choice_none = !matches!(
@@ -211,104 +207,32 @@ impl ClawAgent {
             runner = runner.max_turns(2);
         }
 
-        let mut stream = runner.stream();
-        let mut reasoning_parts: std::collections::HashMap<usize, (String, Option<String>)> =
-            std::collections::HashMap::new();
-        let mut text_buf = String::new();
-        let mut dirty_text = false;
-        let mut last_emit = std::time::Instant::now()
-            .checked_sub(std::time::Duration::from_millis(100))
-            .unwrap_or_else(std::time::Instant::now);
-        let mut final_res: Option<rig::agent::PromptResponse> = None;
-
-        while let Some(item_res) = stream.next().await {
-            match item_res {
-                Ok(rig::agent::MultiTurnStreamItem::StreamAssistantItem(
-                    rig::streaming::Item::Event(ev),
-                )) => match ev {
-                    rig::streaming::StreamEvent::Start {
-                        part,
-                        kind: rig::streaming::PartKind::Reasoning,
-                        ..
-                    } => {
-                        reasoning_parts.insert(part.index(), (String::new(), None));
-                        let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
-                            request_id,
-                            agent_name: agent_name.to_string(),
-                            character_id: character_id.to_string(),
-                            active_status: Some("Thinking…".to_string()),
-                            text_delta: None,
-                        });
-                    }
-                    rig::streaming::StreamEvent::Reasoning { part, text } => {
-                        let (buf, last_title) = reasoning_parts
-                            .entry(part.index())
-                            .or_insert_with(|| (String::new(), None));
-                        buf.push_str(&text);
-                        if let Some(title) = boxxy_claw_protocol::live_reasoning_title(buf)
-                            && last_title.as_deref() != Some(title.as_str())
-                        {
-                            *last_title = Some(title.clone());
-                            let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
-                                request_id,
-                                agent_name: agent_name.to_string(),
-                                character_id: character_id.to_string(),
-                                active_status: Some(format!("Thinking: {title}…")),
-                                text_delta: None,
-                            });
-                        }
-                    }
-                    rig::streaming::StreamEvent::Text { text, .. } => {
-                        text_buf.push_str(&text);
-                        dirty_text = true;
-                        if last_emit.elapsed() >= BTW_STREAM_INTERVAL {
-                            last_emit = std::time::Instant::now();
-                            dirty_text = false;
-                            let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
-                                request_id,
-                                agent_name: agent_name.to_string(),
-                                character_id: character_id.to_string(),
-                                active_status: None,
-                                text_delta: Some(text_buf.clone()),
-                            });
-                        }
-                    }
-                    _ => {}
-                },
-                Ok(rig::agent::MultiTurnStreamItem::ModelTurnRetried { .. }) => {
-                    reasoning_parts.clear();
-                    text_buf.clear();
-                    dirty_text = false;
-                }
-                Ok(rig::agent::MultiTurnStreamItem::FinalResponse(res)) => {
-                    final_res = Some(res);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    if boxxy_sys_utils::env::debug_context() {
-                        log::info!(
-                            target: "model-context",
-                            "\n=== BTW MODEL ERROR ===\n{e:?}\n=======================\n"
-                        );
-                    }
-                    return Err(e);
-                }
-            }
-        }
-
-        if dirty_text {
+        let progress = |active_status: Option<String>, text_delta: Option<String>| {
             let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
                 request_id,
                 agent_name: agent_name.to_string(),
                 character_id: character_id.to_string(),
-                active_status: None,
-                text_delta: Some(text_buf),
+                active_status,
+                text_delta,
             });
-        }
-
-        let res = final_res.ok_or_else(|| {
-            boxxy_ai_core::provider_failure("BTW stream terminated before FinalResponse")
-        })?;
+        };
+        let mut last_title: Option<String> = None;
+        let res = boxxy_ai_core::read_reply(runner.stream(), |update| match update {
+            ReplyUpdate::ReasoningStarted => {
+                last_title = None;
+                progress(Some("Thinking…".to_string()), None);
+            }
+            ReplyUpdate::Reasoning(text) => {
+                let title = boxxy_claw_protocol::live_reasoning_title(text);
+                if title.is_some() && title != last_title {
+                    progress(title.as_ref().map(|t| format!("Thinking: {t}…")), None);
+                    last_title = title;
+                }
+            }
+            ReplyUpdate::Text(text) => progress(None, Some(text.to_string())),
+            ReplyUpdate::ReasoningDone { .. } => {}
+        })
+        .await?;
 
         let duration = start.elapsed();
         let raw_output = res.output();
