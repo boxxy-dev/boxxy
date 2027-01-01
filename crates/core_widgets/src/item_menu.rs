@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
-use rune::{Anim, Color, El, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{Anim, Color, El, HasPopup, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::Kit;
 
 use crate::tactile::{TactileButton, TactileTone};
@@ -61,6 +61,58 @@ pub fn item_menu(key: &str, label: &str, kit: &Kit) -> El {
         .gap(2.0)
         .radius(kit.radius.md)
         .surface(&tok, Surface::Popup)
+}
+
+/// Shows `part` of a row at the opacity `rest`, or `hovered` while the pointer is on the row or its
+/// menu is open.
+#[must_use]
+pub fn row_reveal(part: El, menu_open: bool, rest: f32, hovered: f32) -> El {
+    if menu_open {
+        // The menu takes the pointer from the row, so a fade would start over from `rest`.
+        part.group_opacity(hovered, hovered)
+            .opacity_motion(Anim::INSTANT)
+    } else {
+        part.group_opacity(rest, hovered)
+    }
+}
+
+/// The `⋮` of a row, in `color` until the pointer is on it. Without what a press does.
+#[must_use]
+pub fn row_menu_button(
+    key: String,
+    label: &str,
+    menu_open: bool,
+    color: Color,
+    tok: &BoxxyTokens,
+) -> El {
+    let circle = el()
+        .absolute(0.0, 0.0)
+        .size(28.0, 28.0)
+        .radius(14.0)
+        .fill(tok.window_bg);
+    let mut icon = boxxy_gpa::icon_el(
+        "boxxy-view-more-symbolic",
+        16.0,
+        if menu_open { tok.window_fg } else { color },
+    )
+    .group_color(tok.window_fg);
+    if menu_open {
+        icon = icon.text_color_motion(Anim::INSTANT);
+    }
+    el().key(key)
+        .role("button")
+        .label(label)
+        .has_popup(HasPopup::Menu)
+        .expanded(menu_open)
+        .focusable(true)
+        .press_on_return()
+        .size(28.0, 28.0)
+        .radius(14.0)
+        .center()
+        .hover_group()
+        // Not a hover fill, which would fade when the menu takes the pointer.
+        .child(row_reveal(circle, menu_open, 0.0, 1.0))
+        .child(icon)
 }
 
 #[must_use]

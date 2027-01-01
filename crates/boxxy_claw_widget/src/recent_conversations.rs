@@ -4,7 +4,7 @@ use boxxy_claw_ui::character_style::round_avatar;
 use boxxy_claw_ui::{
     PastSessionAction, PastSessionItem, SessionUse, session_menu_button, session_menu_view,
 };
-use boxxy_core_widgets::{BoxedList, EditField};
+use boxxy_core_widgets::{BoxedList, EditField, row_reveal};
 use boxxy_themes::{BoxxyTokens, boxxy_tokens, parse_rune_color, type_scale};
 use rune::{Cursor, El, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -91,8 +91,6 @@ fn recent_row<S: 'static>(
     } else {
         CharacterPickerAction::Resume(id.clone())
     };
-    // The open menu keeps its row highlighted.
-    let shown = if menu_open { 1.0 } else { 0.0 };
     let on_resume = on_action.clone();
     let body = row()
         .key(format!("picker-recent-{id}"))
@@ -105,7 +103,7 @@ fn recent_row<S: 'static>(
         .press_on_return()
         .grow(1.0)
         .min_w(0.0)
-        .min_h(38.0)
+        .min_h(46.0)
         .px(12.0)
         .gap(10.0)
         .items_center()
@@ -128,13 +126,16 @@ fn recent_row<S: 'static>(
                 .color(tok.card_fg.alpha(if busy { 0.6 } else { 1.0 })),
         )
         // The menu button takes its place.
-        .child(
-            el().group_opacity(1.0 - shown, 0.0).child(
+        .child(row_reveal(
+            el().child(
                 text(format!("{} • {}", item.agent_name, recent.status))
                     .font(type_scale::CAPTION)
                     .color(tok.card_fg.alpha(0.65)),
             ),
-        );
+            menu_open,
+            1.0,
+            0.0,
+        ));
     let dots = session_menu_button(menu_button_key(pane_id, &id), menu_open, tok.card_fg, tok)
         .on_press(move |s: &mut S, tx: &mut Tx| {
             let open = PastSessionAction::OpenMenu(id.clone());
@@ -145,13 +146,15 @@ fn recent_row<S: 'static>(
         .w_full()
         .items_center()
         .hover_group()
-        .child(
+        .child(row_reveal(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .fill(tok.card_fg.alpha(0.08))
-                .group_opacity(shown, 1.0),
-        )
+                .fill(tok.card_fg.alpha(0.08)),
+            menu_open,
+            0.0,
+            1.0,
+        ))
         .child(body)
         .child(
             row()
@@ -161,7 +164,7 @@ fn recent_row<S: 'static>(
                 .pr(5.0)
                 .items_center()
                 .justify_end()
-                .child(el().group_opacity(shown, 1.0).child(dots)),
+                .child(row_reveal(el().child(dots), menu_open, 0.0, 1.0)),
         )
 }
 

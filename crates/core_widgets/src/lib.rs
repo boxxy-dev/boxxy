@@ -35,6 +35,7 @@ pub use dropdown::{BoxxyFilterDropdown, BoxxySelect};
 pub use entry_row::{BoxedEntryRow, BoxedPasswordRow, PasswordFieldState};
 pub use item_menu::{
     EditField, MenuLead, RenameLabels, item_menu, menu_item, rename_item, rename_row,
+    row_menu_button, row_reveal,
 };
 pub use labeled_row::{labeled_row, row_labels};
 pub use option_row::option_check;

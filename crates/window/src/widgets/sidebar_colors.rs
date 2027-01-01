@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use boxxy_core_widgets::{EditField, HEADER_ICON_HEIGHT, HEADER_ICON_WIDTH, TactileButton};
 use boxxy_themes::{
-    BoxxyChrome, BoxxyTokens, ParsedPaletteStatic, boxxy_tokens, filter_palettes, list_palettes,
-    parse_rune_color, type_scale,
+    BoxxyChrome, BoxxyTokens, ParsedPaletteStatic, SIDEBAR_PADDING, boxxy_tokens, filter_palettes,
+    list_palettes, parse_rune_color, type_scale,
 };
 use rune::{
     Anim, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Spring, Transition, Tx, col, el, row, text,
@@ -575,7 +575,7 @@ pub fn window_sidebar_body_view<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .px(12.0)
+        .px(SIDEBAR_PADDING)
         .pt(SIDEBAR_HEADER_HEIGHT)
         .pb(12.0)
         .child(body)

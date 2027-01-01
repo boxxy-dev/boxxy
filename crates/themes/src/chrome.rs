@@ -3,7 +3,7 @@
 use rune::{Color, Curve, Easing, El, Spring, Transition, el};
 use rune_kit::ScrollBar;
 
-use crate::kit_bridge::BoxxyTokens;
+use crate::kit_bridge::{BoxxyTokens, SIDEBAR_PADDING};
 use crate::surface::Surface;
 
 /// `AdwFloatingSheet`: sheets open from this scale on a spring of this stiffness and damping.
@@ -28,6 +28,12 @@ pub trait BoxxyChrome {
     /// Boxxy's vertical overlay scroll bar over this scroll viewport.
     #[track_caller]
     fn boxxy_scroll_bar(self, tok: &BoxxyTokens) -> El;
+
+    /// [`Self::boxxy_scroll_bar`] for a list in the window's sidebar. The viewport reaches to the
+    /// sidebar's edge, so that the bar is beside the rows and not on them. Its content needs
+    /// [`SIDEBAR_PADDING`] at the end, and the viewport no `w_full`.
+    #[track_caller]
+    fn sidebar_scroll_bar(self, tok: &BoxxyTokens) -> El;
 
     /// Dims what is behind this full-size layer. Call it before adding the dialog.
     fn dialog_scrim(self, tok: &BoxxyTokens) -> El;
@@ -87,6 +93,11 @@ impl BoxxyChrome for El {
                     }
                 }
             })
+    }
+
+    #[track_caller]
+    fn sidebar_scroll_bar(self, tok: &BoxxyTokens) -> El {
+        self.mr(-SIDEBAR_PADDING).boxxy_scroll_bar(tok)
     }
 
     fn dialog_scrim(self, tok: &BoxxyTokens) -> El {

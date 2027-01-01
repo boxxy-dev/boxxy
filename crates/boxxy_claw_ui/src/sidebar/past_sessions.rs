@@ -4,11 +4,13 @@ use std::rc::Rc;
 
 use boxxy_core_widgets::{
     EditField, MenuLead, RenameLabels, item_menu, menu_item, rename_item, rename_row,
+    row_menu_button, row_reveal,
 };
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, parse_rune_color, type_scale};
+use boxxy_themes::{
+    BoxxyChrome, BoxxyTokens, SIDEBAR_PADDING, Surface, boxxy_tokens, parse_rune_color, type_scale,
+};
 use rune::{
-    Align, Anim, Color, El, HasPopup, Pixels, ScrollSpec, Side, Spring, Transition, Tx, col, el,
-    row, text,
+    Align, Anim, Color, El, Pixels, ScrollSpec, Side, Spring, Transition, Tx, col, el, row, text,
 };
 use rune_kit::Kit;
 
@@ -298,7 +300,6 @@ pub(super) fn past_sessions_view<S: 'static>(
     col()
         .key(LIST_SCROLL_KEY)
         .label("Past conversations")
-        .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
@@ -306,21 +307,21 @@ pub(super) fn past_sessions_view<S: 'static>(
             col()
                 .w_full()
                 // Room for the shadow of a highlighted row.
-                .pr(4.0)
+                .pr(SIDEBAR_PADDING + 4.0)
                 .pb(4.0)
                 .gap(2.0)
                 .children(rows)
                 .children(links),
         )
-        .boxxy_scroll_bar(tok)
+        .sidebar_scroll_bar(tok)
 }
 
 fn group_heading(label: &str, first: bool, tok: &BoxxyTokens) -> El {
     text(label)
         .role("heading")
         .px(8.0)
-        .pt(if first { 0.0 } else { 10.0 })
-        .pb(2.0)
+        .pt(if first { 0.0 } else { 14.0 })
+        .pb(4.0)
         .font(type_scale::CAPTION_HEADING)
         .color(tok.sidebar_fg.alpha(0.6))
 }
@@ -336,30 +337,7 @@ pub(super) fn menu_button_key(session_id: &str) -> String {
 /// The `⋮` of a conversation, in `color` until the pointer is on it. Without what a press does.
 #[must_use]
 pub fn session_menu_button(key: String, menu_open: bool, color: Color, tok: &BoxxyTokens) -> El {
-    let mut dots = el()
-        .key(key)
-        .role("button")
-        .label("Conversation Options")
-        .has_popup(HasPopup::Menu)
-        .expanded(menu_open)
-        .focusable(true)
-        .press_on_return()
-        .size(28.0, 28.0)
-        .radius(14.0)
-        .center()
-        .hover_group()
-        .hover_fill(tok.window_bg);
-    if menu_open {
-        dots = dots.fill(tok.window_bg);
-    }
-    dots.child(
-        boxxy_gpa::icon_el(
-            "boxxy-view-more-symbolic",
-            16.0,
-            if menu_open { tok.window_fg } else { color },
-        )
-        .group_color(tok.window_fg),
-    )
+    row_menu_button(key, "Conversation Options", menu_open, color, tok)
 }
 
 fn session_row<S: 'static>(
@@ -371,8 +349,6 @@ fn session_row<S: 'static>(
     let busy = matches!(item.in_use, SessionUse::Busy { .. });
     // The open menu keeps its row highlighted.
     let on_row = |c: Color| if menu_open { tok.hover_fg } else { c };
-
-    let shown = |rest| if menu_open { 1.0 } else { rest };
 
     let mut avatar = el().child(round_avatar(
         item.avatar.as_ref(),
@@ -429,18 +405,18 @@ fn session_row<S: 'static>(
         .key(format!("past-open-{}", item.session_id))
         .grow(1.0)
         .min_w(0.0)
-        .min_h(34.0)
+        .min_h(40.0)
         .gap(8.0)
         .items_center()
         .px(8.0)
-        .py(5.0)
+        .py(7.0)
         .role("button")
         .label(format!("{}, {}", item.shown_title(), item.summary()))
         .description(item.facts_text())
         .child(avatar)
         .child(lines)
         // The menu button takes its place.
-        .child(el().group_opacity(1.0 - shown(0.0), 0.0).child(trailing));
+        .child(row_reveal(el().child(trailing), menu_open, 1.0, 0.0));
     let id = item.session_id.clone();
     let (on_row_press, action) = (
         on_action.clone(),
@@ -485,16 +461,18 @@ fn session_row<S: 'static>(
         .items_center()
         .hover_group()
         .child(highlight)
-        .child(
+        .child(row_reveal(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .radius(10.0)
                 .fill(tok.surface_hover)
                 .border(tok.border_width, tok.control_border)
-                .box_shadow(tok.shadow_control)
-                .group_opacity(shown(0.0), 1.0),
-        )
+                .box_shadow(tok.shadow_control),
+            menu_open,
+            0.0,
+            1.0,
+        ))
         .child(body)
         .child(
             row()
@@ -504,7 +482,7 @@ fn session_row<S: 'static>(
                 .pr(4.0)
                 .items_center()
                 .justify_end()
-                .child(el().group_opacity(shown(0.0), 1.0).child(dots)),
+                .child(row_reveal(el().child(dots), menu_open, 0.0, 1.0)),
         )
 }
 

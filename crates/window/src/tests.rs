@@ -843,6 +843,78 @@ fn a_card_about_the_conversation_below_the_pointer_shows_beside_the_sidebar() {
     assert!(!has_element(&rt, &format!("past-card-{}", ids[1])));
 }
 
+fn past_conversations() -> (Runtime<Rc<RefCell<AppWindowState>>>, String, String) {
+    let mut win = demo_window_state();
+    win.sidebar_open = true;
+    win.sidebar_tab = SidebarTab::Claw;
+    win.claw_sidebar = boxxy_claw_ui::demo_sidebar_state(chrono::Utc::now());
+    win.claw_sidebar.history_open = true;
+    let item = &mut win.claw_sidebar.past_sessions[0];
+    item.status = None;
+    item.age = "19h ago".into();
+    let id = item.session_id.clone();
+    (
+        sidebar_harness(win, (1200.0, 700.0)),
+        id,
+        "19h ago".to_string(),
+    )
+}
+
+#[test]
+fn opening_a_conversation_menu_never_flashes_its_button_or_the_age_behind_it() {
+    let (mut rt, id, age) = past_conversations();
+    let opacity = |rt: &Runtime<_>, what: &str| {
+        let mut elements = rt.elements().into_iter();
+        let found = elements
+            .find(|e| e.text.as_deref() == Some(what) || e.path.ends_with(&format!("/{what}")));
+        found.expect("element").opacity
+    };
+    let button = format!("past-menu-{id}");
+    assert!(opacity(&rt, &age) > 0.99);
+    let (x, y) = rt.find(&button).expect("button");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(opacity(&rt, &age) < 0.01);
+    // The circle and the dots.
+    let look = |rt: &Runtime<_>| -> Vec<_> {
+        let inside = format!("/{button}/");
+        let parts = rt.elements().into_iter();
+        parts
+            .filter(|e| e.path.contains(&inside))
+            .map(|e| (e.opacity, e.effective_fill, e.text_color))
+            .collect()
+    };
+    let hovered = look(&rt);
+    assert!(hovered.len() >= 2 && hovered.iter().all(|part| part.0 > 0.99));
+
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(look(&rt), hovered);
+    rt.pointer_up(x, y);
+    for frame in 0..60 {
+        rt.frame(1.0 / 60.0);
+        let (age, dots) = (opacity(&rt, &age), opacity(&rt, &button));
+        assert!(age < 0.01 && dots > 0.99, "frame {frame}: {age} {dots}");
+        assert_eq!(look(&rt), hovered, "frame {frame}");
+    }
+    assert!(has_element(&rt, "past-menu-pin"));
+}
+
+#[test]
+fn the_scroll_bar_of_past_conversations_is_beside_their_rows() {
+    let (rt, id, age) = past_conversations();
+    let list = element_rect(&rt, "past-sessions-scroll");
+    assert_eq!(list[0] + list[2], SIDEBAR_DEFAULT_WIDTH);
+    // The widest it gets, while the pointer is on it.
+    let bar = SIDEBAR_DEFAULT_WIDTH - boxxy_themes::BOXXY_SCROLLBAR_END_INSET - 12.0;
+    let button = element_rect(&rt, &format!("past-menu-{id}"));
+    assert!(button[0] + button[2] <= bar, "{button:?}");
+    let mut elements = rt.elements().into_iter();
+    let age = elements.find(|e| e.text.as_deref() == Some(age.as_str()));
+    let age = age.expect("age").rect;
+    assert!(age[0] + age[2] <= bar, "{age:?}");
+}
+
 #[test]
 fn a_narrow_sidebar_keeps_its_page_icons_beside_the_toggle() {
     let mut win = demo_window_state();

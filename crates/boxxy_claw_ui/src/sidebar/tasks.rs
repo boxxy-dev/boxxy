@@ -1,7 +1,7 @@
 //! The sidebar's reminders: single tasks, and interval sessions with rounds and breaks.
 
 use boxxy_claw_protocol::{IntervalPhase, IntervalSchedule, ScheduledTask, TaskStatus, TaskType};
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, type_scale};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, SIDEBAR_PADDING, type_scale};
 use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Utc};
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 use uuid::Uuid;
@@ -61,12 +61,11 @@ pub(super) fn tasks_section_view<S: 'static>(
     let scrolled = |content: El| {
         col()
             .key("tasks-scroll")
-            .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
-            .child(content)
-            .boxxy_scroll_bar(tok)
+            .child(content.pr(SIDEBAR_PADDING))
+            .sidebar_scroll_bar(tok)
     };
     let pending = pending_tasks(tasks, now);
     if pending.is_empty() {

@@ -34,6 +34,9 @@ pub const BOXXY_BORDER_WIDTH: f32 = 2.0;
 /// scrollbar thumbs.
 pub const BOXXY_SCROLLBAR_END_INSET: f32 = 5.0;
 
+/// Space between the window's sidebar and what is in it, on both sides.
+pub const SIDEBAR_PADDING: f32 = 12.0;
+
 /// Creates a crisp, zero-blur hard-edge offset shadow characteristic of Boxxy's tactile chrome.
 #[must_use]
 pub const fn hard_shadow(x: f32, y: f32, color: Color) -> Shadow {

@@ -7,12 +7,10 @@ use crate::parser::BookmarkTemplate;
 use crate::{Bookmark, ScriptLanguage};
 use boxxy_core_widgets::{
     EditField, MenuLead, RenameLabels, SearchLabels, TactileButton, TactileTone, item_menu,
-    menu_item, rename_item, rename_row, search_field,
+    menu_item, rename_item, rename_row, row_menu_button, row_reveal, search_field,
 };
-use boxxy_themes::{BoxxyChrome, BoxxyTokens, Surface, boxxy_tokens, type_scale};
-use rune::{
-    Align, Color, Cursor, Drag, El, HasPopup, Phase, ScrollSpec, Side, Tx, col, el, row, text,
-};
+use boxxy_themes::{BoxxyChrome, BoxxyTokens, SIDEBAR_PADDING, Surface, boxxy_tokens, type_scale};
+use rune::{Align, Color, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::Kit;
 use uuid::Uuid;
 
@@ -325,7 +323,6 @@ pub fn bookmarks_sidebar_view<S: 'static>(
         col()
             .key(SCROLL_KEY)
             .label("Bookmarks")
-            .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
@@ -333,12 +330,12 @@ pub fn bookmarks_sidebar_view<S: 'static>(
                 col()
                     .w_full()
                     // Room for the shadow of a highlighted row.
-                    .pr(4.0)
+                    .pr(SIDEBAR_PADDING + 4.0)
                     .pb(4.0)
                     .gap(ROW_GAP)
                     .children(rows),
             )
-            .boxxy_scroll_bar(&tok)
+            .sidebar_scroll_bar(&tok)
     };
     page.child(list).child(new.w_full())
 }
@@ -494,40 +491,18 @@ fn bookmark_row<S: 'static>(
     };
 
     let on_menu = on_action.clone();
-    let mut dots = el()
-        .key(menu_button_key(id))
-        .role("button")
-        .label("Bookmark Options")
-        .help("Bookmark Options")
-        .has_popup(HasPopup::Menu)
-        .expanded(menu_open)
-        .focusable(true)
-        .press_on_return()
-        .size(28.0, 28.0)
-        .radius(14.0)
-        .center()
-        .hover_group()
-        .hover_fill(tok.window_bg)
-        .on_press(move |s: &mut S, tx: &mut Tx| {
-            on_menu(s, BookmarksSidebarAction::OpenMenu(id), tx);
-        });
-    if menu_open {
-        dots = dots.fill(tok.window_bg);
-    }
-    let dots = dots.child(
-        boxxy_gpa::icon_el(
-            "boxxy-view-more-symbolic",
-            16.0,
-            if menu_open {
-                tok.window_fg
-            } else {
-                tok.hover_fg
-            },
-        )
-        .group_color(tok.window_fg),
-    );
+    let dots = row_menu_button(
+        menu_button_key(id),
+        "Bookmark Options",
+        menu_open,
+        tok.hover_fg,
+        tok,
+    )
+    .help("Bookmark Options")
+    .on_press(move |s: &mut S, tx: &mut Tx| {
+        on_menu(s, BookmarksSidebarAction::OpenMenu(id), tx);
+    });
 
-    let shown = |rest| if lit { 1.0 } else { rest };
     let mut item = row()
         .key(row_key(id))
         .w_full()
@@ -536,16 +511,18 @@ fn bookmark_row<S: 'static>(
         .gap(4.0)
         .items_center()
         .hover_group()
-        .child(
+        .child(row_reveal(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .radius(10.0)
                 .fill(tok.surface_hover)
                 .border(tok.border_width, tok.control_border)
-                .box_shadow(tok.shadow_control)
-                .group_opacity(shown(0.0), 1.0),
-        )
+                .box_shadow(tok.shadow_control),
+            lit,
+            0.0,
+            1.0,
+        ))
         .child(drag_handle(
             state,
             id,
@@ -555,7 +532,7 @@ fn bookmark_row<S: 'static>(
             on_action,
         ))
         .child(body)
-        .child(el().group_opacity(shown(0.0), 1.0).child(dots));
+        .child(row_reveal(el().child(dots), lit, 0.0, 1.0));
     if let Some(space) = space
         && let Some(drag) = state.drag
         && drag.to == Some(space.place)
