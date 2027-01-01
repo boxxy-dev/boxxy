@@ -764,6 +764,100 @@ mod tests {
         assert!(body_2.get("session_id").is_none());
     }
 
+    #[tokio::test]
+    async fn openrouter_search_joins_the_own_tools_and_a_run_can_drop_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            let mut bodies = Vec::with_capacity(2);
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.expect("accept");
+                let mut request = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                let body = loop {
+                    let n = socket.read(&mut chunk).await.expect("read request");
+                    assert!(n > 0, "incomplete request");
+                    request.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((_, body)) = text.split_once("\r\n\r\n")
+                        && let Ok(json) = serde_json::from_str::<serde_json::Value>(body)
+                    {
+                        break json;
+                    }
+                };
+                bodies.push(body);
+                let reply = serde_json::json!({
+                    "id": "gen_1",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": "meta/muse-ember",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "Found it.",
+                            "annotations": [{
+                                "type": "url_citation",
+                                "url_citation": { "url": "https://example.com/a", "title": "Example" }
+                            }]
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": { "prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10 }
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write response");
+            }
+            bodies
+        });
+
+        let provider =
+            ModelProvider::OpenRouter(boxxy_models::OpenRouterConfig::new("meta/muse-ember"));
+        let model = rig::providers::openai::OpenAIConfig::with_key(
+            &rig::providers::openai::wire::OPENROUTER,
+            "or-synthetic-key",
+        )
+        .with_base_url(format!("http://{addr}/v1"))
+        .client()
+        .chat("meta/muse-ember");
+        let agent = attach_native_search(
+            rig::agent::AgentBuilder::new(model).tool(InspectModuleTool),
+            &provider,
+        )
+        .build();
+
+        let reply = agent.prompt("Search").await.expect("reply with search");
+        assert_eq!(
+            append_citations_to_output(&reply.messages, &reply.output()),
+            "Found it.\n\n**Sources:**\n- [Example](https://example.com/a)"
+        );
+        agent
+            .prompt("No tools")
+            .merge_additional_params(crate::without_hosted_tools())
+            .await
+            .expect("reply without search");
+
+        let bodies = server.await.expect("requests");
+        let search = serde_json::json!({
+            "type": "openrouter:web_search",
+            "parameters": { "max_uses": 5 }
+        });
+        let tools = bodies[0]["tools"].as_array().expect("tools");
+        assert_eq!(tools.len(), 2, "{tools:?}");
+        assert_eq!(tools[0]["function"]["name"], "inspect_module");
+        assert_eq!(tools[1], search);
+        let tools = bodies[1]["tools"].as_array().expect("tools");
+        assert_eq!(tools.len(), 1, "{tools:?}");
+        assert_eq!(tools[0]["function"]["name"], "inspect_module");
+    }
+
     #[derive(Debug, serde::Deserialize)]
     struct InspectModuleArgs {
         module: String,

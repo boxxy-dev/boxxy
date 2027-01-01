@@ -7,6 +7,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+/// Most searches `OpenRouter` runs for one model request, because it bills each of them.
+const OPENROUTER_MAX_SEARCHES: u32 = 5;
+
 /// Returns the typed [`ProviderToolDefinition`] for built-in server-side web search.
 ///
 /// Applies to providers whose hosted search tool uses a `"type"` discriminator
@@ -43,7 +46,8 @@ pub fn native_search_provider_tool(provider: &ModelProvider) -> Option<ProviderT
 /// Returns provider-specific `additional_params` JSON required for built-in web search.
 ///
 /// Used when the wire protocol requires non-`ProviderToolDefinition` fields
-/// (Gemini `googleSearch` + `toolConfig.includeServerSideToolInvocations`).
+/// (Gemini `googleSearch` + `toolConfig.includeServerSideToolInvocations`), or when a single run
+/// must be able to drop the tool again (`OpenRouter`, see [`without_hosted_tools`]).
 #[must_use]
 pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde_json::Value> {
     match provider {
@@ -53,13 +57,18 @@ pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde
                 "includeServerSideToolInvocations": true
             }
         })),
+        ModelProvider::OpenRouter(_) => Some(serde_json::json!({
+            "tools": [{
+                "type": "openrouter:web_search",
+                "parameters": { "max_uses": OPENROUTER_MAX_SEARCHES }
+            }]
+        })),
         ModelProvider::ChatGpt(_, _)
         | ModelProvider::Copilot(_, _)
         | ModelProvider::OpenAi(_, _)
         | ModelProvider::Anthropic(_, _)
         | ModelProvider::Ollama(_)
         | ModelProvider::LlamaCpp(_)
-        | ModelProvider::OpenRouter(_)
         | ModelProvider::DeepSeek(_)
         | ModelProvider::Moonshot(_, _)
         | ModelProvider::Xai(_, _)
@@ -74,10 +83,19 @@ pub fn native_search_additional_params(provider: &ModelProvider) -> Option<serde
     }
 }
 
+/// Parameters for one run that drop the hosted tools of [`native_search_additional_params`].
+///
+/// For runs without tools on providers that may ignore `ToolChoice::None`: the provider runs
+/// hosted tools itself, so no hook can stop them.
+#[must_use]
+pub fn without_hosted_tools() -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([("tools".to_string(), serde_json::json!([]))])
+}
+
 /// Attaches built-in server-side web search to `builder` for `provider`.
 ///
 /// Uses [`rig::agent::AgentBuilder::provider_tool`] (`OpenAI`, Anthropic) or
-/// `additional_params` (Gemini).
+/// `additional_params` (Gemini, `OpenRouter`).
 pub fn attach_native_search(
     mut builder: rig::agent::AgentBuilder,
     provider: &ModelProvider,

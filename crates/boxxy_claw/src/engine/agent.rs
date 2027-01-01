@@ -206,6 +206,12 @@ impl ClawAgent {
         } else {
             runner = runner.max_turns(2);
         }
+        if matches!(
+            self.config.model,
+            Some(boxxy_models::ModelProvider::OpenRouter(_))
+        ) {
+            runner = runner.merge_additional_params(boxxy_ai_core::without_hosted_tools());
+        }
 
         let progress = |active_status: Option<String>, text_delta: Option<String>| {
             let _ = tx_ui.try_send(ClawEngineEvent::BtwProgress {
@@ -884,19 +890,24 @@ pub async fn create_claw_agent(
             });
     }
 
+    let tavily_key = creds
+        .api_keys
+        .get(boxxy_core_toolbox::TavilyProvider::NAME)
+        .filter(|key| !key.trim().is_empty());
     let use_native_search = config.web_search_local_enabled
         && config.web_search_master_enabled
         && config.use_native_search
-        && provider.supports_native_search();
+        && provider.prefers_native_search(tavily_key.is_some());
 
-    if config.web_search_local_enabled && config.web_search_master_enabled && !use_native_search {
-        let tavily_key = creds.api_keys.get("Tavily").cloned().unwrap_or_default();
-        if !tavily_key.is_empty() {
-            tool_server = tool_server.tool(boxxy_core_toolbox::WebSearchTool {
-                provider: Box::new(boxxy_core_toolbox::TavilyProvider::new(tavily_key)),
-                approval: approval_handler.clone(),
-            });
-        }
+    if config.web_search_local_enabled
+        && config.web_search_master_enabled
+        && !use_native_search
+        && let Some(tavily_key) = tavily_key
+    {
+        tool_server = tool_server.tool(boxxy_core_toolbox::WebSearchTool {
+            provider: Box::new(boxxy_core_toolbox::TavilyProvider::new(tavily_key.clone())),
+            approval: approval_handler.clone(),
+        });
     }
 
     // --- Inject MCP Tools ---

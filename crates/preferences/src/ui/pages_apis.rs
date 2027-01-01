@@ -476,12 +476,12 @@ where
     let native_search_row = pref_switch_row(
         "pref-apis-native-search",
         "Use Native Model Search",
-        Some("Use built-in search from Gemini, GPT, or Claude instead of external search engines."),
+        Some("Use built-in search from Gemini, GPT, Claude, or OpenRouter. OpenRouter charges for each search and is only used without a Tavily key."),
         s.use_native_search,
         kit,
         move |st: &mut S| on_native(st, PreferencesAction::ToggleNativeSearch),
     )
-    .keywords("anthropic openai");
+    .keywords("anthropic openai cost");
     page = page.child(pref_group(
         "Enable Web search",
         vec![tavily_row, native_search_row],

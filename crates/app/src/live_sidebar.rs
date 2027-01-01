@@ -623,18 +623,19 @@ fn sidebar_models(sources: &FooterSources) -> SidebarModels {
     let id = &sources.character_id;
     let not_set = || "Not Set".to_string();
     let model = settings.resolve_character_model(id);
+    let has_tavily_key = !settings.get_effective_api_key("Tavily").trim().is_empty();
     let search = if !settings.enable_web_search || !sources.web_search {
         "Off"
     } else if settings.use_native_search
         && model
             .as_ref()
-            .is_some_and(boxxy_models::ModelProvider::supports_native_search)
+            .is_some_and(|m| m.prefers_native_search(has_tavily_key))
     {
         "Native"
-    } else if settings.get_effective_api_key("Tavily").trim().is_empty() {
-        "Off"
-    } else {
+    } else if has_tavily_key {
         "Tavily"
+    } else {
+        "Off"
     };
     SidebarModels {
         claw: model.map_or_else(not_set, |m| {

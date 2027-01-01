@@ -102,12 +102,12 @@ where
                 pref_switch_row(
                     "pref-native-search",
                     "Prefer Native Provider Search",
-                    Some("Use built-in search from Gemini, GPT, or Claude instead of external search engines."),
+                    Some("Use built-in search from Gemini, GPT, Claude, or OpenRouter. OpenRouter charges for each search and is only used without a Tavily key."),
                     s.use_native_search,
                     kit,
                     send(PreferencesAction::ToggleNativeSearch),
                 )
-                .keywords("gemini gpt claude engines"),
+                .keywords("gemini gpt claude engines cost"),
             ],
         ))
         .child(pref_group(

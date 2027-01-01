@@ -146,22 +146,22 @@ pub fn resolve_active_search_label_for_model(
         return "Off";
     }
 
+    let has_tavily_key = !settings
+        .get_effective_api_key(boxxy_core_toolbox::TavilyProvider::NAME)
+        .trim()
+        .is_empty();
     if settings.use_native_search
         && model
             .as_ref()
-            .is_some_and(boxxy_models::ModelProvider::supports_native_search)
+            .is_some_and(|m| m.prefers_native_search(has_tavily_key))
     {
         return "Native";
     }
 
-    if settings
-        .get_effective_api_key(boxxy_core_toolbox::TavilyProvider::NAME)
-        .trim()
-        .is_empty()
-    {
-        "Off"
-    } else {
+    if has_tavily_key {
         boxxy_core_toolbox::TavilyProvider::NAME
+    } else {
+        "Off"
     }
 }
 
@@ -263,6 +263,15 @@ mod tests {
             .api_keys
             .insert("Tavily".to_string(), "tvly-test-key".to_string());
         assert_eq!(resolve_active_search_label(&settings, true), "Tavily");
+
+        // OpenRouter bills every search, so a Tavily key goes first even with native search on
+        let openrouter = Some(ModelProvider::OpenRouter(
+            boxxy_models::OpenRouterConfig::new("meta/muse-ember"),
+        ));
+        assert_eq!(
+            resolve_active_search_label_for_model(&settings, &openrouter, true),
+            "Tavily"
+        );
 
         // Native search disabled with Tavily key -> "Tavily"
         settings.use_native_search = false;

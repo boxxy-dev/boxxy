@@ -2132,12 +2132,25 @@ impl ModelProvider {
     }
 
     /// Returns `true` if this provider supports built-in server-side web search
-    /// (Gemini Google Search grounding, `OpenAI` / `ChatGPT` Responses `web_search`, Anthropic `web_search_20250305`).
+    /// (Gemini Google Search grounding, `OpenAI` / `ChatGPT` Responses `web_search`, Anthropic `web_search_20250305`,
+    /// `OpenRouter` `openrouter:web_search`).
     pub fn supports_native_search(&self) -> bool {
         matches!(
             self,
-            Self::ChatGpt(_, _) | Self::Gemini(_, _) | Self::OpenAi(_, _) | Self::Anthropic(_, _)
+            Self::ChatGpt(_, _)
+                | Self::Gemini(_, _)
+                | Self::OpenAi(_, _)
+                | Self::Anthropic(_, _)
+                | Self::OpenRouter(_)
         )
+    }
+
+    /// Returns `true` if built-in search should be used when the user allows it.
+    ///
+    /// `OpenRouter` bills every search on top of the model, so a Tavily key the user has set up
+    /// goes first there.
+    pub fn prefers_native_search(&self, has_tavily_key: bool) -> bool {
+        self.supports_native_search() && !(has_tavily_key && matches!(self, Self::OpenRouter(_)))
     }
 
     /// Returns `true` if this provider supports native image generation using the same credentials
@@ -2481,10 +2494,13 @@ mod tests {
                 .supports_native_search()
         );
         assert!(!ModelProvider::Ollama("llama3.2".to_string()).supports_native_search());
-        assert!(
-            !ModelProvider::OpenRouter(OpenRouterConfig::new("anthropic/claude-sonnet-4"))
-                .supports_native_search()
-        );
+        let openrouter = ModelProvider::OpenRouter(OpenRouterConfig::new("meta/muse-ember"));
+        assert!(openrouter.supports_native_search());
+        assert!(openrouter.prefers_native_search(false));
+        assert!(!openrouter.prefers_native_search(true));
+        let gemini = ModelProvider::Gemini(GeminiModel::new("gemini-3.8-flash"), None);
+        assert!(gemini.prefers_native_search(true));
+        assert!(!ModelProvider::Ollama("llama3.2".to_string()).prefers_native_search(false));
         assert!(
             !ModelProvider::DeepSeek(DeepSeekModel::new("deepseek-flash")).supports_native_search()
         );

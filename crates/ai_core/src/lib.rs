@@ -60,6 +60,7 @@ pub use reasoning::{
 pub use search::{
     append_citations_to_output, attach_native_search, collect_url_citations,
     extract_native_search_summary, native_search_additional_params, native_search_provider_tool,
+    without_hosted_tools,
 };
 pub use stream::{ReplyUpdate, read_reply};
 
@@ -321,10 +322,15 @@ mod tests {
             None
         );
         assert_eq!(
-            native_search_provider_tool(&ModelProvider::OpenRouter(
-                boxxy_models::OpenRouterConfig::new("anthropic/claude-sonnet-4")
+            native_search_additional_params(&ModelProvider::OpenRouter(
+                boxxy_models::OpenRouterConfig::new("meta/muse-ember")
             )),
-            None
+            Some(serde_json::json!({
+                "tools": [{
+                    "type": "openrouter:web_search",
+                    "parameters": { "max_uses": 5 }
+                }]
+            }))
         );
         assert_eq!(
             native_search_provider_tool(&ModelProvider::DeepSeek(DeepSeekModel::V4_1Flash)),
