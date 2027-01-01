@@ -3,7 +3,7 @@
 use boxxy_claw_protocol::ClawMessage;
 use boxxy_claw_protocol::characters::INCOGNITO_CHARACTER_ID;
 use boxxy_claw_widget::{
-    BtwAction, BtwAgent, BtwEffect, ComposerOp, ComposerSubmission, PriorExchange,
+    BtwAction, BtwAgent, BtwEffect, BtwStatus, ComposerOp, ComposerSubmission, PriorExchange,
 };
 
 use super::{ClawEffect, Outgoing, PROMPT_SNAPSHOT_LINES, PaneState};
@@ -40,6 +40,26 @@ impl PaneState {
         };
         self.focus_composer_after_btw(was_open);
         effects
+    }
+
+    /// Shows an answer that just arrived while the drawer is open, or only tells about it when
+    /// the dialog may not open now. A closed drawer has already told about it.
+    pub fn present_btw_answer(&mut self, may_open: bool) -> Vec<ClawEffect> {
+        let Some(btw) = self.btw().filter(|b| b.status == BtwStatus::UnreadReady) else {
+            return Vec::new();
+        };
+        if !self.is_claw_drawer_visible() {
+            return Vec::new();
+        }
+        if may_open {
+            return self.apply_btw_action(BtwAction::Open, false);
+        }
+        let name = btw.last.as_ref().map_or("", |last| last.agent.name.trim());
+        let who = if name.is_empty() { "Claw" } else { name };
+        vec![ClawEffect::Notify {
+            title: format!("{who} answered your /btw question — click BTW Ready to view"),
+            body: None,
+        }]
     }
 
     /// Asks what was written in the dialog, and closes it.

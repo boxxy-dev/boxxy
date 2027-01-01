@@ -39,6 +39,20 @@ impl LiveSession {
         self.sync_modal_toast_state(false);
     }
 
+    /// Whether the answer of a pane's side question may open over the window: not for a pane in
+    /// the background, and not while the user writes, as the dialog takes the keyboard.
+    pub(crate) fn may_open_btw_answer(&self, inputs: &ClawInputHost, pane_id: &str) -> bool {
+        let win = self.window.borrow();
+        let is_active = win
+            .active_tab()
+            .and_then(|t| t.terminal.active_pane())
+            .is_some_and(|p| p.id == pane_id);
+        let is_writing = inputs
+            .get(pane_id)
+            .is_some_and(|i| !i.composer.text.is_empty() || i.proposal.focused);
+        is_active && !is_writing
+    }
+
     /// The dialog over the window, if a side question is open.
     pub(crate) fn btw_dialog<S: 'static>(
         &self,

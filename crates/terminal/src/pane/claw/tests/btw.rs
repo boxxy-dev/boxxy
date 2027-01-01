@@ -55,12 +55,21 @@ fn a_question_leaves_the_running_turn_alone() {
     assert_eq!(btw_id(&pane), id);
     assert!(reduce(&mut pane, complete(id, "Because.", None)).is_empty());
     assert_eq!(pane.btw().unwrap().status, BtwStatus::UnreadReady);
-    assert!(!pane.is_btw_open(), "an answer does not open it either");
+    assert!(
+        !pane.is_btw_open(),
+        "the window decides whether it may open"
+    );
+    assert!(matches!(
+        &pane.present_btw_answer(false)[..],
+        [ClawEffect::Notify { title, .. }] if title.contains("click BTW Ready")
+    ));
+    assert_eq!(pane.btw().unwrap().status, BtwStatus::UnreadReady);
 
     assert_eq!(overlay(&pane), OverlayState::Thinking);
     assert_eq!(pane.claw_timeline().unwrap().total_virtual_rows(), rows);
 
-    act(&mut pane, BtwAction::Open);
+    assert!(pane.present_btw_answer(true).is_empty());
+    assert_eq!(pane.btw().unwrap().page, Some(BtwPage::Answer));
     act(&mut pane, BtwAction::FollowUp);
     pane.submit_btw("  and then? ", false);
     let prior = ("why?".to_string(), "Because.".to_string());
@@ -131,7 +140,8 @@ fn a_closed_drawer_announces_the_answer() {
         &effects[..],
         [ClawEffect::Notify { title, .. }] if title.starts_with("Levi answered your /btw question")
     ));
-    assert!(!drawer_open(&pane));
+    assert!(pane.present_btw_answer(true).is_empty(), "told only once");
+    assert!(!drawer_open(&pane) && !pane.is_btw_open());
 }
 
 #[test]

@@ -115,7 +115,8 @@ fn a_question_goes_from_the_dialog_to_its_answer() {
     assert!(h.shows("BTW…"));
 
     h.answer("Because of **this**.", None);
-    assert_eq!(h.page(), None, "an answer waits");
+    assert_eq!(h.page(), None, "an answer waits while a message is written");
+    assert!(h.shows("click BTW Ready"));
     assert!(h.shows("BTW Ready"));
     h.click("claw-btw-pill");
     assert!(h.shows("Because of") && h.shows("Model X · 1.5s"));
@@ -199,6 +200,29 @@ fn the_shortcut_opens_a_closed_drawer_and_keeps_early_keys() {
 }
 
 #[test]
+fn an_answer_opens_by_itself_when_nothing_is_being_written() {
+    let _serial = serial();
+    let mut h = Harness::new("claw-btw-opens");
+    h.open_drawer();
+    h.type_str("/btw why?");
+    h.key(Key::Enter, PLAIN);
+    let _sent = h.connect();
+    assert_eq!(h.page(), None);
+    h.answer("Because.", None);
+    assert_eq!(h.page(), Some(BtwPage::Answer));
+    assert!(h.shows("Because.") && !h.shows("BTW Ready"));
+
+    // The keyboard goes back to the composer.
+    h.key(Key::Escape, PLAIN);
+    h.frame();
+    assert_eq!(h.page(), None);
+    h.assert_drawer_open(true);
+    h.type_str("thanks");
+    assert_eq!(h.text(), "thanks");
+    h.assert_pty_silent();
+}
+
+#[test]
 fn an_error_can_be_retried() {
     let _serial = serial();
     let mut h = Harness::new("claw-btw-retry");
@@ -251,7 +275,6 @@ fn a_long_answer_scrolls_inside_the_window() {
     h.key(Key::Enter, PLAIN);
     let _sent = h.connect();
     h.answer(&"A paragraph of the answer.\n\n".repeat(80), None);
-    h.click("claw-btw-pill");
     h.frame();
     let rect = |key: &str| {
         let elements = h.rt.elements();

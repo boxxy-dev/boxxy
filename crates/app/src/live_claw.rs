@@ -11,7 +11,7 @@ use boxxy_claw_protocol::characters::{
 };
 use boxxy_claw_protocol::{ClawEngineEvent, ClawMessage, SlashCommand, SpawnLocation};
 use boxxy_claw_ui::{TimelineAction, timeline_scroll_key};
-use boxxy_claw_widget::{ClawInputHost, ComposerSubmission, IngestBatch, OverlayAction};
+use boxxy_claw_widget::{BtwState, ClawInputHost, ComposerSubmission, IngestBatch, OverlayAction};
 use boxxy_settings::Settings;
 use boxxy_store::StoreOpenRequest;
 use boxxy_terminal::pane::claw::{cd_command, release_holder, unescape_keys};
@@ -328,12 +328,17 @@ impl LiveSession {
                 ) {
                     self.history.borrow_mut().stale = true;
                 }
+                let may_open_btw = self.may_open_btw_answer(inputs, &pane_id);
                 self.with_claw_pane(&pane_id, tx, |pane| {
-                    if pane.claw_mut().session.accepts(attempt) {
-                        reduce(pane, event)
-                    } else {
-                        Vec::new()
+                    if !pane.claw_mut().session.accepts(attempt) {
+                        return Vec::new();
                     }
+                    let was_loading = pane.btw().is_some_and(BtwState::is_loading);
+                    let mut effects = reduce(pane, event);
+                    if was_loading {
+                        effects.extend(pane.present_btw_answer(may_open_btw));
+                    }
+                    effects
                 });
             }
             ClawUpdate::Opened {
